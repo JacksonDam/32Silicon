@@ -1,0 +1,5 @@
+2vuy 720: row 1440, same when locked 1, wrong bytes 0
+2vuy 1280: row 2560, same when locked 1, wrong bytes 0
+BGRA 20: row 80, same when locked 1, wrong bytes 0
+24-bit 33: row 112, same when locked 1, wrong bytes 0
+the program's own rows: row 1472, same when locked 1, wrong bytes 0

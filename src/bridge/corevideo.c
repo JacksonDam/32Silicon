@@ -44,12 +44,39 @@ static int host_in_guest(CVPixelBufferRef buffer)
     return base && h_in_guest(base);
 }
 
+/* The bytes per row that the program sees. Decoders now pad rows to 64 bytes (720 pixels of 2vuy: 1472, not 1440), and
+   programs that made room for rows of whole pixels, rounded up to 16 bytes, drop the longer frames. */
+static size_t guest_row(CVPixelBufferRef buffer)
+{
+    size_t row = CVPixelBufferGetBytesPerRow(buffer), left = 0, right = 0;
+    if (CVPixelBufferIsPlanar(buffer)) return row;
+    CVPixelBufferGetExtendedPixels(buffer, &left, &right, NULL, NULL);
+    if (left || right) return row;
+    CFDictionaryRef format = CVPixelFormatDescriptionCreateWithPixelFormatType(NULL, CVPixelBufferGetPixelFormatType(buffer));
+    if (!format) return row;
+    int bits = 0, across = 1;
+    CFNumberRef number = CFDictionaryGetValue(format, kCVPixelFormatBitsPerBlock);
+    if (number) CFNumberGetValue(number, kCFNumberIntType, &bits);
+    number = CFDictionaryGetValue(format, kCVPixelFormatBlockWidth);
+    if (number) CFNumberGetValue(number, kCFNumberIntType, &across);
+    CFRelease(format);
+    if (bits <= 0 || across <= 0) return row;
+    size_t blocks = (CVPixelBufferGetWidth(buffer) + (size_t)across - 1) / (size_t)across;
+    size_t packed = ((blocks * (size_t)bits + 7) / 8 + 15) & ~(size_t)15;
+    if (!packed || packed >= row) return row;
+    /* a program's own memory keeps its rows; the address is only known while the buffer is locked */
+    if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != kCVReturnSuccess) return row;
+    int own = host_in_guest(buffer);
+    CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly);
+    return own ? row : packed;
+}
+
 /* with the extra rows that a program asked for below the picture */
 static size_t plane_bytes(CVPixelBufferRef buffer, size_t plane)
 {
     size_t below = 0, height = CVPixelBufferGetHeight(buffer);
     CVPixelBufferGetExtendedPixels(buffer, NULL, NULL, NULL, &below);
-    if (!CVPixelBufferIsPlanar(buffer)) return CVPixelBufferGetBytesPerRow(buffer) * (height + below);
+    if (!CVPixelBufferIsPlanar(buffer)) return guest_row(buffer) * (height + below);
     size_t rows = CVPixelBufferGetHeightOfPlane(buffer, plane);
     return CVPixelBufferGetBytesPerRowOfPlane(buffer, plane) * (rows + (height ? below * rows / height : 0));
 }
@@ -70,8 +97,17 @@ static void copy_planes(CVPixelBufferRef buffer, struct mirror *m, int to_guest)
     for (size_t p = 0; p < plane_count(buffer); ++p) {
         void *host = host_plane(buffer, p);
         if (!host) continue;
-        if (to_guest) memcpy(g2h(m->base + m->plane_offsets[p]), host, plane_bytes(buffer, p));
-        else memcpy(host, g2h(m->base + m->plane_offsets[p]), plane_bytes(buffer, p));
+        uint8_t *guest = g2h(m->base + m->plane_offsets[p]);
+        size_t size = plane_bytes(buffer, p), row = size, host_row = size;
+        if (!CVPixelBufferIsPlanar(buffer)) {
+            row = guest_row(buffer);
+            host_row = CVPixelBufferGetBytesPerRow(buffer);
+            if (row == host_row) row = host_row = size;
+        }
+        for (size_t at = 0, y = 0; at < size; at += row, ++y) {
+            if (to_guest) memcpy(guest + at, (uint8_t *)host + y * host_row, row);
+            else memcpy((uint8_t *)host + y * host_row, guest + at, row);
+        }
     }
 }
 
@@ -184,6 +220,12 @@ BRIDGE(b_CVPixelBufferGetBaseAddressOfPlane)
 {
     CVPixelBufferRef buffer = buffer_at(A(c, 0));
     R32(c, buffer && CVPixelBufferIsPlanar(buffer) && A(c, 1) < CVPixelBufferGetPlaneCount(buffer) ? guest_plane(buffer, A(c, 1)) : 0);
+}
+
+BRIDGE(b_CVPixelBufferGetBytesPerRow)
+{
+    CVPixelBufferRef buffer = buffer_at(A(c, 0));
+    R32(c, buffer ? (uint32_t)guest_row(buffer) : 0);
 }
 
 BRIDGE(b_CVPixelBufferGetPixelFormatType)
@@ -389,6 +431,7 @@ static const struct bridge_def defs[] = {
     BFN("_CVPixelBufferUnlockBaseAddress", b_CVPixelBufferUnlockBaseAddress),
     BFN("_CVPixelBufferGetBaseAddress", b_CVPixelBufferGetBaseAddress),
     BFN("_CVPixelBufferGetBaseAddressOfPlane", b_CVPixelBufferGetBaseAddressOfPlane),
+    BFN("_CVPixelBufferGetBytesPerRow", b_CVPixelBufferGetBytesPerRow),
     BFN("_CVPixelBufferGetPixelFormatType", b_CVPixelBufferGetPixelFormatType),
     BFN("_CVPixelBufferCreate", b_CVPixelBufferCreate),
     BFN("_CVPixelBufferFillExtendedPixels", b_CVPixelBufferFillExtendedPixels),
