@@ -202,7 +202,7 @@ private:
     void close_block();
     void label(const std::string &name);
     void jump(const std::string &op);
-    std::string texture_sample(const std::string &op, const std::string &coord);
+    std::string texture_sample(const std::string &op, const std::string &coord, const std::string &dx, const std::string &dy);
     std::string swizzle_suffix(bool allow_rgba);
 };
 
@@ -860,7 +860,7 @@ std::string translator::condition()
     return "(" + out + ")";
 }
 
-std::string translator::texture_sample(const std::string &op, const std::string &coord)
+std::string translator::texture_sample(const std::string &op, const std::string &coord, const std::string &dx, const std::string &dy)
 {
     expect(",");
     std::string unit_word = name();
@@ -912,6 +912,8 @@ std::string translator::texture_sample(const std::string &op, const std::string 
         else lookup = fn + "Lod(" + s + ", " + q + "." + comps + ", " + q + ".w)";
     } else if (op == "TXB" && stage_ == MGL_FRAGMENT && plain != "RECT") {
         lookup = fn + "(" + s + ", " + q + "." + comps + ", " + q + ".w)";
+    } else if (op == "TXD") {
+        lookup = fn + "GradARB(" + s + ", " + q + "." + comps + ", (" + dx + ")." + comps + ", (" + dy + ")." + comps + ")";
     } else {
         lookup = fn + "(" + s + ", " + projected + ")";
     }
@@ -926,6 +928,7 @@ std::string translator::texture_sample(const std::string &op, const std::string 
     std::string compare;
     if (op == "TXL" && plain != "RECT") compare = sfn + "Lod(" + ss + ", " + ref + ", " + q + ".w)";
     else if (op == "TXB" && stage_ == MGL_FRAGMENT && plain != "RECT") compare = sfn + "(" + ss + ", " + ref + ", " + q + ".w)";
+    else if (op == "TXD" && plain == "2D") compare = sfn + "GradARB(" + ss + ", " + ref + ", (" + dx + ").xy, (" + dy + ").xy)";
     else compare = sfn + "(" + ss + ", " + ref + ")";
     return "(mgl_ShadowCompare[" + std::to_string(unit) + "] != 0.0 ? " + compare + " : " + lookup + ")";
 }
@@ -1123,7 +1126,7 @@ void translator::instruction(const std::string &word)
         return;
     }
     if (op == "RFL" || op == "RCC" || op == "SSG" || op == "X2D" ||
-        op == "ARA" || op == "TXD" || !op.compare(0, 2, "PK") || !op.compare(0, 2, "UP"))
+        op == "ARA" || !op.compare(0, 2, "PK") || !op.compare(0, 2, "UP"))
         fail("unsupported instruction " + op);
 
     std::string mask;
@@ -1154,7 +1157,7 @@ void translator::instruction(const std::string &word)
         value = "vec4(" + comps[0] + ", " + comps[1] + ", " + comps[2] + ", " + comps[3] + ")";
     } else {
         while (accept(",")) {
-            if (op.size() == 3 && op[0] == 'T' && op[1] == 'X' && src.size() == 1) {
+            if (op.size() == 3 && op[0] == 'T' && op[1] == 'X' && src.size() == (op == "TXD" ? 3 : 1)) {
                 --p_;
                 break;
             }
@@ -1216,7 +1219,8 @@ void translator::instruction(const std::string &word)
         else if (op == "DDX") need(1), value = "dFdx(" + a + ")";
         else if (op == "DDY") need(1), value = "dFdy(" + a + ")";
         else if (op == "ARL" || op == "ARR") need(1), value = a;
-        else if (op == "TEX" || op == "TXP" || op == "TXB" || op == "TXL") need(1), value = texture_sample(op, a);
+        else if (op == "TEX" || op == "TXP" || op == "TXB" || op == "TXL") need(1), value = texture_sample(op, a, b, c);
+        else if (op == "TXD") need(3), value = texture_sample(op, a, b, c);
         else fail("unsupported instruction " + op);
     }
     expect(";");

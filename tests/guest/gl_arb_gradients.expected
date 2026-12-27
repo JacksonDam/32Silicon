@@ -1,0 +1,9 @@
+2D 1: ff0000ff
+2D 4: 0000ffff
+2D 32: ff00ffff
+cube 1: ff0000ff
+cube 16: ffff00ff
+shadow 1: ffffffff
+shadow 32: 000000ff
+rectangle 1: ff0000ff
+error 0
