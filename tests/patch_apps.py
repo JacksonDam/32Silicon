@@ -476,6 +476,28 @@ int main(void)
 '''
 
 
+def check_settings(shop):
+    """a patched game follows the app's settings from its next start"""
+    points = ROOT / 'build/guest/nswindow_switched_mode_points.classic'
+    game = shop.app('Settings', points) / 'MacOS/Game'
+    shop.run(TOOL, '--patch', game.parents[2])
+    shop.env['S32_HEADLESS_SCREEN'] = '2560x1440'
+
+    def expect(settings, changes, name):
+        said = shop.run(TOOL, '--settings', *changes)
+        if said != settings:
+            raise SystemExit(f'the settings after {changes} are {said}')
+        if shop.run(game) != (ROOT / f'tests/guest/{name}.expected').read_text():
+            raise SystemExit(f'with {settings} the game sees {shop.run(game)}')
+
+    expect('enlarge=on\nscaling=smooth\n', [], 'nswindow_switched_mode_points')
+    expect('enlarge=off\nscaling=smooth\n', ['enlarge=off'], 'nswindow_natural_points')
+    expect('enlarge=off\nscaling=sharp\n', ['scaling=sharp'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\n', ['enlarge=on', 'scaling=smooth'], 'nswindow_switched_mode_points')
+    del shop.env['S32_HEADLESS_SCREEN']
+    print('settings passed')
+
+
 def check_log(shop):
     """The log's descriptor may become a file of the program's."""
     app = shop.app('Closes', shop.build('closes', CLOSES)).parent
@@ -795,7 +817,7 @@ def check_restore(shop):
 
 
 def main():
-    checks = [check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_settings, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

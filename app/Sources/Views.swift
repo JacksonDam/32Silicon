@@ -5,6 +5,7 @@ struct RootView: View {
     @ObservedObject var apps: AppsModel
     @ObservedObject var steam: SteamModel
     @ObservedObject var installers: InstallersModel
+    @ObservedObject var settings: SettingsModel
 
     var body: some View {
         TabView {
@@ -17,6 +18,9 @@ struct RootView: View {
             InstallersView(model: installers, apps: apps)
                 .padding(20)
                 .tabItem { Text("Installers") }
+            SettingsView(model: settings)
+                .padding(20)
+                .tabItem { Text("Settings") }
         }
         .padding(12)
         .frame(minWidth: 640, minHeight: 520)
@@ -358,6 +362,40 @@ struct GameRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("Show in Finder") { model.reveal(game) }
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Settings")
+                .font(.compatTitle2)
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Full screen games with a low resolution").font(.headline)
+                Toggle("Enlarge the picture to fill the display", isOn: model.binding(\.enlarges))
+                    .toggleStyle(CheckboxToggleStyle())
+                Picker("Scaling:", selection: model.binding(\.sharp)) {
+                    Text("Smooth").tag(false)
+                    Text("Sharp").tag(true)
+                }
+                .pickerStyle(RadioGroupPickerStyle())
+                .disabled(!model.fullScreen.enlarges)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.08)))
+            Text("A game follows these settings from its next start. If you patched or exported it with an older version of 32Silicon, do that again first.")
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if let error = model.error {
+                CompatLabel(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
         }
     }
 }

@@ -774,7 +774,14 @@ static void metal_measure(struct cgl_ctx *ctx)
     ctx->pixel_size[1] = (int)lround(pixels.height);
     ctx->surface_size[0] = ctx->metal_best ? ctx->pixel_size[0] : (int)lround(points.width);
     ctx->surface_size[1] = ctx->metal_best ? ctx->pixel_size[1] : (int)lround(points.height);
+    CAMetalLayer *layer = [surface->layer retain];
     pthread_mutex_unlock(&lock);
+    NSString *filter = s32_display_sharp() ? kCAFilterNearest : kCAFilterLinear;
+    if (![layer.magnificationFilter isEqualToString:filter]) {
+        layer.magnificationFilter = filter;
+        if (![NSThread isMainThread]) [CATransaction flush];
+    }
+    [layer release];
     metal_push_surface(ctx);
 }
 

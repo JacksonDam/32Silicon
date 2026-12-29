@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #include "window_surface.h"
+#include "cgdisplay.h"
 #include "cocoa_display.h"
 #include "objc_internal.h"
 #include "window.h"
@@ -285,7 +286,7 @@ static void present(S32WindowSurface *s)
     [CATransaction setDisableActions:YES];
     BOOL larger = s32_mode_scale(s->window) != 1;
     [s->layer setContentsGravity:larger ? kCAGravityResize : kCAGravityBottomLeft];
-    [s->layer setMagnificationFilter:larger ? kCAFilterLinear : kCAFilterNearest];
+    [s->layer setMagnificationFilter:larger && !s32_display_sharp() ? kCAFilterLinear : kCAFilterNearest];
     [s->layer setContents:(id)image];
     [CATransaction commit];
     CGImageRelease(image);
@@ -449,6 +450,7 @@ void s32_drawing_begin(struct s32_drawing *d, NSView *view)
     NSGraphicsContext *context = [NSGraphicsContext currentContext];
     *d = (struct s32_drawing){view, context, [context CGContext], CGAffineTransformIdentity, 0, 0, 0, 0, drawing};
     if (d->cg) d->base = CGContextGetCTM(d->cg);
+    if (s32_display_sharp() && s32_mode_scale([view window]) != 1) [context setImageInterpolation:NSImageInterpolationNone];
     d->counts = objc_getAssociatedObject(view, &refocuses_key) != nil;
     drawing = d;
 }

@@ -96,6 +96,19 @@ enum CommandLineTool {
                     try Diagnostics.write(items, to: URL(fileURLWithPath: path))
                     print("saved \(path)")
                 }
+            case "--settings":
+                var fullScreen = Settings.fullScreen()
+                for change in rest {
+                    switch change {
+                    case "enlarge=on": fullScreen.enlarges = true
+                    case "enlarge=off": fullScreen.enlarges = false
+                    case "scaling=smooth": fullScreen.sharp = false
+                    case "scaling=sharp": fullScreen.sharp = true
+                    default: return usage()
+                    }
+                }
+                if !rest.isEmpty { try Settings.save(fullScreen) }
+                print("enlarge=\(fullScreen.enlarges ? "on" : "off")\nscaling=\(fullScreen.sharp ? "sharp" : "smooth")")
             default:
                 return usage()
             }
@@ -112,6 +125,7 @@ enum CommandLineTool {
                32Silicon --export APP|ZIP|DMG OUTPUT.app [APP-INDEX]
                32Silicon --check-app APP|ZIP|DMG|PROGRAM | --open-archive ZIP|DMG|APP
                32Silicon --diagnostics [OUTPUT.zip]
+               32Silicon --settings [enlarge=on|off] [scaling=smooth|sharp]
                32Silicon --inspect-package PKG | --install-package PKG ROOT [SKIPPED-DESTINATION...]
 
         """.data(using: .utf8)!)

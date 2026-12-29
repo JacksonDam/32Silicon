@@ -1,0 +1,21 @@
+the view: blue
+not switched: port 0,0 to 800,600
+painted before, middle: red 
+painted before, bottom right: green 
+switched: port 0,0 to 800,600
+top left: red 
+middle: red 
+bottom right: green 
+lockFocus, painted half: green 
+lockFocus, other half: red 
+left of the view: red 
+below the view: red 
+the view drew again: blue
+left of it stays: red 
+below it stays: red 
+switched back: port 0,0 to 800,600
+top left: red 
+bottom right: green 
+title bar, top left: red 
+title bar, middle: red 
+title bar, bottom right: green 

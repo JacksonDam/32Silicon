@@ -7,6 +7,7 @@ void s32_display_mode(uint32_t *width, uint32_t *height, uint32_t *depth);
 int s32_display_mode_switched(void);
 int s32_display_captured(void);
 void s32_display_host_frame(double frame[4]);
+int s32_display_sharp(void); /* pictures of the switched mode are enlarged without smoothing */
 void s32_display_picture_in(double width, double height, double frame[4]);
 void s32_display_set_picture_aspect(double aspect);
 void s32_display_to_guest(double host_x, double host_y, double *guest_x, double *guest_y);

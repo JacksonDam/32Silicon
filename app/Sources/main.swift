@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let apps = AppsModel()
     private let steam = SteamModel()
     private let installers = InstallersModel()
+    private let settings = SettingsModel()
     private var window: NSWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -14,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                               backing: .buffered, defer: false)
         window.title = Self.title
         window.contentMinSize = NSSize(width: 640, height: 520)
-        window.contentView = NSHostingView(rootView: RootView(apps: apps, steam: steam, installers: installers))
+        window.contentView = NSHostingView(rootView: RootView(apps: apps, steam: steam, installers: installers, settings: settings))
         window.center()
         window.setFrameAutosaveName("Main")
         window.makeKeyAndOrderFront(nil)

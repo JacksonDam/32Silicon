@@ -288,6 +288,27 @@ final class SteamModel: ObservableObject {
     }
 }
 
+final class SettingsModel: ObservableObject {
+    @Published private(set) var fullScreen = Settings.fullScreen()
+    @Published private(set) var error: String?
+
+    func binding<Value>(_ key: WritableKeyPath<Settings.FullScreen, Value>) -> Binding<Value> {
+        Binding(
+            get: { self.fullScreen[keyPath: key] },
+            set: { value in
+                var changed = self.fullScreen
+                changed[keyPath: key] = value
+                do {
+                    try Settings.save(changed)
+                    self.fullScreen = changed
+                    self.error = nil
+                } catch {
+                    self.error = "The setting could not be saved: \(error.localizedDescription)"
+                }
+            })
+    }
+}
+
 final class InstallersModel: ObservableObject {
     @Published var package: InstallerPackage?
     @Published var items: [InstalledItem] = []

@@ -5174,6 +5174,7 @@ BRIDGE(b_NMInstall) { R32(c, A(c, 0) && gr16(A(c, 0) + 4) == 8 ? noErr : (uint32
         CGContextSaveGState(cg);
         CGContextTranslateCTM(cg, 0, self.bounds.size.height);
         CGContextScaleCTM(cg, 1, -1);
+        if (s32_display_sharp()) CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
         CGContextDrawImage(cg, self.bounds, port->image);
         CGContextRestoreGState(cg);
     }

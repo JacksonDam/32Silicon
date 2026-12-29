@@ -91,17 +91,48 @@ int s32_display_captured(void)
     return captured;
 }
 
+static int natural_size, sharp_pixels;
+
+/* The 32Silicon app's settings, unless S32_ENLARGE or S32_SCALING says otherwise */
+static void read_scaling(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *home = getenv("HOME"), *enlarge = getenv("S32_ENLARGE"), *scaling = getenv("S32_SCALING");
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        NSDictionary *saved = home ? [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:
+            @"%s/Library/Application Support/32Silicon/Settings.plist", home]] : nil;
+        id on = [saved objectForKey:@"EnlargeFullScreen"], pixels = [saved objectForKey:@"SharpPixels"];
+        natural_size = enlarge && *enlarge ? !atoi(enlarge) : [on isKindOfClass:[NSNumber class]] && ![on boolValue];
+        sharp_pixels = scaling && *scaling ? !strcmp(scaling, "sharp") : [pixels isKindOfClass:[NSNumber class]] && [pixels boolValue];
+        [pool release];
+    });
+}
+
+int s32_display_sharp(void)
+{
+    read_scaling();
+    return sharp_pixels && switched;
+}
+
 void s32_display_picture_in(double width, double height, double frame[4])
 {
+    read_scaling();
     pthread_mutex_lock(&lock);
     ensure_native();
     double gw = picture_aspect > 0 ? picture_aspect : current_mode.width;
     double gh = picture_aspect > 0 ? 1 : current_mode.height;
-    double scale = fmin(width / gw, height / gh);
+    double scale = fmin(width / gw, height / gh), natural = fmin(current_mode.width / gw, current_mode.height / gh);
+    int smaller = natural_size && switched && natural < scale;
+    if (smaller) scale = natural;
     frame[2] = gw * scale;
     frame[3] = gh * scale;
     frame[0] = (width - frame[2]) / 2;
     frame[1] = (height - frame[3]) / 2;
+    if (smaller) {
+        frame[0] = floor(frame[0]);
+        frame[1] = floor(frame[1]);
+    }
     pthread_mutex_unlock(&lock);
 }
 
@@ -477,10 +508,25 @@ BRIDGE(b_CGDisplaySwitchToMode)
     R32(c, kCGErrorSuccess);
 }
 
-static NSWindow *shield;
+/* AppKit would move it down to make room for the menu bar */
+@interface S32BlackWindow : NSWindow
+@end
+
+@implementation S32BlackWindow
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
+@end
+
+static NSWindow *shield, *bars[4];
 static int shield_on, covered;
 
-int s32_display_is_shield(NSWindow *window) { return window == shield; }
+int s32_display_is_shield(NSWindow *window)
+{
+    if (!window) return 0;
+    for (int k = 0; k < 4; ++k) {
+        if (window == bars[k]) return 1;
+    }
+    return window == shield;
+}
 
 /* The screen that stands for the emulated display. [NSScreen mainScreen] is the one with the keyboard focus. */
 static NSRect main_display_frame(void)
@@ -488,21 +534,73 @@ static NSRect main_display_frame(void)
     return [[[NSScreen screens] firstObject] frame];
 }
 
-static void place_shield(void)
+static NSRect picture_frame(void)
 {
-    if (!shield_on) return;
+    double f[4];
+    s32_display_host_frame(f);
+    NSRect full = main_display_frame();
+    return NSMakeRect(full.origin.x + f[0], NSMaxY(full) - f[1] - f[3], f[2], f[3]);
+}
+
+static NSWindow *black_window(void)
+{
+    NSWindow *window = [[S32BlackWindow alloc] initWithContentRect:main_display_frame()
+                                                         styleMask:NSWindowStyleMaskBorderless
+                                                           backing:NSBackingStoreBuffered
+                                                             defer:NO];
+    [window setBackgroundColor:[NSColor blackColor]];
+    [window setOpaque:YES];
+    [window setHidesOnDeactivate:YES];
+    [window setReleasedWhenClosed:NO];
+    return window;
+}
+
+static NSWindow *largest_window(void)
+{
     NSWindow *game = nil;
     CGFloat area = 0;
     for (NSWindow *w in [NSApp windows]) {
-        if (w == shield || ![w isVisible]) continue;
+        if (s32_display_is_shield(w) || ![w isVisible]) continue;
         NSRect f = [w frame];
         if (f.size.width * f.size.height > area) {
             area = f.size.width * f.size.height;
             game = w;
         }
     }
+    return game;
+}
+
+/* A picture that is not enlarged leaves room around it, where the parts of a game's windows that lie outside its screen
+   would show: often a title bar. */
+static void place_bars(NSWindow *game)
+{
+    NSRect all = main_display_frame(), p = picture_frame();
+    int on = shield_on && natural_size && switched && game && !NSContainsRect([game frame], all);
+    NSRect sides[4] = {
+        {{NSMinX(all), NSMaxY(p)}, {NSWidth(all), NSMaxY(all) - NSMaxY(p)}},
+        {{NSMinX(all), NSMinY(all)}, {NSWidth(all), NSMinY(p) - NSMinY(all)}},
+        {{NSMinX(all), NSMinY(p)}, {NSMinX(p) - NSMinX(all), NSHeight(p)}},
+        {{NSMaxX(p), NSMinY(p)}, {NSMaxX(all) - NSMaxX(p), NSHeight(p)}},
+    };
+    for (int k = 0; k < 4; ++k) {
+        if (!on || sides[k].size.width <= 0 || sides[k].size.height <= 0) {
+            [bars[k] orderOut:nil];
+            continue;
+        }
+        if (!bars[k]) bars[k] = black_window();
+        [bars[k] setFrame:sides[k] display:YES];
+        [bars[k] setLevel:[game level] + 1];
+        if (![bars[k] isVisible]) [bars[k] orderFront:nil];
+    }
+}
+
+static void place_shield(void)
+{
+    if (!shield_on) return;
+    NSWindow *game = largest_window();
     [shield setFrame:main_display_frame() display:NO];
     if (s32_headless()) return;
+    place_bars(game);
     [shield setLevel:game ? [game level] : NSNormalWindowLevel];
     if (game) [shield orderWindow:NSWindowBelow relativeTo:[game windowNumber]];
     else [shield orderFront:nil];
@@ -519,19 +617,13 @@ static void show_shield(int on)
         shield_on = on;
         if (!on) {
             [shield orderOut:nil];
+            place_bars(nil);
             return;
         }
         if (!shield) {
             [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:nil
                                                                queue:nil usingBlock:^(NSNotification *n) { place_shield(); }];
-            shield = [[NSWindow alloc] initWithContentRect:main_display_frame()
-                                                 styleMask:NSWindowStyleMaskBorderless
-                                                   backing:NSBackingStoreBuffered
-                                                     defer:NO];
-            [shield setBackgroundColor:[NSColor blackColor]];
-            [shield setOpaque:YES];
-            [shield setHidesOnDeactivate:YES];
-            [shield setReleasedWhenClosed:NO];
+            shield = black_window();
         }
         place_shield();
     });
@@ -541,16 +633,13 @@ void s32_display_check_cover(void)
 {
     if (s32_headless() || ![NSThread isMainThread]) return;
     int now = 0;
-    NSScreen *screen = [[NSScreen screens] firstObject];
-    if (switched && screen) {
-        double f[4];
-        s32_display_host_frame(f);
-        NSRect full = [screen frame];
-        NSRect picture = NSMakeRect(full.origin.x + f[0], NSMaxY(full) - f[1] - f[3], f[2], f[3]);
+    if (switched && [[NSScreen screens] count]) {
+        NSRect picture = picture_frame();
         for (NSWindow *w in [NSApp windows]) {
-            if (w != shield && [w isVisible] && NSContainsRect(NSInsetRect([w frame], -1, -1), picture)) now = 1;
+            if (!s32_display_is_shield(w) && [w isVisible] && NSContainsRect(NSInsetRect([w frame], -1, -1), picture)) now = 1;
         }
     }
+    if (natural_size && shield_on) place_bars(largest_window());
     if (now == covered) return;
     covered = now;
     if (!captured) show_shield(covered);
