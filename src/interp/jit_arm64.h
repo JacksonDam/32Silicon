@@ -35,20 +35,31 @@ _Static_assert(offsetof(struct icpu, lf_op) == offsetof(struct icpu, lf_word) &&
                    offsetof(struct icpu, lf_cin) == offsetof(struct icpu, lf_a) + 4,
                "lazy flag layout");
 
+/* A translation. Its two parts are given from jit_base, what lies in the arena from there (0: none), and the places in
+   the code in instructions, counted through the first part, then the other. */
 struct jmap {
-    uint32_t n;
-    uint32_t len;         /* of both parts, in bytes; an offset into the translation counts through the first, then the other */
-    uint32_t check_xmm;
-    uint32_t entry;       /* in instructions: where branches enter that leave the xmm registers of wide in full in v8+r */
-    uint32_t cold;        /* where the slow paths begin */
+    uint32_t code, cold_code;
+    uint32_t block;
+    uint32_t older;       /* the translation this one replaced */
+    uint32_t fx;
+    uint16_t len;         /* of both parts */
+    uint16_t cold;        /* where the slow paths begin */
+    uint16_t entry;       /* where branches enter that leave the xmm registers of wide in full in v8+r */
+    uint16_t post;        /* the third place besides the start and entry that code goes to, or 0 */
+    uint16_t stale[2];    /* where the start, and the other two, go when the guest code changes */
+    uint16_t miss;        /* where it goes for another state of the x87 stack */
+    uint16_t check_xmm;
     uint8_t need, wide;   /* the ones whose high half the block reads before it writes them, and what wide holds of them */
-    uint8_t tries;
-    uint8_t poly;         /* entered for one state of the x87 stack only: see jit_fx_version */
-    uint32_t miss;        /* where it goes for another */
-    uint32_t *code, *cold_code;
-    struct jmap *older;   /* of the translation this one replaced */
-    struct jfxmap *fx;
-    struct { uint16_t off, xmm; uint32_t eip; } e[];
+    uint8_t tries : 7;
+    uint8_t poly : 1;     /* entered for one state of the x87 stack only: see jit_fx_version */
+    uint8_t n;
+    uint8_t spots[];      /* see jmap_pack */
+};
+
+/* the guest instruction that the code from off on belongs to, and the xmm registers held there */
+struct jspot {
+    uint16_t off, xmm;
+    uint32_t eip;
 };
 
 /* Where the x87 stack and the mm registers are at one point of a translation (jit_fx.h). Bit masks are by physical
@@ -103,18 +114,104 @@ static uint32_t jit_stub_glue, jit_stub_glue_any, jit_stub_pure, jit_stub_enter,
 
 typedef void jit_enter_fn(struct icpu *c, uint8_t *m, void *code);
 
+static uint32_t arena_at(const struct ithread *t, const void *p) { return p ? (uint32_t)((const uint8_t *)p - t->arena) : 0; }
+static struct jmap *jmap_in(const struct ithread *t, uint32_t at) { return at ? (struct jmap *)(void *)(t->arena + at) : NULL; }
+static struct jfxmap *jmap_fx(const struct ithread *t, const struct jmap *map) { return map->fx ? (struct jfxmap *)(void *)(t->arena + map->fx) : NULL; }
+static struct block *jmap_block(const struct ithread *t, const struct jmap *map) { return (struct block *)(void *)(t->arena + map->block); }
+static uint32_t *jmap_code(const struct ithread *t, const struct jmap *map) { return (uint32_t *)(void *)(t->jit_base + map->code); }
+
 /* the offset of a pc in a translation, in instructions, or ~0 if it is not in it */
-static uint32_t jmap_off(const struct jmap *map, uintptr_t pc)
+static uint32_t jmap_off(const struct ithread *t, const struct jmap *map, uintptr_t pc)
 {
-    uintptr_t off = (pc - (uintptr_t)map->code) / 4;
+    uintptr_t off = (pc - (uintptr_t)t->jit_base - map->code) / 4;
     if (off < map->cold) return (uint32_t)off;
-    off = (pc - (uintptr_t)map->cold_code) / 4;
-    return off < map->len / 4 - map->cold ? map->cold + (uint32_t)off : ~0u;
+    off = (pc - (uintptr_t)t->jit_base - map->cold_code) / 4;
+    return off < (uintptr_t)map->len - map->cold ? map->cold + (uint32_t)off : ~0u;
 }
 
-static uint32_t *jmap_at(const struct jmap *map, uint32_t off)
+static uint32_t *jmap_at(const struct ithread *t, const struct jmap *map, uint32_t off)
 {
-    return off < map->cold ? map->code + off : map->cold_code + (off - map->cold);
+    return (uint32_t *)(void *)(t->jit_base + (off < map->cold ? map->code : map->cold_code - 4 * (uint32_t)map->cold)) + off;
+}
+
+/* A spot is kept as its distance from the one before, mostly in one byte: the guest's in the low four bits, or 15 with
+   the address after it; the host's in the high four, or 13 or 14 with one or two bytes after it. 15 there comes before
+   a spot at which other xmm registers are held, with these in two bytes. */
+enum { JSPOT_MOST = 10 };
+
+static uint8_t *jmap_pack(uint8_t *p, const struct jspot *s, unsigned n, struct jspot last)
+{
+    for (; n--; last = *s++) {
+        uint32_t eip = s->eip - last.eip, off = (uint16_t)(s->off - last.off);
+        if (s->xmm != last.xmm) {
+            *p++ = 0xf0;
+            memcpy(p, &s->xmm, 2);
+            p += 2;
+        }
+        *p++ = (uint8_t)((off < 13 ? off : off < 256 ? 13 : 14) << 4 | (eip < 15 ? eip : 15));
+        if (off >= 13) *p++ = (uint8_t)off;
+        if (off >= 256) *p++ = (uint8_t)(off >> 8);
+        if (eip < 15) continue;
+        memcpy(p, &s->eip, 4);
+        p += 4;
+    }
+    return p;
+}
+
+struct jwalk {
+    const uint8_t *p;
+    unsigned left;
+    struct jspot at; /* first how a translation starts */
+};
+
+static struct jwalk jmap_walk(const struct ithread *t, const struct jmap *map)
+{
+    return (struct jwalk){map->spots, map->n, {0, map->check_xmm, jmap_block(t, map)->start}};
+}
+
+static int jmap_next(struct jwalk *w)
+{
+    if (!w->left) return 0;
+    --w->left;
+    if (*w->p == 0xf0) {
+        memcpy(&w->at.xmm, w->p + 1, 2);
+        w->p += 3;
+    }
+    unsigned off = *w->p >> 4, eip = *w->p & 15;
+    ++w->p;
+    if (off >= 13) {
+        int wide = off == 14;
+        off = *w->p++;
+        if (wide) off |= (unsigned)*w->p++ << 8;
+    }
+    w->at.off = (uint16_t)(w->at.off + off);
+    w->at.eip += eip;
+    if (eip == 15) {
+        memcpy(&w->at.eip, w->p, 4);
+        w->p += 4;
+    }
+    return 1;
+}
+
+static size_t jmap_size(const struct ithread *t, const struct jmap *map)
+{
+    struct jwalk w = jmap_walk(t, map);
+    while (jmap_next(&w)) {}
+    return (size_t)(w.p - (const uint8_t *)map);
+}
+
+/* the last spot at or before instruction off; returns how many there are up to there. next, if any, is the one after them. */
+static unsigned jmap_find(const struct ithread *t, const struct jmap *map, uint32_t off, struct jspot *found, struct jspot *next)
+{
+    struct jwalk w = jmap_walk(t, map);
+    unsigned k = 0;
+    if (next) next->eip = 0;
+    for (*found = w.at; jmap_next(&w); *found = w.at, ++k) {
+        if (w.at.off <= off) continue;
+        if (next) *next = w.at;
+        break;
+    }
+    return k;
 }
 
 /* ---- encoders ---- */
@@ -509,8 +606,10 @@ struct jctx {
     uint32_t *post_check;
     uint32_t leaf_stub; /* called without looking at its bytes */
     uint8_t need, hi_set;
-    struct jmap *map;
-    unsigned map_cap;
+    struct jspot spot[BLOCK_INSNS + 9];
+    unsigned nspot;
+    uint32_t cold_off;
+    _Alignas(struct jfxmap) uint8_t fxwork[sizeof(struct jfxmap) + (BLOCK_INSNS + 9) * sizeof(((struct jfxmap *)0)->e[0])];
     unsigned merged;
     int lz_cur;
     int lz_emit;
@@ -2278,19 +2377,14 @@ static unsigned jx_held(const struct jctx *j)
 /* where the translation is, as jmap_off counts */
 static uint32_t j_off(const struct jctx *j)
 {
-    return j->in_cold ? j->map->cold + (uint32_t)(j->p - j->cold_base) : (uint32_t)(j->p - j->base);
+    return j->in_cold ? j->cold_off + (uint32_t)(j->p - j->cold_base) : (uint32_t)(j->p - j->base);
 }
 
 /* the guest address samples and faults report for the code emitted from here on */
 static void j_map(struct jctx *j, uint32_t eip)
 {
-    struct jmap *map = j->map;
     fx_note(j);
-    if (!map || map->n >= j->map_cap) return;
-    map->e[map->n].off = (uint16_t)j_off(j);
-    map->e[map->n].eip = eip;
-    map->e[map->n].xmm = (uint16_t)jx_held(j);
-    map->n++;
+    if (j->nspot < (unsigned)j->b->nuop + 8) j->spot[j->nspot++] = (struct jspot){(uint16_t)j_off(j), (uint16_t)jx_held(j), eip};
 }
 
 static void j_push_next(struct jctx *j, uint32_t next)
@@ -5343,9 +5437,7 @@ enum { JWP_PROTECTED = 1, JWP_OPENED };
 
 struct jwp_site {
     struct ithread *t;
-    struct block *b;
-    uint32_t *at[3];
-    uint32_t *to[3];
+    const struct jmap *map;
     uint32_t first, last;
 };
 
@@ -5379,11 +5471,15 @@ static int jwp_static(uint32_t start, uint32_t len)
 
 static void jwp_patch(struct jwp_site *s)
 {
-    for (unsigned i = 0; i < 3 && s->at[i]; ++i) {
-        *s->at[i] = a_b(jdist(s->at[i], s->to[i]));
-        sys_icache_invalidate(s->at[i], 4);
+    const struct jmap *map = s->map;
+    const uint16_t from[3] = {0, map->entry, map->post};
+    for (unsigned k = 0; k < 3; ++k) {
+        if (k && !from[k]) continue;
+        uint32_t *at = jmap_code(s->t, map) + from[k];
+        *at = a_b(jdist(at, jmap_at(s->t, map, map->stale[k != 0])));
+        sys_icache_invalidate(at, 4);
     }
-    __atomic_store_n(&s->b->wp_dead, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&jmap_block(s->t, map)->wp_dead, 1, __ATOMIC_RELEASE);
 }
 
 static void jit_share_retranslate(struct ithread *t)
@@ -5391,7 +5487,7 @@ static void jit_share_retranslate(struct ithread *t)
     jit_wx(1);
     for (size_t k = 0; k < jwp_count;) {
         struct jwp_site *s = &jwp_sites[k];
-        if (s->t != t || !s->b->jindexed) {
+        if (s->t != t || !jmap_block(t, s->map)->jindexed) {
             ++k;
             continue;
         }
@@ -5582,10 +5678,10 @@ static int jit_wp_code(uint32_t address)
 /* After translating b without a check of its own bytes, or of a bridge's stub: keep it if the pages are still static
    and the bytes unchanged. For b itself no page may have been dropped since gen either, so what j_look saw, which lo
    to hi take in, still holds. */
-static void jwp_register(struct ithread *t, struct block *b, uint32_t *at[3], uint32_t *to[3], uint32_t lo, uint32_t hi,
-                         uint32_t gen, uint32_t stub)
+static void jwp_register(struct ithread *t, const struct jmap *map, uint32_t lo, uint32_t hi, uint32_t gen, uint32_t stub)
 {
-    struct jwp_site s = {t, b, {at[0], at[1], at[2]}, {to[0], to[1], to[2]}, lo >> 12, hi >> 12};
+    const struct block *b = jmap_block(t, map);
+    struct jwp_site s = {t, map, lo >> 12, hi >> 12};
     pthread_mutex_lock(&jwp_lock);
     int keep = stub ? jwp_stub_static(stub) && !stub_patched(stub)
                     : jwp_gen == gen && jwp_static(b->start, b->len) && block_ok(b, code_base(b->start));
@@ -5697,7 +5793,7 @@ static void jit_thread_free(struct ithread *t)
     }
     if (t->jit_base) munmap(t->jit_base, JIT_SIZE);
     if (t->jjc && t->gen == 1)
-        for (uint32_t k = 0; k < t->njrec; ++k) *jit_target(t, t->jrec[k].b->start) = (struct jjc_entry){0, NULL};
+        for (uint32_t k = 0; k < t->njrec; ++k) *jit_target(t, jmap_block(t, jmap_in(t, t->jrec[k]))->start) = (struct jjc_entry){0, NULL};
     free(t->jrec);
     free(t->jctx);
     t->jit_base = NULL;
@@ -5705,20 +5801,21 @@ static void jit_thread_free(struct ithread *t)
     t->jrec = NULL;
 }
 
-static int jit_record(struct ithread *t, uint8_t *code, uint8_t *cold, struct block *b)
+static pthread_mutex_t reported_lock = PTHREAD_MUTEX_INITIALIZER; /* for what a memory report reads of another thread */
+
+/* room for one more record */
+static int jit_records(struct ithread *t)
 {
-    if (t->njrec == t->capjrec) {
-        uint32_t cap = t->capjrec ? 2 * t->capjrec : 4096;
-        struct jit_rec *r = realloc(t->jrec, cap * sizeof(*r));
-        if (!r) return 0;
+    if (t->njrec < t->capjrec) return 1;
+    uint32_t cap = t->capjrec ? 2 * t->capjrec : 256;
+    if (s32_memory_reporting) pthread_mutex_lock(&reported_lock);
+    uint32_t *r = realloc(t->jrec, cap * sizeof(*r));
+    if (r) {
         t->jrec = r;
         t->capjrec = cap;
     }
-    t->jrec[t->njrec].code = code;
-    t->jrec[t->njrec].cold = cold;
-    t->jrec[t->njrec].b = b;
-    t->njrec++;
-    return 1;
+    if (s32_memory_reporting) pthread_mutex_unlock(&reported_lock);
+    return r != NULL;
 }
 
 static uintptr_t jit_split_pc(const struct ithread *t, uintptr_t pc);
@@ -5727,19 +5824,17 @@ static uintptr_t jit_split_pc(const struct ithread *t, uintptr_t pc);
 static struct block *jit_block_at(struct ithread *t, uintptr_t pc, const struct jmap **at)
 {
     uint32_t lo = 0, hi = t->njrec;
-    int cold = (pc - (uintptr_t)t->jit_base) % JIT_PIECE >= JIT_PIECE_HOT;
+    uintptr_t off = pc - (uintptr_t)t->jit_base;
+    int cold = off % JIT_PIECE >= JIT_PIECE_HOT;
     while (lo < hi) {
         uint32_t mid = (lo + hi) / 2;
-        const struct jit_rec *r = &t->jrec[mid];
-        if ((uintptr_t)(cold ? r->cold : r->code) <= pc) lo = mid + 1;
+        const struct jmap *m = jmap_in(t, t->jrec[mid]);
+        if ((cold ? m->cold_code : m->code) <= off) lo = mid + 1;
         else hi = mid;
     }
     if (!lo) return NULL;
-    struct block *b = t->jrec[lo - 1].b;
-    const struct jmap *map = b->jmap;
-    while (map && jmap_off(map, pc) == ~0u) map = map->older;
-    *at = map;
-    return map ? b : NULL;
+    *at = jmap_in(t, t->jrec[lo - 1]);
+    return jmap_off(t, *at, pc) == ~0u ? NULL : jmap_block(t, *at);
 }
 
 /* The guest instruction a host pc in translated code belongs to, or 0. */
@@ -5749,9 +5844,9 @@ static uint32_t jit_pc_eip(struct ithread *t, uintptr_t pc)
     const struct jmap *map;
     struct block *b = jit_block_at(t, pc, &map);
     if (!b) return 0;
-    uint32_t off = jmap_off(map, pc), eip = b->start;
-    for (uint32_t k = 0; k < map->n && map->e[k].off <= off; ++k) eip = map->e[k].eip;
-    return eip;
+    struct jspot at;
+    jmap_find(t, map, jmap_off(t, map, pc), &at, NULL);
+    return at.eip;
 }
 
 /* Whether the guest registers are in x19-x26 rather than the register file at this pc. */
@@ -6050,8 +6145,7 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
         return (void *)(uintptr_t)JIT_RETRY;
     }
     size_t code_need = 384 * (size_t)n + 512 * (size_t)fx_uops + 2560 + 16 * (size_t)b->nsnap + 8 * JIT_MAX_LITS;
-    size_t data_need = 2 * sizeof(struct uop) * (size_t)n + 16 * (size_t)n + sizeof(struct jmap) +
-                       sizeof(((struct jmap *)0)->e[0]) * ((size_t)n + 8) + 320 +
+    size_t data_need = 2 * sizeof(struct uop) * (size_t)n + 16 * (size_t)n + sizeof(struct jmap) + JSPOT_MOST * ((size_t)n + 8) + 320 +
                        (fx_uops ? sizeof(struct jfxmap) + sizeof(((struct jfxmap *)0)->e[0]) * ((size_t)n + 8) : 0);
     size_t kept = JIT_SITE_BYTES * ((size_t)t->jit_indexed + 3 * (size_t)n);
     uint8_t *piece = t->jit_top - JIT_PIECE;
@@ -6068,7 +6162,7 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
     int in_place = !b->spent && !jit_threshold && t->arena_pos == (uint8_t *)(b->uops + n);
     uint8_t *data = in_place ? (uint8_t *)b->uops + JIT_KEPT : t->arena_pos;
     if (in_place) b->spent = 1;
-    struct jmap *map = NULL;
+    uint32_t check_xmm = 0;
     uint32_t *adr_at = NULL;
     uint64_t *pool = NULL;
     int hoist_mx = 0, hoist_fcw = 0, fx_ask = (b->jfx & JFX_ASK) != 0, wide = 0;
@@ -6146,14 +6240,8 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
             j->nkc = j->nkb = 0;
             j->bc_pin = j->bc_pin_regs = 0;
         }
-        map = jdata(j, sizeof(struct jmap) + sizeof(map->e[0]) * (n + 8));
-        if (!map) break;
-        map->n = 0;
-        j->map = map;
-        j->map_cap = n + 8;
-        map->fx = NULL;
-        if (fx_uops && !(map->fx = jdata(j, sizeof(struct jfxmap) + sizeof(map->fx->e[0]) * (n + 8)))) break;
-        fx_begin(j, map->fx, n + 8, fx_ask);
+        j->nspot = 0;
+        fx_begin(j, fx_uops ? (struct jfxmap *)(void *)j->fxwork : NULL, n + 8, fx_ask);
         j->fx_poly = poly && !fx_ask;
         if (j->fx_poly) {
             jw(j, 0xD503201Fu);
@@ -6176,7 +6264,7 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
         j->bc_scratch = j->bc_need = j->gwrites = j->hot_calls = 0;
         j->loop_head = j->p;
         fx_note(j);
-        map->check_xmm = jx_held(j);
+        check_xmm = jx_held(j);
 
         /* the guest bytes must still match the block's snapshot */
         uint32_t *stale_branch = NULL;
@@ -6266,7 +6354,7 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
             j_fallback(j, u, fn, 0);
         }
 
-        map->cold = (uint32_t)(j->p - j->base);
+        j->cold_off = (uint32_t)(j->p - j->base);
         j->in_cold = 1;
         j->p = j->cold_base;
         j->limit = (uint32_t *)(void *)((uint8_t *)j->cold_base + code_need - 8 * JIT_MAX_LITS - 64);
@@ -6279,7 +6367,7 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
             if (!k && j->fx_poly) {
                 miss = start;
                 if (t->fx_chain) {
-                    jw(j, a_b(jdist(j->p, t->fx_chain->code + 1)));
+                    jw(j, a_b(jdist(j->p, jmap_code(t, t->fx_chain) + 1)));
                     continue;
                 }
             }
@@ -6434,29 +6522,44 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
     }
     uint8_t *end = (uint8_t *)(pool + j->nlit);
     jit_wx(0);
-    sys_icache_invalidate(j->base, 4 * map->cold);
+    sys_icache_invalidate(j->base, 4 * j->cold_off);
     sys_icache_invalidate(j->cold_base, (size_t)(end - (uint8_t *)j->cold_base));
 
-    if (!jit_record(t, (uint8_t *)j->base, (uint8_t *)j->cold_base, b)) {
+    struct jfxmap *fx = NULL;
+    size_t fx_size = sizeof(*fx) + ((struct jfxmap *)(void *)j->fxwork)->n * sizeof(fx->e[0]);
+    if (fx_uops && (fx = jdata(j, fx_size))) memcpy(fx, j->fxwork, fx_size);
+    struct jmap *map = (struct jmap *)(void *)(((uintptr_t)j->data + 3) & ~(uintptr_t)3);
+    if (j->fail || (size_t)(j->data_end - (uint8_t *)map) < sizeof(*map) + JSPOT_MOST * j->nspot || !jit_records(t)) {
         if (in_place) jit_uops_back(b, w);
         return (void *)(uintptr_t)JIT_FAIL;
     }
-    map->len = 4 * map->cold + (uint32_t)(end - (uint8_t *)j->cold_base);
-    map->entry = (uint32_t)(j->loop_head - j->base);
-    map->wide = wide ? b->jwide : 0;
+#define JOFF(at) ((uint16_t)(j->cold_off + ((at) - j->cold_base)))
+    *map = (struct jmap){
+        .code = (uint32_t)((uint8_t *)j->base - t->jit_base),
+        .cold_code = (uint32_t)((uint8_t *)j->cold_base - t->jit_base),
+        .block = arena_at(t, b),
+        .fx = arena_at(t, fx),
+        .len = JOFF((uint32_t *)(void *)end),
+        .cold = (uint16_t)j->cold_off,
+        .entry = (uint16_t)(j->loop_head - j->base),
+        .post = (uint16_t)(j->post_check != j->loop_head ? j->post_check - j->base : 0),
+        .stale = {JOFF(wp_stale0), JOFF(wp_stale)},
+        .miss = j->fx_poly ? JOFF(miss) : 0,
+        .check_xmm = (uint16_t)check_xmm,
+        .wide = wide ? b->jwide : 0,
+        .tries = j->fx_poly ? JIT_WIDE_TRIES : (unsigned)wide & 127u,
+        .poly = j->fx_poly != 0,
+        .n = (uint8_t)j->nspot,
+    };
+#undef JOFF
     map->need = j->self_loop ? 0 : j->need | map->wide;
-    map->tries = j->fx_poly ? JIT_WIDE_TRIES : wide;
-    map->poly = (uint8_t)j->fx_poly;
-    if (!map->fx && j->data == (uint8_t *)map + ((sizeof(struct jmap) + sizeof(map->e[0]) * (n + 8) + 15) & ~(size_t)15))
-        j->data = (uint8_t *)(((uintptr_t)&map->e[map->n] + 15) & ~(uintptr_t)15);
-    map->miss = j->fx_poly ? map->cold + (uint32_t)(miss - j->cold_base) : 0;
-    map->code = j->base;
-    map->cold_code = j->cold_base;
-    map->older = NULL;
+    j->data = jmap_pack(map->spots, j->spot, j->nspot, (struct jspot){0, map->check_xmm, b->start});
+    t->jrec[t->njrec] = arena_at(t, map);
+    __atomic_store_n(&t->njrec, t->njrec + 1, __ATOMIC_RELEASE);
     b->jmap = map;
     b->jit = j->base;
     if (jstats_on) {
-        __atomic_fetch_add(&jstats_ev[9], map->len, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&jstats_ev[9], 4 * (uint64_t)map->len, __ATOMIC_RELAXED);
         __atomic_fetch_add(&jstats_ev[10], (uint64_t)(j->data - t->arena_pos), __ATOMIC_RELAXED);
         if ((size_t)(t->jit_site - t->jit_top) < kept + JIT_PIECE) __atomic_fetch_add(&jstats_ev[11], 1, __ATOMIC_RELAXED);
     }
@@ -6467,37 +6570,27 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
     t->arena_pos = j->data;
     b->uops[0].fn = op_jit_enter;
     if (wp || j->leaf_stub) {
-        uint32_t *at[3] = {j->base, NULL, NULL}, *to[3] = {wp_stale0, NULL, NULL};
-        unsigned sites = 1;
-        if (j->loop_head != j->base) {
-            at[sites] = j->loop_head;
-            to[sites++] = wp_stale;
-        }
-        if (j->post_check != j->loop_head && j->post_check != j->base) {
-            at[sites] = j->post_check;
-            to[sites++] = wp_stale;
-        }
-        if (wp) jwp_register(t, b, at, to, j->look_lo, j->look_hi, j->look_gen, 0);
-        if (j->leaf_stub) jwp_register(t, b, at, to, j->leaf_stub, j->leaf_stub + STUB_SIZE - 1, 0, j->leaf_stub);
+        if (wp) jwp_register(t, map, j->look_lo, j->look_hi, j->look_gen, 0);
+        if (j->leaf_stub) jwp_register(t, map, j->leaf_stub, j->leaf_stub + STUB_SIZE - 1, 0, j->leaf_stub);
     }
     if (jit_map) {
         pthread_mutex_lock(&jit_dump_lock);
-        fprintf(jit_map, "%p %u %08x %u\n%p %u %08x %u\n", b->jit, 4 * map->cold, b->start, b->len, (void *)map->cold_code,
-                map->len - 4 * map->cold, b->start, b->len);
+        fprintf(jit_map, "%p %u %08x %u\n%p %u %08x %u\n", b->jit, 4u * map->cold, b->start, b->len, (void *)j->cold_base,
+                4u * (map->len - map->cold), b->start, b->len);
         fflush(jit_map);
         pthread_mutex_unlock(&jit_dump_lock);
     }
     if (jit_dump && (!jit_dump_eip || (jit_dump_eip >= b->start && jit_dump_eip < b->start + b->len))) {
         pthread_mutex_lock(&jit_dump_lock);
         fprintf(jit_dump, "block %08x len %u uops %u code %p cold %p size %u\n  guest ", b->start, b->len, n, b->jit,
-                (void *)map->cold_code, map->len);
+                (void *)j->cold_base, 4u * map->len);
         for (uint32_t k = 0; k < b->len; ++k) fprintf(jit_dump, "%02x", g2code(b->start)[k]);
         fprintf(jit_dump, "\n  fallback");
         for (unsigned k = 0; k < j->nfb; ++k) fprintf(jit_dump, " %p@%08x", (void *)j->fb[k], j->fbeip[k]);
         fprintf(jit_dump, "\n  map");
-        for (unsigned k = 0; k < map->n; ++k) fprintf(jit_dump, " %x:%08x", 4u * map->e[k].off, map->e[k].eip);
+        for (struct jwalk at = jmap_walk(t, map); jmap_next(&at);) fprintf(jit_dump, " %x:%08x", 4u * at.at.off, at.at.eip);
         fprintf(jit_dump, "\n  host ");
-        for (uint32_t k = 0; k < map->len; ++k) fprintf(jit_dump, "%02x", ((const uint8_t *)jmap_at(map, k / 4))[k % 4]);
+        for (uint32_t k = 0; k < 4u * map->len; ++k) fprintf(jit_dump, "%02x", ((const uint8_t *)jmap_at(t, map, k / 4))[k % 4]);
         fprintf(jit_dump, "\n");
         fflush(jit_dump);
         pthread_mutex_unlock(&jit_dump_lock);
@@ -6522,12 +6615,12 @@ static void *jit_compile(struct ithread *t, struct block *b)
 }
 
 /* the entries of the older translations branch to the new one's, none of them by way of another */
-static void jit_replace(struct block *b, struct jmap *map)
+static void jit_replace(struct ithread *t, struct block *b, const struct jmap *map)
 {
-    b->jmap->older = map;
-    for (; map; map = map->older) {
-        jit_replace_code(map->code, b->jit);
-        if (map->wide) jit_replace_code(map->code + map->entry, b->jit);
+    b->jmap->older = arena_at(t, map);
+    for (; map; map = jmap_in(t, map->older)) {
+        jit_replace_code(jmap_code(t, map), b->jit);
+        if (map->wide) jit_replace_code(jmap_code(t, map) + map->entry, b->jit);
     }
 }
 
@@ -6538,7 +6631,7 @@ static void jit_mx_retranslate(struct ithread *t, struct block *b)
     if ((b->jmx & (JMX_G | JMX_TRIED)) || !b->jit || !jit_mx_known(t->cpu.mxcsr)) return;
     if ((++b->jmx & JMX_COUNT) < JMX_RETRANSLATE) return;
     struct jmap *map = b->jmap;
-    if (map->fx) t->fx_seen = map->fx->entry;
+    if (map->fx) t->fx_seen = jmap_fx(t, map)->entry;
     else fx_see(t);
     if (map->poly) b->jfx &= (uint8_t)~(JFX_POLY | JFX_COUNT);
     b->jmx = JMX_G;
@@ -6550,14 +6643,14 @@ static void jit_mx_retranslate(struct ithread *t, struct block *b)
         return;
     }
     JSTAT_EV(13);
-    jit_replace(b, map);
+    jit_replace(t, b, map);
     struct jjc_entry *e = jit_target(t, b->start);
     if (e->eip == b->start) e->code = code;
 }
 
 /* A version of b for one more state of the x87 stack and the control word. Each starts with a nop, which becomes a branch
    to the newest one, and a check of the state; for another state it goes on to the check of the version before it. */
-static void *jit_fx_version(struct ithread *t, struct block *b, struct jmap *before, struct fx_entry state)
+static void *jit_fx_version(struct ithread *t, struct block *b, const struct jmap *before, struct fx_entry state)
 {
     t->fx_seen = state;
     t->fx_chain = before;
@@ -6583,14 +6676,14 @@ static void jit_fx_retranslate(struct ithread *t, struct block *b, unsigned why,
     void *code;
     if (why == JCOLD_FX && !(b->jfx & (JFX_ASK | JFX_POLY)) && jwp_state && jwp_static(b->start, b->len)) {
         b->jfx |= JFX_POLY;
-        code = jit_fx_version(t, b, NULL, map->fx->entry);
+        code = jit_fx_version(t, b, NULL, jmap_fx(t, map)->entry);
         if (code == (void *)(uintptr_t)JIT_RETRY) return;
-        if (code) jit_replace(b, map);
+        if (code) jit_replace(t, b, map);
         else b->jmap = map;
         map = b->jmap;
     }
     int own = !map->poly && (why == JCOLD_FXMID || why == JCOLD_FXVALUE);
-    code = jit_fx_version(t, b, map->poly && !(b->jfx & JFX_ASK) ? map : NULL, own ? map->fx->entry : seen);
+    code = jit_fx_version(t, b, map->poly && !(b->jfx & JFX_ASK) ? map : NULL, own ? jmap_fx(t, map)->entry : seen);
     if (code == (void *)(uintptr_t)JIT_RETRY) return;
     if (!code) {
         b->jmap = map;
@@ -6603,15 +6696,15 @@ static void jit_fx_retranslate(struct ithread *t, struct block *b, unsigned why,
     }
     if (map->poly && !b->jmap->poly && !gave_up && why == JCOLD_FX) {
         struct jmap *last = map, *rest = b->jmap;
-        while (last->older && last->older->poly) last = last->older;
+        for (struct jmap *o = map; o && o->poly; o = jmap_in(t, o->older)) last = o;
         rest->older = map->older;
-        map->older = rest;
-        jit_replace_code(jmap_at(last, last->miss), code);
+        map->older = arena_at(t, rest);
+        jit_replace_code(jmap_at(t, last, last->miss), code);
         b->jmap = map;
-        b->jit = map->code;
+        b->jit = jmap_code(t, map);
         return;
     }
-    jit_replace(b, map);
+    jit_replace(t, b, map);
     struct jjc_entry *e = jit_target(t, b->start);
     if (e->eip == b->start) e->code = code;
 }
@@ -6622,7 +6715,7 @@ static void *jit_widen(struct ithread *t, struct block *b, unsigned full)
 {
     void *old = b->jit;
     struct jmap *map = b->jmap;
-    if (map->fx) t->fx_seen = map->fx->entry;
+    if (map->fx) t->fx_seen = jmap_fx(t, map)->entry;
     else fx_see(t);
     b->jwide = map->need & (uint8_t)full;
     void *code = jit_compile(t, b);
@@ -6634,7 +6727,7 @@ static void *jit_widen(struct ithread *t, struct block *b, unsigned full)
         return old;
     }
     b->jmap->tries = (uint8_t)(map->tries + 1);
-    jit_replace(b, map);
+    jit_replace(t, b, map);
     return code;
 }
 
@@ -7006,34 +7099,25 @@ static int jit_inline_fault(struct ithread *t, void *context)
     if (!jit_regs_live(t, pc)) return 0;
     const struct jmap *map;
     if (!jit_block_at(t, pc, &map)) return 0;
-    uint32_t off = jmap_off(map, pc), k = 0;
-    while (k < map->n && map->e[k].off <= off) ++k;
-    if (!k || k == map->n || map->e[k].eip < STUB_BASE || map->e[k].eip != map->e[k - 1].eip) return 0;
+    struct jspot at, next;
+    if (!jmap_find(t, map, jmap_off(t, map, pc), &at, &next) || next.eip < STUB_BASE || next.eip != at.eip) return 0;
     uc->uc_mcontext->__ss.__x[1] = 0;
-    arm_thread_state64_set_pc_fptr(uc->uc_mcontext->__ss, (void *)jmap_at(map, map->e[k].off));
+    arm_thread_state64_set_pc_fptr(uc->uc_mcontext->__ss, (void *)jmap_at(t, map, next.off));
     return 1;
 }
 
-/* how many of a map's entries are at or before instruction off */
-static uint32_t jit_mapped(const struct jmap *map, uint32_t off)
-{
-    uint32_t k = 0;
-    while (k < map->n && map->e[k].off <= off) ++k;
-    return k;
-}
-
-/* the xmm, mm and x87 registers that a translation holds in host registers at instruction off, put into c */
-static uint32_t jit_held(struct icpu *c, const struct jmap *map, uint32_t off, const void *vregs)
+/* the xmm, mm and x87 registers that a translation holds in host registers at instruction off, put into c; whether off
+   is in the code of an instruction, whose address at has, and not before the first */
+static int jit_held(const struct ithread *t, struct icpu *c, const struct jmap *map, uint32_t off, const void *vregs, struct jspot *at)
 {
     const __uint128_t *v = vregs;
-    uint32_t k = jit_mapped(map, off);
-    unsigned held = k ? map->e[k - 1].xmm : map->check_xmm;
+    unsigned k = jmap_find(t, map, off, at, NULL);
     for (unsigned r = 0; r < 8; ++r) {
-        unsigned h = (held >> (2 * r)) & 3;
+        unsigned h = (at->xmm >> (2 * r)) & 3;
         if (h) memcpy(&c->xmm[r], &v[XV(r)], h == 1 ? 8 : 16);
     }
-    fx_fault(c, map->fx, off, vregs);
-    return k;
+    fx_fault(c, jmap_fx(t, map), off, vregs);
+    return k != 0;
 }
 
 /* The same for a thread stopped anywhere in translated code. Outside the straight part of a block (stubs, slow paths,
@@ -7045,10 +7129,11 @@ static void jit_stopped(struct ithread *t, struct icpu *c, uintptr_t pc, uintptr
     const struct jmap *map;
     pc = jit_split_pc(t, pc);
     if (jit_block_at(t, pc, &map)) {
-        uint32_t off = jmap_off(map, pc), call = jmap_off(map, lr - 4);
-        int called = call != ~0u && call < off && jit_mapped(map, call) == jit_mapped(map, off);
+        struct jspot at;
+        uint32_t off = jmap_off(t, map, pc), call = jmap_off(t, map, lr - 4);
+        int called = call != ~0u && call < off && jmap_find(t, map, call, &at, NULL) == jmap_find(t, map, off, &at, NULL);
         if (off >= map->entry && off < map->cold && !called) {
-            jit_held(c, map, off, vregs);
+            jit_held(t, c, map, off, vregs, &at);
             return;
         }
     }
@@ -7068,10 +7153,9 @@ static void jit_fault_fixup(struct ithread *t, void *context)
     const struct jmap *map;
     struct block *b = jit_block_at(t, pc, &map);
     if (!b) return;
-    t->cpu.insn_eip = b->start;
-    uint32_t k = jit_held(&t->cpu, map, jmap_off(map, pc), uc->uc_mcontext->__ns.__v);
-    if (k) t->cpu.insn_eip = map->e[k - 1].eip;
-    else t->cpu.exc_info |= PF_FETCH;
+    struct jspot at;
+    if (!jit_held(t, &t->cpu, map, jmap_off(t, map, pc), uc->uc_mcontext->__ns.__v, &at)) t->cpu.exc_info |= PF_FETCH;
+    t->cpu.insn_eip = at.eip;
 }
 
 static int jit_owns(const struct ithread *t, const void *context)

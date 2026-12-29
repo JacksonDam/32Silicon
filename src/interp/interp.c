@@ -101,11 +101,6 @@ struct jjc_entry {
     void *code;
 };
 
-struct jit_rec {
-    uint8_t *code, *cold;
-    struct block *b;
-};
-
 struct ithread {
     ICORE_FIELDS;
     struct block **hash;
@@ -124,7 +119,7 @@ struct ithread {
     uint64_t fx_tmp;
     struct fx_entry { uint8_t top, empty; uint16_t cw; } fx_seen;
     int jit_rz;                 /* translated x87 code may leave FPCR rounding toward zero */
-    struct jmap *fx_chain;
+    const struct jmap *fx_chain;
     uint32_t jit_on;
     uint32_t jit_stale;
     uint32_t *jit_stale_code;
@@ -137,7 +132,7 @@ struct ithread {
     uint8_t *jit_end;
     uint32_t jit_indexed;
     pthread_t jit_host;
-    struct jit_rec *jrec;
+    uint32_t *jrec; /* where the maps of the translations are in the arena, in the order of their code */
     uint32_t njrec;
     uint32_t capjrec;
     uint8_t *jit_eh;

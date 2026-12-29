@@ -4,7 +4,6 @@
 
 enum { REPORTED_THREADS = 256 };
 static struct ithread *reported[REPORTED_THREADS];
-static pthread_mutex_t reported_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct reported_block {
     uint32_t start, guest, code, data;
@@ -51,14 +50,13 @@ static void report_translator(FILE *f)
         if (!more) break;
         all = more;
         for (uint32_t i = 0; i < n; ++i) {
-            const struct block *b = t->jrec[i].b;
-            const struct jmap *m = b->jmap;
-            if (!m) continue;
+            const struct jmap *m = jmap_in(t, t->jrec[i]);
+            const struct block *b = jmap_block(t, m);
             uint32_t u = (uint32_t)(sizeof(*b) + 8 * b->nsnap + (b->spent ? JIT_KEPT : b->nuop * sizeof(struct uop)));
-            uint32_t size = u + (uint32_t)(sizeof(*m) + m->n * sizeof(m->e[0]));
+            uint32_t size = u + (uint32_t)jmap_size(t, m);
             uops += u;
             maps += size - u;
-            all[count++] = (struct reported_block){b->start, b->len, m->len, size};
+            all[count++] = (struct reported_block){b->start, b->len, 4u * m->len, size};
         }
     }
     pthread_mutex_unlock(&reported_lock);
