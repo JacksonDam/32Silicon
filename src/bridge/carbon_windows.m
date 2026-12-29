@@ -317,9 +317,11 @@ static void sync_from_host(struct cwindow *w)
 static void display_changed(void *context)
 {
     (void)context;
-    for (struct cwindow *w = window_list; w; w = w->next) {
-        if (!w->disposed) apply_geometry(w);
-    }
+    s32_main_now(^{
+        for (struct cwindow *w = window_list; w; w = w->next) {
+            if (!w->disposed) apply_geometry(w);
+        }
+    });
 }
 
 static void read_rect(uint32_t address, int16_t r[4])
