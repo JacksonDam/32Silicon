@@ -1872,6 +1872,21 @@ static void surface_redraw(id target, const NSRect *rect)
     s32_window_surface_redraw(target, rect);
 }
 
+static int guest_waits; /* the main thread is in a nextEventMatchingMask: of the program */
+
+@interface S32PostedEvents : NSObject
+@end
+
+@implementation S32PostedEvents
++ (void)deliver
+{
+    if (guest_waits) return;
+    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskApplicationDefined untilDate:[NSDate distantPast]
+                                           inMode:[[NSRunLoop currentRunLoop] currentMode] dequeue:YES];
+    if (event) [NSApp sendEvent:event];
+}
+@end
+
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
 {
@@ -2075,29 +2090,29 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             }
         }
         s32_event_poll_reset();
+        ++guest_waits;
         call_host(c, p, target, start, sel, args, hidden, stret, nil);
+        --guest_waits;
         if (c->eax) s32_event_peek_found(objc_from_guest(c->eax));
         s32_event_poll_done(c->eax != 0);
         return 1;
     }
     case SP_POST_EVENT: {
         s32_event_poll_reset();
-        /* On macOS 27, -[NSApplication run] paces postEvent:atStart: delivery to the display refresh
-         * (8.33 ms on a 120 Hz screen), whereas direct nextEventMatchingMask: loops are unthrottled.
-         * Programs that dispatch work to the main thread by posting NSEventTypeApplicationDefined from
-         * a worker thread and waiting on it stall for one refresh per call. Deliver those events
-         * directly on the main run loop when -[NSApplication run] owns the event loop. */
-        if (!stret && p->nargs == 2 && target == NSApp && !pthread_main_np() && !s32_cocoa_loop && [NSApp isRunning]) {
+        /* On macOS 27, -[NSApplication run] hands over posted events once per display refresh, whereas a
+         * nextEventMatchingMask: call gets them at once. Programs that give the main thread work this way
+         * and wait for it would lose a refresh each time. */
+        if (!stret && p->nargs == 2 && target == NSApp && !pthread_main_np() && [NSApp isRunning]) {
             id event = objc_from_guest(gr32(args + p->args[0].goff));
             BOOL at_start = (gr32(args + p->args[1].goff) & 0xff) != 0;
-            if (!at_start && [event isKindOfClass:[NSEvent class]] &&
-                [(NSEvent *)event type] == NSEventTypeApplicationDefined) {
+            if ([event isKindOfClass:[NSEvent class]] && [(NSEvent *)event type] == NSEventTypeApplicationDefined) {
                 static NSArray *modes;
                 static dispatch_once_t once;
                 dispatch_once(&once, ^{
                     modes = [@[NSDefaultRunLoopMode, NSModalPanelRunLoopMode] retain];
                 });
-                [target performSelectorOnMainThread:@selector(sendEvent:) withObject:event waitUntilDone:NO modes:modes];
+                [NSApp postEvent:event atStart:at_start];
+                [S32PostedEvents performSelectorOnMainThread:@selector(deliver) withObject:nil waitUntilDone:NO modes:modes];
                 return 1;
             }
         }
