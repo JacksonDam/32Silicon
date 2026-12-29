@@ -709,8 +709,93 @@ def check_missing_names(shop):
     print('names that the check calls missing passed')
 
 
+def check_restore(shop):
+    """what a game saves in its patched app, or Steam downloads into it, is in the original after a restore"""
+    program = shop.build('restore', 'int main(void) { return 0; }\n', room='400')
+    library = shop.build('libadded.dylib', ANSWER, install_name='@executable_path/libadded.dylib')
+
+    def tree(app):
+        return {str(f.relative_to(app)): f'-> {os.readlink(f)}' if f.is_symlink() else f.read_bytes()
+                for f in app.rglob('*') if f.is_symlink() or f.is_file()}
+
+    def write(contents, files):
+        for name, text in files.items():
+            (contents / name).parent.mkdir(parents=True, exist_ok=True)
+            (contents / name).write_text(text)
+
+    def restore(app):
+        lines = shop.run(TOOL, '--restore', app).splitlines()
+        trashed = Path(next(line for line in lines if line.startswith('in the Trash: '))[len('in the Trash: '):])
+        if '.Trash' not in str(trashed) or not trashed.name.startswith(app.stem):
+            raise SystemExit(f'the patched app went to {trashed}')
+        found = tree(trashed)
+        shutil.rmtree(trashed)
+        return found
+
+    def compare(what, app, expected):
+        found = tree(app)
+        wrong = sorted(name for name in found.keys() | expected.keys() if found.get(name) != expected.get(name))
+        if wrong:
+            raise SystemExit(f'{what}: {wrong}')
+
+    contents = shop.app('Saver', program)
+    app = contents.parent
+    write(contents, {'Resources/level.txt': 'level', 'Resources/config.txt': 'music=1', 'Resources/old.txt': 'old',
+                     'Saves/first.sav': 'one', 'Other.framework/Versions/A/Other': 'framework'})
+    shutil.copy2(program, contents / 'Resources/helper')
+    shutil.copy2(library, contents / 'MacOS/libgame.dylib')
+    (contents / 'Frameworks').mkdir()
+    shutil.move(contents / 'Other.framework', contents / 'Frameworks/Other.framework')
+    (contents / 'Resources/link.txt').symlink_to('level.txt')
+    (app / 'read me.txt').write_text('read me')
+    before = tree(app)
+    shop.run(TOOL, '--patch', app)
+    restore(app)
+    compare('a restore without a change', app, before)
+
+    saved = {'Saves/first.sav': 'one and more', 'Saves/second/slot 2.sav': 'two', 'Resources/config.txt': 'music=0',
+             'MacOS/scores.txt': '100', 'GameData/DLC/a/b.pak': 'downloaded', 'Resources/.hidden': 'hidden'}
+    for turn in ('first', 'second'):
+        shop.run(TOOL, '--patch', app)
+        write(contents, saved)
+        write(contents, {'Saves/turn.sav': turn})
+        shutil.copy2(library, contents / 'GameData/DLC/libadded.dylib')
+        (contents / 'Resources/old.txt').unlink(missing_ok=True)
+        (contents / 'Resources/link.txt').unlink()
+        (contents / 'Resources/link.txt').symlink_to('config.txt')
+        expected = dict(before, **{f'Contents/{name}': text.encode() for name, text in saved.items()})
+        expected['Contents/Saves/turn.sav'] = turn.encode()
+        expected['Contents/GameData/DLC/libadded.dylib'] = library.read_bytes()
+        expected['Contents/Resources/link.txt'] = '-> config.txt'
+        gone = restore(app)
+        compare(f'the {turn} restore', app, expected)
+        if gone.get('Contents/Saves/turn.sav') != turn.encode() or 'Contents/SharedSupport/32Silicon/Game' not in gone:
+            raise SystemExit('the app in the Trash is not complete')
+        if app.with_name('Saver.app.bak').exists():
+            raise SystemExit('the saved original is still there')
+
+    shop.run(TOOL, '--patch', app)
+    compare('patching again', contents / 'Saves', {'first.sav': b'one and more', 'second/slot 2.sav': b'two', 'turn.sav': b'second'})
+    backup = app.with_name('Saver.app.bak')
+    write(contents, {'Saves/new/last.sav': 'last'})
+    patched = tree(app)
+    (backup / 'Contents/Saves').chmod(0o500)
+    refused = subprocess.run([TOOL, '--restore', app], cwd=shop.root, env=shop.env, capture_output=True, text=True)
+    (backup / 'Contents/Saves').chmod(0o755)
+    if not refused.returncode or 'Nothing was restored' not in refused.stderr + refused.stdout:
+        raise SystemExit(f'a restore that could not copy says {refused.stdout}{refused.stderr}')
+    compare('after a restore that could not copy', app, patched)
+
+    older = shutil.copytree(backup, app.with_name('Saver.app.popsilicon'), symlinks=True)
+    write(older / 'Contents', {'Resources/config.txt': 'PopSilicon', 'Resources/popsilicon.txt': 'PopSilicon'})
+    expected = dict(tree(older), **{'Contents/Saves/new/last.sav': b'last'})
+    restore(app)
+    compare('back to PopSilicon', app, expected)
+    print('restore passed')
+
+
 def main():
-    checks = [check_loose, check_script, check_older_build, check_starter, check_shell, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

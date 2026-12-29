@@ -26,7 +26,8 @@ enum CommandLineTool {
             case "--restore":
                 guard let path = rest.first else { return usage() }
                 let app = URL(fileURLWithPath: path)
-                try SteamPatcher.restore(SteamGame(app: app, title: app.lastPathComponent, state: .patched))
+                let game = SteamGame(app: app, title: app.lastPathComponent, state: .patched)
+                if let patched = try SteamPatcher.restore(game, progress: { print($0) }) { print("in the Trash: \(patched.path)") }
                 print("restored \(app.path)")
             case "--inspect-package", "--install-package":
                 guard let path = rest.first, command == "--inspect-package" || rest.count >= 2 else { return usage() }

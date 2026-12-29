@@ -436,7 +436,9 @@ enum SteamPatcher {
         if left.isEmpty { try? FileManager.default.removeItem(at: support) }
     }
 
-    static func restore(_ game: SteamGame) throws {
+    /// Returns where in the Trash the patched app is.
+    @discardableResult
+    static func restore(_ game: SteamGame, progress: (String) -> Void) throws -> URL? {
         try ensureNotRunning(game)
         if game.isExecutable {
             let fileManager = FileManager.default
@@ -448,7 +450,7 @@ enum SteamPatcher {
                 _ = try fileManager.replaceItemAt(script.url, withItemAt: script.original)
                 try? fileManager.removeItem(at: script.runtime)
                 removeSupport(support)
-                return
+                return nil
             }
             try fileManager.removeItem(at: game.app)
             if fileManager.contentsEqual(atPath: game.backup.path, andPath: support.appendingPathComponent("Runtime/source-start").path) {
@@ -458,14 +460,23 @@ enum SteamPatcher {
             }
             try putBackLibraries(from: support)
             removeSupport(support)
-            return
+            return nil
         }
         let fileManager = FileManager.default
         let original = game.hasPopSiliconCopy ? game.popSiliconCopy : game.backup
         guard fileManager.fileExists(atPath: original.path) else {
             throw ToolError("There's no saved original of \(game.title) to put back.")
         }
-        try fileManager.trashItem(at: game.app, resultingItemURL: nil)
-        try fileManager.moveItem(at: original, to: game.app)
+        progress("Keeping what the game saved…")
+        try AddedFiles(in: game.app, madeFrom: game.hasBackup ? game.backup : original).copy(to: original)
+        var trashed: NSURL?
+        try fileManager.trashItem(at: game.app, resultingItemURL: &trashed)
+        do {
+            try fileManager.moveItem(at: original, to: game.app)
+        } catch {
+            if let patched = trashed as URL? { try? fileManager.moveItem(at: patched, to: game.app) }
+            throw error
+        }
+        return trashed as URL?
     }
 }

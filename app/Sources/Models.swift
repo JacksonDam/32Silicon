@@ -232,14 +232,14 @@ final class SteamModel: ObservableObject {
         guard queue.count > 1 else { return restore(queue[0]) }
         let alert = NSAlert()
         alert.messageText = "Put back the originals of all \(queue.count) patched games?"
-        alert.informativeText = "The 32Silicon versions move to the Trash and Steam's original copies go back in place."
+        alert.informativeText = "The 32Silicon versions move to the Trash and Steam's original copies go back in place, with anything the games saved inside."
         if queue.contains(where: { $0.hasPopSiliconCopy }) {
             alert.informativeText += " Games that you switched from PopSilicon go back to PopSilicon."
         }
         alert.addButton(withTitle: "Restore All")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        run(queue, result: "Original restored") { game, _ in try SteamPatcher.restore(game) }
+        run(queue, result: "Original restored") { try SteamPatcher.restore($0, progress: $1) }
     }
 
     private func run(_ queue: [SteamGame], result: String,
@@ -275,19 +275,12 @@ final class SteamModel: ObservableObject {
         let alert = NSAlert()
         alert.messageText = game.hasPopSiliconCopy ? "Put back the PopSilicon \(game.title)?" : "Put back the original \(game.title)?"
         alert.informativeText = game.hasPopSiliconCopy
-            ? "The 32Silicon version moves to the Trash and your PopSilicon copy goes back in place."
-            : "The 32Silicon version moves to the Trash and Steam's original copy goes back in place."
+            ? "The 32Silicon version moves to the Trash and your PopSilicon copy goes back in place, with anything the game saved inside."
+            : "The 32Silicon version moves to the Trash and Steam's original copy goes back in place, with anything the game saved inside."
         alert.addButton(withTitle: "Restore")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        do {
-            try SteamPatcher.restore(game)
-            notes[game.id] = "Original restored"
-            failures[game.id] = nil
-        } catch {
-            failures[game.id] = error.localizedDescription
-        }
-        rescan()
+        run([game], result: "Original restored") { try SteamPatcher.restore($0, progress: $1) }
     }
 
     func reveal(_ game: SteamGame) {
