@@ -2,6 +2,7 @@
 #include "log.h"
 #include "footprint.h"
 
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <os/lock.h>
 #include <pthread.h>
@@ -50,9 +51,12 @@ enum { PAGE_MAPPED = 0x80, PAGE_SPARE = 0x40, PAGE_PARKED = 0x20 };
 enum { HEAP_PARKED = 16, HEAP_PARKED_BLOCK = 4 << 20, HEAP_PARKED_BYTES = 32 << 20 };
 struct parked {
     uint32_t region, total;
-    int place;
+    int place, lent;
+    unsigned since;
 };
 static struct parked heap_parked[HEAP_PARKED];
+static unsigned heap_seconds; /* counted while a parked block has its memory */
+static int heap_counting;
 static unsigned heap_parked_count, untagged_places;
 static uint32_t heap_parked_bytes;
 static uint64_t untagged[HEAP_PARKED], pending;
@@ -134,6 +138,7 @@ void gmem_let_go(void)
 static void gmem_after_fork(void)
 {
     heap_lock = map_lock = OS_UNFAIR_LOCK_INIT;
+    heap_counting = 1; /* no other threads here */
     if (gmem_code_hold) gmem_code_hold(GMEM_FORKED);
 }
 
@@ -918,6 +923,36 @@ static struct parked heap_take_parked_locked(unsigned k)
     return taken;
 }
 
+static void heap_lend(const struct parked *block, int advice)
+{
+    uintptr_t from = ((uintptr_t)g2h(block->region) + host_page - 1) & ~(uintptr_t)(host_page - 1);
+    uintptr_t to = ((uintptr_t)g2h(block->region) + block->total) & ~(uintptr_t)(host_page - 1);
+    if (from < to) madvise((void *)from, to - from, advice);
+}
+
+/* What a program frees and asks for again in every frame keeps its memory. From what nobody asked for in a second or two
+   the system may take it, though it can still be read, as on a Mac. */
+static void heap_lend_old(void *unused)
+{
+    (void)unused;
+    int more = 0;
+    os_unfair_lock_lock(&map_lock);
+    ++heap_seconds;
+    for (unsigned k = 0; k < heap_parked_count; ++k) {
+        struct parked *block = &heap_parked[k];
+        if (block->lent) continue;
+        if (heap_seconds - block->since > 1 && (block->place >= 0 || pages_all(block->region >> 12, block->total >> 12, PAGE_PARKED))) {
+            heap_lend(block, MADV_FREE_REUSABLE);
+            block->lent = 1;
+        } else {
+            more |= heap_seconds - block->since <= 1;
+        }
+    }
+    heap_counting = more;
+    os_unfair_lock_unlock(&map_lock);
+    if (more) dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), NULL, heap_lend_old);
+}
+
 static uint32_t large_pointer(uint32_t region, size_t alignment)
 {
     return (uint32_t)(((uint64_t)region + HEAP_HEADER + alignment - 1) & ~(uint64_t)(alignment - 1));
@@ -947,6 +982,7 @@ static uint32_t heap_reuse_locked(uint32_t good, size_t alignment, uint32_t *tot
             }
             memset(pages + first, PAGE_MAPPED | GPROT_RW, count);
         }
+        if (block.lent) heap_lend(&block, MADV_FREE_REUSE);
         *total = block.total;
         return block.region;
     }
@@ -961,9 +997,13 @@ static int heap_park_locked(uint32_t region, uint32_t total, int unchanged)
         release_parked_locked(old.region >> 12, (old.region + old.total) >> 12);
     }
     struct parked *block = &heap_parked[heap_parked_count++];
-    *block = (struct parked){region, total, -1};
+    *block = (struct parked){region, total, -1, 0, heap_seconds};
     add_untagged_locked(block);
     heap_parked_bytes += total;
+    if (!heap_counting) {
+        heap_counting = 1;
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), NULL, heap_lend_old);
+    }
     return 1;
 }
 
