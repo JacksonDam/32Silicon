@@ -172,6 +172,12 @@ static void cross_tracking_areas(NSWindow *window, NSPoint location)
     }
 }
 
+static void focus_view(NSView *view)
+{
+    NSWindow *window = [view window];
+    if (view != [window firstResponder] && [view acceptsFirstResponder]) [window makeFirstResponder:view];
+}
+
 static void post_mouse(NSEventType type, NSInteger clicks)
 {
     point_held = 0;
@@ -210,6 +216,7 @@ static void post_mouse(NSEventType type, NSInteger clicks)
         [target retain];
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
             @autoreleasepool {
+                focus_view(target);
                 [target mouseDown:event];
             }
             [target release];
@@ -238,7 +245,7 @@ static NSString *key_characters(uint16_t code)
 
 static uint16_t key_code_for(unichar c)
 {
-    static const char *layout = "asdfhgzxcv\x01bqweryt123465=97-80]ou[ip\x01lj'k;\\,/nm.";
+    static const char *layout = "asdfhgzxcv\x01" "bqweryt123465=97-80]ou[ip\x01" "lj'k;\\,/nm.";
     if (c >= 'A' && c <= 'Z') c = (unichar)(c - 'A' + 'a');
     if (c == ' ') return 49;
     for (uint16_t k = 0; layout[k]; ++k) {
@@ -268,7 +275,7 @@ static void post_carbon_key(uint16_t code, NSString *characters, int up, uint32_
 static void post_key_event(uint16_t code, NSString *characters, int up, uint32_t modifiers)
 {
     s32_input_hold_key(code, !up);
-    NSWindow *window = window_under_pointer();
+    NSWindow *window = s32_headless() && [NSApp keyWindow] ? [NSApp keyWindow] : window_under_pointer();
     if ((!window && s32_headless()) || carbon_target(window)) {
         post_carbon_key(code, characters, up, modifiers);
         return;
@@ -283,9 +290,18 @@ static void post_key_event(uint16_t code, NSString *characters, int up, uint32_t
                                       windowNumber:[window windowNumber] context:nil
                                         characters:characters charactersIgnoringModifiers:characters isARepeat:NO
                                            keyCode:code];
-        if (!window || !s32_headless() || in_mouse_down) {
+        if (!window || !s32_headless() || in_mouse_down || (modifiers & cmdKey)) {
             s32_event_poll_reset();
             [NSApp postEvent:event atStart:NO];
+            return;
+        }
+        [NSApp postEvent:event atStart:YES];
+        event = [NSApp nextEventMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp untilDate:[NSDate distantPast]
+                                      inMode:NSDefaultRunLoopMode dequeue:YES];
+        s32_debug("input script: key %d %s to %s in %s, key window %s", code, up ? "up" : "down",
+                  object_getClassName([window firstResponder]), [[window title] UTF8String], [[[NSApp keyWindow] title] UTF8String]);
+        if ([NSApp keyWindow] == window) {
+            [NSApp sendEvent:event];
             return;
         }
         NSResponder *responder = [window firstResponder] ? [window firstResponder] : [window contentView];
@@ -535,6 +551,7 @@ static void press_view(NSView *view, NSView *root, NSPoint point)
     CFRunLoopAddTimer(CFRunLoopGetMain(), late, kCFRunLoopCommonModes);
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
         @autoreleasepool {
+            focus_view(view);
             [view mouseDown:down];
             in_mouse_down = 0;
             CFRunLoopTimerInvalidate(late);
@@ -591,10 +608,17 @@ static int menu_item_enabled(NSMenuItem *item, id target)
     return 1;
 }
 
+static NSArray *script_menu_items(NSMenu *menu)
+{
+    id delegate = [menu delegate];
+    [menu update];
+    if ([delegate respondsToSelector:@selector(menuNeedsUpdate:)]) [delegate menuNeedsUpdate:menu];
+    return [menu itemArray];
+}
+
 static void list_menu(NSMenu *menu, NSString *prefix)
 {
-    [menu update];
-    for (NSMenuItem *item in [menu itemArray]) {
+    for (NSMenuItem *item in script_menu_items(menu)) {
         if ([item isSeparatorItem]) continue;
         NSString *path = [prefix length] ? [NSString stringWithFormat:@"%@/%@", prefix, [item title]] : [item title];
         if ([item hasSubmenu]) list_menu([item submenu], path);
@@ -640,7 +664,7 @@ static void run_menu_item(const char *path)
         item = nil;
         NSMenuItem *prefixed = nil;
         int prefixes = 0;
-        for (NSMenuItem *candidate in [menu itemArray]) {
+        for (NSMenuItem *candidate in script_menu_items(menu)) {
             NSString *title = plain_title([candidate title]), *want = plain_title(part);
             if ([title caseInsensitiveCompare:want] == NSOrderedSame) {
                 item = candidate;

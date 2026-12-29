@@ -1982,6 +1982,16 @@ static BOOL is_main(id self, SEL _cmd) { return self == headless_main; }
 static id app_key_window(id self, SEL _cmd) { return headless_key; }
 static id app_main_window(id self, SEL _cmd) { return headless_main; }
 
+static IMP original_app_send_event;
+
+static void app_send_event(id self, SEL _cmd, NSEvent *event)
+{
+    NSEventType type = [event type];
+    int plain = type == NSEventTypeKeyUp || (type == NSEventTypeKeyDown && !([event modifierFlags] & NSEventModifierFlagCommand));
+    if (plain && headless_key) [headless_key sendEvent:event];
+    else ((void (*)(id, SEL, id))original_app_send_event)(self, _cmd, event);
+}
+
 static IMP original_order_window;
 static IMP original_set_visible;
 
@@ -2793,8 +2803,43 @@ static void install_window_frames(void)
         }];
 }
 
+static NSPasteboard *hidden_boards[2];
+static IMP original_board_with_name;
+
+static void drop_hidden_boards(void)
+{
+    for (int k = 0; k < 2; ++k) [hidden_boards[k] releaseGlobally];
+}
+
+/* a hidden run leaves the user's clipboard alone; the names are PasteboardCreate's in hi_more.c */
+static NSPasteboard *hidden_board(int find)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        CFStringRef names[2] = {kPasteboardClipboard, kPasteboardFind};
+        for (int k = 0; k < 2; ++k) {
+            NSString *name = [NSString stringWithFormat:@"com.32silicon.%d.%@", (int)getpid(), (NSString *)names[k]];
+            hidden_boards[k] = [((id (*)(id, SEL, id))original_board_with_name)([NSPasteboard class], @selector(pasteboardWithName:), name) retain];
+        }
+        atexit(drop_hidden_boards);
+    });
+    return hidden_boards[find];
+}
+
+static id hidden_general_board(id self, SEL _cmd) { return hidden_board(0); }
+
+static id hidden_board_with_name(id self, SEL _cmd, NSString *name)
+{
+    if ([name isEqualToString:NSPasteboardNameGeneral]) return hidden_board(0);
+    if ([name isEqualToString:NSPasteboardNameFind]) return hidden_board(1);
+    return ((id (*)(id, SEL, id))original_board_with_name)(self, _cmd, name);
+}
+
 static void install_headless(void)
 {
+    Class board = object_getClass(objc_getClass("NSPasteboard"));
+    original_board_with_name = replace(board, @selector(pasteboardWithName:), (IMP)hidden_board_with_name);
+    replace(board, @selector(generalPasteboard), (IMP)hidden_general_board);
     Class window = objc_getClass("NSWindow");
     replace(window, @selector(makeKeyAndOrderFront:), (IMP)make_key_and_front);
     replace(window, @selector(orderFront:), (IMP)shown_arg);
@@ -2805,6 +2850,7 @@ static void install_headless(void)
     replace(window, @selector(isMainWindow), (IMP)is_main);
     replace(objc_getClass("NSApplication"), @selector(keyWindow), (IMP)app_key_window);
     replace(objc_getClass("NSApplication"), @selector(mainWindow), (IMP)app_main_window);
+    original_app_send_event = replace(objc_getClass("NSApplication"), @selector(sendEvent:), (IMP)app_send_event);
     replace(window, @selector(toggleFullScreen:), (IMP)headless_toggle_fullscreen);
     original_style_mask = replace(window, @selector(styleMask), (IMP)headless_style_mask);
     original_set_style_mask = replace(window, @selector(setStyleMask:), (IMP)headless_set_style_mask);
