@@ -54,7 +54,7 @@ static void report_translator(FILE *f)
             const struct block *b = t->jrec[i].b;
             const struct jmap *m = b->jmap;
             if (!m) continue;
-            uint32_t u = (uint32_t)(sizeof(*b) + 8 * b->nsnap + b->nuop * sizeof(struct uop));
+            uint32_t u = (uint32_t)(sizeof(*b) + 8 * b->nsnap + (b->spent ? JIT_KEPT : b->nuop * sizeof(struct uop)));
             uint32_t size = u + (uint32_t)(sizeof(*m) + m->n * sizeof(m->e[0]));
             uops += u;
             maps += size - u;

@@ -412,6 +412,7 @@ struct jbr {
 };
 
 struct jctx {
+    _Alignas(16) uint8_t work[sizeof(struct block) + (BLOCK_INSNS + 1) * sizeof(struct uop)]; /* b, with all its uops */
     struct ithread *t;
     struct block *b;
     uint32_t *base;
@@ -5653,7 +5654,7 @@ static void jit_reset(struct ithread *t)
     t->njrec = 0;
     t->jit_patch = NULL;
     t->jit_slot = NULL;
-    t->jit_resume = NULL;
+    t->jit_resume = 0;
     t->jit_stale = 0;
     t->jit_stale_code = NULL;
     for (unsigned k = 0; k < JRAS_SIZE; ++k) {
@@ -5698,6 +5699,7 @@ static void jit_thread_free(struct ithread *t)
     if (t->jjc && t->gen == 1)
         for (uint32_t k = 0; k < t->njrec; ++k) *jit_target(t, t->jrec[k].b->start) = (struct jjc_entry){0, NULL};
     free(t->jrec);
+    free(t->jctx);
     t->jit_base = NULL;
     t->jjc = NULL;
     t->jrec = NULL;
@@ -6005,16 +6007,44 @@ static void jit_solo_clear_block(struct ithread *t, const struct jctx *j, size_t
     jit_solo_clear(t, (uint8_t *)j->cold_base, (uint8_t *)j->cold_base + size);
 }
 
+/* A translation has copies of the uops that it hands to the interpreter, so of a translated block's only the first one's
+   handler, op_jit_enter, is kept. For another translation the block is decoded again. */
+enum { JIT_KEPT = 8 };
+_Static_assert(!offsetof(struct uop, fn) && sizeof(uop_fn *) == JIT_KEPT, "the handler is kept");
+
+static struct block *jit_uops(struct ithread *t, struct jctx *j, struct block *b)
+{
+    struct block *w = (struct block *)(void *)j->work;
+    if (!b->spent) return memcpy(w, b, sizeof(*b) + b->nuop * sizeof(struct uop));
+    memcpy(w, b, sizeof(*b));
+    if (gmem_page_prot(b->start) > 0 && block_ok(b, code_base(b->start))) {
+        uint32_t eip = t->cpu.insn_eip, len;
+        unsigned n = block_decode(t, b->start, w->uops, &len);
+        t->cpu.insn_eip = eip;
+        if (n == b->nuop && len == b->len && w->uops[0].fn == b->first && block_ok(b, code_base(b->start))) return w;
+    }
+    __atomic_store_n(&b->wp_dead, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+static void jit_uops_back(struct block *b, const struct block *w)
+{
+    memcpy(b->uops, w->uops, b->nuop * sizeof(struct uop));
+    b->spent = 0;
+}
+
 /* Translates block b; returns its code, or JIT_FAIL / JIT_RETRY (the arena was reset) cast to a pointer. */
-static void *jit_compile(struct ithread *t, struct block *b)
+static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j)
 {
     unsigned n = b->nuop, fx_uops = 0;
+    struct block *w = jit_uops(t, j, b);
+    if (!w) return (void *)(uintptr_t)JIT_FAIL;
     for (unsigned k = 0; k < n; ++k) {
-        uop_fn *fn = k ? b->uops[k].fn : b->first;
-        fx_uops += fn == op_x87 || (fn == op_sse && fx_is_mmx(&b->uops[k].in));
+        uop_fn *fn = k ? w->uops[k].fn : b->first;
+        fx_uops += fn == op_x87 || (fn == op_sse && fx_is_mmx(&w->uops[k].in));
     }
     if (b->nsnap + 16 > JIT_MAX_LITS) return (void *)(uintptr_t)JIT_FAIL;
-    if (!t->jit_rz && fx_uops && fx_chops(t->fx_seen.cw) && fx_rounds(b)) {
+    if (!t->jit_rz && fx_uops && fx_chops(t->fx_seen.cw) && fx_rounds(w)) {
         t->jit_rz = 1;
         arena_reset(t);
         return (void *)(uintptr_t)JIT_RETRY;
@@ -6035,14 +6065,15 @@ static void *jit_compile(struct ithread *t, struct block *b)
         t->jit_cold = t->jit_top + JIT_PIECE_HOT;
         t->jit_top += JIT_PIECE;
     }
-    static _Thread_local struct jctx jctx_storage;
-    struct jctx *j = &jctx_storage;
+    int in_place = !b->spent && !jit_threshold && t->arena_pos == (uint8_t *)(b->uops + n);
+    uint8_t *data = in_place ? (uint8_t *)b->uops + JIT_KEPT : t->arena_pos;
+    if (in_place) b->spent = 1;
     struct jmap *map = NULL;
     uint32_t *adr_at = NULL;
     uint64_t *pool = NULL;
     int hoist_mx = 0, hoist_fcw = 0, fx_ask = (b->jfx & JFX_ASK) != 0, wide = 0;
     uint8_t pins[JBC_COUNT];
-    int g0 = jit_mxg && ((!jit_glazy && !jit_by_bridge(b)) || (b->jmx & JMX_G) ||
+    int g0 = jit_mxg && ((!jit_glazy && !jit_by_bridge(w)) || (b->jmx & JMX_G) ||
                         ((t->cpu.mxcsr & 0xe040u) && jit_mx_known(t->cpu.mxcsr)));
     int wp = jwp_state && jwp_static(b->start, b->len);
     uint32_t *wp_stale = NULL, *wp_stale0 = NULL;
@@ -6057,17 +6088,17 @@ static void *jit_compile(struct ithread *t, struct block *b)
     uint32_t *miss = NULL;
     if (poly) b->jwide = arriving = 0;
     if (wp) pv_function(b->start);
-    jit_lz_plan(j, b, n);
-    j_dep_plan(j, b, n);
+    jit_lz_plan(j, w, n);
+    j_dep_plan(j, w, n);
     jit_wx(1);
     for (int pass = 0;; ++pass) {
         j->t = t;
-        j->b = b;
+        j->b = w;
         j->base = (uint32_t *)(void *)t->jit_pos;
         j->p = j->base;
         j->cold_base = (uint32_t *)(void *)t->jit_cold;
         j->limit = (uint32_t *)(void *)((uint8_t *)j->base + code_need - 8 * JIT_MAX_LITS - 64);
-        j->data = t->arena_pos;
+        j->data = data;
         j->data_end = t->arena_end;
         j->fail = 0;
         j->fk = FK_UNKNOWN;
@@ -6116,18 +6147,12 @@ static void *jit_compile(struct ithread *t, struct block *b)
             j->bc_pin = j->bc_pin_regs = 0;
         }
         map = jdata(j, sizeof(struct jmap) + sizeof(map->e[0]) * (n + 8));
-        if (!map) {
-            jit_wx(0);
-            return (void *)(uintptr_t)JIT_FAIL;
-        }
+        if (!map) break;
         map->n = 0;
         j->map = map;
         j->map_cap = n + 8;
         map->fx = NULL;
-        if (fx_uops && !(map->fx = jdata(j, sizeof(struct jfxmap) + sizeof(map->fx->e[0]) * (n + 8)))) {
-            jit_wx(0);
-            return (void *)(uintptr_t)JIT_FAIL;
-        }
+        if (fx_uops && !(map->fx = jdata(j, sizeof(struct jfxmap) + sizeof(map->fx->e[0]) * (n + 8)))) break;
         fx_begin(j, map->fx, n + 8, fx_ask);
         j->fx_poly = poly && !fx_ask;
         if (j->fx_poly) {
@@ -6207,7 +6232,7 @@ static void *jit_compile(struct ithread *t, struct block *b)
         j->post_check = j->p;
 
         for (unsigned k = 0; k < n && !j->fail; ++k) {
-            struct uop *u = &b->uops[k];
+            struct uop *u = &w->uops[k];
             uop_fn *fn = k == 0 ? b->first : u->fn;
             int last = k == n - 1;
             j->uop_index = k;
@@ -6277,9 +6302,9 @@ static void *jit_compile(struct ithread *t, struct block *b)
                     j_ldlit(j, 2, (uint64_t)(uintptr_t)b);
                     jw(j, a_ldst(3, 0, 2, JX, OFS(jit_mxblock)));
                 }
-                j_ldlit(j, 1, (uint64_t)(uintptr_t)cd->u);
-                jw(j, a_ldst(3, 0, 1, JX, OFS(jit_resume)));
-                j_mov32(j, 0, cd->u->eip);
+                jw(j, a_ldst(3, 0, JX, JX, OFS(jit_resume)));
+                /* not its eip, which leaves out the move that a uop may have taken in */
+                j_mov32(j, 0, cd->u == w->uops ? b->start : cd->u[-1].next);
                 jw(j, a_b(jdist(j->p, t->jit_base + jit_stub_indirect)));
                 continue;
             }
@@ -6391,7 +6416,8 @@ static void *jit_compile(struct ithread *t, struct block *b)
     if (j->fail) {
         jit_wx(0);
         if (j->solo) jit_solo_clear_block(t, j, code_need);
-        if (jstats) b->jstat = jstat_slot(j->fail_fn, JSTAT_INTERP | jstat_key(&b->uops[n - 1], j->fail_fn), b->start);
+        if (in_place) jit_uops_back(b, w);
+        if (jstats) b->jstat = jstat_slot(j->fail_fn, JSTAT_INTERP | jstat_key(&w->uops[n - 1], j->fail_fn), b->start);
         return (void *)(uintptr_t)JIT_FAIL;
     }
     if (g0) b->jmx |= JMX_G;
@@ -6411,7 +6437,10 @@ static void *jit_compile(struct ithread *t, struct block *b)
     sys_icache_invalidate(j->base, 4 * map->cold);
     sys_icache_invalidate(j->cold_base, (size_t)(end - (uint8_t *)j->cold_base));
 
-    if (!jit_record(t, (uint8_t *)j->base, (uint8_t *)j->cold_base, b)) return (void *)(uintptr_t)JIT_FAIL;
+    if (!jit_record(t, (uint8_t *)j->base, (uint8_t *)j->cold_base, b)) {
+        if (in_place) jit_uops_back(b, w);
+        return (void *)(uintptr_t)JIT_FAIL;
+    }
     map->len = 4 * map->cold + (uint32_t)(end - (uint8_t *)j->cold_base);
     map->entry = (uint32_t)(j->loop_head - j->base);
     map->wide = wide ? b->jwide : 0;
@@ -6474,6 +6503,22 @@ static void *jit_compile(struct ithread *t, struct block *b)
         pthread_mutex_unlock(&jit_dump_lock);
     }
     return b->jit;
+}
+
+static struct jctx *jctx_spare[4];
+
+static void *jit_compile(struct ithread *t, struct block *b)
+{
+    for (unsigned k = 0; k < 4 && !t->jctx; ++k) t->jctx = __atomic_exchange_n(&jctx_spare[k], NULL, __ATOMIC_ACQUIRE);
+    if (!t->jctx && !(t->jctx = calloc(1, sizeof(*t->jctx)))) return (void *)(uintptr_t)JIT_FAIL;
+    void *code = jit_compile_with(t, b, t->jctx);
+    for (unsigned k = 0; k < 4 && t->jctx; ++k) {
+        struct jctx *none = NULL;
+        if (__atomic_compare_exchange_n(&jctx_spare[k], &none, t->jctx, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) t->jctx = NULL;
+    }
+    free(t->jctx);
+    t->jctx = NULL;
+    return code;
 }
 
 /* the entries of the older translations branch to the new one's, none of them by way of another */
@@ -6550,9 +6595,9 @@ static void jit_fx_retranslate(struct ithread *t, struct block *b, unsigned why,
     if (!code) {
         b->jmap = map;
         if (why >= JCOLD_FXLOOP) {
-            b->jfail = 1;
+            b->jfail = !b->wp_dead;
+            b->spent = 1;
             b->jit = NULL;
-            b->uops[0].fn = b->first;
         }
         return;
     }
@@ -6608,20 +6653,20 @@ __attribute__((noreturn)) static void jit_leave(struct ithread *t, void *frame)
     __builtin_unreachable();
 }
 
-/* a uop that translated code left to the interpreter; a jump out of it goes on in the run loop */
-static __attribute__((noinline)) void jit_run_uop(struct ithread *t, struct uop *u)
+/* an instruction that translated code left to the interpreter; a jump out of it goes on in the run loop */
+static __attribute__((noinline)) void jit_run_plain(struct ithread *t)
 {
     struct level *l = t->cpu.level;
     int placed = l->placed;
     l->placed = 1;
     if (placed || !place_save(l->at)) {
-        uop_fn *fn = u->fn == op_jit_enter ? BLOCK_OF(u)->first : u->fn;
-        fn(&t->cpu, u, gmem_base);
+        struct block *b = block_plain(t, t->cpu.eip);
+        b->first(&t->cpu, b->uops, gmem_base);
     }
     l->placed = placed;
 }
 
-/* what a translation asked for as it returned: a uop to run, a block to translate again */
+/* what a translation asked for as it returned: an instruction to run, a block to translate again */
 static __attribute__((noinline)) void jit_run_asked(struct ithread *t)
 {
     struct block *mxb = t->jit_mxblock;
@@ -6630,10 +6675,9 @@ static __attribute__((noinline)) void jit_run_asked(struct ithread *t)
     uint64_t gen = t->gen;
     t->jit_mxblock = NULL;
     t->jit_fxblock = 0;
-    struct uop *u = t->jit_resume;
-    if (u) {
-        t->jit_resume = NULL;
-        jit_run_uop(t, u);
+    if (t->jit_resume) {
+        t->jit_resume = 0;
+        jit_run_plain(t);
     }
     if (mxb && t->gen == gen) jit_mx_retranslate(t, mxb);
     if (fxb && t->gen == gen) jit_fx_retranslate(t, (struct block *)(fxb & ~(uintptr_t)7), fxb & 7, seen);
@@ -6642,7 +6686,7 @@ static __attribute__((noinline)) void jit_run_asked(struct ithread *t)
 static void jit_run(struct ithread *t, void *code)
 {
     ((jit_enter_fn *)(void *)(t->jit_base + jit_stub_enter))(&t->cpu, gmem_base, code);
-    if ((uintptr_t)t->jit_resume | (uintptr_t)t->jit_mxblock | t->jit_fxblock) jit_run_asked(t);
+    if (t->jit_resume | (uintptr_t)t->jit_mxblock | t->jit_fxblock) jit_run_asked(t);
 }
 
 /* Enters a translation straight from the target cache; the code checks its own bytes. */
@@ -6670,6 +6714,10 @@ static int jit_dispatch(struct ithread *t, struct block *b, uint64_t gen)
 {
     void *code = b->jit;
     if (code && __atomic_load_n(&b->wp_dead, __ATOMIC_ACQUIRE)) {
+        if (b->spent) {
+            jit_unlink(t);
+            return 1;
+        }
         b->wp_dead = 0;
         b->jit = NULL;
         b->uops[0].fn = op_jit_count;
@@ -6690,8 +6738,9 @@ static int jit_dispatch(struct ithread *t, struct block *b, uint64_t gen)
         }
         if (!code) {
             b->jfail = 1;
-            b->uops[0].fn = b->first;
             jit_unlink(t);
+            if (b->spent) return 1;
+            b->uops[0].fn = b->first;
             return 0;
         }
     }
@@ -7036,7 +7085,7 @@ static void jit_arrive(struct ithread *t)
 {
     jit_wx(0);
     jit_unlink(t);
-    t->jit_resume = NULL;
+    t->jit_resume = 0;
     t->jit_mxblock = NULL;
     t->jit_fxblock = 0;
     struct uop *u = t->cur;

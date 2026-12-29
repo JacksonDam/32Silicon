@@ -81,7 +81,7 @@ struct block {
     uint8_t nuop;
     uint8_t jindexed;
     uint8_t jfx;
-    uint8_t jfail;
+    uint8_t jfail : 1, spent : 1, plain : 1; /* not to be translated; of the uops only the first handler is left; see block_plain */
     uint8_t jmx;
     uint8_t jwide;
     uint16_t wp_dead;
@@ -117,8 +117,9 @@ struct ithread {
     struct block **miss_slot;
     uint32_t *jit_patch;
     void **jit_slot;
-    struct uop *jit_resume;
+    uintptr_t jit_resume;
     struct block *jit_mxblock;
+    struct jctx *jctx;
     uintptr_t jit_fxblock;
     uint64_t fx_tmp;
     struct fx_entry { uint8_t top, empty; uint16_t cw; } fx_seen;
@@ -3663,10 +3664,9 @@ static int flags_dead_after(const struct uop *u, uop_fn *fn)
     return (flags_abi & 1) && (fn == op_callr || fn == op_callm);
 }
 
-static __attribute__((noinline)) struct block *block_build(struct ithread *t, uint32_t start)
+static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32_t start, struct uop *u, uint32_t *length_of)
 {
     struct icpu *c = &t->cpu;
-    struct uop u[BLOCK_INSNS + 1];
     struct binfo info[BLOCK_INSNS + 1];
     uint32_t pc = start;
     unsigned n = 0;
@@ -3737,9 +3737,15 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
         if (w != k) u[w] = u[k];
         ++w;
     }
-    n = w;
+    *length_of = pc - start;
+    return w;
+}
 
-    uint32_t len = pc - start;
+static __attribute__((noinline)) struct block *block_build(struct ithread *t, uint32_t start)
+{
+    struct uop u[BLOCK_INSNS + 1];
+    uint32_t len;
+    unsigned n = block_decode(t, start, u, &len);
     unsigned nsnap = len >= 8 ? 1 + (len - 1) / 8 : 1;
     size_t need = 8 * nsnap + 63 + sizeof(struct block) + n * sizeof(struct uop);
     if ((size_t)(t->arena_end - t->arena_pos) < need) arena_reset(t);
@@ -3771,7 +3777,7 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
     b->jmap = NULL;
     b->nuop = (uint8_t)n;
     b->jindexed = 0;
-    b->jfail = 0;
+    b->jfail = b->spent = b->plain = 0;
     b->jmx = 0;
     b->jfx = 0;
     b->jwide = 0;
@@ -3787,14 +3793,26 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
     return b;
 }
 
+static void block_add(struct ithread *t, struct block *b)
+{
+    if (++t->hash_count > 1u << (t->hash_bits - 1) && t->hash_bits < HASH_BITS_LAST) hash_grow(t);
+    struct block **head = hash_at(t, b->start);
+    b->hnext = *head;
+    *head = b;
+}
+
 static struct block *block_find(struct ithread *t, uint32_t eip)
 {
     const uint8_t *m = code_base(eip);
+    struct block kept = {0};
     t->cur = NULL;
     t->cpu.insn_eip = eip;
     struct block **head = hash_at(t, eip);
     for (struct block *b = *head; b; b = b->hnext) {
-        if (b->start == eip && block_ok(b, m)) return b;
+        if (b->start != eip || b->plain || !block_ok(b, m)) continue;
+        if (!b->spent || !(b->jfail || __atomic_load_n(&b->wp_dead, __ATOMIC_ACQUIRE))) return b;
+        kept = *b;
+        break;
     }
     for (struct block **p = head; *p;) {
         if ((*p)->start == eip) {
@@ -3810,12 +3828,39 @@ static struct block *block_find(struct ithread *t, uint32_t eip)
 #if S32_JIT
     JSTAT_EV(5);
 #endif
-    if (++t->hash_count > 1u << (t->hash_bits - 1) && t->hash_bits < HASH_BITS_LAST) hash_grow(t);
-    head = hash_at(t, eip);
-    b->hnext = *head;
-    *head = b;
+    if (kept.spent) {
+        b->jfx = kept.jfx;
+        b->jmx = kept.jmx;
+        b->jwide = kept.jwide;
+        b->jfail = kept.jfail;
+        if (b->jfail) b->uops[0].fn = b->first;
+    }
+    block_add(t, b);
     return b;
 }
+
+#if S32_JIT
+/* a block for the interpreter alone, which goes on there in the middle of a translated one */
+static struct block *block_plain(struct ithread *t, uint32_t eip)
+{
+    const uint8_t *m = code_base(eip);
+    t->cur = NULL;
+    t->cpu.insn_eip = eip;
+    for (struct block **p = hash_at(t, eip), *b; (b = *p);) {
+        if (b->start == eip && b->plain) {
+            if (block_ok(b, m)) return b;
+            *p = b->hnext;
+        } else {
+            p = &b->hnext;
+        }
+    }
+    struct block *b = block_build(t, eip);
+    b->plain = 1;
+    b->uops[0].fn = b->first;
+    block_add(t, b);
+    return b;
+}
+#endif
 
 static inline __attribute__((always_inline)) void import_call(struct ithread *t, uint32_t id)
 {
