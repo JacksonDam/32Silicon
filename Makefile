@@ -62,7 +62,8 @@ GLSLANG_SOURCES := $(filter-out %/SpvTools.cpp,$(wildcard vendor/glslang/glslang
 	vendor/glslang/glslang/ResourceLimits/ResourceLimits.cpp
 SPIRV_CROSS_SOURCES := $(addprefix vendor/SPIRV-Cross/,spirv_cross.cpp spirv_parser.cpp spirv_cross_parsed_ir.cpp \
 	spirv_cfg.cpp spirv_glsl.cpp spirv_msl.cpp spirv_cross_util.cpp)
-SHADER_CXX := $(CLANGXX) -arch arm64 -mmacosx-version-min=11.0 -isysroot $(SDK) -std=c++17 -O2 -DNDEBUG -DENABLE_OPT=0 \
+SHADER_CXX := $(CLANGXX) -arch arm64 -mmacosx-version-min=11.0 -isysroot $(SDK) -stdlib++-isystem $(SDK)/usr/include/c++/v1 \
+	-std=c++17 -O2 -DNDEBUG -DENABLE_OPT=0 \
 	-Ivendor/glslang -Ivendor/glslang-generated -Ivendor/SPIRV-Cross
 MGL_CXX_SOURCES := $(wildcard src/mgl/*.cpp)
 TRANSLATOR_ID := $(shell cat src/mgl/shader.cpp src/mgl/shader.h src/mgl/glsl_legacy.cpp src/mgl/glsl_legacy.h \

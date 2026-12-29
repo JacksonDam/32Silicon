@@ -76,6 +76,11 @@ if have_tools; then
     fi
     sdk=$(xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo 0)
     if [ "${sdk%%.*}" -ge 14 ]; then good "macOS $sdk SDK"; else bad "macOS 14 SDK or later (found $sdk): update the Command Line Tools in Software Update"; fi
+    sdk_path=$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)
+    if ! printf '#include <algorithm>\n' | xcrun clang++ -isysroot "$sdk_path" -stdlib++-isystem "$sdk_path/usr/include/c++/v1" \
+        -x c++ -fsyntax-only - >/dev/null 2>&1; then
+        bad "C++ headers: the developer tools in $(xcode-select -p) are incomplete. Delete them and run install.sh again to get new ones"
+    fi
     for tool in swiftc git lipo codesign; do xcrun --find "$tool" >/dev/null 2>&1 || bad "$tool"; done
     if python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
         good "Python $(python3 -c 'import platform; print(platform.python_version())')"
