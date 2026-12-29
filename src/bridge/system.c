@@ -377,18 +377,10 @@ static pthread_mutex_t image_infos_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
 uint32_t s32_dyld_all_image_infos(void)
 {
-    static uint32_t infos, dyld_header, array;
+    static uint32_t infos, array;
     static unsigned array_count;
     pthread_mutex_lock(&image_infos_lock);
-    if (!infos) {
-        infos = gcalloc(1, 0x100);
-        dyld_header = gmemalign(GMEM_PAGE, GMEM_PAGE);
-        memset(g2h(dyld_header), 0, GMEM_PAGE);
-        gw32(dyld_header, MH_MAGIC);
-        gw32(dyld_header + 4, CPU_TYPE_I386);
-        gw32(dyld_header + 8, CPU_SUBTYPE_I386_ALL);
-        gw32(dyld_header + 12, MH_DYLINKER);
-    }
+    if (!infos) infos = gcalloc(1, 0x100);
     unsigned count = loader_image_count();
     if (count != array_count) {
         if (array) gfree(array);
@@ -404,7 +396,7 @@ uint32_t s32_dyld_all_image_infos(void)
     gw32(infos + 4, count);
     gw32(infos + 8, array);
     gw8(infos + 0x11, 1);
-    gw32(infos + 0x14, dyld_header);
+    gw32(infos + 0x14, loader_dyld_image());
     pthread_mutex_unlock(&image_infos_lock);
     return infos;
 }

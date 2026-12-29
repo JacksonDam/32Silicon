@@ -136,6 +136,7 @@ const struct gsection *loader_section(const struct gimage *image, const char *se
 struct gimage *loader_image_at(uint32_t address);
 int loader_only_code_below(uint32_t end);
 unsigned loader_image_count(void);
+uint32_t loader_dyld_image(void);
 struct gimage *loader_image_index(unsigned index);
 const char *loader_symbol_for(uint32_t address, uint32_t *offset);
 uint32_t loader_local_symbol(const struct gimage *image, const char *name);

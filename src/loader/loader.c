@@ -1719,6 +1719,41 @@ static int insert_libraries(struct gimage *main_image)
     return insert_library(main_image, path);
 }
 
+static uint32_t dyld_header;
+
+uint32_t loader_dyld_image(void) { return dyld_header; }
+
+/* Until Mac OS X 10.7 dyld lay here in every i386 program. Steam's older copy protection reads the symbol table there, to get
+   at everything else through the one function in it. */
+static void map_dyld(void)
+{
+    enum { PLACE = 0x8fe00000, LINKEDIT = 0x1000, SIZE = 0x2000 };
+    static const char name[] = "/usr/lib/dyld", names[] = "\0_dyld_func_lookup";
+    dyld_header = gmem_map(gmem_is_free(PLACE, SIZE) ? PLACE : 0, SIZE, GPROT_RW, gmem_is_free(PLACE, SIZE));
+    if (!dyld_header) return;
+    struct {
+        struct mach_header header;
+        struct segment_command text, linkedit;
+        struct symtab_command symbols;
+        struct dylinker_command id;
+        char name[(sizeof(name) + 3) & ~3u];
+    } image = {
+        {MH_MAGIC, CPU_TYPE_I386, CPU_SUBTYPE_I386_ALL, MH_DYLINKER, 4, sizeof(image) - sizeof(image.header), 0},
+        {LC_SEGMENT, sizeof(image.text), SEG_TEXT, dyld_header, LINKEDIT, 0, LINKEDIT, VM_PROT_ALL, VM_PROT_READ | VM_PROT_EXECUTE, 0, 0},
+        {LC_SEGMENT, sizeof(image.linkedit), SEG_LINKEDIT, dyld_header + LINKEDIT, SIZE - LINKEDIT, LINKEDIT, SIZE - LINKEDIT,
+         VM_PROT_ALL, VM_PROT_READ, 0, 0},
+        {LC_SYMTAB, sizeof(image.symbols), LINKEDIT, 1, LINKEDIT + sizeof(struct nlist), sizeof(names)},
+        {LC_ID_DYLINKER, sizeof(image.id) + sizeof(image.name), {sizeof(image.id)}},
+        {0},
+    };
+    struct nlist lookup = {{1}, N_ABS | N_EXT, NO_SECT, 0, bridge_resolve(dyld_func_names[0], NULL, 0)};
+    memcpy(image.name, name, sizeof(name));
+    memcpy(g2h(dyld_header), &image, sizeof(image));
+    memcpy(g2h(dyld_header + LINKEDIT), &lookup, sizeof(lookup));
+    memcpy(g2h(dyld_header + LINKEDIT + (uint32_t)sizeof(lookup)), names, sizeof(names));
+    gmem_protect(dyld_header, SIZE, GPROT_R | GPROT_X);
+}
+
 int loader_load_main(const char *path)
 {
     char resolved[PATH_MAX];
@@ -1732,6 +1767,7 @@ int loader_load_main(const char *path)
     if (image->filetype != MH_EXECUTE) return fail(resolved, "not an executable");
     if (!image->entry) return fail(resolved, "no entry point");
     loader_main = image;
+    map_dyld();
     const char *runtime = guest_runtime_directory();
     if (runtime) {
         char *support = existing_i386(join_path(runtime, "libs32.dylib"));

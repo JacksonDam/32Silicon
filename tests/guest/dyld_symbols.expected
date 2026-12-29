@@ -1,0 +1,6 @@
+magic 1 cpu 1 type 1
+name /usr/lib/dyld
+text at its place 1, commands end 1, lookup 1
+lookup_and_bind 1 1
+getpid 1
+missing 0 0
