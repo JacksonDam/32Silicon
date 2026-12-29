@@ -3661,11 +3661,12 @@ static int flags_dead_after(const struct uop *u, uop_fn *fn)
     return (flags_abi & 1) && (fn == op_callr || fn == op_callm);
 }
 
+/* With *length_of set, the block is known to go that far and ends there. */
 static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32_t start, struct uop *u, uint32_t *length_of)
 {
     struct icpu *c = &t->cpu;
     struct binfo info[BLOCK_INSNS + 1];
-    uint32_t pc = start;
+    uint32_t pc = start, known = *length_of;
     unsigned n = 0;
     int ended = 0;
 
@@ -3676,7 +3677,7 @@ static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32
 
     for (unsigned count = 0; count < BLOCK_INSNS; ++count) {
         if (count && (((pc ^ start) & ~0xfffu) || pc >= STUB_BASE)) break;
-        if (count && (pc & 0xfff) > 0xff0 && gmem_page_prot(pc + 15) <= 0) break;
+        if (count && (known ? pc - start >= known : (pc & 0xfff) > 0xff0 && gmem_page_prot(pc + 15) <= 0)) break;
         struct insn in;
         c->insn_eip = pc;
         int length = interp_decode(pc, &in);
@@ -3741,7 +3742,7 @@ static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32
 static __attribute__((noinline)) struct block *block_build(struct ithread *t, uint32_t start)
 {
     struct uop u[BLOCK_INSNS + 1];
-    uint32_t len;
+    uint32_t len = 0;
     unsigned n = block_decode(t, start, u, &len);
     unsigned nsnap = len >= 8 ? 1 + (len - 1) / 8 : 1;
     size_t need = 8 * nsnap + 63 + sizeof(struct block) + n * sizeof(struct uop);

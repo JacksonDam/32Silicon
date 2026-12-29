@@ -6157,7 +6157,8 @@ static void jit_solo_clear_block(struct ithread *t, const struct jctx *j, size_t
 }
 
 /* A translation has copies of the uops that it hands to the interpreter, so of a translated block's only the first one's
-   handler, op_jit_enter, is kept. For another translation the block is decoded again. */
+   handler, op_jit_enter, is kept. For another translation the block is decoded again, which can give other uops for the
+   same code: moves are no longer fused with loads once the program handles faults. */
 enum { JIT_KEPT = 8 };
 _Static_assert(!offsetof(struct uop, fn) && sizeof(uop_fn *) == JIT_KEPT, "the handler is kept");
 
@@ -6165,12 +6166,15 @@ static struct block *jit_uops(struct ithread *t, struct jctx *j, struct block *b
 {
     struct block *w = (struct block *)(void *)j->work;
     if (!b->spent) return memcpy(w, b, sizeof(*b) + b->nuop * sizeof(struct uop));
-    memcpy(w, b, sizeof(*b));
     if (gmem_page_prot(b->start) > 0 && block_ok(b, code_base(b->start))) {
-        uint32_t eip = t->cpu.insn_eip, len;
+        uint32_t eip = t->cpu.insn_eip, len = b->len;
         unsigned n = block_decode(t, b->start, w->uops, &len);
         t->cpu.insn_eip = eip;
-        if (n == b->nuop && len == b->len && w->uops[0].fn == b->first && block_ok(b, code_base(b->start))) return w;
+        if (len == b->len && block_ok(b, code_base(b->start))) {
+            b->first = w->uops[0].fn;
+            b->nuop = (uint8_t)n;
+            return memcpy(w, b, sizeof(*b));
+        }
     }
     __atomic_store_n(&b->wp_dead, 1, __ATOMIC_RELEASE);
     return NULL;
@@ -6185,9 +6189,9 @@ static void jit_uops_back(struct block *b, const struct block *w)
 /* Translates block b; returns its code, or JIT_FAIL / JIT_RETRY (the arena was reset) cast to a pointer. */
 static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j)
 {
-    unsigned n = b->nuop, fx_uops = 0;
     struct block *w = jit_uops(t, j, b);
     if (!w) return (void *)(uintptr_t)JIT_FAIL;
+    unsigned n = b->nuop, fx_uops = 0;
     for (unsigned k = 0; k < n; ++k) {
         uop_fn *fn = k ? w->uops[k].fn : b->first;
         fx_uops += fn == op_x87 || (fn == op_sse && fx_is_mmx(&w->uops[k].in));
