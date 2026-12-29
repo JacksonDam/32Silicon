@@ -5,6 +5,7 @@
 #include "iokit.h"
 #include "cf.h"
 #include "cgdisplay.h"
+#include "screen_memory.h"
 #include "cocoa_display.h"
 #include "glcontext.h"
 #include "handles.h"
@@ -648,6 +649,7 @@ void s32_display_check_cover(void)
 static void capture(void)
 {
     if (!captured && !covered) show_shield(1);
+    if (!captured) s32_screen_memory_hold(1);
     captured = 1;
 }
 
@@ -656,6 +658,7 @@ static int release_capture(void)
     if (!captured) return 0;
     if (!covered) show_shield(0);
     captured = 0;
+    s32_screen_memory_hold(0);
     ensure_native();
     set_mode(native_mode);
     return 1;
@@ -697,6 +700,14 @@ BRIDGE(b_CGOpenGLDisplayMaskToDisplayID)
 BRIDGE(b_CGDisplayMirrorsDisplay) { R32(c, s32_is_display(A(c, 0)) ? kCGNullDirectDisplay : UINT32_MAX); }
 BRIDGE(b_none_available) { R32(c, kCGErrorNoneAvailable); }
 BRIDGE(b_zero) { R32(c, 0); }
+BRIDGE(b_CGDisplayBaseAddress) { R32(c, s32_is_display(A(c, 0)) ? s32_screen_memory() : 0); }
+BRIDGE(b_CGDisplayAddressForPosition)
+{
+    struct mode m = mode_of(A(c, 0));
+    uint32_t base = s32_is_display(A(c, 0)) ? s32_screen_memory() : 0;
+    int inside = (int32_t)A(c, 1) >= 0 && (int32_t)A(c, 2) >= 0 && A(c, 1) < m.width && A(c, 2) < m.height;
+    R32(c, base && inside ? base + (A(c, 2) * m.width + A(c, 1)) * (m.depth / 8) : 0);
+}
 
 static void run_on_main(void (^block)(void)) { s32_main_now(block); }
 
@@ -1138,8 +1149,8 @@ static const struct bridge_def cgdisplay_defs[] = {
     BFN("_CGDisplayModelNumber", b_CGDisplayModelNumber),
     BFN("_CGDisplaySerialNumber", b_zero),
     BFN("_CGDisplayIOServicePort", b_CGDisplayIOServicePort),
-    BFN("_CGDisplayBaseAddress", b_zero),
-    BFN("_CGDisplayAddressForPosition", b_zero),
+    BFN("_CGDisplayBaseAddress", b_CGDisplayBaseAddress),
+    BFN("_CGDisplayAddressForPosition", b_CGDisplayAddressForPosition),
     BFN("_CGDisplayBeamPosition", b_zero),
     BFN("_CGDisplayWaitForBeamPositionOutsideLines", b_zero),
     BFN("_CGDisplayCanSetPalette", b_zero),

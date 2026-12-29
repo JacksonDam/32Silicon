@@ -1051,6 +1051,30 @@ static NSRect letterbox_in(NSRect bounds)
     return NSMakeRect(floor(f[0]), floor(f[1]), floor(f[2]), floor(f[3]));
 }
 
+NSWindow *s32_cgl_new_fullscreen_window(void)
+{
+    NSScreen *screen = [[NSScreen screens] firstObject]; /* the main display, where the pointer is mapped */
+    S32FullScreenWindow *window = [[S32FullScreenWindow alloc] initWithContentRect:[screen frame]
+                                                                         styleMask:NSWindowStyleMaskBorderless
+                                                                           backing:NSBackingStoreBuffered
+                                                                             defer:NO];
+    [window setBackgroundColor:[NSColor blackColor]];
+    [window setOpaque:YES];
+    [window setLevel:NSMainMenuWindowLevel + 1];
+    [window setHidesOnDeactivate:YES];
+    [window setReleasedWhenClosed:NO];
+    [window setAcceptsMouseMovedEvents:YES];
+    return window;
+}
+
+void s32_cgl_show_fullscreen_window(NSWindow *window)
+{
+    NSWindow *key = [NSApp keyWindow];
+    if (key && key != window)
+        ((S32FullScreenWindow *)window)->behind = s32_cgl_is_fullscreen_window(key) ? ((S32FullScreenWindow *)key)->behind : [key windowNumber];
+    [window makeKeyAndOrderFront:nil];
+}
+
 static void layout_fullscreen(struct cgl_ctx *ctx)
 {
     uint32_t w, h;
@@ -1064,24 +1088,8 @@ static void layout_fullscreen(struct cgl_ctx *ctx)
         return;
     }
     run_on_main(^{
-        if (!ctx->window) {
-            NSScreen *screen = [[NSScreen screens] firstObject]; /* the main display, where the pointer is mapped */
-            S32FullScreenWindow *window = [[S32FullScreenWindow alloc] initWithContentRect:[screen frame]
-                                                                                 styleMask:NSWindowStyleMaskBorderless
-                                                                                   backing:NSBackingStoreBuffered
-                                                                                     defer:NO];
-            [window setBackgroundColor:[NSColor blackColor]];
-            [window setOpaque:YES];
-            [window setLevel:NSMainMenuWindowLevel + 1];
-            [window setHidesOnDeactivate:YES];
-            [window setReleasedWhenClosed:NO];
-            [window setAcceptsMouseMovedEvents:YES];
-            ctx->window = window;
-        }
-        NSWindow *key = [NSApp keyWindow];
-        if (key && key != ctx->window)
-            ((S32FullScreenWindow *)ctx->window)->behind = s32_cgl_is_fullscreen_window(key) ? ((S32FullScreenWindow *)key)->behind : [key windowNumber];
-        [ctx->window makeKeyAndOrderFront:nil];
+        if (!ctx->window) ctx->window = s32_cgl_new_fullscreen_window();
+        s32_cgl_show_fullscreen_window(ctx->window);
         NSView *content = [ctx->window contentView];
         GLint size[2] = {(GLint)w, (GLint)h};
         CGLSetParameter(ctx->host, kCGLCPSurfaceBackingSize, size);

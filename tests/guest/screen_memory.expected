@@ -1,0 +1,11 @@
+desktop: none, the same from Quartz 1, a point 1, outside 0
+captured: memory
+640x480: memory, 640x480, 2560 a row, 32 bits, black 1 1, the same from Quartz 1, a point 1, outside 0
+written 7f7f7f7f 7f7f7f7f
+800x600: memory, 800x600, 1600 a row, 16 bits, black 1 1, the same from Quartz 1, a point 1, outside 0
+late writes stay out 1
+released: none, the same from Quartz 1, a point 1, outside 0
+captured again: memory, 800x600, 1600 a row, 16 bits, black 1 1, the same from Quartz 1, a point 1, outside 0
+full screen: memory, 800x600, 3200 a row, 32 bits, black 1 1, the same from Quartz 1, a point 1, outside 0
+still captured: memory
+end: none, the same from Quartz 1, a point 1, outside 0

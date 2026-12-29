@@ -7,6 +7,7 @@
 #include "cf.h"
 #include "cgdisplay.h"
 #include "qt_rest.h"
+#include "screen_memory.h"
 
 #define SILENCE -200.0f
 
@@ -780,6 +781,7 @@ BRIDGE(b_BeginFullScreen)
         qt_toolbox("_HideCursor", NULL, 0);
         s.cursor_hidden = 1;
     }
+    s32_screen_memory_hold(1);
     if (window_out) {
         uint32_t rect = gcalloc(1, 16), cell = rect + 8;
         for (int k = 0; k < 4; ++k) gw16(rect + 2 * (uint32_t)k, (uint16_t)r[k]);
@@ -810,6 +812,7 @@ BRIDGE(b_EndFullScreen)
     }
     struct full_state s;
     memcpy(&s, g2h(block), sizeof(s));
+    s32_screen_memory_hold(0);
     if (s.window) qt_toolbox("_DisposeWindow", &s.window, 1);
     if (s.switched) s32_display_switch(s.before[0], s.before[1], s.before[2]);
     if (s.captured) {

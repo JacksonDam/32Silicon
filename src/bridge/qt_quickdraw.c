@@ -5,6 +5,7 @@
 #include "fonts.h"
 #include "cgdisplay.h"
 #include "qd_internal.h"
+#include "screen_memory.h"
 #include "window.h"
 
 #include <limits.h>
@@ -40,7 +41,6 @@ int s32_window_port_opaque(uint32_t port);
 void s32_window_port_flush(uint32_t port);
 int s32_window_port_bounds(uint32_t port, int16_t r[4]);
 int s32_window_port_origin(uint32_t port, int *left, int *top);
-void s32_display_port_present(const uint8_t *pixels, int width, int height, int32_t row_bytes);
 
 enum { KIND_GWORLD, KIND_SCREEN, KIND_VIEW, KIND_WINDOW, KIND_CREATED };
 
@@ -2911,7 +2911,7 @@ int qt_port_flush(uint32_t port, uint32_t rgn)
     if (display && display->display) {
         struct qt_pixels px;
         if (s32_display_captured() && pixmap_pixels(display->pixmap, &px))
-            s32_display_port_present(px.base, px.bounds[3] - px.bounds[1], px.bounds[2] - px.bounds[0], px.row_bytes);
+            s32_display_port_present(px.base, px.bounds[3] - px.bounds[1], px.bounds[2] - px.bounds[0], px.row_bytes, 32);
         return 1;
     }
     uint32_t dirty = dirty_region(port, 0);

@@ -95,8 +95,12 @@ static NSWindow *titled_window(const char *title)
 
 static NSWindow *window_under_pointer(void)
 {
+    for (NSWindow *window in [NSApp windows]) {
+        if (s32_cgl_is_fullscreen_window(window) && [window isVisible] && NSPointInRect(pointer, [window frame])) return window;
+    }
     for (NSWindow *window in [NSApp orderedWindows]) {
-        if ([window windowNumber] > 0 && NSPointInRect(pointer, [window frame]) && !s32_display_is_shield(window)) return window;
+        if ([window windowNumber] > 0 && [window isVisible] && NSPointInRect(pointer, [window frame]) && !s32_display_is_shield(window))
+            return window;
     }
     if (!s32_headless()) return nil;
     NSWindow *window = app_window();

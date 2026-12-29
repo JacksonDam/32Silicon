@@ -5,6 +5,7 @@
 #include "cf.h"
 #include "cgdisplay.h"
 #include "cocoa_display.h"
+#include "screen_memory.h"
 #include "thread_alert.h"
 #include "window_surface.h"
 
@@ -13,9 +14,11 @@
 #include "../record.h"
 
 #import <ImageIO/ImageIO.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdatomic.h>
 
 void bridge_guest_exit(int status) __attribute__((noreturn));
 void s32_fsref_store(uint32_t ref, const char *path);
@@ -3229,40 +3232,68 @@ int s32_window_port_origin(uint32_t port_ref, int *left, int *top)
     return 1;
 }
 static NSWindow *display_window;
-static NSImageView *display_view;
+static CALayer *display_layer;
+static _Atomic int display_shown;
+static _Atomic(CGImageRef) display_waiting;
 
-void s32_display_port_present(const uint8_t *pixels, int width, int height, int32_t row_bytes)
+static void show_in_display(CGImageRef image)
+{
+    double f[4];
+    NSRect all = [display_window frame];
+    s32_display_picture_in(all.size.width, all.size.height, f);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [display_layer setFrame:CGRectMake(f[0], f[1], f[2], f[3])];
+    [display_layer setMagnificationFilter:s32_display_sharp() ? kCAFilterNearest : kCAFilterLinear];
+    [display_layer setContents:(id)image];
+    [CATransaction commit];
+    CGImageRelease(image);
+}
+
+void s32_display_port_present(const uint8_t *pixels, int width, int height, int32_t row_bytes, int depth)
 {
     if (s32_headless() || !pixels || width <= 0 || height <= 0) return;
     CFDataRef data = CFDataCreate(NULL, pixels, (CFIndex)row_bytes * height);
     CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGImageRef image = CGImageCreate((size_t)width, (size_t)height, 8, 32, (size_t)row_bytes, space,
-                                     kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little, provider, NULL, false,
-                                     kCGRenderingIntentDefault);
+    CGImageRef image = CGImageCreate((size_t)width, (size_t)height, depth == 16 ? 5 : 8, depth == 16 ? 16 : 32, (size_t)row_bytes, space,
+                                     kCGImageAlphaNoneSkipFirst | (depth == 16 ? kCGBitmapByteOrder16Little : kCGBitmapByteOrder32Little),
+                                     provider, NULL, false, kCGRenderingIntentDefault);
     CGColorSpaceRelease(space);
     CGDataProviderRelease(provider);
     CFRelease(data);
     if (!image) return;
+    if (display_shown) {
+        show_in_display(image);
+        [CATransaction flush];
+        return;
+    }
+    CGImageRef old = atomic_exchange(&display_waiting, image);
+    CGImageRelease(old);
+    if (old) return;
     dispatch_async(dispatch_get_main_queue(), ^{
+        CGImageRef latest = atomic_exchange(&display_waiting, NULL);
+        if (!latest) return;
         if (!display_window) {
-            NSRect frame = [[[NSScreen screens] firstObject] frame];
-            display_window = [[NSWindow alloc] initWithContentRect:frame styleMask:NSWindowStyleMaskBorderless
-                                                           backing:NSBackingStoreBuffered defer:NO];
-            [display_window setBackgroundColor:[NSColor blackColor]];
-            [display_window setLevel:NSMainMenuWindowLevel + 1];
-            [display_window setReleasedWhenClosed:NO];
-            [display_window setHidesOnDeactivate:YES];
-            display_view = [[NSImageView alloc] initWithFrame:[[display_window contentView] bounds]];
-            [display_view setImageScaling:NSImageScaleProportionallyUpOrDown];
-            [display_view setAutoresizingMask:NSViewWidthSizable | NSViewHeightSizable];
-            [[display_window contentView] addSubview:display_view];
+            display_window = s32_cgl_new_fullscreen_window();
+            [[display_window contentView] setWantsLayer:YES];
+            display_layer = [[CALayer alloc] init];
+            [display_layer setContentsGravity:kCAGravityResizeAspect];
+            [[[display_window contentView] layer] addSublayer:display_layer];
         }
-        NSImage *picture = [[NSImage alloc] initWithCGImage:image size:NSMakeSize(width, height)];
-        [display_view setImage:picture];
-        [picture release];
-        CGImageRelease(image);
-        [display_window orderFront:nil];
+        show_in_display(latest);
+        s32_cgl_show_fullscreen_window(display_window);
+        display_shown = 1;
+    });
+}
+
+void s32_display_port_hide(void)
+{
+    if (s32_headless()) return;
+    display_shown = 0;
+    CGImageRelease(atomic_exchange(&display_waiting, NULL));
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!display_shown) [display_window orderOut:nil];
     });
 }
 
@@ -3365,6 +3396,12 @@ static void update_main_device(void *context)
     gw16(pixmap + 32, (uint16_t)depth);
     gw16(pixmap + 36, depth == 16 ? 5 : 8);
     gw32(pixmap + 38, depth == 16 ? 'L555' : 'BGRA');
+    gw32(pixmap, s32_screen_memory());
+}
+
+void carbon_screen_memory_changed(void)
+{
+    if (main_device) update_main_device(NULL);
 }
 
 uint32_t carbon_main_device(void)
