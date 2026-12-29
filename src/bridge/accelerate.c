@@ -3,6 +3,8 @@
 
 #include <Accelerate/Accelerate.h>
 
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
 static DSPSplitComplex split(uint32_t guest)
 {
     DSPSplitComplex s = {gp(gr32(guest)), gp(gr32(guest + 4))};
@@ -48,55 +50,21 @@ BRIDGE(b_destroy_fftsetupD)
     handle_drop(A(c, 0));
 }
 
-BRIDGE(b_fft_zip)
+BRIDGE(b_vgathra)
 {
-    FFTSetup setup = handle_host(A(c, 0));
-    DSPSplitComplex data = split(A(c, 1));
-    if (setup) vDSP_fft_zip(setup, &data, stride(A(c, 2)), A(c, 3), (FFTDirection)(int32_t)A(c, 4));
+    for (uint32_t k = 0; k < A(c, 4); ++k)
+        gw32(A(c, 2) + k * A(c, 3) * 4, gr32(gr32(A(c, 0) + k * A(c, 1) * 4)));
 }
 
-BRIDGE(b_fft_zrip)
+BRIDGE(b_vgathraD)
 {
-    FFTSetup setup = handle_host(A(c, 0));
-    DSPSplitComplex data = split(A(c, 1));
-    if (setup) vDSP_fft_zrip(setup, &data, stride(A(c, 2)), A(c, 3), (FFTDirection)(int32_t)A(c, 4));
+    for (uint32_t k = 0; k < A(c, 4); ++k)
+        gw64(A(c, 2) + k * A(c, 3) * 8, gr64(gr32(A(c, 0) + k * A(c, 1) * 4)));
 }
 
-BRIDGE(b_fft_zipD)
-{
-    FFTSetupD setup = handle_host(A(c, 0));
-    DSPDoubleSplitComplex data = split_double(A(c, 1));
-    if (setup) vDSP_fft_zipD(setup, &data, stride(A(c, 2)), A(c, 3), (FFTDirection)(int32_t)A(c, 4));
-}
+BRIDGE(b_vvfabf) { vvfabsf(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
 
-BRIDGE(b_fft_zripD)
-{
-    FFTSetupD setup = handle_host(A(c, 0));
-    DSPDoubleSplitComplex data = split_double(A(c, 1));
-    if (setup) vDSP_fft_zripD(setup, &data, stride(A(c, 2)), A(c, 3), (FFTDirection)(int32_t)A(c, 4));
-}
-
-BRIDGE(b_ctoz)
-{
-    DSPSplitComplex out = split(A(c, 2));
-    vDSP_ctoz(AP(c, 0), stride(A(c, 1)), &out, stride(A(c, 3)), A(c, 4));
-}
-
-BRIDGE(b_ztoc)
-{
-    DSPSplitComplex in = split(A(c, 0));
-    vDSP_ztoc(&in, stride(A(c, 1)), AP(c, 2), stride(A(c, 3)), A(c, 4));
-}
-
-BRIDGE(b_zvmags)
-{
-    DSPSplitComplex in = split(A(c, 0));
-    vDSP_zvmags(&in, stride(A(c, 1)), AP(c, 2), stride(A(c, 3)), A(c, 4));
-}
-
-BRIDGE(b_vsmul) { vDSP_vsmul(AP(c, 0), stride(A(c, 1)), AP(c, 2), AP(c, 3), stride(A(c, 4)), A(c, 5)); }
-BRIDGE(b_vadd) { vDSP_vadd(AP(c, 0), stride(A(c, 1)), AP(c, 2), stride(A(c, 3)), AP(c, 4), stride(A(c, 5)), A(c, 6)); }
-BRIDGE(b_vmul) { vDSP_vmul(AP(c, 0), stride(A(c, 1)), AP(c, 2), stride(A(c, 3)), AP(c, 4), stride(A(c, 5)), A(c, 6)); }
+#include "veclib_generated.h"
 
 static const struct bridge_def defs[] = {
     BFN("_create_fftsetup", b_create_fftsetup),
@@ -107,29 +75,13 @@ static const struct bridge_def defs[] = {
     BFN("_vDSP_create_fftsetupD", b_create_fftsetupD),
     BFN("_destroy_fftsetupD", b_destroy_fftsetupD),
     BFN("_vDSP_destroy_fftsetupD", b_destroy_fftsetupD),
-    BFN("_fft_zip", b_fft_zip),
-    BFN("_vDSP_fft_zip", b_fft_zip),
-    BFN("_fft_zrip", b_fft_zrip),
-    BFN("_vDSP_fft_zrip", b_fft_zrip),
-    BFN("_fft_zipD", b_fft_zipD),
-    BFN("_vDSP_fft_zipD", b_fft_zipD),
-    BFN("_fft_zripD", b_fft_zripD),
-    BFN("_vDSP_fft_zripD", b_fft_zripD),
-    BFN("_ctoz", b_ctoz),
-    BFN("_vDSP_ctoz", b_ctoz),
-    BFN("_ztoc", b_ztoc),
-    BFN("_vDSP_ztoc", b_ztoc),
-    BFN("_zvmags", b_zvmags),
-    BFN("_vDSP_zvmags", b_zvmags),
-    BFN("_vsmul", b_vsmul),
-    BFN("_vDSP_vsmul", b_vsmul),
-    BFN("_vadd", b_vadd),
-    BFN("_vDSP_vadd", b_vadd),
-    BFN("_vmul", b_vmul),
-    BFN("_vDSP_vmul", b_vmul),
+    BFN("_vDSP_vgathra", b_vgathra),
+    BFN("_vDSP_vgathraD", b_vgathraD),
+    BFN("_vvfabf", b_vvfabf),
 };
 
 void bridge_accelerate_register(void)
 {
+    bridge_register(generated, sizeof(generated) / sizeof(generated[0]));
     bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
 }
