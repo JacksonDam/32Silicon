@@ -2103,7 +2103,7 @@ static struct cocoa_window *cocoa_window_for_port(uint32_t ref)
 
 static void cocoa_rects(struct cocoa_window *w, int16_t content[4], int16_t structure[4])
 {
-    NSRect f = [w->ns frame], inner = [w->ns contentRectForFrameRect:f];
+    NSRect f = s32_mode_guest_frame(w->ns), inner = [w->ns contentRectForFrameRect:f];
     double top = carbon_screen_height();
     int16_t s[4] = {(int16_t)lround(top - NSMaxY(f)), (int16_t)lround(NSMinX(f)), (int16_t)lround(top - NSMinY(f)), (int16_t)lround(NSMaxX(f))};
     int16_t r[4] = {(int16_t)lround(top - NSMaxY(inner)), (int16_t)lround(NSMinX(inner)), (int16_t)lround(top - NSMinY(inner)),

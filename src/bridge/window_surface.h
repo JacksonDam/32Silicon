@@ -14,6 +14,7 @@ NSGraphicsContext *s32_window_surface_beneath(NSWindow *window);
 void s32_window_surface_view_draws(NSView *view, NSRect dirty);
 uint32_t s32_window_surface_pixels(NSWindow *window, int32_t *row_bytes, int *width, int *height);
 void s32_window_surface_opengl_changed(NSWindow *window);
+void s32_window_surface_resized(NSWindow *window);
 void s32_window_surface_drawn(NSWindow *window, BOOL flush, BOOL under_opengl);
 
 struct s32_drawing {
