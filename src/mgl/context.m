@@ -280,6 +280,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     for (int k = 0; k < 4; ++k) [ctx->value_quads[k] release];
     if (ctx->depth_program) mgl_program_release(ctx, ctx->depth_program);
     free(ctx->pipeline_memo);
+    free(ctx->default_vao.others);
     [ctx->fb0_color release];
     [ctx->fb0_depth release];
     if (ctx->presenter) drop_presenter(ctx->presenter);

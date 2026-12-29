@@ -362,7 +362,7 @@ BRIDGE(h_glGetVertexAttribPointerv)
     GLuint index = (GLuint)A(c, 0);
     mgl_glGetVertexAttribPointerv(index, (GLenum)A(c, 1), &p);
     struct mgl_ctx *ctx = mgl_current;
-    int client = ctx && index < MGL_ATTRIBS && !ctx->vao->attribs[index].buffer && p;
+    int client = ctx && index < MGL_ATTRIBS && !mgl_vao_kept(ctx->vao, index, 0)->buffer && p;
     if (A(c, 2)) gw32(A(c, 2), client ? h2g(p) : (uint32_t)(uintptr_t)p);
 }
 

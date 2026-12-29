@@ -1,0 +1,89 @@
+buffer normal VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer normal AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer normal VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer normal VAa: 1 0, arb array array array, glsl array array array
+buffer normal AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer normal AVa: 1 0, arb array array array, glsl array array array
+buffer normal V: 1 0, arb array array array, glsl array array array
+buffer normal A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer normal AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer normal VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+buffer color VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer color AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer color VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer color VAa: 1 0, arb array array array, glsl array array array
+buffer color AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer color AVa: 1 0, arb array array array, glsl array array array
+buffer color V: 1 0, arb array array array, glsl array array array
+buffer color A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer color AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer color VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+buffer secondary VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer secondary AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer secondary VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer secondary VAa: 1 0, arb array array array, glsl array array array
+buffer secondary AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer secondary AVa: 1 0, arb array array array, glsl array array array
+buffer secondary V: 1 0, arb array array array, glsl array array array
+buffer secondary A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer secondary AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer secondary VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+buffer texcoord VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer texcoord AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer texcoord VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer texcoord VAa: 1 0, arb array array array, glsl array array array
+buffer texcoord AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer texcoord AVa: 1 0, arb array array array, glsl array array array
+buffer texcoord V: 1 0, arb array array array, glsl array array array
+buffer texcoord A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+buffer texcoord AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+buffer texcoord VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+memory normal VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory normal AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory normal VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory normal VAa: 1 0, arb array array array, glsl array array array
+memory normal AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory normal AVa: 1 0, arb array array array, glsl array array array
+memory normal V: 1 0, arb array array array, glsl array array array
+memory normal A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory normal AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory normal VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+memory color VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory color AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory color VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory color VAa: 1 0, arb array array array, glsl array array array
+memory color AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory color AVa: 1 0, arb array array array, glsl array array array
+memory color V: 1 0, arb array array array, glsl array array array
+memory color A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory color AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory color VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+memory secondary VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory secondary AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory secondary VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory secondary VAa: 1 0, arb array array array, glsl array array array
+memory secondary AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory secondary AVa: 1 0, arb array array array, glsl array array array
+memory secondary V: 1 0, arb array array array, glsl array array array
+memory secondary A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory secondary AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory secondary VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+memory texcoord VA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory texcoord AV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory texcoord VAv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory texcoord VAa: 1 0, arb array array array, glsl array array array
+memory texcoord AVv: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory texcoord AVa: 1 0, arb array array array, glsl array array array
+memory texcoord V: 1 0, arb array array array, glsl array array array
+memory texcoord A: 0 1, arb attribute attribute attribute, glsl attribute attribute attribute
+memory texcoord AVvV: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+memory texcoord VAaA: 1 1, arb array array array, arb attribute attribute attribute, glsl array array array, glsl attribute attribute attribute
+  changed: other, restored: array attribute, listed: other, error 0
+pointers 1 1

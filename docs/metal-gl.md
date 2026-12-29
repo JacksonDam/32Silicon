@@ -159,6 +159,11 @@ bits in `ctx->detour` (`variants.m`), and a draw tests that word once.
   is less aligned than the stride goes into the pipeline's vertex descriptor.
   Arrays of doubles, and of 32-bit integers a shader reads as floats, are turned
   into floats for each draw.
+- The arrays of the fixed pipeline (`glVertexPointer`, `glNormalPointer`, …) and
+  those of `glVertexAttribPointer` are separate, with a switch and a pointer each.
+  A shader gets the kind it names; only for positions does the other kind step in
+  when the named one is off, as with Apple's OpenGL (`mgl_vao_choose`; the tests
+  `gl_position_arrays` and `gl_attribute_arrays` hold what Apple's draws).
 - Depths to compare with are kept between 0 and 1 as GL does for 16 and 24 bits;
   textures of 32 bits get a variant that leaves them alone. Another variant
   applies `GL_DEPTH_TEXTURE_MODE` to `shadow2D`.

@@ -203,11 +203,21 @@ static inline int mgl_attrib_turned(const struct mgl_attrib *a)
     return a->type == GL_DOUBLE || (!a->integer && (a->type == GL_INT || a->type == GL_UNSIGNED_INT));
 }
 
+struct mgl_ctx;
+
+/* Every place has an array of the fixed pipeline, as glVertexPointer sets it, and one of glVertexAttribPointer. attribs holds the one
+   that is drawn with, and fixed tells for each place which it is. The other ones exist once a program has used both kinds. */
 struct mgl_vao {
     uint32_t name;
-    struct mgl_attrib attribs[MGL_ATTRIBS];
+    uint16_t fixed;
+    uint8_t used;
+    struct mgl_attrib attribs[MGL_ATTRIBS], *others;
     struct mgl_buffer *elements;
 };
+
+struct mgl_attrib *mgl_vao_array(struct mgl_vao *v, unsigned index, int fixed);
+const struct mgl_attrib *mgl_vao_kept(const struct mgl_vao *v, unsigned index, int fixed);
+void mgl_vao_choose(struct mgl_ctx *ctx);
 
 struct mgl_shader {
     uint32_t name;
@@ -303,6 +313,8 @@ struct mgl_program {
     int ncopies;
     int counts; /* it reads gl_VertexID or gl_PrimitiveID */
     unsigned serial;
+    unsigned arrays_serial; /* what serial was when these were found out, plus 1 */
+    uint16_t arrays_read, arrays_fixed;
     struct mgl_capture *capture;
     id<MTLFunction> points;
     struct mgl_lines *lines;
@@ -620,6 +632,7 @@ int mgl_w_array_ok(uint32_t index, uint32_t pointer);
 void mgl_w_note_enable(uint32_t index, int on);
 int mgl_w_draw_ok(void);
 void mgl_w_note_client_unit(uint32_t unit);
+enum { MGL_W_FIXED = 32 }; /* where the arrays of the fixed pipeline start in sh_client and sh_enabled */
 uint32_t mgl_w_texcoord_index(void);
 void mgl_w_note_client_state(uint32_t cap, int on);
 void mgl_w_drain(struct mgl_ctx *ctx);

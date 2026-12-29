@@ -46,8 +46,9 @@ BIND_HOOKS['glBufferParameteriAPPLE'] = 'mgl_w_note_serial(A(c, 0), A(c, 1), A(c
 BIND_HOOKS['glClientActiveTexture'] = 'mgl_w_note_client_unit(A(c, 0));'
 BIND_HOOKS['glClientActiveTextureARB'] = 'mgl_w_note_client_unit(A(c, 0));'
 POINTER_INDEX = {'glVertexAttribPointer': 'A(c, 0)', 'glVertexAttribPointerARB': 'A(c, 0)', 'glVertexAttribIPointer': 'A(c, 0)',
-                 'glVertexPointer': '0', 'glNormalPointer': '2', 'glColorPointer': '3', 'glSecondaryColorPointer': '4',
-                 'glSecondaryColorPointerEXT': '4', 'glFogCoordPointer': '5', 'glFogCoordPointerEXT': '5',
+                 'glVertexPointer': 'MGL_W_FIXED', 'glNormalPointer': 'MGL_W_FIXED + 2', 'glColorPointer': 'MGL_W_FIXED + 3',
+                 'glSecondaryColorPointer': 'MGL_W_FIXED + 4', 'glSecondaryColorPointerEXT': 'MGL_W_FIXED + 4',
+                 'glFogCoordPointer': 'MGL_W_FIXED + 5', 'glFogCoordPointerEXT': 'MGL_W_FIXED + 5',
                  'glTexCoordPointer': 'mgl_w_texcoord_index()'}
 
 

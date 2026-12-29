@@ -278,6 +278,7 @@ static int stands_alone(struct mgl_ctx *ctx, struct mgl_joined *j, GLenum mode, 
 
 static struct mgl_joined *joinable(struct mgl_ctx *ctx, GLenum mode)
 {
+    if (__builtin_expect(ctx->vao->others != NULL, 0)) mgl_vao_choose(ctx);
     struct mgl_ffp *f = ctx->ffp;
     const struct mgl_attrib *position = &ctx->vao->attribs[MGL_ATTRIB_VERTEX];
     if (!f || (position->enabled && position->buffer)) return NULL;
@@ -363,6 +364,7 @@ void mgl_joined_free(struct mgl_joined *j)
 /* Many short draws from buffers: only their indices are gathered. */
 static uint32_t *gather(struct mgl_ctx *ctx, GLenum mode, const GLsizei *count, GLsizei draws)
 {
+    if (__builtin_expect(ctx->vao->others != NULL, 0)) mgl_vao_choose(ctx);
     if (draws < 2 || mode < GL_TRIANGLES || mode > GL_POLYGON || mgl_polygon_detour(ctx) || ctx->primitive_restart || mgl_draw_counts(ctx) || mgl_client_arrays_needed(ctx)) return NULL;
     size_t vertices = 0, indices = 0;
     for (GLsizei k = 0; k < draws; ++k)

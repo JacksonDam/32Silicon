@@ -638,6 +638,8 @@ static void unbind_buffer(struct mgl_ctx *ctx, struct mgl_buffer *b)
         if (ctx->transform.bindings[k].buffer == b) ctx->transform.bindings[k].buffer = NULL;
     for (int k = 0; k < MGL_ATTRIBS; ++k)
         if (ctx->vao->attribs[k].buffer == b) ctx->vao->attribs[k].buffer = NULL;
+    for (int k = 0; ctx->vao->others && k < MGL_ATTRIBS; ++k)
+        if (ctx->vao->others[k].buffer == b) ctx->vao->others[k].buffer = NULL;
 }
 
 void mgl_glDeleteBuffers(GLsizei n, const GLuint *names)
@@ -694,6 +696,7 @@ void mgl_glDeleteVertexArrays(GLsizei n, const GLuint *names)
         struct mgl_vao *v = mgl_names_remove(&ctx->vaos, names[k]);
         if (!v) continue;
         if (ctx->vao == v) ctx->vao = &ctx->default_vao;
+        free(v->others);
         free(v);
     }
 }
@@ -704,6 +707,61 @@ GLboolean mgl_glIsVertexArray(GLuint name)
     return (GLboolean)(mgl_names_get(&ctx->vaos, name) != NULL);
 }
 
+struct mgl_attrib *mgl_vao_array(struct mgl_vao *v, unsigned index, int fixed)
+{
+    if (!v->used) {
+        v->used = 1;
+        v->fixed = fixed ? 0xffff : 0;
+    }
+    if ((v->fixed >> index & 1) == fixed) return &v->attribs[index];
+    if (!v->others) v->others = calloc(MGL_ATTRIBS, sizeof(*v->others));
+    return &v->others[index];
+}
+
+const struct mgl_attrib *mgl_vao_kept(const struct mgl_vao *v, unsigned index, int fixed)
+{
+    static const struct mgl_attrib none;
+    if (!v->used || (v->fixed >> index & 1) == fixed) return &v->attribs[index];
+    return v->others ? &v->others[index] : &none;
+}
+
+static void arrays_of(struct mgl_program *p)
+{
+    p->arrays_read = p->arrays_fixed = 0;
+    for (int k = 0; k < p->sl.nattributes; ++k) {
+        const struct mgl_sl_attribute *a = &p->sl.attributes[k];
+        if (a->location < 0 || a->location >= MGL_ATTRIBS) continue;
+        p->arrays_read |= (uint16_t)(1u << a->location);
+        if (!strncmp(a->name, "mgl_", 4) && strncmp(a->name, "mgl_Attrib", 10)) p->arrays_fixed |= (uint16_t)(1u << a->location);
+    }
+    p->arrays_serial = p->serial + 1;
+}
+
+/* Puts the arrays that the vertex program reads into attribs. Positions may come from either kind, weights too. */
+void mgl_vao_choose(struct mgl_ctx *ctx)
+{
+    struct mgl_vao *v = ctx->vao;
+    struct mgl_program *p = mgl_vertex_stage(ctx);
+    if (p && p->arrays_serial != p->serial + 1) arrays_of(p);
+    unsigned read = p ? p->arrays_read : 0, flip = 0;
+    for (unsigned k = 0; k < MGL_ATTRIBS; ++k) {
+        const struct mgl_attrib *here = &v->attribs[k], *there = &v->others[k];
+        int fixed = v->fixed >> k & 1, want = p ? p->arrays_fixed >> k & 1 : fixed;
+        if (!(read >> k & 1)) flip |= (unsigned)(ctx->listing && !here->enabled && there->enabled) << k;
+        else if (k == MGL_ATTRIB_VERTEX || (k == MGL_ATTRIB_WEIGHT && !want)) flip |= (unsigned)(want == fixed ? !here->enabled && there->enabled : there->enabled || !here->enabled) << k;
+        else flip |= (unsigned)(want != fixed) << k;
+    }
+    if (!flip) return;
+    for (unsigned k = 0; k < MGL_ATTRIBS; ++k) {
+        if (!(flip >> k & 1)) continue;
+        struct mgl_attrib a = v->attribs[k];
+        v->attribs[k] = v->others[k];
+        v->others[k] = a;
+    }
+    v->fixed ^= (uint16_t)flip;
+    ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
+}
+
 void mgl_glEnableVertexAttribArray(GLuint index)
 {
     CTX;
@@ -711,7 +769,7 @@ void mgl_glEnableVertexAttribArray(GLuint index)
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
-    ctx->vao->attribs[index].enabled = 1;
+    mgl_vao_array(ctx->vao, index, 0)->enabled = 1;
     ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
 }
 
@@ -722,7 +780,8 @@ void mgl_glDisableVertexAttribArray(GLuint index)
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
-    ctx->vao->attribs[index].enabled = 0;
+    if (!mgl_vao_kept(ctx->vao, index, 0)->enabled) return;
+    mgl_vao_array(ctx->vao, index, 0)->enabled = 0;
     ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
 }
 
@@ -737,7 +796,7 @@ static void attrib_pointer(GLuint index, GLint size, GLenum type, GLboolean norm
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
-    struct mgl_attrib *a = &ctx->vao->attribs[index];
+    struct mgl_attrib *a = mgl_vao_array(ctx->vao, index, 0);
     a->buffer = ctx->array_buffer;
     a->size = size;
     a->type = type;
@@ -770,7 +829,8 @@ void mgl_glVertexAttribDivisor(GLuint index, GLuint divisor)
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
-    ctx->vao->attribs[index].divisor = divisor;
+    if (mgl_vao_kept(ctx->vao, index, 0)->divisor == divisor) return;
+    mgl_vao_array(ctx->vao, index, 0)->divisor = divisor;
     ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
 }
 
@@ -813,7 +873,7 @@ void mgl_glGetVertexAttribiv(GLuint index, GLenum pname, GLint *out)
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
-    struct mgl_attrib *a = &ctx->vao->attribs[index];
+    const struct mgl_attrib *a = mgl_vao_kept(ctx->vao, index, 0);
     switch (pname) {
     case GL_VERTEX_ATTRIB_ARRAY_ENABLED: *out = a->enabled; break;
     case GL_VERTEX_ATTRIB_ARRAY_SIZE: *out = a->size ? a->size : 4; break;
@@ -857,7 +917,7 @@ void mgl_glGetVertexAttribPointerv(GLuint index, GLenum pname, GLvoid **out)
         mgl_error(ctx, GL_INVALID_ENUM);
         return;
     }
-    *out = (GLvoid *)ctx->vao->attribs[index].offset;
+    *out = (GLvoid *)mgl_vao_kept(ctx->vao, index, 0)->offset;
 }
 
 /* integer attributes: the bits of the integers in the place of the floats */

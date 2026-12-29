@@ -834,7 +834,7 @@ static int fetch(const struct mgl_attrib *a, GLint i, float *v)
 
 static int short_weights(struct mgl_ctx *ctx)
 {
-    const struct mgl_attrib *a = &ctx->vao->attribs[MGL_ATTRIB_WEIGHT];
+    const struct mgl_attrib *a = mgl_vao_kept(ctx->vao, MGL_ATTRIB_WEIGHT, 1);
     return ctx->ffp->s.vertex_blend && a->enabled && a->size < 4;
 }
 
@@ -849,6 +849,7 @@ void mgl_glArrayElement(GLint i)
 {
     struct mgl_ctx *ctx = mgl_current;
     if (!ctx || !ctx->ffp) return;
+    if (__builtin_expect(ctx->vao->others != NULL, 0)) mgl_vao_choose(ctx);
     float v[4];
     if (fetch(&ctx->ffp->edge_flags, i, v)) mgl_glEdgeFlag(v[0] != 0);
     for (int loc = MGL_ATTRIBS - 1; loc >= 0; --loc) {
@@ -926,6 +927,7 @@ int mgl_client_arrays(struct mgl_ctx *ctx, GLint lo, GLint hi)
     }
     if (!nown) return 0;
     f->shadow = *v;
+    f->shadow.others = NULL;
     f->shadow_saved = v;
     size_t count = (size_t)(hi - lo) + 1;
     for (int k = 0; k < nown; ++k) {
@@ -1039,6 +1041,7 @@ int mgl_picked_arrays(struct mgl_ctx *ctx, GLint base, const uint32_t *picks, GL
     if (!f || f->shadowed || count <= 0) return 0;
     mgl_arrays_readable(ctx);
     f->shadow = *ctx->vao;
+    f->shadow.others = NULL;
     f->shadow_saved = ctx->vao;
     for (int k = 0; k < MGL_ATTRIBS; ++k) {
         struct mgl_attrib *a = &f->shadow.attribs[k];
@@ -1111,6 +1114,7 @@ struct mgl_kept_draw *mgl_keep_draw(struct mgl_ctx *ctx, GLint first, GLsizei co
     struct mgl_kept_draw *d = calloc(1, sizeof(*d));
     d->vao = *ctx->vao;
     d->vao.elements = NULL;
+    d->vao.others = NULL;
     d->edge_flags = ctx->ffp->edge_flags;
     d->count = count;
     GLint lo = first;

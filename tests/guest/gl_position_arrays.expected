@@ -1,0 +1,140 @@
+fixed            VP     vertex        array 1 attribute 0 error 0
+fixed            AG     attribute     array 0 attribute 1 error 0
+fixed            G      nothing       array 0 attribute 0 error 0
+fixed            P      nothing       array 0 attribute 0 error 0
+fixed            VG     old vertex    array 1 attribute 0 error 0
+fixed            AP     old attribute array 0 attribute 1 error 0
+fixed            VAG    old vertex    array 1 attribute 1 error 0
+fixed            AVG    old vertex    array 1 attribute 1 error 0
+fixed            AGv    attribute     array 0 attribute 1 error 0
+fixed            VAGv   attribute     array 0 attribute 1 error 0
+fixed            VPa    vertex        array 1 attribute 0 error 0
+fixed            VAPa   vertex        array 1 attribute 0 error 0
+fixed            VAPG   vertex        array 1 attribute 1 error 0
+fixed            VAGP   vertex        array 1 attribute 1 error 0
+fixed            VPG    vertex        array 1 attribute 0 error 0
+fixed            VGP    vertex        array 1 attribute 0 error 0
+fixed            AGP    attribute     array 0 attribute 1 error 0
+fixed            APG    attribute     array 0 attribute 1 error 0
+fixed            VPAGa  vertex        array 1 attribute 0 error 0
+fixed            VPAGv  attribute     array 0 attribute 1 error 0
+fixed            AGVPa  vertex        array 1 attribute 0 error 0
+fixed            AGVPv  attribute     array 0 attribute 1 error 0
+fixed            GA     attribute     array 0 attribute 1 error 0
+fixed            PV     vertex        array 1 attribute 0 error 0
+fixed            PGA    attribute     array 0 attribute 1 error 0
+fixed            PGV    vertex        array 1 attribute 0 error 0
+fixed            GPA    attribute     array 0 attribute 1 error 0
+fixed            GPV    vertex        array 1 attribute 0 error 0
+arb position     VP     vertex        array 1 attribute 0 error 0
+arb position     AG     attribute     array 0 attribute 1 error 0
+arb position     G      nothing       array 0 attribute 0 error 0
+arb position     P      nothing       array 0 attribute 0 error 0
+arb position     VG     old vertex    array 1 attribute 0 error 0
+arb position     AP     old attribute array 0 attribute 1 error 0
+arb position     VAG    old vertex    array 1 attribute 1 error 0
+arb position     AVG    old vertex    array 1 attribute 1 error 0
+arb position     AGv    attribute     array 0 attribute 1 error 0
+arb position     VAGv   attribute     array 0 attribute 1 error 0
+arb position     VPa    vertex        array 1 attribute 0 error 0
+arb position     VAPa   vertex        array 1 attribute 0 error 0
+arb position     VAPG   vertex        array 1 attribute 1 error 0
+arb position     VAGP   vertex        array 1 attribute 1 error 0
+arb position     VPG    vertex        array 1 attribute 0 error 0
+arb position     VGP    vertex        array 1 attribute 0 error 0
+arb position     AGP    attribute     array 0 attribute 1 error 0
+arb position     APG    attribute     array 0 attribute 1 error 0
+arb position     VPAGa  vertex        array 1 attribute 0 error 0
+arb position     VPAGv  attribute     array 0 attribute 1 error 0
+arb position     AGVPa  vertex        array 1 attribute 0 error 0
+arb position     AGVPv  attribute     array 0 attribute 1 error 0
+arb position     GA     attribute     array 0 attribute 1 error 0
+arb position     PV     vertex        array 1 attribute 0 error 0
+arb position     PGA    attribute     array 0 attribute 1 error 0
+arb position     PGV    vertex        array 1 attribute 0 error 0
+arb position     GPA    attribute     array 0 attribute 1 error 0
+arb position     GPV    vertex        array 1 attribute 0 error 0
+arb attrib 0     VP     vertex        array 1 attribute 0 error 0
+arb attrib 0     AG     attribute     array 0 attribute 1 error 0
+arb attrib 0     G      nothing       array 0 attribute 0 error 0
+arb attrib 0     P      nothing       array 0 attribute 0 error 0
+arb attrib 0     VG     old vertex    array 1 attribute 0 error 0
+arb attrib 0     AP     old attribute array 0 attribute 1 error 0
+arb attrib 0     VAG    attribute     array 1 attribute 1 error 0
+arb attrib 0     AVG    attribute     array 1 attribute 1 error 0
+arb attrib 0     AGv    attribute     array 0 attribute 1 error 0
+arb attrib 0     VAGv   attribute     array 0 attribute 1 error 0
+arb attrib 0     VPa    vertex        array 1 attribute 0 error 0
+arb attrib 0     VAPa   vertex        array 1 attribute 0 error 0
+arb attrib 0     VAPG   attribute     array 1 attribute 1 error 0
+arb attrib 0     VAGP   attribute     array 1 attribute 1 error 0
+arb attrib 0     VPG    vertex        array 1 attribute 0 error 0
+arb attrib 0     VGP    vertex        array 1 attribute 0 error 0
+arb attrib 0     AGP    attribute     array 0 attribute 1 error 0
+arb attrib 0     APG    attribute     array 0 attribute 1 error 0
+arb attrib 0     VPAGa  vertex        array 1 attribute 0 error 0
+arb attrib 0     VPAGv  attribute     array 0 attribute 1 error 0
+arb attrib 0     AGVPa  vertex        array 1 attribute 0 error 0
+arb attrib 0     AGVPv  attribute     array 0 attribute 1 error 0
+arb attrib 0     GA     attribute     array 0 attribute 1 error 0
+arb attrib 0     PV     vertex        array 1 attribute 0 error 0
+arb attrib 0     PGA    attribute     array 0 attribute 1 error 0
+arb attrib 0     PGV    vertex        array 1 attribute 0 error 0
+arb attrib 0     GPA    attribute     array 0 attribute 1 error 0
+arb attrib 0     GPV    vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   VP     vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   AG     attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   G      nothing       array 0 attribute 0 error 0
+glsl gl_Vertex   P      nothing       array 0 attribute 0 error 0
+glsl gl_Vertex   VG     old vertex    array 1 attribute 0 error 0
+glsl gl_Vertex   AP     old attribute array 0 attribute 1 error 0
+glsl gl_Vertex   VAG    old vertex    array 1 attribute 1 error 0
+glsl gl_Vertex   AVG    old vertex    array 1 attribute 1 error 0
+glsl gl_Vertex   AGv    attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   VAGv   attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   VPa    vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   VAPa   vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   VAPG   vertex        array 1 attribute 1 error 0
+glsl gl_Vertex   VAGP   vertex        array 1 attribute 1 error 0
+glsl gl_Vertex   VPG    vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   VGP    vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   AGP    attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   APG    attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   VPAGa  vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   VPAGv  attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   AGVPa  vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   AGVPv  attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   GA     attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   PV     vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   PGA    attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   PGV    vertex        array 1 attribute 0 error 0
+glsl gl_Vertex   GPA    attribute     array 0 attribute 1 error 0
+glsl gl_Vertex   GPV    vertex        array 1 attribute 0 error 0
+glsl attribute 0 VP     vertex        array 1 attribute 0 error 0
+glsl attribute 0 AG     attribute     array 0 attribute 1 error 0
+glsl attribute 0 G      nothing       array 0 attribute 0 error 0
+glsl attribute 0 P      nothing       array 0 attribute 0 error 0
+glsl attribute 0 VG     old vertex    array 1 attribute 0 error 0
+glsl attribute 0 AP     old attribute array 0 attribute 1 error 0
+glsl attribute 0 VAG    attribute     array 1 attribute 1 error 0
+glsl attribute 0 AVG    attribute     array 1 attribute 1 error 0
+glsl attribute 0 AGv    attribute     array 0 attribute 1 error 0
+glsl attribute 0 VAGv   attribute     array 0 attribute 1 error 0
+glsl attribute 0 VPa    vertex        array 1 attribute 0 error 0
+glsl attribute 0 VAPa   vertex        array 1 attribute 0 error 0
+glsl attribute 0 VAPG   attribute     array 1 attribute 1 error 0
+glsl attribute 0 VAGP   attribute     array 1 attribute 1 error 0
+glsl attribute 0 VPG    vertex        array 1 attribute 0 error 0
+glsl attribute 0 VGP    vertex        array 1 attribute 0 error 0
+glsl attribute 0 AGP    attribute     array 0 attribute 1 error 0
+glsl attribute 0 APG    attribute     array 0 attribute 1 error 0
+glsl attribute 0 VPAGa  vertex        array 1 attribute 0 error 0
+glsl attribute 0 VPAGv  attribute     array 0 attribute 1 error 0
+glsl attribute 0 AGVPa  vertex        array 1 attribute 0 error 0
+glsl attribute 0 AGVPv  attribute     array 0 attribute 1 error 0
+glsl attribute 0 GA     attribute     array 0 attribute 1 error 0
+glsl attribute 0 PV     vertex        array 1 attribute 0 error 0
+glsl attribute 0 PGA    attribute     array 0 attribute 1 error 0
+glsl attribute 0 PGV    vertex        array 1 attribute 0 error 0
+glsl attribute 0 GPA    attribute     array 0 attribute 1 error 0
+glsl attribute 0 GPV    vertex        array 1 attribute 0 error 0

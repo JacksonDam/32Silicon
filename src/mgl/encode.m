@@ -950,10 +950,12 @@ void mgl_w_buffers_left(struct mgl_ctx *ctx, uint32_t n, const uint32_t *names)
 void mgl_w_note_arrays(struct mgl_ctx *ctx)
 {
     const struct mgl_vao *vaos[] = {ctx->vao, &ctx->default_vao};
-    for (unsigned k = 0; k < 2 * MGL_ATTRIBS; ++k) {
-        const struct mgl_attrib *a = &vaos[k / MGL_ATTRIBS]->attribs[k % MGL_ATTRIBS];
-        if (a->enabled) ctx->sh_enabled |= 1ull << k % MGL_ATTRIBS;
-        if (!a->buffer && a->offset) ctx->sh_client |= 1ull << k % MGL_ATTRIBS;
+    for (unsigned k = 0; k < 4 * MGL_ATTRIBS; ++k) {
+        int fixed = k / MGL_ATTRIBS & 1;
+        const struct mgl_attrib *a = mgl_vao_kept(vaos[k / MGL_ATTRIBS / 2], k % MGL_ATTRIBS, fixed);
+        uint64_t bit = 1ull << (k % MGL_ATTRIBS + (fixed ? MGL_W_FIXED : 0));
+        if (a->enabled) ctx->sh_enabled |= bit;
+        if (!a->buffer && a->offset) ctx->sh_client |= bit;
     }
 }
 
@@ -1064,18 +1066,18 @@ void mgl_w_note_client_unit(uint32_t unit)
 
 uint32_t mgl_w_texcoord_index(void)
 {
-    return 8 + mgl_current->sh_client_unit;
+    return MGL_W_FIXED + 8 + mgl_current->sh_client_unit;
 }
 
 void mgl_w_note_client_state(uint32_t cap, int on)
 {
     uint32_t index;
     switch (cap) {
-    case 0x8074 /* GL_VERTEX_ARRAY */: index = 0; break;
-    case 0x8075 /* GL_NORMAL_ARRAY */: index = 2; break;
-    case 0x8076 /* GL_COLOR_ARRAY */: index = 3; break;
-    case 0x845E /* GL_SECONDARY_COLOR_ARRAY */: index = 4; break;
-    case 0x8457 /* GL_FOG_COORD_ARRAY */: index = 5; break;
+    case 0x8074 /* GL_VERTEX_ARRAY */: index = MGL_W_FIXED; break;
+    case 0x8075 /* GL_NORMAL_ARRAY */: index = MGL_W_FIXED + 2; break;
+    case 0x8076 /* GL_COLOR_ARRAY */: index = MGL_W_FIXED + 3; break;
+    case 0x845E /* GL_SECONDARY_COLOR_ARRAY */: index = MGL_W_FIXED + 4; break;
+    case 0x8457 /* GL_FOG_COORD_ARRAY */: index = MGL_W_FIXED + 5; break;
     case 0x8078 /* GL_TEXTURE_COORD_ARRAY */: index = mgl_w_texcoord_index(); break;
     default: return;
     }

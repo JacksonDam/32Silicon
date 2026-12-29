@@ -1661,6 +1661,7 @@ static void draw_arrays(GLenum mode, GLint first, GLsizei count, GLsizei instanc
         return;
     }
     if (ctx->imm_pending) mgl_imm_flush(ctx);
+    if (__builtin_expect(ctx->vao->others != NULL, 0)) mgl_vao_choose(ctx);
     if (__builtin_expect((ctx->detour | (mode == GL_POINTS)) != 0, 0) && mgl_detour(ctx, mode, first, count, 0, NULL, instances)) return;
     int shadow = mgl_client_arrays(ctx, first, first + count - 1);
     GLint start = shadow ? 0 : first;
@@ -1726,6 +1727,7 @@ static void draw_elements(GLenum mode, GLsizei count, GLenum type, const GLvoid 
     const uint8_t *src = eb ? (eb->data ? eb->data + (uintptr_t)indices : NULL) : (const uint8_t *)indices;
     if (!src) return;
     if (ctx->imm_pending) mgl_imm_flush(ctx);
+    if (__builtin_expect(ctx->vao->others != NULL, 0)) mgl_vao_choose(ctx);
     if (__builtin_expect((ctx->detour | (mode == GL_POINTS)) != 0, 0)) {
         GLsizei n = eb ? readable_indices(ctx, eb, indices, type, count) : count;
         if (!n || mgl_detour(ctx, mode, base_vertex, n, type, src, instances)) return;

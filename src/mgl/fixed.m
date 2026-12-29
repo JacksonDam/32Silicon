@@ -688,7 +688,7 @@ int mgl_ffp_is_enabled(struct mgl_ctx *ctx, GLenum cap, GLboolean *out)
             }
             return 0;
         }
-        *out = ctx->vao->attribs[index].enabled != 0;
+        *out = mgl_vao_kept(ctx->vao, index, 1)->enabled != 0;
     }
     return 1;
 }
@@ -1207,8 +1207,8 @@ void mgl_glEnableClientState(GLenum array)
         return;
     }
     if (index == MGL_ATTRIB_WEIGHT) ctx->ffp->key_valid = 0;
-    if (!ctx->vao->attribs[index].enabled) {
-        ctx->vao->attribs[index].enabled = 1;
+    if (!mgl_vao_kept(ctx->vao, index, 1)->enabled) {
+        mgl_vao_array(ctx->vao, index, 1)->enabled = 1;
         ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
     }
 }
@@ -1227,8 +1227,8 @@ void mgl_glDisableClientState(GLenum array)
         return;
     }
     if (index == MGL_ATTRIB_WEIGHT) ctx->ffp->key_valid = 0;
-    if (ctx->vao->attribs[index].enabled) {
-        ctx->vao->attribs[index].enabled = 0;
+    if (mgl_vao_kept(ctx->vao, index, 1)->enabled) {
+        mgl_vao_array(ctx->vao, index, 1)->enabled = 0;
         ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
     }
 }
@@ -1252,7 +1252,7 @@ static void pointer(struct mgl_ctx *ctx, unsigned index, GLint size, GLenum type
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
-    struct mgl_attrib *a = &ctx->vao->attribs[index];
+    struct mgl_attrib *a = mgl_vao_array(ctx->vao, index, 1);
     a->buffer = ctx->array_buffer;
     a->size = size;
     a->type = type;
@@ -1429,15 +1429,15 @@ void mgl_glInterleavedArrays(GLenum format, GLsizei stride, const GLvoid *data)
     if (!stride) stride = size;
     const uint8_t *base = data;
     unsigned unit = MGL_ATTRIB_TEXCOORD0 + (ctx->ffp->client_unit & 7);
-    struct mgl_attrib *a = ctx->vao->attribs;
-    a[unit].enabled = tc != 0;
-    a[MGL_ATTRIB_COLOR].enabled = cs != 0;
-    a[MGL_ATTRIB_NORMAL].enabled = ns != 0;
-    a[MGL_ATTRIB_VERTEX].enabled = 1;
-    a[MGL_ATTRIB_SECONDARY_COLOR].enabled = 0;
-    a[MGL_ATTRIB_FOG_COORD].enabled = 0;
-    for (int k = 0; k < MGL_FFP_UNITS; ++k)
-        if (MGL_ATTRIB_TEXCOORD0 + (unsigned)k != unit) a[MGL_ATTRIB_TEXCOORD0 + k].enabled = 0;
+    struct mgl_vao *v = ctx->vao;
+    mgl_vao_array(v, unit, 1)->enabled = tc != 0;
+    mgl_vao_array(v, MGL_ATTRIB_COLOR, 1)->enabled = cs != 0;
+    mgl_vao_array(v, MGL_ATTRIB_NORMAL, 1)->enabled = ns != 0;
+    mgl_vao_array(v, MGL_ATTRIB_VERTEX, 1)->enabled = 1;
+    mgl_vao_array(v, MGL_ATTRIB_SECONDARY_COLOR, 1)->enabled = 0;
+    mgl_vao_array(v, MGL_ATTRIB_FOG_COORD, 1)->enabled = 0;
+    for (unsigned k = MGL_ATTRIB_TEXCOORD0; k < MGL_ATTRIB_TEXCOORD0 + MGL_FFP_UNITS; ++k)
+        if (k != unit) mgl_vao_array(v, k, 1)->enabled = 0;
     if (tc) pointer(ctx, unit, tc, GL_FLOAT, GL_FALSE, stride, base);
     if (cs) pointer(ctx, MGL_ATTRIB_COLOR, cs, ctype, ctype != GL_FLOAT, stride, base + pc);
     if (ns) pointer(ctx, MGL_ATTRIB_NORMAL, 3, GL_FLOAT, GL_FALSE, stride, base + pn);
@@ -1499,7 +1499,7 @@ void *mgl_ffp_pointer(GLenum pname)
     case GL_TEXTURE_COORD_ARRAY_POINTER: index = MGL_ATTRIB_TEXCOORD0 + (ctx->ffp->client_unit & 7); break;
     default: return NULL;
     }
-    return (void *)ctx->vao->attribs[index].offset;
+    return (void *)mgl_vao_kept(ctx->vao, index, 1)->offset;
 }
 
 int mgl_ffp_pointer_is_offset(GLenum pname)
@@ -1520,7 +1520,7 @@ int mgl_ffp_pointer_is_offset(GLenum pname)
     case GL_TEXTURE_COORD_ARRAY_POINTER: index = MGL_ATTRIB_TEXCOORD0 + (ctx->ffp->client_unit & 7); break;
     default: return 0;
     }
-    return ctx->vao->attribs[index].buffer != NULL;
+    return mgl_vao_kept(ctx->vao, index, 1)->buffer != NULL;
 }
 
 /* attribute stacks */
@@ -1937,6 +1937,10 @@ void mgl_glPushClientAttrib(GLbitfield mask)
     struct mgl_client_frame *c = malloc(sizeof(*c));
     c->mask = mask;
     memcpy(c->attribs, ctx->vao->attribs, sizeof(c->attribs));
+    c->fixed = ctx->vao->fixed;
+    c->used = ctx->vao->used;
+    c->both = ctx->vao->others != NULL;
+    if (c->both) memcpy(c->others, ctx->vao->others, sizeof(c->others));
     c->edge_flags = f->edge_flags;
     c->indices = f->indices;
     c->client_unit = f->client_unit;
@@ -1971,7 +1975,13 @@ void mgl_glPopClientAttrib(void)
     }
     struct mgl_client_frame *c = f->client_stack[--f->client_depth];
     if (c->mask & GL_CLIENT_VERTEX_ARRAY_BIT) {
-        memcpy(ctx->vao->attribs, c->attribs, sizeof(c->attribs));
+        struct mgl_vao *v = ctx->vao;
+        memcpy(v->attribs, c->attribs, sizeof(c->attribs));
+        v->fixed = c->fixed;
+        v->used = c->used;
+        if (c->both && !v->others) v->others = malloc(sizeof(c->others));
+        if (c->both) memcpy(v->others, c->others, sizeof(c->others));
+        else if (v->others) memset(v->others, 0, sizeof(c->others));
         f->edge_flags = c->edge_flags;
         f->indices = c->indices;
         f->client_unit = c->client_unit;
@@ -2038,7 +2048,7 @@ static int array_query(struct mgl_ctx *ctx, GLenum pname, GLdouble *f, int *coun
     for (size_t k = 0; k < sizeof(arrays) / sizeof(arrays[0]); ++k) {
         unsigned index = arrays[k].index;
         if (index == MGL_ATTRIB_TEXCOORD0) index += ctx->ffp->client_unit & 7;
-        const struct mgl_attrib *a = &ctx->vao->attribs[index];
+        const struct mgl_attrib *a = mgl_vao_kept(ctx->vao, index, 1);
         int own = index == MGL_ATTRIB_POINT_SIZE ? 4 : index == MGL_ATTRIB_WEIGHT ? mgl_attrib_bytes(a) : 0;
         *is_int = 1;
         if (pname == arrays[k].size && pname) return put1(f, count, a->size ? a->size : index == MGL_ATTRIB_WEIGHT ? 1 : 4);

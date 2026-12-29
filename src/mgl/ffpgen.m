@@ -199,7 +199,7 @@ static void build_key(struct mgl_ctx *ctx, struct ffp_key *k)
     k->outputs = (uint8_t)draw_outputs(ctx);
     k->point_size = (uint8_t)f->vertex_point_size;
     if (s->vertex_blend) {
-        const struct mgl_attrib *a = &ctx->vao->attribs[MGL_ATTRIB_WEIGHT];
+        const struct mgl_attrib *a = mgl_vao_kept(ctx->vao, MGL_ATTRIB_WEIGHT, 1);
         k->blend = (uint8_t)s->vertex_units;
         k->blend_unity = (uint8_t)(s->weight_unity ? 1 : a->enabled && a->size < 4 && s->vertex_units == 4 ? 2 : 0);
     }

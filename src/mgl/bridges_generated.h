@@ -290,8 +290,8 @@ static void d_glColorMaterial(struct gcall *c, const void *data) { mgl_imm_sync(
 BRIDGE(m_glColorMaterial) { if (mgl_w_on()) { mgl_w_put(d_glColorMaterial, c, 2, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glColorMaterial((GLenum)A(c, 0), (GLenum)A(c, 1)); }
 static uint32_t l_glColorMaterial(const uint32_t *a) { LEAF_CALL if (ctx) { mgl_w_put_in(ctx, d_glColorMaterial, c, 2, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glColorMaterial") }
 static void d_glColorPointer(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glColorPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-BRIDGE(m_glColorPointer) { if (mgl_w_on() && mgl_w_array_ok(3, A(c, 3))) { mgl_w_put(d_glColorPointer, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glColorPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-static uint32_t l_glColorPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(3, A(c, 3))) { mgl_w_put_in(ctx, d_glColorPointer, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glColorPointer") }
+BRIDGE(m_glColorPointer) { if (mgl_w_on() && mgl_w_array_ok(MGL_W_FIXED + 3, A(c, 3))) { mgl_w_put(d_glColorPointer, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glColorPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
+static uint32_t l_glColorPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(MGL_W_FIXED + 3, A(c, 3))) { mgl_w_put_in(ctx, d_glColorPointer, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glColorPointer") }
 static void d_glColorSubTable(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glColorSubTable((GLenum)A(c, 0), (GLsizei)A(c, 1), (GLsizei)A(c, 2), (GLenum)A(c, 3), (GLenum)A(c, 4), mgl_unpack_ptr(A(c, 5))); }
 BRIDGE(m_glColorSubTable) { if (mgl_w_on() && mgl_w_unpack_ok(A(c, 5))) { mgl_w_put(d_glColorSubTable, c, 6, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glColorSubTable((GLenum)A(c, 0), (GLsizei)A(c, 1), (GLsizei)A(c, 2), (GLenum)A(c, 3), (GLenum)A(c, 4), mgl_unpack_ptr(A(c, 5))); }
 static uint32_t l_glColorSubTable(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_unpack_ok(A(c, 5))) { mgl_w_put_in(ctx, d_glColorSubTable, c, 6, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glColorSubTable") }
@@ -587,11 +587,11 @@ static uint32_t l_glFlushMappedBufferRangeAPPLE(const uint32_t *a) { LEAF_CALL i
 BRIDGE(m_glFlushRenderAPPLE) { mgl_imm_sync(); mgl_glFlushRenderAPPLE(); }
 BRIDGE(m_glFlushVertexArrayRangeAPPLE) { mgl_imm_sync(); mgl_glFlushVertexArrayRangeAPPLE((GLsizei)A(c, 0), gp(A(c, 1))); }
 static void d_glFogCoordPointer(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glFogCoordPointer((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
-BRIDGE(m_glFogCoordPointer) { if (mgl_w_on() && mgl_w_array_ok(5, A(c, 2))) { mgl_w_put(d_glFogCoordPointer, c, 3, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glFogCoordPointer((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
-static uint32_t l_glFogCoordPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(5, A(c, 2))) { mgl_w_put_in(ctx, d_glFogCoordPointer, c, 3, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glFogCoordPointer") }
+BRIDGE(m_glFogCoordPointer) { if (mgl_w_on() && mgl_w_array_ok(MGL_W_FIXED + 5, A(c, 2))) { mgl_w_put(d_glFogCoordPointer, c, 3, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glFogCoordPointer((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
+static uint32_t l_glFogCoordPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(MGL_W_FIXED + 5, A(c, 2))) { mgl_w_put_in(ctx, d_glFogCoordPointer, c, 3, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glFogCoordPointer") }
 static void d_glFogCoordPointerEXT(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glFogCoordPointerEXT((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
-BRIDGE(m_glFogCoordPointerEXT) { if (mgl_w_on() && mgl_w_array_ok(5, A(c, 2))) { mgl_w_put(d_glFogCoordPointerEXT, c, 3, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glFogCoordPointerEXT((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
-static uint32_t l_glFogCoordPointerEXT(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(5, A(c, 2))) { mgl_w_put_in(ctx, d_glFogCoordPointerEXT, c, 3, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glFogCoordPointerEXT") }
+BRIDGE(m_glFogCoordPointerEXT) { if (mgl_w_on() && mgl_w_array_ok(MGL_W_FIXED + 5, A(c, 2))) { mgl_w_put(d_glFogCoordPointerEXT, c, 3, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glFogCoordPointerEXT((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
+static uint32_t l_glFogCoordPointerEXT(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(MGL_W_FIXED + 5, A(c, 2))) { mgl_w_put_in(ctx, d_glFogCoordPointerEXT, c, 3, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glFogCoordPointerEXT") }
 static void d_glFogCoordd(struct gcall *c, const void *data) { mgl_glFogCoordd(AD(c, 0)); }
 BRIDGE(m_glFogCoordd) { if (mgl_w_on()) { mgl_w_put(d_glFogCoordd, c, 2, NULL, (size_t)(0)); return; } mgl_glFogCoordd(AD(c, 0)); }
 static uint32_t l_glFogCoordd(const uint32_t *a) { LEAF_CALL if (ctx) { mgl_w_put_in(ctx, d_glFogCoordd, c, 2, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glFogCoordd") }
@@ -1146,8 +1146,8 @@ BRIDGE(m_glNormal3s) { if (mgl_w_on()) { mgl_w_put(d_glNormal3s, c, 3, NULL, (si
 static uint32_t l_glNormal3s(const uint32_t *a) { LEAF_CALL if (ctx) { mgl_w_put_in(ctx, d_glNormal3s, c, 3, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glNormal3s") }
 BRIDGE(m_glNormal3sv) { mgl_glNormal3sv(gp(A(c, 0))); }
 static void d_glNormalPointer(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glNormalPointer((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
-BRIDGE(m_glNormalPointer) { if (mgl_w_on() && mgl_w_array_ok(2, A(c, 2))) { mgl_w_put(d_glNormalPointer, c, 3, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glNormalPointer((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
-static uint32_t l_glNormalPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(2, A(c, 2))) { mgl_w_put_in(ctx, d_glNormalPointer, c, 3, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glNormalPointer") }
+BRIDGE(m_glNormalPointer) { if (mgl_w_on() && mgl_w_array_ok(MGL_W_FIXED + 2, A(c, 2))) { mgl_w_put(d_glNormalPointer, c, 3, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glNormalPointer((GLenum)A(c, 0), (GLsizei)A(c, 1), mgl_array_ptr(A(c, 2))); }
+static uint32_t l_glNormalPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(MGL_W_FIXED + 2, A(c, 2))) { mgl_w_put_in(ctx, d_glNormalPointer, c, 3, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glNormalPointer") }
 BRIDGE(m_glObjectPurgeableAPPLE) { mgl_imm_sync(); R32(c, (uint32_t)mgl_glObjectPurgeableAPPLE((GLenum)A(c, 0), (GLuint)A(c, 1), (GLenum)A(c, 2))); }
 BRIDGE(m_glObjectUnpurgeableAPPLE) { mgl_imm_sync(); R32(c, (uint32_t)mgl_glObjectUnpurgeableAPPLE((GLenum)A(c, 0), (GLuint)A(c, 1), (GLenum)A(c, 2))); }
 static void d_glOrtho(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glOrtho(AD(c, 0), AD(c, 2), AD(c, 4), AD(c, 6), AD(c, 8), AD(c, 10)); }
@@ -1574,11 +1574,11 @@ static uint32_t l_glSecondaryColor3usEXT(const uint32_t *a) { LEAF_CALL if (ctx)
 BRIDGE(m_glSecondaryColor3usv) { mgl_glSecondaryColor3usv(gp(A(c, 0))); }
 BRIDGE(m_glSecondaryColor3usvEXT) { mgl_glSecondaryColor3usvEXT(gp(A(c, 0))); }
 static void d_glSecondaryColorPointer(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glSecondaryColorPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-BRIDGE(m_glSecondaryColorPointer) { if (mgl_w_on() && mgl_w_array_ok(4, A(c, 3))) { mgl_w_put(d_glSecondaryColorPointer, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glSecondaryColorPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-static uint32_t l_glSecondaryColorPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(4, A(c, 3))) { mgl_w_put_in(ctx, d_glSecondaryColorPointer, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glSecondaryColorPointer") }
+BRIDGE(m_glSecondaryColorPointer) { if (mgl_w_on() && mgl_w_array_ok(MGL_W_FIXED + 4, A(c, 3))) { mgl_w_put(d_glSecondaryColorPointer, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glSecondaryColorPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
+static uint32_t l_glSecondaryColorPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(MGL_W_FIXED + 4, A(c, 3))) { mgl_w_put_in(ctx, d_glSecondaryColorPointer, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glSecondaryColorPointer") }
 static void d_glSecondaryColorPointerEXT(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glSecondaryColorPointerEXT((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-BRIDGE(m_glSecondaryColorPointerEXT) { if (mgl_w_on() && mgl_w_array_ok(4, A(c, 3))) { mgl_w_put(d_glSecondaryColorPointerEXT, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glSecondaryColorPointerEXT((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-static uint32_t l_glSecondaryColorPointerEXT(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(4, A(c, 3))) { mgl_w_put_in(ctx, d_glSecondaryColorPointerEXT, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glSecondaryColorPointerEXT") }
+BRIDGE(m_glSecondaryColorPointerEXT) { if (mgl_w_on() && mgl_w_array_ok(MGL_W_FIXED + 4, A(c, 3))) { mgl_w_put(d_glSecondaryColorPointerEXT, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glSecondaryColorPointerEXT((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
+static uint32_t l_glSecondaryColorPointerEXT(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(MGL_W_FIXED + 4, A(c, 3))) { mgl_w_put_in(ctx, d_glSecondaryColorPointerEXT, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glSecondaryColorPointerEXT") }
 BRIDGE(m_glSelectBuffer) { mgl_imm_sync(); mgl_glSelectBuffer((GLsizei)A(c, 0), gp(A(c, 1))); }
 static void d_glSeparableFilter2D(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glSeparableFilter2D((GLenum)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), (GLsizei)A(c, 3), (GLenum)A(c, 4), (GLenum)A(c, 5), mgl_unpack_ptr(A(c, 6)), mgl_unpack_ptr(A(c, 7))); }
 BRIDGE(m_glSeparableFilter2D) { if (mgl_w_on() && mgl_w_unpack_ok(A(c, 6) | A(c, 7))) { mgl_w_put(d_glSeparableFilter2D, c, 8, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glSeparableFilter2D((GLenum)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), (GLsizei)A(c, 3), (GLenum)A(c, 4), (GLenum)A(c, 5), mgl_unpack_ptr(A(c, 6)), mgl_unpack_ptr(A(c, 7))); }
@@ -2164,8 +2164,8 @@ static void d_glVertexPointSizefAPPLE(struct gcall *c, const void *data) { mgl_i
 BRIDGE(m_glVertexPointSizefAPPLE) { if (mgl_w_on()) { mgl_w_put(d_glVertexPointSizefAPPLE, c, 1, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glVertexPointSizefAPPLE(AF(c, 0)); }
 static uint32_t l_glVertexPointSizefAPPLE(const uint32_t *a) { LEAF_CALL if (ctx) { mgl_w_put_in(ctx, d_glVertexPointSizefAPPLE, c, 1, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glVertexPointSizefAPPLE") }
 static void d_glVertexPointer(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glVertexPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-BRIDGE(m_glVertexPointer) { if (mgl_w_on() && mgl_w_array_ok(0, A(c, 3))) { mgl_w_put(d_glVertexPointer, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glVertexPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
-static uint32_t l_glVertexPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(0, A(c, 3))) { mgl_w_put_in(ctx, d_glVertexPointer, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glVertexPointer") }
+BRIDGE(m_glVertexPointer) { if (mgl_w_on() && mgl_w_array_ok(MGL_W_FIXED, A(c, 3))) { mgl_w_put(d_glVertexPointer, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glVertexPointer((GLint)A(c, 0), (GLenum)A(c, 1), (GLsizei)A(c, 2), mgl_array_ptr(A(c, 3))); }
+static uint32_t l_glVertexPointer(const uint32_t *a) { LEAF_CALL if (ctx && mgl_w_array_ok(MGL_W_FIXED, A(c, 3))) { mgl_w_put_in(ctx, d_glVertexPointer, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glVertexPointer") }
 static void d_glViewport(struct gcall *c, const void *data) { mgl_imm_sync(); mgl_glViewport((GLint)A(c, 0), (GLint)A(c, 1), (GLsizei)A(c, 2), (GLsizei)A(c, 3)); }
 BRIDGE(m_glViewport) { if (mgl_w_on()) { mgl_w_put(d_glViewport, c, 4, NULL, (size_t)(0)); return; } mgl_imm_sync(); mgl_glViewport((GLint)A(c, 0), (GLint)A(c, 1), (GLsizei)A(c, 2), (GLsizei)A(c, 3)); }
 static uint32_t l_glViewport(const uint32_t *a) { LEAF_CALL if (ctx) { mgl_w_put_in(ctx, d_glViewport, c, 4, NULL, (size_t)(0)); return 0; } LEAF_ELSE("_glViewport") }

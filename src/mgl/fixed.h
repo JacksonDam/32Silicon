@@ -158,7 +158,9 @@ struct mgl_attrib_frame {
 
 struct mgl_client_frame {
     GLbitfield mask;
-    struct mgl_attrib attribs[MGL_ATTRIBS], edge_flags, indices;
+    struct mgl_attrib attribs[MGL_ATTRIBS], others[MGL_ATTRIBS], edge_flags, indices;
+    uint16_t fixed;
+    uint8_t used, both;
     GLuint client_unit;
     struct mgl_buffer *array_buffer;
     GLint pack_alignment, unpack_alignment, unpack_row_length, unpack_image_height, unpack_skip_rows,
