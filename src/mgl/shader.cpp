@@ -18,7 +18,9 @@
 
 #include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
+#include <dispatch/dispatch.h>
 #include <fcntl.h>
+#include <malloc/malloc.h>
 #include <pthread.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -31,12 +33,46 @@
 using spirv_cross::CompilerMSL;
 using spirv_cross::SPIRType;
 
-static std::once_flag started;
+/* glslang has 16 MB of symbol tables from the first shader on. A while after the last one they go. */
+static const int64_t KEPT_FOR = 30 * NSEC_PER_SEC;
+static std::mutex using_lock;
+static unsigned users, uses;
+static bool started, timed;
 
-static void start(void)
+static void finish_unless_used(void *seen)
 {
-    std::call_once(started, [] { glslang::InitializeProcess(); });
+    std::lock_guard<std::mutex> held(using_lock);
+    timed = false;
+    if (!started || users) return;
+    if (uses == (unsigned)(uintptr_t)seen) {
+        glslang::FinalizeProcess();
+        started = false;
+        malloc_zone_pressure_relief(nullptr, 0);
+        return;
+    }
+    timed = true;
+    dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, KEPT_FOR), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+                     (void *)(uintptr_t)uses, finish_unless_used);
 }
+
+struct Using {
+    Using()
+    {
+        std::lock_guard<std::mutex> held(using_lock);
+        if (!started) glslang::InitializeProcess();
+        started = true;
+        ++users;
+    }
+    ~Using()
+    {
+        std::lock_guard<std::mutex> held(using_lock);
+        ++uses;
+        if (--users || timed) return;
+        timed = true;
+        dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, KEPT_FOR), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+                         (void *)(uintptr_t)uses, finish_unless_used);
+    }
+};
 
 static EShLanguage language(int stage)
 {
@@ -103,7 +139,7 @@ static char *copy(const std::string &s)
 
 static int compile_check_uncached(int stage, const char *source, char **log)
 {
-    start();
+    Using glslang_now;
     std::string text = prepared(stage, source, 0);
     const char *strings[1] = {text.c_str()};
     glslang::TShader shader(language(stage));
@@ -512,7 +548,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                          int nattributes, const struct mgl_sl_binding *outputs, int noutputs,
                          struct mgl_sl_program *out)
 {
-    start();
+    Using glslang_now;
     memset(out, 0, sizeof(*out));
     for (int s = 0; s < MGL_STAGES; ++s) out->default_index[s] = -1;
     std::string text[MGL_STAGES];
