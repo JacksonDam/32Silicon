@@ -30,7 +30,8 @@ struct pv_function {
 };
 
 static int jit_private = 1;
-static uint8_t **pv_pages; /* a byte for each byte of a code page, set at the starts of instructions */
+enum { PV_PAGE = 4096 / 4 };
+static uint8_t **pv_pages; /* two bits for each byte of a code page, set at the starts of instructions */
 static struct pv_function *pv_functions;
 static size_t pv_count, pv_cap;
 static pthread_mutex_t pv_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -40,18 +41,21 @@ static int jwp_static(uint32_t start, uint32_t len);
 static unsigned pv_at(uint32_t eip)
 {
     uint8_t *page = pv_pages ? __atomic_load_n(&pv_pages[eip >> 12], __ATOMIC_ACQUIRE) : NULL;
-    return page ? __atomic_load_n(&page[eip & 4095], __ATOMIC_RELAXED) : 0;
+    return page ? __atomic_load_n(&page[(eip & 4095) / 4], __ATOMIC_RELAXED) >> 2 * (eip & 3) & 3u : 0;
 }
 
+/* with pv_lock held */
 static int pv_put(uint32_t eip, unsigned flags)
 {
     uint8_t *page = pv_pages[eip >> 12];
     if (!page) {
-        page = calloc(1, 4096);
+        page = calloc(1, PV_PAGE);
         if (!page) return 0;
         __atomic_store_n(&pv_pages[eip >> 12], page, __ATOMIC_RELEASE);
     }
-    __atomic_store_n(&page[eip & 4095], (uint8_t)flags, __ATOMIC_RELAXED);
+    uint8_t *at = &page[(eip & 4095) / 4];
+    unsigned shift = 2 * (eip & 3);
+    __atomic_store_n(at, (uint8_t)((*at & ~(3u << shift)) | flags << shift), __ATOMIC_RELAXED);
     return 1;
 }
 

@@ -73,7 +73,7 @@ static void report_translator(FILE *f)
     if (pv_pages) {
         unsigned pages = 0;
         for (unsigned k = 0; k < 1u << 20; ++k) pages += pv_pages[k] != NULL;
-        fprintf(f, "[memory]   private stack slots: %.1f MB in %u pages\n", pages * 4096 / mb, pages);
+        fprintf(f, "[memory]   private stack slots: %.1f MB in %u pages\n", pages * PV_PAGE / mb, pages);
     }
 }
 
