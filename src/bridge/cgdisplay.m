@@ -630,15 +630,17 @@ static void show_shield(int on)
     });
 }
 
+int s32_display_covered_by(NSWindow *window)
+{
+    return !s32_display_is_shield(window) && [window isVisible] && NSContainsRect(NSInsetRect([window frame], -1, -1), picture_frame());
+}
+
 void s32_display_check_cover(void)
 {
     if (s32_headless() || ![NSThread isMainThread]) return;
     int now = 0;
     if (switched && [[NSScreen screens] count]) {
-        NSRect picture = picture_frame();
-        for (NSWindow *w in [NSApp windows]) {
-            if (!s32_display_is_shield(w) && [w isVisible] && NSContainsRect(NSInsetRect([w frame], -1, -1), picture)) now = 1;
-        }
+        for (NSWindow *w in [NSApp windows]) now |= s32_display_covered_by(w);
     }
     if (natural_size && shield_on) place_bars(largest_window());
     if (now == covered) return;
@@ -649,7 +651,10 @@ void s32_display_check_cover(void)
 static void capture(void)
 {
     if (!captured && !covered) show_shield(1);
-    if (!captured) s32_screen_memory_hold(1);
+    if (!captured) {
+        s32_screen_memory_hold(1);
+        if (!s32_headless()) dispatch_async(dispatch_get_main_queue(), ^{ s32_make_room_when_left(); });
+    }
     captured = 1;
 }
 

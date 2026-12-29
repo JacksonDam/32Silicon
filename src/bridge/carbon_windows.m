@@ -2807,6 +2807,15 @@ static int32_t group_level(struct cgroup *g)
     return (int32_t)CGWindowLevelForKey(kCGNormalWindowLevelKey);
 }
 
+static NSInteger usual_level(struct cgroup *g)
+{
+    for (; g; g = g->parent) {
+        if (g == class_groups[GROUP_FLOATING] || g == class_groups[GROUP_UTILITY]) return NSFloatingWindowLevel;
+        if (g == class_groups[GROUP_OVERLAY]) return CGWindowLevelForKey(kCGOverlayWindowLevelKey);
+    }
+    return NSNormalWindowLevel;
+}
+
 static void apply_group_level(struct cwindow *w)
 {
     struct cgroup *g = w->group;
@@ -2943,6 +2952,7 @@ BRIDGE(b_SetWindowGroup)
             }
         }
         place_in_group(w, g, from_below ? g->nitems : 0);
+        if (!s32_headless()) [w->ns setLevel:usual_level(g)];
     }
     apply_group_level(w);
     R32(c, noErr);

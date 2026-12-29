@@ -14,6 +14,7 @@ void s32_mode_window_fill(NSWindow *window, NSView *view);
 NSRect s32_mode_guest_frame(NSWindow *window);     /* the frame the program gave it */
 double s32_mode_scale(NSWindow *window);           /* how much larger than that it is shown */
 int s32_display_is_shield(NSWindow *window);
+int s32_display_covered_by(NSWindow *window);
 NSPoint s32_guest_screen_point(NSPoint host); /* on the display of the program's mode */
 NSPoint s32_host_screen_point(NSPoint guest);
 int s32_mode_window_fills(NSWindow *window); /* the screen of the mode the program switched to */

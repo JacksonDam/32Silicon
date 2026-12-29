@@ -2494,13 +2494,13 @@ static void set_level(id self, SEL _cmd, NSInteger level)
 
 static BOOL covers_display(NSWindow *window)
 {
-    if (s32_mode_window_fills(window)) return YES;
+    if (s32_mode_window_fills(window) || (s32_display_captured() && s32_display_covered_by(window))) return YES;
     return (asked_locks & NSApplicationPresentationDisableProcessSwitching) && [window screen] &&
            NSContainsRect([window frame], [[window screen] frame]);
 }
 
-/* A game that turns app switching off or switches the display's mode never expects to be left, and keeps its full screen window
-   above every other program's. */
+/* A game that turns app switching off, captures the display or switches its mode never expects to be left, and keeps its full
+   screen window above every other program's. */
 static void step_aside(void)
 {
     for (NSWindow *w in [NSApp windows]) {
