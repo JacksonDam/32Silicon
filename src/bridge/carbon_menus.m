@@ -501,6 +501,7 @@ static void menu_teardown(struct hiobject *o)
 {
     struct menu *m = o->family;
     if (!m) return;
+    if (m->cocoa) menu_cocoa_disposed(m);
     menu_def_dispose(m);
     uint32_t event = menu_event(kEventMenuDispose, m, 0);
     menu_send(event, m, kEventTargetSendToAllHandlers);
@@ -597,6 +598,7 @@ void menu_item_changed(struct menu *m, struct mitem *it)
 {
     m->size_invalid = 1;
     menu_session_note_change(m, it);
+    if (m->cocoa) menu_cocoa_changed(m);
 }
 
 void menu_set_title(struct menu *m, CFStringRef title)
@@ -3244,5 +3246,6 @@ void bridge_carbon_menus_register(void)
     menu_track_register();
     menu_help_register();
     menu_extra_register();
+    menu_cocoa_register();
     menu_defs_register();
 }

@@ -68,7 +68,7 @@ static S32MirrorMenu *new_mirror(struct menu *m, int role)
     return ns;
 }
 
-static NSString *mac_char(uint32_t key)
+NSString *menu_key_text(uint32_t key)
 {
     if (key >= 0x100) {
         unichar u = (unichar)key;
@@ -79,9 +79,19 @@ static NSString *mac_char(uint32_t key)
     return s ? s : @"";
 }
 
+NSEventModifierFlags menu_key_mask(uint8_t modifiers)
+{
+    NSEventModifierFlags mask = 0;
+    if (!(modifiers & kMenuNoCommandModifier)) mask |= NSEventModifierFlagCommand;
+    if (modifiers & kMenuShiftModifier) mask |= NSEventModifierFlagShift;
+    if (modifiers & kMenuOptionModifier) mask |= NSEventModifierFlagOption;
+    if (modifiers & kMenuControlModifier) mask |= NSEventModifierFlagControl;
+    return mask;
+}
+
 static NSImage *mark_image(uint8_t mark)
 {
-    NSString *text = mac_char(mark);
+    NSString *text = menu_key_text(mark);
     NSDictionary *attributes = @{NSFontAttributeName : [NSFont menuFontOfSize:0]};
     NSSize size = [text sizeWithAttributes:attributes];
     NSImage *image = [[[NSImage alloc] initWithSize:NSMakeSize(ceil(size.width), ceil(size.height))] autorelease];
@@ -116,13 +126,8 @@ static NSMenuItem *mirror_item(struct menu *m, int k, int depth)
     if (it->attributed) [item setAttributedTitle:(NSAttributedString *)it->attributed];
     uint32_t key = menu_shown_key(it);
     if (key) {
-        [item setKeyEquivalent:[mac_char(key) lowercaseString]];
-        NSEventModifierFlags mask = 0;
-        if (!(it->modifiers & kMenuNoCommandModifier)) mask |= NSEventModifierFlagCommand;
-        if (it->modifiers & kMenuShiftModifier) mask |= NSEventModifierFlagShift;
-        if (it->modifiers & kMenuOptionModifier) mask |= NSEventModifierFlagOption;
-        if (it->modifiers & kMenuControlModifier) mask |= NSEventModifierFlagControl;
-        [item setKeyEquivalentModifierMask:mask];
+        [item setKeyEquivalent:[menu_key_text(key) lowercaseString]];
+        [item setKeyEquivalentModifierMask:menu_key_mask(it->modifiers)];
     }
     if (dynamic_alternate(m, k)) [item setAlternate:YES];
     [item setEnabled:menu_item_choosable(m, k) || (menu_submenu(it) && m->enabled && !(menu_item_attributes(it) & kMenuItemAttrDisabled))];
@@ -268,8 +273,8 @@ void menu_host_bar_changed(void) { wanted = 1; }
 
 void menu_mirror_note_change(struct menu *m)
 {
-    (void)m;
     if (!m) wanted = 1;
+    else if (m->cocoa) menu_cocoa_changed(m);
 }
 
 void menu_host_refresh_menu(struct menu *m) { (void)m; }

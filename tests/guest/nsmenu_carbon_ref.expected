@@ -1,0 +1,17 @@
+ref 1, same again 1, items 4, nil gives 0
+title Tools
+  item 1 'First' key A modifiers 0 line 0
+  item 2 'Second' key - modifiers 0 line 0
+  item 3 '' key - modifiers 0 line 1
+  item 4 'Last' key L modifiers 1 line 0
+after Carbon's changes
+  Changed  key 'a' cmd indent 0 on ticked
+  Second   key 'k' opt  indent 2 on
+           key '' cmd indent 0 off
+  Last     key 'L' cmd indent 0 off
+after Cocoa's changes: items 4, property 0 1234
+  New      key 'n' cmd indent 0 on
+  Second   key 'k' opt  indent 2 on
+           key '' cmd indent 0 off
+  Last     key 'L' cmd indent 0 off
+done

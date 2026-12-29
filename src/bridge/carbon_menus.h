@@ -94,6 +94,7 @@ struct menu {
     int16_t pending_selection;
     void *image;
     void *host;
+    void *cocoa;
     struct menu *next;
 };
 
@@ -219,6 +220,12 @@ int32_t menu_host_pop_up(struct menu *m, double frame_top, double left, double t
 void menu_mirror_note_change(struct menu *m);
 NSMenu *carbon_menu_dock_menu(void);
 NSString *menu_help_tip(struct menu *m, int index);
+NSString *menu_key_text(uint32_t key);
+NSEventModifierFlags menu_key_mask(uint8_t modifiers);
+
+void menu_cocoa_changed(struct menu *m);
+void menu_cocoa_disposed(struct menu *m);
+void menu_cocoa_register(void);
 
 int32_t menu_builtin_event(struct menu *m, uint32_t event);
 int menu_custom(struct menu *m);
