@@ -22,7 +22,13 @@ extern CGError CGDisplaySwitchToMode(CGDirectDisplayID, CFDictionaryRef);
 
 static void tell(const char *what, NSView *view)
 {
-    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:[view bounds]];
+    /* Without the pixels a Retina display adds: there macOS blends the edges in every window. */
+    NSBitmapImageRep *shown = [view bitmapImageRepForCachingDisplayInRect:[view bounds]];
+    CGFloat scale = [[view window] backingScaleFactor];
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:[shown pixelsWide] / scale
+        pixelsHigh:[shown pixelsHigh] / scale bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+        colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0] autorelease];
+    [rep setSize:[view bounds].size];
     [view cacheDisplayInRect:[view bounds] toBitmapImageRep:rep];
     int between = 0, across = (int)[rep pixelsWide];
     for (int x = 0; x < across; ++x) {
