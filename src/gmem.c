@@ -17,7 +17,9 @@ int gmem_low_state;
 static int identity_mode, zero_open;
 static size_t host_page;
 static uint8_t pages[1u << 20] __attribute__((aligned(8)));
-static uint32_t mapped_below = GMEM_MMAP_LOW >> 12;
+/* no 2^k free pages in a row start between GMEM_MMAP_LOW and here */
+enum { RUN_CLASSES = 21 };
+static uint32_t free_from[RUN_CLASSES];
 /* heap_lock comes first, then the lock of gmem_code_hook, then map_lock */
 static os_unfair_lock heap_lock = OS_UNFAIR_LOCK_INIT;
 static os_unfair_lock map_lock = OS_UNFAIR_LOCK_INIT;
@@ -169,7 +171,7 @@ static int host_prot(int prot)
 int gmem_init(void)
 {
     host_page = (size_t)getpagesize();
-    mapped_below = GMEM_MMAP_LOW >> 12;
+    for (unsigned k = 0; k < RUN_CLASSES; ++k) free_from[k] = GMEM_MMAP_LOW >> 12;
     pthread_atfork(gmem_hold, gmem_let_go, gmem_after_fork);
 #if defined(__x86_64__)
     if (low_reservation_present() && !getenv("S32_OFFSET_MEMORY")) {
@@ -414,49 +416,63 @@ static int has_zero_byte(uint64_t word)
 static void pages_freed(uint32_t first, uint32_t count)
 {
     const uint32_t low = GMEM_MMAP_LOW >> 12;
-    if (first < low) {
-        if (first + count <= low) return;
-        first = low;
+    if (first + count <= low) return;
+    for (unsigned k = 0; k < RUN_CLASSES; ++k) {
+        uint32_t from = first > low + (1u << k) ? first - (1u << k) + 1 : low;
+        if (from < free_from[k]) free_from[k] = from;
     }
-    if (first < mapped_below) mapped_below = first;
 }
 
-static uint32_t search_locked(uint32_t size, uint32_t low, uint32_t high, int top_down)
+static uint32_t skip_mapped(uint32_t page, uint32_t end)
 {
-    uint32_t count = size >> 12;
-    if (top_down) {
-        uint32_t run = 0;
-        for (uint32_t page = (high >> 12); page-- > (low >> 12);) {
-            run = pages[page] ? 0 : run + 1;
-            if (run == count) return page << 12;
-        }
-        return 0;
+    while (page < end && pages[page]) {
+        uint64_t word;
+        if (!(page & 7) && page + 8 <= end && (memcpy(&word, pages + page, 8), !has_zero_byte(word))) page += 8;
+        else ++page;
     }
-    uint32_t page = low >> 12, end = high >> 12;
-    int hinted = page == GMEM_MMAP_LOW >> 12;
-    if (hinted && mapped_below > page) page = mapped_below < end ? mapped_below : end;
-    while (page < end) {
-        while (page < end && pages[page]) {
-            uint64_t word;
-            if (!(page & 7) && page + 8 <= end && (memcpy(&word, pages + page, 8), !has_zero_byte(word))) page += 8;
-            else ++page;
+    return page;
+}
+
+static uint32_t skip_free(uint32_t page, uint32_t end)
+{
+    while (page < end && !pages[page]) {
+        uint64_t word;
+        if (!(page & 7) && page + 8 <= end && (memcpy(&word, pages + page, 8), !word)) page += 8;
+        else ++page;
+    }
+    return page;
+}
+
+/* the lowest place */
+static uint32_t search_locked(uint32_t size, uint32_t align, uint32_t low, uint32_t high)
+{
+    uint32_t count = size >> 12, step = align >> 12, page = low >> 12, end = high >> 12;
+    unsigned class = 31 - (unsigned)__builtin_clz(count);
+    uint32_t *from = low == GMEM_MMAP_LOW ? &free_from[class] : NULL;
+    if (from) page = *from < end ? *from : end;
+    for (;;) {
+        page = skip_mapped(page, end);
+        uint64_t start = ((uint64_t)page + step - 1) & ~(uint64_t)(step - 1);
+        uint32_t stop = skip_free(page, start + count < end ? (uint32_t)(start + count) : end);
+        if (from && (stop - page >= 1u << class || stop == end)) {
+            *from = page;
+            from = NULL;
         }
-        if (hinted) {
-            mapped_below = page;
-            hinted = 0;
-        }
-        uint32_t start = page;
-        while (page < end && page - start < count && !pages[page]) {
-            uint64_t word;
-            if (!(page & 7) && page + 8 <= end && page + 8 - start <= count && (memcpy(&word, pages + page, 8), !word)) page += 8;
-            else ++page;
-        }
-        if (page - start >= count) return start << 12;
+        if (start + count <= stop) return (uint32_t)start << 12;
+        if (stop == end) return 0;
+        page = stop;
+    }
+}
+
+static uint32_t search_down_locked(uint32_t size, uint32_t low, uint32_t high)
+{
+    uint32_t count = size >> 12, run = 0;
+    for (uint32_t page = high >> 12; page-- > low >> 12;) {
+        run = pages[page] ? 0 : run + 1;
+        if (run == count) return page << 12;
     }
     return 0;
 }
-
-static uint32_t search_aligned_locked(uint32_t size, uint32_t align, uint32_t low, uint32_t high);
 
 static int release_parked_locked(uint32_t first, uint32_t end)
 {
@@ -560,9 +576,9 @@ uint32_t gmem_map(uint32_t address, uint32_t size, int prot, int fixed)
             /* host pages of its own, so that later protections hold */
             uint32_t own = gmem_enforced && size >= host_page ? (uint32_t)host_page : 0, found;
             do {
-                found = own ? search_aligned_locked(size, own, GMEM_MMAP_LOW, GMEM_STACK_TOP) : 0;
-                if (!found) found = search_locked(size, GMEM_MMAP_LOW, GMEM_STACK_TOP, 0);
-                if (!found) found = search_locked(size, 0x00100000, GMEM_MMAP_LOW, 0);
+                found = own ? search_locked(size, own, GMEM_MMAP_LOW, GMEM_STACK_TOP) : 0;
+                if (!found) found = search_locked(size, GMEM_PAGE, GMEM_MMAP_LOW, GMEM_STACK_TOP);
+                if (!found) found = search_locked(size, GMEM_PAGE, 0x00100000, GMEM_MMAP_LOW);
             } while (!found && release_all_parked_locked());
             if (found) result = map_locked(found, size, prot);
         }
@@ -577,7 +593,7 @@ uint32_t gmem_map_top_down(uint32_t size, uint32_t below, int prot)
     size = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
     os_unfair_lock_lock(&map_lock);
     uint32_t found;
-    do found = search_locked(size, GMEM_MMAP_LOW, below, 1);
+    do found = search_down_locked(size, GMEM_MMAP_LOW, below);
     while (!found && release_all_parked_locked());
     uint32_t result = found ? map_locked(found, size, prot) : 0;
     os_unfair_lock_unlock(&map_lock);
@@ -614,40 +630,6 @@ size_t gmem_host_page(void)
     return host_page;
 }
 
-static uint32_t skip_mapped(uint32_t page, uint32_t end)
-{
-    while (page < end && pages[page]) {
-        uint64_t word;
-        if (!(page & 7) && page + 8 <= end && (memcpy(&word, pages + page, 8), !has_zero_byte(word))) page += 8;
-        else ++page;
-    }
-    return page;
-}
-
-static uint32_t search_aligned_locked(uint32_t size, uint32_t align, uint32_t low, uint32_t high)
-{
-    uint32_t count = size >> 12, end = high >> 12;
-    uint64_t from = low;
-    if (low == GMEM_MMAP_LOW && mapped_below > (low >> 12)) from = (uint64_t)(mapped_below < end ? mapped_below : end) << 12;
-    uint64_t start = (from + align - 1) & ~(uint64_t)(align - 1);
-    while (start + size <= high) {
-        uint32_t page = (uint32_t)(start >> 12);
-        if (pages[page]) {
-            start = (((uint64_t)skip_mapped(page, end) << 12) + align - 1) & ~(uint64_t)(align - 1);
-            continue;
-        }
-        uint32_t k = 0;
-        while (k < count && !pages[page + k]) {
-            uint64_t word;
-            if (!((page + k) & 7) && k + 8 <= count && (memcpy(&word, pages + page + k, 8), !word)) k += 8;
-            else ++k;
-        }
-        if (k == count) return (uint32_t)start;
-        start = ((((uint64_t)page + k + 1) << 12) + align - 1) & ~(uint64_t)(align - 1);
-    }
-    return 0;
-}
-
 uint32_t gmem_reserve(uint32_t address, uint32_t size, uint32_t align, int prot, int fixed)
 {
     if (align < GMEM_PAGE) align = GMEM_PAGE;
@@ -665,8 +647,8 @@ uint32_t gmem_reserve(uint32_t address, uint32_t size, uint32_t align, int prot,
             result = address;
         }
         do {
-            if (!result) result = search_aligned_locked(size, align, GMEM_MMAP_LOW, GMEM_STACK_TOP);
-            if (!result) result = search_aligned_locked(size, align, 0x00100000, GMEM_MMAP_LOW);
+            if (!result) result = search_locked(size, align, GMEM_MMAP_LOW, GMEM_STACK_TOP);
+            if (!result) result = search_locked(size, align, 0x00100000, GMEM_MMAP_LOW);
         } while (!result && release_all_parked_locked());
     }
     if (result) memset(pages + (result >> 12), PAGE_MAPPED | (prot & 7), size >> 12);
