@@ -49,6 +49,11 @@ int main(void)
     [full setLevel:NSStatusWindowLevel];
     active(YES);
     tell("level set meanwhile");
+    active(NO);
+    [full setLevel:NSNormalWindowLevel];
+    active(YES);
+    tell("left full screen meanwhile");
+    [full setLevel:NSStatusWindowLevel];
     CGDisplaySwitchToMode(display, desktop);
     active(NO);
     tell("mode switched back, another program in front");

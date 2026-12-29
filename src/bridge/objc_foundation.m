@@ -2482,6 +2482,15 @@ unsigned long s32_unlocked_presentation(unsigned long options)
 }
 
 static char floated_key;
+static IMP original_set_level;
+static int moving_aside;
+
+/* A program that sets the level while another one is in front has made its own choice: leaving full screen, for one. */
+static void set_level(id self, SEL _cmd, NSInteger level)
+{
+    if (!moving_aside) objc_setAssociatedObject(self, &floated_key, nil, OBJC_ASSOCIATION_RETAIN);
+    ((void (*)(id, SEL, NSInteger))original_set_level)(self, _cmd, level);
+}
 
 static BOOL covers_display(NSWindow *window)
 {
@@ -2499,7 +2508,9 @@ static void step_aside(void)
         if (![w isVisible] || level <= NSNormalWindowLevel || [w hidesOnDeactivate]) continue;
         if (!covers_display(w)) continue;
         objc_setAssociatedObject(w, &floated_key, [NSNumber numberWithInteger:level], OBJC_ASSOCIATION_RETAIN);
+        ++moving_aside;
         [w setLevel:NSNormalWindowLevel];
+        --moving_aside;
         [w orderBack:nil];
     }
 }
@@ -2510,8 +2521,7 @@ static void come_back(void)
     for (NSWindow *w in [NSApp windows]) {
         NSNumber *level = objc_getAssociatedObject(w, &floated_key);
         if (!level) continue;
-        if ([w level] == NSNormalWindowLevel) [w setLevel:[level integerValue]];
-        objc_setAssociatedObject(w, &floated_key, nil, OBJC_ASSOCIATION_RETAIN);
+        [w setLevel:[level integerValue]];
         raised = YES;
     }
     if (raised) s32_display_order_cover();
@@ -2521,6 +2531,9 @@ void s32_make_room_when_left(void)
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod([NSWindow class], @selector(setLevel:));
+        original_set_level = method_getImplementation(m);
+        method_setImplementation(m, (IMP)set_level);
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
         [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; step_aside(); }];
         [center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; come_back(); }];

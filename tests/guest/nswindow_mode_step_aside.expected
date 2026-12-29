@@ -2,4 +2,5 @@ switched: full 3, small 3
 another program in front: full 0, small 3
 back in front: full 3, small 3
 level set meanwhile: full 25, small 3
+left full screen meanwhile: full 0, small 3
 mode switched back, another program in front: full 25, small 3
