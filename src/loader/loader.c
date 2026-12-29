@@ -358,7 +358,9 @@ static uint32_t file_fit(const struct gimage *image, uint32_t low)
 {
     for (unsigned k = 0; image->file_pages && k < image->nsegments; ++k) {
         const struct gsegment *s = &image->segments[k];
-        if (only_read(s)) return (uint32_t)((uintptr_t)image->file + s->fileoff - (s->vmaddr - low)) & (uint32_t)(gmem_host_page() - 1);
+        if (!only_read(s)) continue;
+        uint32_t fit = (uint32_t)((uintptr_t)image->file + s->fileoff - (s->vmaddr - low)) & (uint32_t)(gmem_host_page() - 1);
+        return fit & (GMEM_PAGE - 1) ? 0 : fit;
     }
     return 0;
 }

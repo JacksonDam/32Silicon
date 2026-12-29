@@ -59,6 +59,22 @@ static uint8_t *constant(uint8_t *in, int value)
     return NULL;
 }
 
+/* A universal file whose part for this processor starts in the middle of a page: refused, or at the start of a page in memory. */
+static int odd_place(uint32_t offset)
+{
+    uint32_t header[7] = {0xcafebabe, 1, 7, 3, offset, (uint32_t)size, 3};
+    for (int k = 0; k < 7; ++k) header[k] = __builtin_bswap32(header[k]);
+    int fd = open(other, O_CREAT | O_TRUNC | O_WRONLY, 0755), good;
+    if (pwrite(fd, header, sizeof(header), 0) != (ssize_t)sizeof(header) || pwrite(fd, bytes, size, offset) != (ssize_t)size) printf("could not write\n");
+    close(fd);
+    void *library = dlopen(other, RTLD_NOW);
+    Dl_info info;
+    good = !library || (dladdr(dlsym(library, "big_table"), &info) && !((uintptr_t)info.dli_fbase & 4095) && right(library, 0, 16) == 16 && sum(library) == 32768);
+    if (library) dlclose(library);
+    unlink(other);
+    return good;
+}
+
 int main(void)
 {
     char from[1100];
@@ -122,6 +138,7 @@ int main(void)
     printf("the new one: %d %d %d %d\n", right(library, 0, 16), table[20000], table[10000], table[10001]);
     dlclose(library);
     unlink(path);
+    printf("odd places %d %d %d\n", odd_place(0x1008), odd_place(0x200), odd_place(0x3000));
     rmdir(folder);
     return 0;
 }
