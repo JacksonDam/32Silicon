@@ -2570,6 +2570,7 @@ static void fuse_moves(struct uop *u, unsigned n)
         for (unsigned j = 0; j < sizeof(mov_op_pairs) / sizeof(mov_op_pairs[0]); ++j) {
             if (u[k + 1].fn != mov_op_pairs[j][0]) continue;
             int rr = (j & 1) == 0;
+            if (!rr && s32_fault_handlers) break;
             u[k + 1].fn = mov_op_pairs[j][1];
             u[k + 1].t = u[k].s;
             if (rr && u[k + 1].s == u[k].d) u[k + 1].s = u[k].s;
