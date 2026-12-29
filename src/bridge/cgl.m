@@ -298,6 +298,8 @@ static __thread CGLContextObj thunk_host;
 static __thread unsigned thunk_generation;
 static unsigned generation;
 
+static void vdf_build(struct cgl_ctx *ctx);
+
 static void gli_thunk(struct gcall *c)
 {
     unsigned slot = slot_of_stub[c->id];
@@ -319,6 +321,8 @@ static void gli_thunk(struct gcall *c)
             previous = now;
             CGLSetCurrentContext(host);
             swapped = 1;
+            struct cgl_ctx *ctx = s32_gl_vdf_live ? s32_cgl_from_guest(rend) : NULL;
+            if (ctx && ctx->vdf_pending) vdf_build(ctx);
         }
     }
     struct gcall sub = *c;
@@ -384,6 +388,14 @@ static struct cgl_ctx *new_record(CGLContextObj host, struct cgl_pf *pf, int ext
     pthread_mutex_unlock(&lock);
     if (getenv("S32_GL_MPENGINE")) CGLEnable(host, kCGLCEMPEngine);
     return ctx;
+}
+
+/* What the macros of aglMacro.h find behind an AGLContext */
+uint32_t s32_cgl_new_macro_record(struct cgl_ctx *ctx)
+{
+    uint32_t size = 4 + 4 * s32_gl_dispatch_slots(), record = gcalloc(1, size + 4);
+    memcpy(g2h(record), g2h(ctx->guest), size);
+    return record;
 }
 
 static __thread struct {

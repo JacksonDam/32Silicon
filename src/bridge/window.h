@@ -26,6 +26,7 @@ NSWindow *s32_window_host(uint32_t window_ref);
 NSWindow *s32_cocoa_port_window(uint32_t port);
 NSView *s32_window_content_view(uint32_t window_ref);
 uint32_t s32_window_for_port(uint32_t port);
+int s32_port_is_display(uint32_t port); /* made by CreateNewPortForCGDisplayID */
 uint32_t s32_window_port(uint32_t window_ref);
 int s32_window_content_size(uint32_t window_ref, int *width, int *height);
 void s32_window_register_drawable_observer(uint32_t window_ref, void (*changed)(uint32_t window_ref, void *context),

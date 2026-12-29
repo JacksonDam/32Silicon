@@ -3397,6 +3397,12 @@ BRIDGE(b_MakeRGBPat)
     gw16(p + 14, 0xffff);
 }
 
+int s32_port_is_display(uint32_t port)
+{
+    struct qd_port *q = port_of(port);
+    return q && q->display;
+}
+
 BRIDGE(b_CreateNewPortForCGDisplayID)
 {
     if (A(c, 0) != (uint32_t)CGMainDisplayID()) {

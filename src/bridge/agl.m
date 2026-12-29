@@ -12,6 +12,7 @@
 #include "window.h"
 #include "../log.h"
 
+#include <pthread.h>
 #include <stdlib.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -107,12 +108,10 @@ enum {
 };
 
 enum {
-    AGL_CTX_MAGIC = 0x5333414c,
     AGL_RI_MAGIC = 0x53334152,
 };
 
 struct agl_ctx {
-    uint32_t magic;
     uint32_t handle;
     struct cgl_ctx *cgl;
     uint32_t port;
@@ -122,6 +121,7 @@ struct agl_ctx {
     int buffer_rect[4];
     int fullscreen;
     uint32_t hiview;
+    struct agl_ctx *next;
 };
 
 struct agl_renderer {
@@ -140,13 +140,16 @@ static void fail(GLenum error)
     agl_error = error;
 }
 
+static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct agl_ctx *contexts;
+
 static struct agl_ctx *agl_arg(uint32_t handle)
 {
-    struct agl_ctx *ctx = handle_host(handle);
-    if (!ctx || ctx->magic != AGL_CTX_MAGIC) {
-        fail(AGL_BAD_CONTEXT);
-        return NULL;
-    }
+    pthread_mutex_lock(&contexts_lock);
+    struct agl_ctx *ctx = contexts;
+    while (ctx && ctx->handle != handle) ctx = ctx->next;
+    pthread_mutex_unlock(&contexts_lock);
+    if (!ctx) fail(AGL_BAD_CONTEXT);
     return ctx;
 }
 
@@ -320,11 +323,14 @@ BRIDGE(b_aglCreateContext)
         return;
     }
     struct agl_ctx *ctx = calloc(1, sizeof(*ctx));
-    ctx->magic = AGL_CTX_MAGIC;
     ctx->cgl = cgl;
     ctx->fullscreen = s32_cgl_pf_fullscreen(pf);
-    ctx->handle = handle_for_opaque(ctx);
+    ctx->handle = s32_cgl_new_macro_record(cgl);
     s32_cgl_set_user(cgl, ctx);
+    pthread_mutex_lock(&contexts_lock);
+    ctx->next = contexts;
+    contexts = ctx;
+    pthread_mutex_unlock(&contexts_lock);
     R32(c, ctx->handle);
 }
 
@@ -342,8 +348,12 @@ BRIDGE(b_aglDestroyContext)
     }
     s32_cgl_set_user(ctx->cgl, NULL);
     s32_cgl_release(ctx->cgl);
-    ctx->magic = 0;
-    handle_drop(ctx->handle);
+    pthread_mutex_lock(&contexts_lock);
+    struct agl_ctx **at = &contexts;
+    while (*at != ctx) at = &(*at)->next;
+    *at = ctx->next;
+    pthread_mutex_unlock(&contexts_lock);
+    gfree(ctx->handle);
     free(ctx);
     R32(c, GL_TRUE);
 }
@@ -619,6 +629,11 @@ BRIDGE(b_aglSetDrawable)
         return;
     }
     ctx->window = s32_window_for_port(ctx->port);
+    if (!ctx->window && s32_port_is_display(ctx->port)) {
+        s32_cgl_attach_fullscreen(ctx->cgl, NULL);
+        R32(c, GL_TRUE);
+        return;
+    }
     if (!ctx->window) {
         fail(AGL_BAD_DRAWABLE);
         R32(c, GL_FALSE);
