@@ -190,6 +190,7 @@ void s32_display_switch(uint32_t width, uint32_t height, uint32_t depth)
     s32_display_mode(&now.width, &now.height, &now.depth);
     int changes = memcmp(&mode, &now, sizeof(mode)) != 0;
     if (changes) tell_reconfiguration(kCGDisplayBeginConfigurationFlag);
+    s32_make_room_when_left();
     set_mode(mode);
     if (changes) tell_reconfiguration(kCGDisplaySetModeFlag | kCGDisplayDesktopShapeChangedFlag);
 }
@@ -505,6 +506,11 @@ static void place_shield(void)
     [shield setLevel:game ? [game level] : NSNormalWindowLevel];
     if (game) [shield orderWindow:NSWindowBelow relativeTo:[game windowNumber]];
     else [shield orderFront:nil];
+}
+
+void s32_display_order_cover(void)
+{
+    dispatch_async(dispatch_get_main_queue(), ^{ place_shield(); });
 }
 
 static void show_shield(int on)
