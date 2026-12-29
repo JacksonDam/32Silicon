@@ -224,6 +224,7 @@ int s32_mode_answers(id target, SEL sel)
 {
     int switched = s32_display_mode_switched(), full = s32_cgl_fullscreen_contexts();
     if (!switched && !s32_mode_placed && !full) return 0;
+    if (sel == @selector(mainScreen)) return switched && target == (id)[NSScreen class];
     if ([target isKindOfClass:[NSScreen class]]) return switched && [target isEqual:[[NSScreen screens] firstObject]];
     if ([target isKindOfClass:[NSEvent class]]) {
         NSEventType type = [(NSEvent *)target type];
@@ -238,6 +239,8 @@ int s32_mode_answers(id target, SEL sel)
 }
 
 @implementation NSScreen (S32Mode)
+/* The one with the keyboard focus may be another, whose size the mode does not change. */
++ (NSScreen *)s32_modeMainScreen { return [[NSScreen screens] firstObject]; }
 - (NSRect)s32_modeFrame
 {
     NSSize size = mode_size();
