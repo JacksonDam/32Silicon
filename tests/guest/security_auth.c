@@ -1,7 +1,7 @@
 // sdk: 10.6
 // Authorization Services. The expected values come from the same calls made natively on the host
-// with no interaction allowed, so nothing prompts. Calls that would prompt or change the rights
-// database are documented failures (errAuthorizationDenied), and no right is changed.
+// with no interaction allowed, so nothing prompts. In a headless run, calls that would prompt or change the
+// rights database are documented failures (errAuthorizationDenied), and no right is changed.
 // authd identifies its client by opening the client's executable. It cannot open one on some
 // external volumes and then answers errAuthorizationInternal to every call. In that case the
 // authd block is skipped (with a note on stderr) and only the calls the bridge answers itself are

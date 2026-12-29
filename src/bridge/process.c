@@ -352,6 +352,35 @@ static int launch_one(const char *path, char **argv, char **envp, struct spawn *
 
 int s32_is_guest_program(const char *path) { return run_i386(path, NULL); }
 
+/* Arguments for /usr/bin/env that run an i386 tool: whoever starts a tool as root passes on arguments, but no environment.
+   Root writes no log, which would leave its file in the user's folder. */
+char **s32_tool_arguments(const char *path, char **args)
+{
+    static char *none[] = {NULL};
+    const char *runtime = s32_runtime_path();
+    char *program = NULL, *name = NULL;
+    size_t set = 0, given = 0;
+    if (!runtime || strchr(runtime, '=')) return NULL;
+    if (asprintf(&program, "S32_CHILD_PROGRAM=%s", path) < 0 || asprintf(&name, "S32_CHILD_NAME=%s", path) < 0) return NULL;
+    char **settings = child_environment(none, cpu_current_kind() == CPU_COMPAT32 ? "S32_CHILD_CPU=compat32" : "S32_CHILD_CPU=interp", program);
+    if (!settings) return NULL;
+    while (settings[set]) ++set;
+    while (args[given]) ++given;
+    char **out = calloc(set + given + 4, sizeof(*out));
+    if (out) {
+        size_t n = 0;
+        for (size_t k = 0; k < set; ++k) out[n++] = strdup(settings[k]);
+        out[n++] = strdup("S32_NO_LOG_FILE=1");
+        out[n++] = strdup(name);
+        out[n++] = strdup(runtime);
+        for (size_t k = 0; k < given; ++k) out[n++] = strdup(args[k]);
+    }
+    free_environment(settings);
+    free(program);
+    free(name);
+    return out;
+}
+
 int s32_start_program(const char *path, char **argv, char **envp, pid_t *pid)
 {
     posix_spawn_file_actions_t actions;

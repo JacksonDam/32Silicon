@@ -1,11 +1,17 @@
 #include "security.h"
+#include "format.h"
 #include "handles.h"
+#include "ls_open.h"
+#include "window.h"
 #include "../log.h"
 
 #include <Security/Authorization.h>
 #include <Security/AuthorizationDB.h>
+#include <spawn.h>
 #include <stdatomic.h>
 #include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -75,16 +81,22 @@ static uint32_t set_out(const AuthorizationItemSet *host)
     return g;
 }
 
+/* A hidden run has nobody to ask. */
+static AuthorizationFlags allowed(AuthorizationFlags flags)
+{
+    return s32_headless() ? flags & ~kAuthorizationFlagInteractionAllowed : flags;
+}
+
 static int may_prompt(AuthorizationFlags flags, const AuthorizationItemSet *rights)
 {
-    return (flags & kAuthorizationFlagInteractionAllowed) &&
+    return s32_headless() && (flags & kAuthorizationFlagInteractionAllowed) &&
            (flags & (kAuthorizationFlagExtendRights | kAuthorizationFlagPreAuthorize)) && rights && rights->count;
 }
 
 static void refused(const char *what)
 {
     static atomic_int told;
-    if (!atomic_exchange(&told, 1)) s32_warn("the program %s, which 32Silicon refuses", what);
+    if (!atomic_exchange(&told, 1)) s32_warn("the program %s, which a hidden run refuses", what);
 }
 
 static OSStatus unprompted(OSStatus status, int prompt)
@@ -105,7 +117,7 @@ BRIDGE(b_AuthorizationCreate)
     int prompt = may_prompt(flags, set_ptr(&rights));
     AuthorizationRef ref = NULL;
     OSStatus status = AuthorizationCreate(set_ptr(&rights), set_ptr(&environment),
-                                          flags & ~kAuthorizationFlagInteractionAllowed, A(c, 3) ? &ref : NULL);
+                                          allowed(flags), A(c, 3) ? &ref : NULL);
     status = unprompted(status, prompt);
     if (status == errAuthorizationSuccess && A(c, 3)) gw32(A(c, 3), handle_for_opaque(ref));
     else if (ref) AuthorizationFree(ref, kAuthorizationFlagDefaults);
@@ -125,7 +137,7 @@ BRIDGE(b_AuthorizationCopyRights)
     int prompt = may_prompt(flags, set_ptr(&rights));
     AuthorizationRights *granted = NULL;
     OSStatus status = AuthorizationCopyRights(handle_host(A(c, 0)), set_ptr(&rights), set_ptr(&environment),
-                                              flags & ~kAuthorizationFlagInteractionAllowed, A(c, 4) ? &granted : NULL);
+                                              allowed(flags), A(c, 4) ? &granted : NULL);
     status = unprompted(status, prompt);
     if (granted) {
         if (status == errAuthorizationSuccess && A(c, 4)) gw32(A(c, 4), set_out(granted));
@@ -187,10 +199,69 @@ BRIDGE(b_AuthorizationCreateFromExternalForm)
     R32(c, (uint32_t)status);
 }
 
+/* S32_ADMIN=plain, for tests: the tool runs with the rights the program has. */
+static OSStatus run_plain(const char *path, char **args, FILE **out)
+{
+    size_t n = 0;
+    int ends[2];
+    while (args[n]) ++n;
+    char **argv = calloc(n + 2, sizeof(*argv));
+    if (!argv) return errAuthorizationInternal;
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, ends)) {
+        free(argv);
+        return errAuthorizationToolExecuteFailure;
+    }
+    argv[0] = (char *)path;
+    memcpy(argv + 1, args, n * sizeof(*argv));
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], 0);
+    posix_spawn_file_actions_adddup2(&actions, ends[1], 1);
+    posix_spawn_file_actions_addclose(&actions, ends[0]);
+    posix_spawn_file_actions_addclose(&actions, ends[1]);
+    pid_t pid;
+    char *bare[] = {NULL};
+    int err = posix_spawn(&pid, path, &actions, NULL, argv, bare);
+    posix_spawn_file_actions_destroy(&actions);
+    free(argv);
+    close(ends[1]);
+    if (!err && out) *out = fdopen(ends[0], "r+");
+    else close(ends[0]);
+    return err ? errAuthorizationToolExecuteFailure : errAuthorizationSuccess;
+}
+
 BRIDGE(b_AuthorizationExecuteWithPrivileges)
 {
-    refused("wanted to run a tool with administrator rights");
-    R32(c, (uint32_t)errAuthorizationDenied);
+    const char *path = AS(c, 1), *setting = getenv("S32_ADMIN");
+    int plain = setting && !strcmp(setting, "plain");
+    if (s32_headless() && !plain) {
+        refused("wanted to run a tool with administrator rights");
+        R32(c, (uint32_t)errAuthorizationDenied);
+        return;
+    }
+    if (!path) {
+        R32(c, (uint32_t)errAuthorizationInvalidPointer);
+        return;
+    }
+    uint32_t vector = A(c, 3), n = 0;
+    while (vector && n < MAX_ITEMS && gr32(vector + 4 * n)) ++n;
+    char **args = calloc(n + 1, sizeof(*args)), **tool = NULL;
+    for (uint32_t k = 0; args && k < n; ++k) args[k] = gp(gr32(vector + 4 * k));
+    int guest = args && s32_is_guest_program(path);
+    if (guest) tool = s32_tool_arguments(path, args);
+    FILE *pipe = NULL, **out = A(c, 4) ? &pipe : NULL;
+    OSStatus status = errAuthorizationInternal;
+    if (args && (!guest || tool)) {
+        const char *run = guest ? "/usr/bin/env" : path;
+        char **with = guest ? tool : args;
+        status = plain ? run_plain(run, with, out)
+                       : AuthorizationExecuteWithPrivileges(handle_host(A(c, 0)), run, A(c, 2), with, out);
+    }
+    if (status == errAuthorizationSuccess && out) gw32(A(c, 4), bridge_guest_file(pipe));
+    for (char **item = tool; item && *item; ++item) free(*item);
+    free(tool);
+    free(args);
+    R32(c, (uint32_t)status);
 }
 
 BRIDGE(b_AuthorizationDenied) { R32(c, (uint32_t)errAuthorizationDenied); }

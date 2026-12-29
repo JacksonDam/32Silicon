@@ -1,0 +1,9 @@
+status 0 pipe 1
+  one two words
+  waited 1 exit 0
+status 0 pipe 1
+  32 bits, name right, 3 arguments: [a=b] [two words] []
+  heard hello
+  waited 1 exit 7
+status -60031 pipe 0
+without a pipe 0 waited 1 exit 0

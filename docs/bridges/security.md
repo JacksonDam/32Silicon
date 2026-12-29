@@ -18,7 +18,8 @@ These bridges cover the Security functions the generator leaves out (see [`gener
 - An `AuthorizationRef` is an opaque host object behind a guest handle (`handle_for_opaque`), as the generated `AuthorizationFree` and `AuthorizationCopyPrivilegedReference` already expect.
 - `AuthorizationItemSet` is 8 bytes on the guest (`count`, `items`), `AuthorizationItem` 16 (`name`, `valueLength`, `value`, `flags`). Input sets are rebuilt on the host with pointers into guest memory. A set the host returns is copied into one guest block (header, items, then names and values) and the host set is freed at once. `AuthorizationFreeItemSet` frees only blocks it handed out; any other non-NULL pointer answers `errAuthorizationInvalidSet` (the host would `free()` it), and NULL answers success as the host does.
 - `AuthorizationExternalForm` is 32 bytes on both sides and passes through.
-- **Prompting.** The bridge never lets the host prompt. A call that allows interaction and extends or preauthorizes a non-empty right set runs with `kAuthorizationFlagInteractionAllowed` cleared. If the host then answers `errAuthorizationInteractionNotAllowed`, which means it would have asked for a password, the guest gets `errAuthorizationDenied`, and the first refusal in a program is written to its log. Everything the host can grant without a password (rights with an `allow` rule, credentials passed in the environment, an empty right set) is forwarded.
+- **Prompting.** `AuthorizationCreate` and `AuthorizationCopyRights` pass the program's flags on, so macOS asks for an administrator password when a program asks for rights that need one. Headless runs never prompt: a call that allows interaction and extends or preauthorizes a non-empty right set runs with `kAuthorizationFlagInteractionAllowed` cleared. If the host then answers `errAuthorizationInteractionNotAllowed`, which means it would have asked for a password, the guest gets `errAuthorizationDenied`, and the first refusal in a program is written to its log. Everything the host can grant without a password (rights with an `allow` rule, credentials passed in the environment, an empty right set) is forwarded.
+- **Tools with administrator rights.** `AuthorizationExecuteWithPrivileges` hands the tool to macOS's function of that name. An i386 tool is started as `/usr/bin/env` with the settings a child program needs, the runtime and the tool's arguments, since no environment can be given. It writes no log file, which would belong to root.
 - authd identifies its client by opening the client's executable. It cannot open one on the external volume this repository lives on, and answers `errAuthorizationInternal` to every call from such a process, natively too (a native probe copied there fails the same way). `security_auth.c` therefore checks the authd-dependent results inside the program and skips them, with a note on stderr, when authd refuses; run from a copy of the runtime on an internal disk, the whole block runs and matches the native values.
 
 ## Keychain
@@ -111,9 +112,9 @@ Unknown data imports resolve to a function stub, so before these bridges a guest
 
 | Function | Result | Reason |
 |---|---|---|
-| `AuthorizationExecuteWithPrivileges` | `errAuthorizationDenied` | runs a tool as root; the communications pipe is left unchanged |
+| `AuthorizationExecuteWithPrivileges`, headless | `errAuthorizationDenied` | needs an administrator password; the communications pipe is left unchanged |
 | `AuthorizationRightSet`, `AuthorizationRightRemove` | `errAuthorizationDenied` | change the system rights database |
-| `AuthorizationCreate`, `AuthorizationCopyRights` that would prompt | `errAuthorizationDenied` | would ask for an administrator password |
+| `AuthorizationCreate`, `AuthorizationCopyRights` that would prompt, headless | `errAuthorizationDenied` | would ask for an administrator password |
 | `SecTrustSettingsSetTrustSettings`, `…RemoveTrustSettings`, `…ImportExternalRepresentation` | `errAuthorizationDenied` | change trust settings and prompt for authorization |
 | `SecTrustSetUserTrust` | `errAuthorizationDenied` | changes the user's trust settings (implemented over trust settings, which prompt) |
 | `SecIdentitySetSystemIdentity` | `errAuthorizationDenied` | sets a system-wide identity, which needs administrator authorization |
@@ -142,6 +143,7 @@ Unknown data imports resolve to a function stub, so before these bridges a guest
 
 `tests/guest/security_*.c` run against the same programs built natively (`-DS32_NATIVE` replaces the documented failures and the calls that would prompt by their documented results):
 
+- `security_auth_tool` — tools started by `AuthorizationExecuteWithPrivileges` with `S32_ADMIN=plain`: arguments, pipe, exit status, for a macOS tool and an i386 one.
 - `security_auth` — item sets in and out, external forms, the prompting rule, the documented failures, `AuthorizationFreeItemSet`'s rules.
 - `security_keychain` — a keychain under `$TMPDIR` (search list checked before and after, deleted at the end): generic and internet passwords, content and attribute copies and frees, attribute info, modification, creation from content, search, lock and unlock, export and import parameters, callbacks, the domain and prompting failures.
 - `security_ssl` — a client handshake over in-process I/O callbacks (the ClientHello goes out through the write callback, a fixed alert comes back through the read callback), connections, cipher arrays, peer ID and DH blobs, `SSLGetPeerCertificates`.
