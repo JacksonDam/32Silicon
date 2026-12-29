@@ -11,6 +11,7 @@
 
 #include "../log.h"
 #include "encode.h"
+#include "stream.h"
 
 __thread struct mgl_ctx *mgl_current;
 
@@ -481,6 +482,7 @@ void mgl_flush(struct mgl_ctx *ctx)
     [ctx->cmd release];
     ctx->cmd = nil;
     ctx->dirty = MGL_DIRTY_ALL;
+    mgl_stream_trim(ctx);
 }
 
 int mgl_serial_done(struct mgl_ctx *ctx, uint64_t serial)
