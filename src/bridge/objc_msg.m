@@ -2618,6 +2618,8 @@ static const struct {
     {"encodeBytes:length:", 0, N_NUMBER, 1, TO_GUEST},
     {"encodeBytes:length:forKey:", 0, N_NUMBER, 1, TO_GUEST},
     {"showPackedGlyphs:length:glyphRange:atPoint:font:color:printingAdjustment:", 0, N_NUMBER, 1, TO_GUEST},
+    {"menuHasKeyEquivalent:forEvent:target:action:", 2, N_FIXED, 1, FROM_GUEST},
+    {"menuHasKeyEquivalent:forEvent:target:action:", 3, N_FIXED, 1, FROM_GUEST},
 };
 
 static struct hbuffer buffer_for(const char *selector, int arg, const char *htype, const char *gtype, int nargs)
