@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "../log.h"
+#include "api.h"
 #include "encode.h"
 #include "stream.h"
 
@@ -201,6 +202,61 @@ struct mgl_ctx *mgl_context_create(struct mgl_ctx *share_with, int core)
 
 static void drop_presenter(struct mgl_presenter *p);
 
+static uint32_t *names_of(const struct mgl_names *all, uint32_t *n)
+{
+    uint32_t *names = malloc((all->count + 1) * sizeof(*names));
+    *n = 0;
+    for (uint32_t k = 0; names && k < all->capacity && *n < all->count; ++k)
+        if (all->keys[k]) names[(*n)++] = all->keys[k];
+    return names;
+}
+
+static void delete_all(struct mgl_names *all, void (*delete)(GLsizei, const GLuint *))
+{
+    uint32_t n, *names = names_of(all, &n);
+    if (n) delete((GLsizei)n, names);
+    free(names);
+    free(all->keys);
+    free(all->values);
+    memset(all, 0, sizeof(*all));
+}
+
+static void delete_shaders(GLsizei n, const GLuint *names)
+{
+    for (GLsizei k = 0; k < n; ++k) mgl_glDeleteShader(names[k]);
+}
+
+/* whether or not a context that is gone still used them */
+static void delete_programs(GLsizei n, const GLuint *names)
+{
+    struct mgl_ctx *ctx = mgl_current;
+    for (GLsizei k = 0; k < n; ++k) {
+        struct mgl_program *p = mgl_names_remove(&ctx->share->programs, names[k]);
+        if (p) mgl_program_release(ctx, p);
+    }
+}
+
+/* the objects of a context, and with the last one those of its group */
+static void delete_objects(struct mgl_ctx *ctx)
+{
+    struct mgl_share *s = ctx->share;
+    delete_all(&ctx->pipeline_objs, mgl_glDeleteProgramPipelines);
+    delete_all(&ctx->framebuffers, mgl_glDeleteFramebuffers);
+    delete_all(&ctx->vaos, mgl_glDeleteVertexArrays);
+    delete_all(&ctx->queries, mgl_glDeleteQueries);
+    pthread_mutex_lock(&s->lock);
+    int last = s->refs == 1;
+    pthread_mutex_unlock(&s->lock);
+    if (!last) return;
+    delete_all(&s->textures, mgl_glDeleteTextures);
+    delete_all(&s->renderbuffers, mgl_glDeleteRenderbuffers);
+    delete_all(&s->samplers, mgl_glDeleteSamplers);
+    delete_all(&s->buffers, mgl_glDeleteBuffers);
+    delete_all(&s->programs, delete_programs);
+    delete_all(&s->shaders, delete_shaders);
+    if (s->arb_programs.count) delete_all(&s->arb_programs, mgl_glDeleteProgramsARB);
+}
+
 void mgl_context_destroy(struct mgl_ctx *ctx)
 {
     if (!ctx) return;
@@ -213,6 +269,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     ctx->exec = NULL;
     struct mgl_ctx *previous = mgl_current;
     mgl_current = ctx;
+    delete_objects(ctx);
     mgl_arb_release(ctx);
     mgl_current = previous == ctx ? NULL : previous;
     mgl_ffp_destroy(ctx);
