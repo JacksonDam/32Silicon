@@ -47,9 +47,9 @@ If a program does not work, choose **Save Diagnostics…** in the 32Silicon menu
 
 ![Bar charts of frame rate, memory and processor use](docs/images/charts.png)
 
-- **Large games:** 2.1 to 3.3 times the frame rate of the fastest other version that ran, with less than half of the processor time for each frame.
-- **PopCap games:** 32Silicon holds each game's own limit, 100 frames per second or 30 in Feeding Frenzy. It uses 1.3 to 1.7 times less processor time than PopSilicon with Rosetta, and nearly 4 times less in Plants vs. Zombies, where PopSilicon falls to 31 frames per second.
-- **Where others are ahead:** the rewritten PvZ-Portable needs about half the processor time of 32Silicon. The Windows version of Portal 2 needs less than half the memory. Five of the PopCap games need 10 to 30% more memory than with PopSilicon.
+- **Large games:** 3.6 to 3.8 times the frame rate of the fastest alternative that ran, with 1.7 to 4.5 times less processor time for each frame.
+- **PopCap games:** 32Silicon holds each game's limit, 100 frames per second or 30 in Feeding Frenzy. It uses 1.4 to 1.8 times less processor time than PopSilicon with Rosetta, and 3.6 times less in Plants vs. Zombies, where PopSilicon falls to 31 frames per second.
+- **Where others are ahead:** the rewritten PvZ-Portable needs about half the processor time of 32Silicon. The Windows version of Portal 2 needs less than half the memory. Chuzzle and Plants vs. Zombies need about 20% more memory than with PopSilicon.
 
 Two Windows versions are missing from the charts. DiRT 3 needed several seconds for each frame of its race under Wine on this Mac, and the copy protection of GRID 2 does not start there.
 
