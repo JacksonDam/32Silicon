@@ -1290,6 +1290,7 @@ static void detach_everywhere(struct mgl_ctx *ctx, struct mgl_texture *t)
             if (fbs[k]->att[a].texture == t) {
                 fbs[k]->att[a].texture = NULL;
                 mgl_framebuffer_changed(ctx, fbs[k]);
+                mgl_texture_retire(ctx, t);
             }
     }
     if (ctx->renderbuffer == t) ctx->renderbuffer = NULL;
