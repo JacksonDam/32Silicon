@@ -33,6 +33,7 @@ good() { printf '  %sok%s       %s\n' "$green" "$plain" "$1"; }
 bad()  { printf '  %smissing%s  %s\n' "$red" "$plain" "$1"; missing=1; }
 stop() { printf '\n%s%s%s\n' "$red" "$1" "$plain" >&2; exit 1; }
 
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH
 cd "$(dirname "${BASH_SOURCE[0]}")"
 [ -f tools/build_app.py ] || stop "Run install.sh from the 32Silicon folder it came in."
 missing=0

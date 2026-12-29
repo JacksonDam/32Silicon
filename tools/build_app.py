@@ -38,6 +38,7 @@ def main():
     apple = subprocess.run(['sysctl', '-n', 'hw.optional.arm64'], capture_output=True, text=True).stdout.strip() == '1'
     archs = list(TARGETS) if options.universal else [options.arch or ('arm64' if apple else 'x86_64')]
     os.chdir(ROOT)
+    os.environ['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin:' + os.environ.get('PATH', '')  # not Homebrew's libtool and others
     run('make', '-j%d' % min(8, os.cpu_count() or 4), *archs)
     if not all(os.path.exists(os.path.join(BUILD, 'runtime', 'i386', name)) for name in
                ('libs32.dylib', 'liboldcodecs.dylib', 'Python2.3', 'python23.zip', 'Python2.7', 'python27.zip', 'libssl.0.9.7.dylib',

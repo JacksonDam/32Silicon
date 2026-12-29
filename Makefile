@@ -1,4 +1,5 @@
 CLANG := $(shell xcrun --find clang)
+LIBTOOL := $(shell xcrun --find libtool)
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 BUILD := build
 WARN := -Wall -Wextra -Werror -Wno-unused-parameter
@@ -167,7 +168,7 @@ $(BUILD)/arm64/shader/mgl/%.o: src/mgl/%.cpp $(MGL_CXX_SOURCES) src/mgl/shader.h
 
 $(SHADER_LIB): $(SHADER_OBJECTS)
 	rm -f $@
-	libtool -static -o $@ $(SHADER_OBJECTS) 2>/dev/null
+	$(LIBTOOL) -static -no_warning_for_no_symbols -o $@ $(SHADER_OBJECTS)
 
 runtime:
 	python3 tools/build_runtime.py
