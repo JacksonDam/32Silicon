@@ -2080,9 +2080,29 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         s32_event_poll_done(c->eax != 0);
         return 1;
     }
-    case SP_POST_EVENT:
+    case SP_POST_EVENT: {
         s32_event_poll_reset();
+        /* On macOS 27, -[NSApplication run] paces postEvent:atStart: delivery to the display refresh
+         * (8.33 ms on a 120 Hz screen), whereas direct nextEventMatchingMask: loops are unthrottled.
+         * Programs that dispatch work to the main thread by posting NSEventTypeApplicationDefined from
+         * a worker thread and waiting on it stall for one refresh per call. Deliver those events
+         * directly on the main run loop when -[NSApplication run] owns the event loop. */
+        if (!stret && p->nargs == 2 && target == NSApp && !pthread_main_np() && !s32_cocoa_loop && [NSApp isRunning]) {
+            id event = objc_from_guest(gr32(args + p->args[0].goff));
+            BOOL at_start = (gr32(args + p->args[1].goff) & 0xff) != 0;
+            if (!at_start && [event isKindOfClass:[NSEvent class]] &&
+                [(NSEvent *)event type] == NSEventTypeApplicationDefined) {
+                static NSArray *modes;
+                static dispatch_once_t once;
+                dispatch_once(&once, ^{
+                    modes = [@[NSDefaultRunLoopMode, NSModalPanelRunLoopMode] retain];
+                });
+                [target performSelectorOnMainThread:@selector(sendEvent:) withObject:event waitUntilDone:NO modes:modes];
+                return 1;
+            }
+        }
         return 0;
+    }
     case SP_CONTENT_VIEW: {
         if (stret || p->nargs) return 0;
         id view = objc_full_screen_content_view(target);
