@@ -13,6 +13,7 @@ void s32_display_to_guest(double host_x, double host_y, double *guest_x, double 
 void s32_display_to_host(double guest_x, double guest_y, double *host_x, double *host_y);
 void s32_display_switch(uint32_t width, uint32_t height, uint32_t depth);
 void s32_display_check_cover(void);
+void s32_display_order_cover(void); /* below the program's window, once that has another level */
 void s32_display_add_observer(void (*changed)(void *context), void *context);
 int s32_display_sizes(uint32_t sizes[][2], int max);
 const void *s32_display_mode_dictionary(uint32_t width, uint32_t height, uint32_t depth);

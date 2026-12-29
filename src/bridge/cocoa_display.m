@@ -143,6 +143,12 @@ static BOOL is_program_window(NSWindow *window)
            !([window styleMask] & NSWindowStyleMaskFullScreen);
 }
 
+int s32_mode_window_fills(NSWindow *window)
+{
+    return s32_display_mode_switched() && is_program_window(window) &&
+           fills_mode([window contentRectForFrameRect:guest_frame(window)]);
+}
+
 static void place(NSWindow *window, NSRect guest, BOOL full)
 {
     if (state_of(window)) return;
