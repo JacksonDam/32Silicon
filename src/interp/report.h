@@ -45,7 +45,7 @@ static void report_translator(FILE *f)
         pthread_getname_np(t->jit_host, name, sizeof(name));
         fprintf(f, "[memory]   thread %-20.20s %8.2f %8.2f %8.2f %8.2f %8.2f %8u %4llu\n", name, dirty_of(t->jit_base, JIT_SIZE),
                 dirty_of(t->arena, (size_t)(t->arena_end - t->arena)), dirty_of(t->jjc, JJC_SIZE * sizeof(*t->jjc)),
-                dirty_of((void *)(((uintptr_t)t->hash + 16383) & ~(uintptr_t)16383), HASH_SIZE * sizeof(*t->hash)),
+                (double)(sizeof(*t->hash) << t->hash_bits) / mb,
                 t->capjrec * sizeof(*t->jrec) / mb, n, (unsigned long long)t->gen - 1);
         struct reported_block *more = realloc(all, (count + n + 1) * sizeof(*all));
         if (!more) break;

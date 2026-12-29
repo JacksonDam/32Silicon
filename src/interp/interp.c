@@ -25,8 +25,8 @@
 
 enum {
     BLOCK_INSNS = 64,
-    HASH_BITS = 18,
-    HASH_SIZE = 1u << HASH_BITS,
+    HASH_BITS_FIRST = 9,
+    HASH_BITS_LAST = 17,
     ARENA_SIZE = 256u << 20,
     ARENA_SPARE = 1 << 20,
     RAS_SIZE = 32,
@@ -109,6 +109,7 @@ struct jit_rec {
 struct ithread {
     ICORE_FIELDS;
     struct block **hash;
+    unsigned hash_bits, hash_count;
     uint8_t *arena;
     uint8_t *arena_pos;
     uint8_t *arena_end;
@@ -3583,7 +3584,8 @@ static void arena_reset(struct ithread *t)
     JSTAT_EV(6);
     jit_reset(t);
 #endif
-    if (t->arena_pos) memset(t->hash, 0, HASH_SIZE * sizeof(*t->hash));
+    if (t->arena_pos) memset(t->hash, 0, sizeof(*t->hash) << t->hash_bits);
+    t->hash_count = 0;
     t->arena_pos = t->arena;
     t->low_xmm_for = NULL;
     t->undo.of = NULL;
@@ -3595,9 +3597,34 @@ static void arena_reset(struct ithread *t)
     }
 }
 
-static inline unsigned hash_eip(uint32_t eip)
+static inline struct block **hash_at(const struct ithread *t, uint32_t eip)
 {
-    return (eip * 0x9e3779b1u) >> (32 - HASH_BITS);
+    return &t->hash[(eip * 0x9e3779b1u) >> (32 - t->hash_bits)];
+}
+
+/* four times the size; the blocks of a chain stay in their order */
+static __attribute__((noinline)) void hash_grow(struct ithread *t)
+{
+    struct block **old = t->hash, **more = calloc((size_t)4 << t->hash_bits, sizeof(*more));
+    unsigned count = 1u << t->hash_bits;
+    if (!more) return;
+    t->hash = more;
+    t->hash_bits += 2;
+    for (unsigned k = 0; k < count; ++k) {
+        struct block *turned = NULL;
+        for (struct block *b = old[k], *next; b; b = next) {
+            next = b->hnext;
+            b->hnext = turned;
+            turned = b;
+        }
+        for (struct block *b = turned, *next; b; b = next) {
+            next = b->hnext;
+            struct block **head = hash_at(t, b->start);
+            b->hnext = *head;
+            *head = b;
+        }
+    }
+    free(old);
 }
 
 /* the flag masks a uop's pad names: what it reads in its low four bits, what it always writes in the high four;
@@ -3765,7 +3792,7 @@ static struct block *block_find(struct ithread *t, uint32_t eip)
     const uint8_t *m = code_base(eip);
     t->cur = NULL;
     t->cpu.insn_eip = eip;
-    struct block **head = &t->hash[hash_eip(eip)];
+    struct block **head = hash_at(t, eip);
     for (struct block *b = *head; b; b = b->hnext) {
         if (b->start == eip && block_ok(b, m)) return b;
     }
@@ -3783,7 +3810,8 @@ static struct block *block_find(struct ithread *t, uint32_t eip)
 #if S32_JIT
     JSTAT_EV(5);
 #endif
-    head = &t->hash[hash_eip(eip)];
+    if (++t->hash_count > 1u << (t->hash_bits - 1) && t->hash_bits < HASH_BITS_LAST) hash_grow(t);
+    head = hash_at(t, eip);
     b->hnext = *head;
     *head = b;
     return b;
@@ -4255,7 +4283,8 @@ static int interp_thread_init(struct gthread *g)
 {
     struct ithread *t = calloc(1, sizeof(*t));
     if (!t) return -1;
-    t->hash = calloc(HASH_SIZE, sizeof(*t->hash));
+    t->hash_bits = HASH_BITS_FIRST;
+    t->hash = calloc((size_t)1 << t->hash_bits, sizeof(*t->hash));
     t->arena = arena_take();
     if (!t->hash || !t->arena) {
         ithread_destroy(t);

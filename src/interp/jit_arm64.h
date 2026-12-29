@@ -1869,7 +1869,7 @@ static int jit_widens(const struct block *b, unsigned full, int back)
 static void *jit_lookup(struct jctx *j, uint32_t eip)
 {
     unsigned full = jx_whole(j);
-    for (struct block *b = j->t->hash[hash_eip(eip)]; b; b = b->hnext)
+    for (struct block *b = *hash_at(j->t, eip); b; b = b->hnext)
         if (b->start == eip && b->jit && !__atomic_load_n(&b->wp_dead, __ATOMIC_ACQUIRE))
             return jit_widens(b, full, eip <= j->b->start) ? NULL : jit_entry(b, full);
     return NULL;
