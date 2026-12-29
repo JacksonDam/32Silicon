@@ -1,0 +1,9 @@
+normal     700 000116c2  faults 2, the last at 31 with 13 1, sum 16
+flushing   700 00000000  faults 2, the last at 31 with 13 1, sum 16
+up         700 000116c3  faults 2, the last at 31 with 13 1, sum 16
+changed    800 000116c2  faults 2, the last at 31 with 15 1, sum 18
+normal     800 000116c2  faults 2, the last at 31 with 15 1, sum 18
+flushing   800 00000000  faults 2, the last at 31 with 15 1, sum 18
+up         800 000116c3  faults 2, the last at 31 with 15 1, sum 18
+changed    900 000116c2  faults 2, the last at 31 with 17 1, sum 20
+replaced   300 000116c2  faults 2, the last at 31 with 7 1, sum 4

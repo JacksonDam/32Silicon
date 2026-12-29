@@ -4,7 +4,6 @@
 
 enum { REPORTED_THREADS = 256 };
 static struct ithread *reported[REPORTED_THREADS];
-static pthread_mutex_t reported_lock = PTHREAD_MUTEX_INITIALIZER;
 
 struct reported_block {
     uint32_t start, guest, code, data;
@@ -44,21 +43,20 @@ static void report_translator(FILE *f)
         char name[64] = "";
         pthread_getname_np(t->jit_host, name, sizeof(name));
         fprintf(f, "[memory]   thread %-20.20s %8.2f %8.2f %8.2f %8.2f %8.2f %8u %4llu\n", name, dirty_of(t->jit_base, JIT_SIZE),
-                dirty_of(t->arena, (size_t)(t->arena_end - t->arena)), dirty_of(t->jjc, JJC_SIZE * sizeof(*t->jjc)),
-                dirty_of((void *)(((uintptr_t)t->hash + 16383) & ~(uintptr_t)16383), HASH_SIZE * sizeof(*t->hash)),
+                dirty_of(t->arena, (size_t)(t->arena_end - t->arena)), dirty_of(t->jjc, sizeof(*t->jjc) << JJC_BITS_LAST),
+                (double)(sizeof(*t->hash) << t->hash_bits) / mb,
                 t->capjrec * sizeof(*t->jrec) / mb, n, (unsigned long long)t->gen - 1);
         struct reported_block *more = realloc(all, (count + n + 1) * sizeof(*all));
         if (!more) break;
         all = more;
         for (uint32_t i = 0; i < n; ++i) {
-            const struct block *b = t->jrec[i].b;
-            const struct jmap *m = b->jmap;
-            if (!m) continue;
-            uint32_t u = (uint32_t)(sizeof(*b) + 8 * b->nsnap + b->nuop * sizeof(struct uop));
-            uint32_t size = u + (uint32_t)(sizeof(*m) + m->n * sizeof(m->e[0]));
+            const struct jmap *m = jmap_in(t, t->jrec[i]);
+            const struct block *b = jmap_block(t, m);
+            uint32_t u = (uint32_t)(sizeof(*b) + 8 * b->nsnap + (b->spent ? JIT_KEPT : b->nuop * sizeof(struct uop)));
+            uint32_t size = u + (uint32_t)jmap_size(t, m);
             uops += u;
             maps += size - u;
-            all[count++] = (struct reported_block){b->start, b->len, m->len, size};
+            all[count++] = (struct reported_block){b->start, b->len, 4u * m->len, size};
         }
     }
     pthread_mutex_unlock(&reported_lock);
@@ -75,7 +73,7 @@ static void report_translator(FILE *f)
     if (pv_pages) {
         unsigned pages = 0;
         for (unsigned k = 0; k < 1u << 20; ++k) pages += pv_pages[k] != NULL;
-        fprintf(f, "[memory]   private stack slots: %.1f MB in %u pages\n", pages * 4096 / mb, pages);
+        fprintf(f, "[memory]   private stack slots: %.1f MB in %u pages\n", pages * PV_PAGE / mb, pages);
     }
 }
 

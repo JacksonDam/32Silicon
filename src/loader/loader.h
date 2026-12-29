@@ -3,6 +3,8 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
+#include <time.h>
 
 struct gimage;
 
@@ -60,6 +62,9 @@ struct gimage {
     size_t file_size;
     void *mapping;
     size_t mapping_size;
+    dev_t device;
+    ino_t inode;
+    struct timespec changed;
     const struct symtab_command *symtab;
     const struct dysymtab_command *dysymtab;
     const struct dyld_info_command *dyld_info;
@@ -83,6 +88,8 @@ struct gimage {
     int observed;
     int inserted;
     int heap_mapping;
+    int file_pages;    /* what is only read may be the file's pages */
+    uint32_t shared;   /* bytes that are */
     int index;
     int permanent;    /* not from dlopen: it stays loaded, with all it needs */
     unsigned opened;  /* dlopen calls that dlclose has not matched */

@@ -16,11 +16,15 @@
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
 #include <mach-o/reloc.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #include <mach/machine.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -337,6 +341,65 @@ static int needs_slide_info(const struct gimage *image)
     return image->dysymtab && image->dysymtab->nlocrel != 0;
 }
 
+/* An image on the startup disk can use the file's pages, as on a Mac: another disk may go away while the program runs. */
+static int file_stays(int fd)
+{
+    const char *set = getenv("S32_FILE_PAGES");
+    struct statfs disk;
+    if (gmem_identity() || gmem_host_page() == GMEM_PAGE) return 0;
+    if (set) return atoi(set);
+    return !fstatfs(fd, &disk) && (disk.f_flags & MNT_ROOTFS || !strcmp(disk.f_mntonname, "/System/Volumes/Data"));
+}
+
+static int only_read(const struct gsegment *s) { return s->filesize && !(s->initprot & VM_PROT_WRITE) && !keeps_nothing(s); }
+
+/* how far into a host page the image has to start for its pages to lie as they do in the file */
+static uint32_t file_fit(const struct gimage *image, uint32_t low)
+{
+    for (unsigned k = 0; image->file_pages && k < image->nsegments; ++k) {
+        const struct gsegment *s = &image->segments[k];
+        if (!only_read(s)) continue;
+        uint32_t fit = (uint32_t)((uintptr_t)image->file + s->fileoff - (s->vmaddr - low)) & (uint32_t)(gmem_host_page() - 1);
+        return fit & (GMEM_PAGE - 1) ? 0 : fit;
+    }
+    return 0;
+}
+
+static uint32_t find_place(const struct gimage *image, uint32_t low, uint32_t span)
+{
+    if (!image->file_pages) return gmem_map(0, span, GPROT_RW, 0);
+    uint32_t host = (uint32_t)gmem_host_page(), whole = span + 2 * host, place = gmem_map(0, whole, GPROT_RW, 0);
+    if (!place) return gmem_map(0, span, GPROT_RW, 0);
+    uint32_t base = ((place + host - 1) & ~(host - 1)) + file_fit(image, low), end = base + span;
+    if (base > place) gmem_unmap(place, base - place);
+    gmem_unmap(end, place + whole - end);
+    return base;
+}
+
+/* The bytes of a segment. Whole host pages that are only read and lie as they do in the file are the file's, until
+   something writes to them, which makes a copy of the page. */
+static void fill_segment(struct gimage *image, const struct gsegment *s)
+{
+    const uint8_t *from = image->file + s->fileoff;
+    uint8_t *to = g2h(s->vmaddr + image->slide), *end = to + s->filesize;
+    uintptr_t mask = image->file_pages && only_read(s) ? gmem_host_page() - 1 : 0;
+    if (mask && !(((uintptr_t)from ^ (uintptr_t)to) & mask)) {
+        uint8_t *first = (uint8_t *)(((uintptr_t)to + mask) & ~mask), *last = (uint8_t *)((uintptr_t)end & ~mask);
+        mach_vm_address_t at = (uintptr_t)first;
+        vm_prot_t now, most;
+        if (first < last && mach_vm_remap(mach_task_self(), &at, (mach_vm_size_t)(last - first), 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE,
+                                          mach_task_self(), (uintptr_t)from + (uintptr_t)(first - to), TRUE, &now, &most,
+                                          VM_INHERIT_COPY) == KERN_SUCCESS) {
+            if (mprotect(first, (size_t)(last - first), PROT_READ | PROT_WRITE)) s32_fatal("%s: %s", image->path, strerror(errno));
+            memcpy(to, from, (size_t)(first - to));
+            memcpy(last, from + (last - to), (size_t)(end - last));
+            image->shared += (uint32_t)(last - first);
+            return;
+        }
+    }
+    if (s->filesize) memcpy(to, from, s->filesize);
+}
+
 static int map_image(struct gimage *image, int fixed)
 {
     uint32_t low = image->low & ~(uint32_t)(GMEM_PAGE - 1);
@@ -353,7 +416,7 @@ static int map_image(struct gimage *image, int fixed)
         if (!needs_slide_info(image) && image->filetype != MH_BUNDLE) {
             s32_warn("%s: moved from its preferred address without relocation info", image->path);
         }
-        uint32_t base = gmem_map(0, span, GPROT_RW, 0);
+        uint32_t base = find_place(image, low, span);
         if (!base) return fail(image->path, "no free guest address range for the image");
         slide = base - low;
     }
@@ -368,7 +431,7 @@ static int map_image(struct gimage *image, int fixed)
         if (gmem_page_prot(start) < 0) return fail(image->path, "could not map a segment");
         gmem_retag(start, size, S32_VM_GUEST_IMAGES);
         gmem_note(start, size, !strcmp(s->name, SEG_LINKEDIT) ? GKIND_LINKEDIT : s->initprot & VM_PROT_WRITE ? GKIND_DATA : GKIND_CODE);
-        if (s->filesize) memcpy(g2h(address), image->file + s->fileoff, s->filesize);
+        fill_segment(image, s);
         if (s->fileoff == 0 && s->filesize) image->header = address;
     }
     if (!image->header) image->header = image->low + slide;
@@ -1327,7 +1390,7 @@ static void append_image(struct gimage *image)
     images_tail = image;
 }
 
-static struct gimage *open_bytes(const char *path, void *mapping, size_t size, int heap, struct gimage *parent,
+static struct gimage *open_bytes(const char *path, void *mapping, size_t size, int heap, int file_pages, struct gimage *parent,
                                  int is_main)
 {
     size_t slice_size = 0;
@@ -1342,6 +1405,7 @@ static struct gimage *open_bytes(const char *path, void *mapping, size_t size, i
     image->mapping = mapping;
     image->mapping_size = size;
     image->heap_mapping = heap;
+    image->file_pages = file_pages;
     image->file = slice;
     image->file_size = slice_size;
     image->parent = parent;
@@ -1358,22 +1422,30 @@ static struct gimage *open_bytes(const char *path, void *mapping, size_t size, i
     return image;
 }
 
+static int same_file(const struct gimage *image, const struct stat *st)
+{
+    return st->st_dev == image->device && st->st_ino == image->inode && (size_t)st->st_size == image->mapping_size &&
+           st->st_mtimespec.tv_sec == image->changed.tv_sec && st->st_mtimespec.tv_nsec == image->changed.tv_nsec;
+}
+
 /* A closed library's memory stays where it is, so nothing that still points there can do harm. Opened again, it starts
    from the file's contents. */
 static struct gimage *reopen_image(const char *path, struct gimage *parent)
 {
-    struct gimage **link = &closed_images;
-    while (*link && strcmp((*link)->path, path)) link = &(*link)->next;
-    struct gimage *image = *link;
     struct stat st;
-    if (!image || stat(path, &st) || (size_t)st.st_size != image->mapping_size) return NULL;
+    if (!closed_images || stat(path, &st)) return NULL;
+    struct gimage **link = &closed_images;
+    while (*link && (strcmp((*link)->path, path) || !same_file(*link, &st))) link = &(*link)->next;
+    struct gimage *image = *link;
+    if (!image) return NULL;
     *link = image->next;
+    image->shared = 0;
     for (unsigned k = 0; k < image->nsegments; ++k) {
         const struct gsegment *s = &image->segments[k];
         if (keeps_nothing(s)) continue;
         uint32_t address = s->vmaddr + image->slide;
         gmem_protect(address, s->vmsize, GPROT_RW);
-        memcpy(g2h(address), image->file + s->fileoff, s->filesize);
+        fill_segment(image, s);
         if (s->vmsize > s->filesize) memset(g2h(address + s->filesize), 0, s->vmsize - s->filesize);
     }
     for (unsigned k = 0; k < image->ndeps; ++k) image->deps[k].image = NULL;
@@ -1401,12 +1473,18 @@ static struct gimage *open_image(const char *path, struct gimage *parent, int is
         return NULL;
     }
     void *mapping = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0);
+    int stays = file_stays(fd);
     close(fd);
     if (mapping == MAP_FAILED) {
         s32_error("%s: %s", path, strerror(errno));
         return NULL;
     }
-    return open_bytes(path, mapping, (size_t)st.st_size, 0, parent, is_main);
+    struct gimage *image = open_bytes(path, mapping, (size_t)st.st_size, 0, stays, parent, is_main);
+    if (!image) return NULL;
+    image->device = st.st_dev;
+    image->inode = st.st_ino;
+    image->changed = st.st_mtimespec;
+    return image;
 }
 
 static int load_dependencies(struct gimage *image)
@@ -1673,7 +1751,7 @@ struct gimage *loader_load_memory(const char *name, const void *bytes, size_t si
     void *copy = malloc(size);
     if (!copy) return NULL;
     memcpy(copy, bytes, size);
-    struct gimage *image = open_bytes(name, copy, size, 1, requester, 0);
+    struct gimage *image = open_bytes(name, copy, size, 1, 0, requester, 0);
     if (!image) return NULL;
     image->permanent = 1;
     if (load_dependencies(image) != 0 || bind_all() != 0) return NULL;

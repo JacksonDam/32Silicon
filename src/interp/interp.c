@@ -26,14 +26,14 @@
 
 enum {
     BLOCK_INSNS = 64,
-    HASH_BITS = 18,
-    HASH_SIZE = 1u << HASH_BITS,
+    HASH_BITS_FIRST = 9,
+    HASH_BITS_LAST = 17,
     ARENA_SIZE = 256u << 20,
     ARENA_SPARE = 1 << 20,
     RAS_SIZE = 32,
     JCACHE_SIZE = 1024,
-    JJC_BITS = 17,
-    JJC_SIZE = 1u << JJC_BITS,
+    JJC_BITS_FIRST = 11,
+    JJC_BITS_LAST = 17,
 };
 
 struct block;
@@ -82,7 +82,7 @@ struct block {
     uint8_t nuop;
     uint8_t jindexed;
     uint8_t jfx;
-    uint8_t jfail;
+    uint8_t jfail : 1, spent : 1, plain : 1; /* not to be translated; of the uops only the first handler is left; see block_plain */
     uint8_t jmx;
     uint8_t jwide;
     uint16_t wp_dead;
@@ -102,14 +102,10 @@ struct jjc_entry {
     void *code;
 };
 
-struct jit_rec {
-    uint8_t *code, *cold;
-    struct block *b;
-};
-
 struct ithread {
     ICORE_FIELDS;
     struct block **hash;
+    unsigned hash_bits, hash_count;
     uint8_t *arena;
     uint8_t *arena_pos;
     uint8_t *arena_end;
@@ -117,18 +113,20 @@ struct ithread {
     struct block **miss_slot;
     uint32_t *jit_patch;
     void **jit_slot;
-    struct uop *jit_resume;
+    uintptr_t jit_resume;
     struct block *jit_mxblock;
+    struct jctx *jctx;
     uintptr_t jit_fxblock;
     uint64_t fx_tmp;
     struct fx_entry { uint8_t top, empty; uint16_t cw; } fx_seen;
     int jit_rz;                 /* translated x87 code may leave FPCR rounding toward zero */
     uint8_t flags_kept;
-    struct jmap *fx_chain;
+    const struct jmap *fx_chain;
     uint32_t jit_on;
     uint32_t jit_stale;
     uint32_t *jit_stale_code;
     struct jjc_entry *jjc;
+    unsigned jjc_bits, jjc_filled;
     uint8_t *jit_base;
     uint8_t *jit_pos;
     uint8_t *jit_cold; /* like jit_pos, for the code that seldom runs */
@@ -137,7 +135,7 @@ struct ithread {
     uint8_t *jit_end;
     uint32_t jit_indexed;
     pthread_t jit_host;
-    struct jit_rec *jrec;
+    uint32_t *jrec; /* where the maps of the translations are in the arena, in the order of their code */
     uint32_t njrec;
     uint32_t capjrec;
     uint8_t *jit_eh;
@@ -2570,6 +2568,7 @@ static void fuse_moves(struct uop *u, unsigned n)
         for (unsigned j = 0; j < sizeof(mov_op_pairs) / sizeof(mov_op_pairs[0]); ++j) {
             if (u[k + 1].fn != mov_op_pairs[j][0]) continue;
             int rr = (j & 1) == 0;
+            if (!rr && s32_fault_handlers) break;
             u[k + 1].fn = mov_op_pairs[j][1];
             u[k + 1].t = u[k].s;
             if (rr && u[k + 1].s == u[k].d) u[k + 1].s = u[k].s;
@@ -3597,7 +3596,8 @@ static void arena_reset(struct ithread *t)
     JSTAT_EV(6);
     jit_reset(t);
 #endif
-    if (t->arena_pos) memset(t->hash, 0, HASH_SIZE * sizeof(*t->hash));
+    if (t->arena_pos) memset(t->hash, 0, sizeof(*t->hash) << t->hash_bits);
+    t->hash_count = 0;
     t->arena_pos = t->arena;
     t->low_xmm_for = NULL;
     t->undo.of = NULL;
@@ -3609,9 +3609,34 @@ static void arena_reset(struct ithread *t)
     }
 }
 
-static inline unsigned hash_eip(uint32_t eip)
+static inline struct block **hash_at(const struct ithread *t, uint32_t eip)
 {
-    return (eip * 0x9e3779b1u) >> (32 - HASH_BITS);
+    return &t->hash[(eip * 0x9e3779b1u) >> (32 - t->hash_bits)];
+}
+
+/* four times the size; the blocks of a chain stay in their order */
+static __attribute__((noinline)) void hash_grow(struct ithread *t)
+{
+    struct block **old = t->hash, **more = calloc((size_t)4 << t->hash_bits, sizeof(*more));
+    unsigned count = 1u << t->hash_bits;
+    if (!more) return;
+    t->hash = more;
+    t->hash_bits += 2;
+    for (unsigned k = 0; k < count; ++k) {
+        struct block *turned = NULL;
+        for (struct block *b = old[k], *next; b; b = next) {
+            next = b->hnext;
+            b->hnext = turned;
+            turned = b;
+        }
+        for (struct block *b = turned, *next; b; b = next) {
+            next = b->hnext;
+            struct block **head = hash_at(t, b->start);
+            b->hnext = *head;
+            *head = b;
+        }
+    }
+    free(old);
 }
 
 /* the flag masks a uop's pad names: what it reads in its low four bits, what it always writes in the high four;
@@ -3650,12 +3675,12 @@ static int flags_dead_after(const struct uop *u, uop_fn *fn)
     return (flags_abi & 1) && (fn == op_callr || fn == op_callm);
 }
 
-static __attribute__((noinline)) struct block *block_build(struct ithread *t, uint32_t start)
+/* With *length_of set, the block is known to go that far and ends there. */
+static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32_t start, struct uop *u, uint32_t *length_of)
 {
     struct icpu *c = &t->cpu;
-    struct uop u[BLOCK_INSNS + 1];
     struct binfo info[BLOCK_INSNS + 1];
-    uint32_t pc = start;
+    uint32_t pc = start, known = *length_of;
     unsigned n = 0;
     int ended = 0;
 
@@ -3666,7 +3691,7 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
 
     for (unsigned count = 0; count < BLOCK_INSNS; ++count) {
         if (count && (((pc ^ start) & ~0xfffu) || pc >= STUB_BASE)) break;
-        if (count && (pc & 0xfff) > 0xff0 && gmem_page_prot(pc + 15) <= 0) break;
+        if (count && (known ? pc - start >= known : (pc & 0xfff) > 0xff0 && gmem_page_prot(pc + 15) <= 0)) break;
         struct insn in;
         c->insn_eip = pc;
         int length = interp_decode(pc, &in);
@@ -3724,9 +3749,15 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
         if (w != k) u[w] = u[k];
         ++w;
     }
-    n = w;
+    *length_of = pc - start;
+    return w;
+}
 
-    uint32_t len = pc - start;
+static __attribute__((noinline)) struct block *block_build(struct ithread *t, uint32_t start)
+{
+    struct uop u[BLOCK_INSNS + 1];
+    uint32_t len = 0;
+    unsigned n = block_decode(t, start, u, &len);
     unsigned nsnap = len >= 8 ? 1 + (len - 1) / 8 : 1;
     size_t need = 8 * nsnap + 63 + sizeof(struct block) + n * sizeof(struct uop);
     if ((size_t)(t->arena_end - t->arena_pos) < need) arena_reset(t);
@@ -3758,7 +3789,7 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
     b->jmap = NULL;
     b->nuop = (uint8_t)n;
     b->jindexed = 0;
-    b->jfail = 0;
+    b->jfail = b->spent = b->plain = 0;
     b->jmx = 0;
     b->jfx = 0;
     b->jwide = 0;
@@ -3774,14 +3805,26 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
     return b;
 }
 
+static void block_add(struct ithread *t, struct block *b)
+{
+    if (++t->hash_count > 1u << (t->hash_bits - 1) && t->hash_bits < HASH_BITS_LAST) hash_grow(t);
+    struct block **head = hash_at(t, b->start);
+    b->hnext = *head;
+    *head = b;
+}
+
 static struct block *block_find(struct ithread *t, uint32_t eip)
 {
     const uint8_t *m = code_base(eip);
+    struct block kept = {0};
     t->cur = NULL;
     t->cpu.insn_eip = eip;
-    struct block **head = &t->hash[hash_eip(eip)];
+    struct block **head = hash_at(t, eip);
     for (struct block *b = *head; b; b = b->hnext) {
-        if (b->start == eip && block_ok(b, m)) return b;
+        if (b->start != eip || b->plain || !block_ok(b, m)) continue;
+        if (!b->spent || !(b->jfail || __atomic_load_n(&b->wp_dead, __ATOMIC_ACQUIRE))) return b;
+        kept = *b;
+        break;
     }
     for (struct block **p = head; *p;) {
         if ((*p)->start == eip) {
@@ -3801,11 +3844,39 @@ static struct block *block_find(struct ithread *t, uint32_t eip)
     if (jcost) jcost_add(JCOST_DECODE, began, b->len);
     JSTAT_EV(5);
 #endif
-    head = &t->hash[hash_eip(eip)];
-    b->hnext = *head;
-    *head = b;
+    if (kept.spent) {
+        b->jfx = kept.jfx;
+        b->jmx = kept.jmx;
+        b->jwide = kept.jwide;
+        b->jfail = kept.jfail;
+        if (b->jfail) b->uops[0].fn = b->first;
+    }
+    block_add(t, b);
     return b;
 }
+
+#if S32_JIT
+/* a block for the interpreter alone, which goes on there in the middle of a translated one */
+static struct block *block_plain(struct ithread *t, uint32_t eip)
+{
+    const uint8_t *m = code_base(eip);
+    t->cur = NULL;
+    t->cpu.insn_eip = eip;
+    for (struct block **p = hash_at(t, eip), *b; (b = *p);) {
+        if (b->start == eip && b->plain) {
+            if (block_ok(b, m)) return b;
+            *p = b->hnext;
+        } else {
+            p = &b->hnext;
+        }
+    }
+    struct block *b = block_build(t, eip);
+    b->plain = 1;
+    b->uops[0].fn = b->first;
+    block_add(t, b);
+    return b;
+}
+#endif
 
 static inline __attribute__((always_inline)) void import_call(struct ithread *t, uint32_t id)
 {
@@ -4317,7 +4388,8 @@ static int interp_thread_init(struct gthread *g)
 {
     struct ithread *t = calloc(1, sizeof(*t));
     if (!t) return -1;
-    t->hash = calloc(HASH_SIZE, sizeof(*t->hash));
+    t->hash_bits = HASH_BITS_FIRST;
+    t->hash = calloc((size_t)1 << t->hash_bits, sizeof(*t->hash));
     t->arena = arena_take();
     if (!t->hash || !t->arena) {
         ithread_destroy(t);
