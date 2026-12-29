@@ -56,7 +56,7 @@ static void report_guest(FILE *f)
 
 static void report_images(FILE *f)
 {
-    uint64_t same = 0, all = 0;
+    uint64_t same = 0, all = 0, shared = 0;
     for (const struct gimage *image = loader_images; image; image = image->next) {
         uint64_t image_same = 0, image_all = 0;
         for (unsigned k = 0; k < image->nsegments; ++k) {
@@ -73,8 +73,9 @@ static void report_images(FILE *f)
                     image->slide, (unsigned long)(image->file - (const uint8_t *)image->mapping), strrchr(image->path, '/') ? strrchr(image->path, '/') + 1 : image->path);
         same += image_same;
         all += image_all;
+        shared += image->shared;
     }
-    fprintf(f, "[memory] images: %.1f MB copied from files, %.1f MB still the same\n", all / MB, same / MB);
+    fprintf(f, "[memory] images: %.1f MB from files, %.1f MB of it mapped, %.1f MB still the same\n", all / MB, shared / MB, same / MB);
 }
 
 static kern_return_t read_here(task_t task, vm_address_t address, vm_size_t size, void **out)
