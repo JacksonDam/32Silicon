@@ -39,7 +39,7 @@ static void usage(void)
 
 void launch_log_to_file(const char *title, int helper)
 {
-    if ((isatty(2) && getenv("TERM")) || getenv("S32_NO_LOG_FILE")) return;
+    if ((isatty(2) && getenv("TERM")) || getenv("S32_NO_LOG_FILE") || !geteuid()) return; /* root's file would stay in the user's folder */
     const char *home = getenv("HOME");
     char directory[PATH_MAX], path[PATH_MAX];
     const char *parts[] = {"/Library", "/Library/Logs", "/Library/Logs/32Silicon"};
@@ -61,7 +61,7 @@ void launch_log_to_file(const char *title, int helper)
 void launch_default_record(const char *title)
 {
     const char *home = getenv("HOME");
-    if (getenv("S32_RECORD") || !home) return;
+    if (getenv("S32_RECORD") || !home || !geteuid()) return;
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/Library/Logs/32Silicon", home);
     if (access(path, F_OK) != 0) return;
