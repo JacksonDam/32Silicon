@@ -230,6 +230,7 @@ static const struct special specials[] = {
     {"initWithAttributes:", SP_REPLACE, 0, -1, "s32_guestInitWithAttributes:"},
     {"setView:", SP_REPLACE, 0, -1, "s32_guestSetView:"},
     {"mouseLocation", SP_REPLACE, 0, -1, "s32_guestMouseLocation"},
+    {"mainScreen", SP_MODE, 0, -1, "s32_modeMainScreen"},
     {"frame", SP_MODE, 0, -1, "s32_modeFrame"},
     {"visibleFrame", SP_MODE, 0, -1, "s32_modeVisibleFrame"},
     {"deviceDescription", SP_MODE, 0, -1, "s32_modeDeviceDescription"},

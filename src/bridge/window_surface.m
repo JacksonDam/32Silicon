@@ -3,6 +3,7 @@
 #import <objc/runtime.h>
 
 #include "window_surface.h"
+#include "cocoa_display.h"
 #include "objc_internal.h"
 #include "window.h"
 #include "../gmem.h"
@@ -19,7 +20,7 @@ enum { STALE_MAX = 32, HOLES_MAX = 16 };
     NSData *memory;
     uint32_t *pixels;
     uint32_t guest; /* the address of the pixels for the program */
-    int width, height;
+    int width, height; /* in the program's points, also while the window is shown larger (cocoa_display.m) */
     NSWindow *window;
     id held; /* the window, weakly */
     NSView *view;
@@ -103,7 +104,7 @@ static S32WindowSurface *surface_for(NSWindow *window)
     @synchronized(window) {
         S32WindowSurface *s = surface_of(window);
         if (s) return s;
-        NSSize size = [window frame].size;
+        NSSize size = s32_mode_guest_frame(window).size;
         for (NSScreen *screen in [NSScreen screens]) {
             size.width = MAX(size.width, NSWidth([screen frame]));
             size.height = MAX(size.height, NSHeight([screen frame]));
@@ -166,6 +167,8 @@ static NSGraphicsContext *context_for(NSWindow *window, NSView *view)
     if (view) {
         NSPoint o = [view convertPoint:NSZeroPoint toView:nil], x = [view convertPoint:NSMakePoint(1, 0) toView:nil],
                 y = [view convertPoint:NSMakePoint(0, 1) toView:nil];
+        double scale = 1 / s32_mode_scale(window);
+        CGContextScaleCTM(d->context, scale, scale);
         CGContextConcatCTM(d->context, CGAffineTransformMake(x.x - o.x, x.y - o.y, y.x - o.x, y.y - o.y, o.x, o.y));
         CGContextClipToRect(d->context, [view visibleRect]);
     }
@@ -202,7 +205,7 @@ static void release_copy(void *info, const void *data, size_t size)
 static BOOL painted(S32WindowSurface *s)
 {
     if (s->view) return YES;
-    NSSize size = [s->window frame].size;
+    NSSize size = s32_mode_guest_frame(s->window).size;
     int width = MIN((int)ceil(size.width), s->width), height = MIN((int)ceil(size.height), s->height);
     for (int y = s->height - height; y < s->height; ++y) {
         const uint32_t *row = s->pixels + (size_t)y * (size_t)s->width;
@@ -258,7 +261,7 @@ static void present(S32WindowSurface *s)
     if (s->under || !painted(s)) return;
     if ([NSThread isMainThread]) place(s);
     else if (!s->view) dispatch_async(dispatch_get_main_queue(), ^{ place(s); });
-    NSRect frame = [s->window frame], content = [s->window contentRectForFrameRect:frame];
+    NSRect frame = s32_mode_guest_frame(s->window), content = [s->window contentRectForFrameRect:frame];
     int left = (int)(NSMinX(content) - NSMinX(frame)), low = (int)(NSMinY(content) - NSMinY(frame));
     int width = MIN((int)NSWidth(content), s->width - left), height = MIN((int)NSHeight(content), s->height - low);
     if (width <= 0 || height <= 0 || left < 0 || low < 0) return;
@@ -280,6 +283,9 @@ static void present(S32WindowSurface *s)
         (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host, provider, NULL, false, kCGRenderingIntentDefault);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    BOOL larger = s32_mode_scale(s->window) != 1;
+    [s->layer setContentsGravity:larger ? kCAGravityResize : kCAGravityBottomLeft];
+    [s->layer setMagnificationFilter:larger ? kCAFilterLinear : kCAFilterNearest];
     [s->layer setContents:(id)image];
     [CATransaction commit];
     CGImageRelease(image);
@@ -321,7 +327,7 @@ CGRect s32_window_surface_clip(CGContextRef context, CGRect clip)
     if (!atomic_load_explicit(&surfaces, memory_order_relaxed)) return clip;
     S32WindowSurface *s = surface_drawn_by(context);
     if (!s) return clip;
-    NSSize size = [s->window frame].size;
+    NSSize size = s32_mode_guest_frame(s->window).size;
     CGAffineTransform back = CGAffineTransformInvert(CGContextGetCTM(context));
     return CGRectIntersection(clip, CGRectApplyAffineTransform(CGRectMake(0, 0, size.width, size.height), back));
 }
@@ -334,7 +340,11 @@ BOOL s32_window_has_surface(NSWindow *window)
 
 static NSRect in_window(NSView *view, NSRect r)
 {
-    return NSIntegralRect([view convertRect:NSIntersectionRect(r, [view visibleRect]) toView:nil]);
+    r = [view convertRect:NSIntersectionRect(r, [view visibleRect]) toView:nil];
+    double scale = s32_mode_scale([view window]);
+    if (scale != 1) /* 240 / 2.4 is a little more than 100 */
+        r = NSInsetRect(NSMakeRect(r.origin.x / scale, r.origin.y / scale, r.size.width / scale, r.size.height / scale), .001, .001);
+    return NSIntegralRect(r);
 }
 
 void s32_window_surface_redraw(id target, const NSRect *rect)
@@ -361,6 +371,12 @@ static void erase(S32WindowSurface *s, NSRect r)
 
 /* An OpenGL surface came, went or moved. */
 void s32_window_surface_opengl_changed(NSWindow *window)
+{
+    if (s32_window_has_surface(window)) present(surface_of(window));
+}
+
+/* The window is now shown larger than the program made it, or no longer. */
+void s32_window_surface_resized(NSWindow *window)
 {
     if (s32_window_has_surface(window)) present(surface_of(window));
 }
@@ -399,7 +415,7 @@ uint32_t s32_window_surface_pixels(NSWindow *window, int32_t *row_bytes, int *wi
 {
     S32WindowSurface *s = surface_for(window);
     if (!s) return 0;
-    NSRect frame = [window frame], content = [window contentRectForFrameRect:frame];
+    NSRect frame = s32_mode_guest_frame(window), content = [window contentRectForFrameRect:frame];
     int left = (int)(NSMinX(content) - NSMinX(frame)), high = (int)(NSMaxY(content) - NSMinY(frame));
     int top = MAX(s->height - high, 0); /* a window taller than the screens loses its lowest rows */
     if (left < 0 || left >= s->width || high <= 0) return 0;

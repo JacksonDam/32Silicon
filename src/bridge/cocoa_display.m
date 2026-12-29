@@ -9,6 +9,7 @@
 #include "cocoa_display.h"
 #include "objc.h"
 #include "window.h"
+#include "window_surface.h"
 #include "../log.h"
 
 struct cwindow *carbon_window_for_ns(NSWindow *ns);
@@ -53,6 +54,9 @@ static double scale_of(NSWindow *window)
     S32ModeWindow *state = state_of(window);
     return state ? state->scale : 1;
 }
+
+NSRect s32_mode_guest_frame(NSWindow *window) { return guest_frame(window); }
+double s32_mode_scale(NSWindow *window) { return scale_of(window); }
 
 static NSSize mode_size(void)
 {
@@ -135,6 +139,7 @@ void s32_mode_window_leave(NSWindow *window)
     objc_setAssociatedObject(window, &placed_key, nil, OBJC_ASSOCIATION_RETAIN);
     --s32_mode_placed;
     [state release];
+    s32_window_surface_resized(window);
 }
 
 static BOOL is_program_window(NSWindow *window)
@@ -157,6 +162,7 @@ static void place(NSWindow *window, NSRect guest, BOOL full)
     move(window, [window frameRectForContentRect:to], [window contentRectForFrameRect:guest].size);
     s32_debug("display: window %p of %.0fx%.0f is shown at %.0fx%.0f", (void *)window, guest.size.width, guest.size.height,
               to.size.width, to.size.height);
+    s32_window_surface_resized(window);
     s32_display_check_cover();
 }
 
@@ -218,6 +224,7 @@ int s32_mode_answers(id target, SEL sel)
 {
     int switched = s32_display_mode_switched(), full = s32_cgl_fullscreen_contexts();
     if (!switched && !s32_mode_placed && !full) return 0;
+    if (sel == @selector(mainScreen)) return switched && target == (id)[NSScreen class];
     if ([target isKindOfClass:[NSScreen class]]) return switched && [target isEqual:[[NSScreen screens] firstObject]];
     if ([target isKindOfClass:[NSEvent class]]) {
         NSEventType type = [(NSEvent *)target type];
@@ -232,6 +239,8 @@ int s32_mode_answers(id target, SEL sel)
 }
 
 @implementation NSScreen (S32Mode)
+/* The one with the keyboard focus may be another, whose size the mode does not change. */
++ (NSScreen *)s32_modeMainScreen { return [[NSScreen screens] firstObject]; }
 - (NSRect)s32_modeFrame
 {
     NSSize size = mode_size();
