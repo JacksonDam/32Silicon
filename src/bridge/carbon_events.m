@@ -1,5 +1,6 @@
 #import "carbon_ui.h"
 #include "ae_desc.h"
+#include "carbon_controls.h"
 #include "cf.h"
 #include "cgdisplay.h"
 
@@ -196,12 +197,73 @@ void carbon_event_set_param(uint32_t event, uint32_t name, uint32_t type, uint32
     p->bytes = copy;
 }
 
+static int is_number(uint32_t type)
+{
+    static const uint32_t numbers[] = {typeBoolean, typeSInt16, typeUInt16, typeSInt32, typeUInt32, typeSInt64, typeUInt64,
+                                       typeIEEE32BitFloatingPoint, typeIEEE64BitFloatingPoint};
+    for (size_t k = 0; k < sizeof(numbers) / sizeof(numbers[0]); ++k)
+        if (numbers[k] == type) return 1;
+    return 0;
+}
+
+/* The size of the parameter as the type wanted, 0 when it stays as it is */
+static size_t coerced_param(uint32_t from, uint32_t size, const uint8_t *bytes, uint32_t to, uint8_t out[16])
+{
+    int16_t q[4];
+    float f[4];
+    if (from == typeQDRectangle && to == typeHIRect && size == 8) {
+        memcpy(q, bytes, 8);
+        f[0] = q[1];
+        f[1] = q[0];
+        f[2] = q[3] - q[1];
+        f[3] = q[2] - q[0];
+        memcpy(out, f, 16);
+        return 16;
+    }
+    if (from == typeHIRect && to == typeQDRectangle && size == 16) {
+        memcpy(f, bytes, 16);
+        ctl_rect_to_qd(CGRectMake(f[0], f[1], f[2], f[3]), q);
+        memcpy(out, q, 8);
+        return 8;
+    }
+    if (from == typeQDPoint && to == typeHIPoint && size == 4) {
+        memcpy(q, bytes, 4);
+        f[0] = q[1];
+        f[1] = q[0];
+        memcpy(out, f, 8);
+        return 8;
+    }
+    if (from == typeHIPoint && to == typeQDPoint && size == 8) {
+        memcpy(f, bytes, 8);
+        q[0] = (int16_t)f[1];
+        q[1] = (int16_t)f[0];
+        memcpy(out, q, 4);
+        return 4;
+    }
+    if (from == to || !is_number(from) || !is_number(to)) return 0;
+    AEDesc number;
+    if (AECoercePtr(from, bytes, (Size)size, to, &number) != noErr) return 0;
+    Size length = AEGetDescDataSize(&number);
+    if (length > 16 || AEGetDescData(&number, out, 16) != noErr) length = 0;
+    AEDisposeDesc(&number);
+    return (size_t)length;
+}
+
 int carbon_event_get_param(uint32_t event, uint32_t name, uint32_t type, uint32_t size, void *out)
 {
     struct cevent *e = event_for(event);
     struct cparam *p = e ? find_param(e, name) : NULL;
-    if (!p || (type != typeWildCard && p->type != type && !(p->size == size))) return 0;
-    memcpy(out, p->bytes, p->size < size ? p->size : size);
+    if (!p) return 0;
+    uint8_t other[16];
+    const uint8_t *bytes = p->bytes;
+    size_t length = p->size, changed = coerced_param(p->type, p->size, p->bytes, type, other);
+    if (changed) {
+        bytes = other;
+        length = changed;
+    } else if (type != typeWildCard && p->type != type && p->size != size) {
+        return 0;
+    }
+    memcpy(out, bytes, length < size ? length : size);
     return 1;
 }
 
@@ -2590,22 +2652,12 @@ BRIDGE(b_GetEventParameter)
         R32(c, (uint32_t)eventParameterNotFoundErr);
         return;
     }
-    if ((type == typeQDPoint || type == typeHIPoint) && desired != typeWildCard && desired != type && length &&
-        (desired == typeQDPoint || desired == typeHIPoint)) {
-        double x, y;
-        if (type == typeQDPoint) {
-            int16_t q[2];
-            memcpy(q, bytes, 4);
-            x = q[1];
-            y = q[0];
-        } else {
-            float f[2];
-            memcpy(f, bytes, 8);
-            x = f[0];
-            y = f[1];
-        }
-        length = point_param(desired, x, y, temp, &type);
-        bytes = temp;
+    uint8_t other[16];
+    size_t changed = coerced_param(type, (uint32_t)length, bytes, desired, other);
+    if (changed) {
+        bytes = other;
+        length = changed;
+        type = desired;
     }
     if (A(c, 3)) gw32(A(c, 3), type);
     if (A(c, 5)) gw32(A(c, 5), (uint32_t)length);

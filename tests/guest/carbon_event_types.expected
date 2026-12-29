@@ -1,0 +1,12 @@
+0 2,1,12,11  0 2,1
+0 -3,-2,47,99  0 -2,-1
+0 0,0,11,11  0 0,0
+short as long -3 size 4
+float as long 3
+double as float -3.6 size 4
+true as long 1 size 4
+changing from 300x100 to 320x250 type 1 size 16
+changed from 300x100 to 320x250 type 1 size 16
+changing from 320x250 to 330x500 type 1 size 16
+changed from 320x250 to 330x300 type 1 size 16
+in the end 330x300
