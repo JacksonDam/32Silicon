@@ -31,8 +31,8 @@ enum {
     ARENA_SPARE = 1 << 20,
     RAS_SIZE = 32,
     JCACHE_SIZE = 1024,
-    JJC_BITS = 17,
-    JJC_SIZE = 1u << JJC_BITS,
+    JJC_BITS_FIRST = 11,
+    JJC_BITS_LAST = 17,
 };
 
 struct block;
@@ -124,6 +124,7 @@ struct ithread {
     uint32_t jit_stale;
     uint32_t *jit_stale_code;
     struct jjc_entry *jjc;
+    unsigned jjc_bits, jjc_filled;
     uint8_t *jit_base;
     uint8_t *jit_pos;
     uint8_t *jit_cold; /* like jit_pos, for the code that seldom runs */

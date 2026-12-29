@@ -2071,6 +2071,9 @@ static uint32_t *j_goto_if(struct jctx *j, uint32_t insn, uint32_t target)
     return NULL;
 }
 
+static uint32_t jjc_index(unsigned from, unsigned bits) { return a_bfm(1, BF_BFM, 2, from, 60, bits - 1); }
+static uint32_t jjc_load(void) { return a_ldp(1, 1, 3, 16, 2, 0); }
+
 /* x16 = the target cache's code for the guest address in w(eip), and NE when it has none; w2, w3 and w6 are used. The table
    is aligned to its size, so its address and the index make the entry's address with one bitfield insert. */
 static void j_jjc_find(struct jctx *j, unsigned eip)
@@ -2083,8 +2086,8 @@ static void j_jjc_find(struct jctx *j, unsigned eip)
         jw(j, a_movw(1, A_MOVZ, 2, (unsigned)((uintptr_t)j->t->jjc >> 16) & 0xffffu, 1));
         jw(j, a_movw(1, A_MOVK, 2, (unsigned)((uintptr_t)j->t->jjc >> 32) & 0xffffu, 2));
     }
-    jw(j, a_bfm(1, BF_BFM, 2, 6, 60, JJC_BITS - 1));
-    jw(j, a_ldp(1, 1, 3, 16, 2, 0));
+    jw(j, jjc_index(6, j->t->jjc_bits));
+    jw(j, jjc_load());
     jw(j, a_cmp_uxtw(3, eip));
     j->nzcv = 0;
 }
@@ -5292,8 +5295,8 @@ static void jit_gen_stubs(struct ithread *t)
     jit_stub_lookup = HERE();
     E(a_logr(0, LG_EOR, 0, 1, 0, 0, SH_LSR, 10));
     E(a_ldst(3, 1, 2, JX, OFS(jjc)));
-    E(a_bfm(1, BF_BFM, 2, 1, 60, JJC_BITS - 1));
-    E(a_ldp(1, 1, 3, 16, 2, 0));
+    E(jjc_index(1, t->jjc_bits));
+    E(jjc_load());
     E(a_addr(1, AS_SUBS, JZR, 3, 0, 0, 0));
     E(a_bcond(8, CNE));
     E(a_br(16));
@@ -5729,7 +5732,56 @@ static void jwp_init(void)
     gmem_faults_hook = jit_faults_handled;
 }
 
-static struct jjc_entry *jit_target(struct ithread *t, uint32_t eip) { return &t->jjc[(eip ^ (eip >> 10)) & (JJC_SIZE - 1)]; }
+static struct jjc_entry *jit_target(struct ithread *t, uint32_t eip) { return &t->jjc[(eip ^ (eip >> 10)) & ((1u << t->jjc_bits) - 1)]; }
+
+static void jjc_widen(uint32_t *p, uint32_t count, uint32_t old, uint32_t now)
+{
+    uint32_t *first = NULL, *last = NULL, load = jjc_load();
+    for (uint32_t *end = p + count; p + 1 < end; ++p) {
+        if (p[0] != old || p[1] != load) continue;
+        *p = now;
+        if (!first) first = p;
+        last = p;
+    }
+    if (first) sys_icache_invalidate(first, (size_t)((uint8_t *)(last + 1) - (uint8_t *)first));
+}
+
+/* The table grows where it is, four times as large, and the code that looks into it takes two more bits of the address.
+   An entry stays or goes to where nothing was. */
+static __attribute__((noinline)) void jjc_grow(struct ithread *t)
+{
+    unsigned bits = t->jjc_bits, size = 1u << bits;
+    uint32_t old = jjc_index(6, bits), now = jjc_index(6, bits + 2);
+    jit_wx(1);
+    jjc_widen((uint32_t *)(void *)(t->jit_base + jit_stub_lookup), 8, jjc_index(1, bits), jjc_index(1, bits + 2));
+    for (uint32_t k = 0; k < t->njrec; ++k) {
+        const struct jmap *map = jmap_in(t, t->jrec[k]);
+        jjc_widen(jmap_code(t, map), map->cold, old, now);
+        jjc_widen(jmap_at(t, map, map->cold), (uint32_t)map->len - map->cold, old, now);
+    }
+    jit_wx(0);
+    t->jjc_bits = bits + 2;
+    t->jjc_filled = 0;
+    for (unsigned k = 0; k < size; ++k) {
+        struct jjc_entry e = t->jjc[k];
+        if (!e.eip || e.eip == ~UINT64_C(0)) continue;
+        t->jjc[k].eip = k ? 0 : ~UINT64_C(0);
+        t->jjc[k].code = NULL;
+        *jit_target(t, (uint32_t)e.eip) = e;
+        ++t->jjc_filled;
+    }
+}
+
+static void jit_target_is(struct ithread *t, uint32_t eip, void *code)
+{
+    struct jjc_entry *e = jit_target(t, eip);
+    if (e->eip != eip && ++t->jjc_filled > 1u << (t->jjc_bits - 3) && t->jjc_bits < JJC_BITS_LAST) {
+        jjc_grow(t);
+        e = jit_target(t, eip);
+    }
+    e->eip = eip;
+    e->code = code;
+}
 
 static void jit_reset(struct ithread *t)
 {
@@ -5745,8 +5797,9 @@ static void jit_reset(struct ithread *t)
     t->jit_top = t->jit_base + JIT_PIECE;
     t->jit_site = t->jit_end;
     /* an empty target is all zero, which only address 0 would match; a new thread's table stays untouched memory */
-    if (t->njrec) memset(t->jjc, 0, JJC_SIZE * sizeof(*t->jjc));
+    if (t->njrec) memset(t->jjc, 0, sizeof(*t->jjc) << t->jjc_bits);
     t->jjc[0].eip = ~UINT64_C(0);
+    t->jjc_filled = 0;
     t->njrec = 0;
     t->jit_patch = NULL;
     t->jit_slot = NULL;
@@ -5765,9 +5818,10 @@ static int jit_thread_setup(struct ithread *t)
     void *base = mmap(NULL, JIT_SIZE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, S32_VM(S32_VM_TRANSLATED), 0);
     if (base == MAP_FAILED) return 0;
     /* the indirect targets take the end of the arena, aligned to their size */
-    size_t table = JJC_SIZE * sizeof(*t->jjc);
+    size_t table = sizeof(*t->jjc) << JJC_BITS_LAST;
     t->arena_end = (uint8_t *)((uintptr_t)(t->arena_end - table) & ~(uintptr_t)(table - 1));
     t->jjc = (struct jjc_entry *)(void *)t->arena_end;
+    t->jjc_bits = JJC_BITS_FIRST;
     t->jit_base = base;
     t->jit_end = t->jit_base + JIT_SIZE;
     jit_wx(1);
@@ -6855,9 +6909,7 @@ static int jit_dispatch(struct ithread *t, struct block *b, uint64_t gen)
             jit_replace_code(t->jit_stale_code, code);
     }
     jit_unlink(t);
-    struct jjc_entry *e = jit_target(t, b->start);
-    e->eip = b->start;
-    e->code = code;
+    jit_target_is(t, b->start, code);
     jit_run(t, code);
     return 1;
 }
