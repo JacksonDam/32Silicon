@@ -154,6 +154,7 @@ void *mgl_stream_extend(struct mgl_ctx *ctx, struct mgl_buffer *buffer, size_t e
     return buffer->data + end;
 }
 
+/* Not in the middle of a draw: what it has taken may be in a chunk that is full, and is noted only as it is encoded. */
 void mgl_stream_trim(struct mgl_ctx *ctx)
 {
     struct mgl_stream *all[] = {ctx->stream, ctx->transient};

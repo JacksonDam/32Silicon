@@ -539,7 +539,6 @@ void mgl_flush(struct mgl_ctx *ctx)
     [ctx->cmd release];
     ctx->cmd = nil;
     ctx->dirty = MGL_DIRTY_ALL;
-    mgl_stream_trim(ctx);
 }
 
 int mgl_serial_done(struct mgl_ctx *ctx, uint64_t serial)
@@ -677,6 +676,7 @@ void mgl_present(struct mgl_ctx *ctx)
     mgl_flush(ctx);
     ctx->fb0_drawn = 0;
     frames_ahead(ctx);
+    mgl_stream_trim(ctx);
     ++ctx->frames;
     mgl_queries_frame(ctx);
 }
@@ -916,6 +916,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
     }
     ctx->showing = ctx->fb0_drawn = 0;
     frames_ahead(ctx);
+    mgl_stream_trim(ctx);
     ++ctx->frames;
     mgl_queries_frame(ctx);
 }
