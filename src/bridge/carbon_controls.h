@@ -120,6 +120,7 @@ struct ctl_kind {
     void (*changed)(struct hiobject *v, int what);
     int32_t (*handle)(struct hiobject *v, uint32_t event, uint32_t kind);
     CGRect (*text_box)(struct hiobject *v);
+    int (*areas)(struct hiobject *v, CGRect out[2]);
 };
 
 enum { KIND_UNHANDLED_HIT = 0xFFFF0001u, KIND_HANDLE_KEY = 0xFFFF0002u };
@@ -282,6 +283,7 @@ int32_t ctl_send_to_all(uint32_t event, struct hiobject *v);
 void ctl_layout_frame_changed(struct hiobject *v, CGRect old, CGRect now);
 int ctl_layout_active(struct hiobject *v);
 
+int ctl_theme_brush_rgb(int16_t brush, uint16_t rgb[3]);
 void ctl_setup_background(struct hiobject *v, uint32_t port, int16_t depth, int color);
 void ctl_setup_text_color(struct hiobject *v, uint32_t port, int16_t depth, int color);
 CGColorRef ctl_text_color(struct hiobject *v);
@@ -314,6 +316,8 @@ void ctl_image_set(struct hiobject *v, CGImageRef image);
 
 uint32_t carbon_window_view_context(struct cwindow *w, CGPoint content, CGContextRef *out);
 void carbon_window_erase_local(struct cwindow *w, const struct qrgn *local);
+void ctl_show_default(uint32_t button, int on);
+void carbon_window_back_color(struct cwindow *w, uint16_t rgb[3]);
 void carbon_window_inval_local(struct cwindow *w, const struct qrgn *local);
 int carbon_window_is_compositing(struct cwindow *w);
 void carbon_window_mark_dirty(struct cwindow *w);

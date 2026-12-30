@@ -1916,20 +1916,27 @@ BRIDGE(b_GetThemeTextDimensions)
     R32(c, (uint32_t)err);
 }
 
-static int brush_rgb(int16_t brush, uint16_t rgb[3])
+int ctl_theme_brush_rgb(int16_t brush, uint16_t rgb[3])
 {
     RGBColor color;
     if (GetThemeBrushAsColor(brush, 32, true, &color) != noErr) return 0;
     rgb[0] = color.red;
     rgb[1] = color.green;
     rgb[2] = color.blue;
+    CGColorRef painted = NULL;
+    if (HIThemeBrushCreateCGColor((ThemeBrush)brush, &painted) != noErr || !painted) return 1;
+    size_t n = CGColorGetNumberOfComponents(painted);
+    const CGFloat *part = CGColorGetComponents(painted);
+    if ((n == 4 || n == 2) && part[n - 1] >= 1)
+        for (int k = 0; k < 3; ++k) rgb[k] = (uint16_t)(lround(fmax(0, fmin(1, part[n == 4 ? k : 0])) * 255) * 257);
+    CGColorRelease(painted);
     return 1;
 }
 
 int ctl_theme_brush_exists(int16_t brush)
 {
     uint16_t rgb[3];
-    return brush_rgb(brush, rgb);
+    return ctl_theme_brush_rgb(brush, rgb);
 }
 
 static void add_theme_item(uint32_t collection, uint32_t tag, const void *bytes, int32_t size)
@@ -1963,7 +1970,7 @@ BRIDGE(b_GetTheme)
 BRIDGE(b_SetThemeBackground)
 {
     uint16_t rgb[3];
-    if (!brush_rgb((int16_t)A(c, 0), rgb)) {
+    if (!ctl_theme_brush_rgb((int16_t)A(c, 0), rgb)) {
         R32(c, (uint32_t)appearanceBadBrushIndex);
         return;
     }
@@ -1974,7 +1981,7 @@ BRIDGE(b_SetThemeBackground)
 BRIDGE(b_SetThemePen)
 {
     uint16_t rgb[3];
-    if (!brush_rgb((int16_t)A(c, 0), rgb)) {
+    if (!ctl_theme_brush_rgb((int16_t)A(c, 0), rgb)) {
         R32(c, (uint32_t)appearanceBadBrushIndex);
         return;
     }

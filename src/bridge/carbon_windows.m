@@ -1162,6 +1162,13 @@ uint32_t carbon_window_view_context(struct cwindow *w, CGPoint content, CGContex
     return noErr;
 }
 
+void carbon_window_back_color(struct cwindow *w, uint16_t rgb[3])
+{
+    rgb[0] = rgb[1] = rgb[2] = 0xFFFF;
+    if (w->bg_kind == BG_COLOR) memcpy(rgb, w->content_color, 6);
+    else ctl_theme_brush_rgb(w->bg_kind == BG_BRUSH ? w->theme_brush : class_brush(w), rgb);
+}
+
 void carbon_window_erase_local(struct cwindow *w, const struct qrgn *local)
 {
     struct qrgn *copy = wm_rgn_new();
@@ -8338,7 +8345,11 @@ BRIDGE(b_GetWindowDefaultButton)
 BRIDGE(b_SetWindowDefaultButton)
 {
     struct cwindow *w = carbon_window(A(c, 0));
-    if (w) w->default_button = A(c, 1);
+    if (w) {
+        if (w->default_button != A(c, 1)) ctl_show_default(w->default_button, 0);
+        w->default_button = A(c, 1);
+        ctl_show_default(w->default_button, 1);
+    }
     R32(c, w ? noErr : (uint32_t)errInvalidWindowRef);
 }
 

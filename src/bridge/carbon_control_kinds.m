@@ -327,6 +327,17 @@ static int32_t push_data_tag(struct hiobject *v, struct ctl_data_req *r)
     }
 }
 
+void ctl_show_default(uint32_t button, int on)
+{
+    struct hiobject *v = ctl_live(button);
+    struct cview *cv = v ? ctl_view(v) : NULL;
+    if (!cv || !cv->kind || cv->kind->code != kControlKindPushButton) return;
+    struct push_data *d = cv->kd;
+    if (!d->is_default == !on) return;
+    d->is_default = on;
+    ctl_changed(v, 0);
+}
+
 static int32_t optimal_for_title(struct hiobject *v, uint32_t event, int font, double pad, double height)
 {
     struct cview *cv = ctl_view(v);

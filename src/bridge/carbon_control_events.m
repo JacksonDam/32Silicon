@@ -1375,6 +1375,63 @@ static int16_t user_pane_hit(struct hiobject *v, uint32_t event)
     return (int16_t)r;
 }
 
+static int is_backdrop(struct hiobject *v)
+{
+    struct cview *cv = ctl_view(v);
+    return cv && cv->role == ROLE_VIEW && cv->visible && cv->kind && cv->kind->draw && !cv->def_proc && !is_user_pane(v) &&
+           (cv->kind->features & F_SPECIAL_BG);
+}
+
+static int overlap(struct hiobject *a, struct hiobject *b)
+{
+    struct qrgn *ra = wm_rgn_new(), *rb = wm_rgn_new();
+    int hit = ctl_region(a, kControlStructureMetaPart, ra) == noErr && ctl_region(b, kControlStructureMetaPart, rb) == noErr;
+    if (hit) {
+        wm_rgn_sect(ra, rb);
+        hit = !wm_rgn_empty(ra);
+    }
+    wm_rgn_free(ra);
+    wm_rgn_free(rb);
+    return hit;
+}
+
+enum { BACKDROPS = 16 };
+
+/* The group boxes, tab panes and the like that show behind a view, back to front. */
+static int backdrops(struct hiobject *v, struct hiobject *target, struct hiobject *out[BACKDROPS])
+{
+    struct cview *cv = ctl_view(v);
+    struct hiobject *parent = cv ? cv->superview : NULL;
+    struct cview *pv = parent ? ctl_view(parent) : NULL;
+    if (!pv) return 0;
+    int n = backdrops(parent, target, out);
+    if (is_backdrop(parent) && n < BACKDROPS) out[n++] = parent;
+    for (int k = 0; k < pv->nsubviews && pv->subviews[k] != v && n < BACKDROPS; ++k)
+        if (is_backdrop(pv->subviews[k]) && overlap(pv->subviews[k], target)) out[n++] = pv->subviews[k];
+    return n;
+}
+
+static void draw_backdrops(CGContextRef cg, struct hiobject *const list[], int n)
+{
+    for (int k = 0; k < n; ++k) {
+        CGPoint o = ctl_local_to_event(list[k], CGPointZero);
+        CGContextSaveGState(cg);
+        CGContextTranslateCTM(cg, o.x, o.y);
+        ctl_view(list[k])->kind->draw(list[k], cg, 0);
+        CGContextRestoreGState(cg);
+    }
+}
+
+static struct hiobject *special_parent(struct hiobject *v)
+{
+    for (struct hiobject *k = ctl_view(v)->superview; k; k = ((struct cview *)k->family)->superview) {
+        struct cview *kc = ctl_view(k);
+        if (!kc) break;
+        if (kc->features & F_SPECIAL_BG) return k;
+    }
+    return NULL;
+}
+
 static int32_t kind_draw_default(struct hiobject *v, uint32_t event)
 {
     struct cview *cv = ctl_view(v);
@@ -1412,29 +1469,45 @@ static int32_t kind_draw_default(struct hiobject *v, uint32_t event)
         wm_rgn_free(structure);
         return noErr;
     }
-    struct hiobject *bg = NULL;
-    for (struct hiobject *k = cv->superview; k; k = ((struct cview *)k->family)->superview) {
-        struct cview *kc = ctl_view(k);
-        if (!kc) break;
-        if (kc->features & F_SPECIAL_BG) {
-            bg = k;
-            break;
-        }
-    }
+    struct hiobject *bg = special_parent(v), *behind[BACKDROPS];
     struct cwindow *w = ctl_window(v);
+    struct qrgn *erase = wm_rgn_new();
+    int nbehind = 0;
     if (!(cv->features & F_DOES_NOT_DRAW)) {
-        if (cv->color_proc || bg || !w || port != w->port) {
+        if (cv->color_proc || (bg && !is_backdrop(bg)) || !w || port != w->port) {
             struct ctl_port_state *saved = ctl_port_save(port);
             ctl_setup_background(v, port, 32, 1);
             ctl_erase_region(port, structure);
             ctl_port_restore(saved, port);
             ctl_port_state_free(saved);
         } else {
-            carbon_window_erase_local(w, clip);
+            wm_rgn_copy(erase, clip);
+            CGRect areas[2];
+            if (cv->kind->areas && cv->kind->areas(v, areas)) {
+                struct qrgn *look = wm_rgn_new(), *one = wm_rgn_new();
+                for (int k = 0; k < 2; ++k) {
+                    CGPoint o = ctl_local_to_event(v, areas[k].origin);
+                    int16_t q[4];
+                    ctl_rect_to_qd(CGRectMake(o.x, o.y, areas[k].size.width, areas[k].size.height), q);
+                    wm_rgn_rect(one, q);
+                    wm_rgn_union(look, one);
+                }
+                wm_rgn_sect(erase, look);
+                wm_rgn_free(look);
+                wm_rgn_free(one);
+            }
+            carbon_window_erase_local(w, erase);
+            nbehind = backdrops(v, v, behind);
         }
     }
     struct ctl_cg cgs;
-    CGContextRef cg = ctl_cg_begin(&cgs, port, clip, 1);
+    CGContextRef cg = nbehind ? ctl_cg_begin(&cgs, port, erase, 1) : NULL;
+    if (cg) {
+        draw_backdrops(cg, behind, nbehind);
+        ctl_cg_end(&cgs);
+    }
+    wm_rgn_free(erase);
+    cg = ctl_cg_begin(&cgs, port, clip, 1);
     if (cg) {
         CGPoint o = ctl_local_to_event(v, CGPointZero);
         CGContextTranslateCTM(cg, o.x, o.y);
@@ -1810,6 +1883,44 @@ int32_t ctl_view_builtin(uint32_t target, uint32_t event, void *data)
     return eventNotHandledErr;
 }
 
+static int apply_backdrops(struct hiobject *v, uint32_t port, const uint16_t rgb[3])
+{
+    struct hiobject *behind[BACKDROPS];
+    int n = backdrops(v, v, behind), tw = 8, th = 8;
+    CGPoint at = ctl_local_to_event(v, CGPointZero);
+    CGSize size = ctl_view(v)->frame.size;
+    if (!n || size.width <= 0 || size.height <= 0) return 0;
+    while (tw < size.width && tw < 1024) tw <<= 1;
+    while (th < size.height && th < 1024) th <<= 1;
+    uint32_t pixels = 0, pp = ctl_tile_pixpat(tw, th, &pixels);
+    if (!pp) return 0;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cg = CGBitmapContextCreate(g2h(pixels), (size_t)tw, (size_t)th, 8, (size_t)tw * 4, space,
+                                            (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    if (cg) {
+        CGContextTranslateCTM(cg, 0, th);
+        CGContextScaleCTM(cg, 1, -1);
+        CGContextSetRGBFillColor(cg, rgb[0] / 65535.0, rgb[1] / 65535.0, rgb[2] / 65535.0, 1);
+        CGContextFillRect(cg, CGRectMake(0, 0, tw, th));
+        int16_t origin[2];
+        ctl_port_pattern_origin(port, origin);
+        int left = (int)lround(at.x), top = (int)lround(at.y);
+        int sx = ((left + origin[0]) % tw + tw) % tw, sy = ((top + origin[1]) % th + th) % th;
+        for (int dy = 0; dy < 2; ++dy)
+            for (int dx = 0; dx < 2; ++dx) {
+                CGContextSaveGState(cg);
+                CGContextClipToRect(cg, CGRectMake(sx - dx * tw, sy - dy * th, tw, th));
+                CGContextTranslateCTM(cg, sx - dx * tw - left, sy - dy * th - top);
+                draw_backdrops(cg, behind, n);
+                CGContextRestoreGState(cg);
+            }
+        CGContextRelease(cg);
+    }
+    ctl_port_set_bk_pixpat(port, pp, rgb);
+    return 1;
+}
+
 void ctl_setup_background(struct hiobject *v, uint32_t port, int16_t depth, int color)
 {
     struct cview *cv = ctl_view(v);
@@ -1823,10 +1934,8 @@ void ctl_setup_background(struct hiobject *v, uint32_t port, int16_t depth, int 
             return;
         }
     }
-    for (struct hiobject *k = cv->superview; k; k = ((struct cview *)k->family)->superview) {
-        struct cview *kc = ctl_view(k);
-        if (!kc) break;
-        if (!(kc->features & F_SPECIAL_BG)) continue;
+    struct hiobject *k = special_parent(v);
+    if (k) {
         uint32_t event = ctl_event(kEventControlApplyBackground, k);
         carbon_event_set_param(event, kEventParamControlSubControl, typeControlRef, 4, &v->ref);
         carbon_event_set_param(event, kEventParamControlDrawDepth, typeSInt16, 2, &depth);
@@ -1839,24 +1948,12 @@ void ctl_setup_background(struct hiobject *v, uint32_t port, int16_t depth, int 
             ctl_set_current_port(old);
             return;
         }
-        break;
     }
     struct cwindow *w = ctl_window(v);
-    uint32_t fn = bridge_lookup("_SetThemeWindowBackground");
-    int16_t brush = kThemeBrushDocumentWindowBackground;
-    if (w) {
-        uint32_t get = bridge_lookup("_HIWindowGetThemeBackground");
-        uint32_t slot = gcalloc(1, 2);
-        uint32_t args[2] = {w->ref, slot};
-        if (get && (int32_t)(uint32_t)cpu_call(get, args, 2) == noErr) brush = (int16_t)gr16(slot);
-        gfree(slot);
-    }
-    (void)fn;
-    uint32_t set = bridge_lookup("_SetThemeBackground");
-    if (set) {
-        uint32_t args[3] = {(uint32_t)(int32_t)brush, (uint32_t)(int32_t)depth, (uint32_t)(color != 0)};
-        cpu_call(set, args, 3);
-    }
+    uint16_t rgb[3];
+    if (w) carbon_window_back_color(w, rgb);
+    else if (!ctl_theme_brush_rgb(kThemeBrushDocumentWindowBackground, rgb)) rgb[0] = rgb[1] = rgb[2] = 0xFFFF;
+    if (!k || !is_backdrop(k) || !apply_backdrops(v, port, rgb)) ctl_port_set_bk(port, rgb);
     ctl_set_current_port(old);
 }
 

@@ -1751,6 +1751,7 @@ static const struct ctl_kind disb_kind = {
 struct group_data {
     int primary;
     int title_kind;
+    double title_shown;
     struct popup_data popup;
 };
 
@@ -1808,6 +1809,17 @@ static CGRect grp_frame(struct hiobject *v)
     double h = grp_title_height(v);
     if (h > b.size.height) h = b.size.height;
     return CGRectMake(b.origin.x, b.origin.y + h, b.size.width, b.size.height - h);
+}
+
+static int grp_areas(struct hiobject *v, CGRect out[2])
+{
+    struct group_data *d = group_of(v);
+    out[0] = grp_frame(v);
+    out[1] = grp_title(v);
+    double width = out[1].size.width;
+    out[1].size.width = fmax(width, d->title_shown);
+    d->title_shown = width;
+    return 2;
 }
 
 static void grp_draw(struct hiobject *v, CGContextRef cg, int16_t part)
@@ -1921,6 +1933,7 @@ static const struct ctl_kind grp_kind = {
     .data = grp_data,
     .focus = grp_focus,
     .handle = grp_handle,
+    .areas = grp_areas,
 };
 
 static const struct ctl_kind cgrp_kind = {
@@ -1938,6 +1951,7 @@ static const struct ctl_kind cgrp_kind = {
     .data = grp_data,
     .focus = grp_focus,
     .handle = grp_handle,
+    .areas = grp_areas,
 };
 
 static const struct ctl_kind pgrp_kind = {
@@ -1955,6 +1969,7 @@ static const struct ctl_kind pgrp_kind = {
     .data = grp_data,
     .focus = grp_focus,
     .handle = grp_handle,
+    .areas = grp_areas,
 };
 
 static void placard_draw(struct hiobject *v, CGContextRef cg, int16_t part)
