@@ -1,6 +1,6 @@
 // sdk: 10.6
 // Keys and clicks that come from the keyboard and the mouse, not from the program: Command-Q in a program without menus,
-// a menu's Command key, Return and Escape for a window's default and cancel button, and the details of a double click.
+// a menu's Command keys, Return and Escape for a window's default and cancel button, and the details of a double click.
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #import <Cocoa/Cocoa.h>
 #include <Carbon/Carbon.h>
@@ -9,7 +9,7 @@
 static WindowRef window;
 static int step, raw_keys;
 
-static void press(CGKeyCode code, unichar character, NSUInteger flags)
+static void press_with(CGKeyCode code, unichar character, unichar plain, NSUInteger flags)
 {
     for (int down = 1; down >= 0; --down) {
         if (ui_real()) {
@@ -18,14 +18,16 @@ static void press(CGKeyCode code, unichar character, NSUInteger flags)
             CGEventPost(kCGHIDEventTap, e);
             CFRelease(e);
         } else {
-            NSString *s = [NSString stringWithCharacters:&character length:1];
+            NSString *s = [NSString stringWithCharacters:&character length:1], *t = [NSString stringWithCharacters:&plain length:1];
             [NSApp postEvent:[NSEvent keyEventWithType:down ? NSKeyDown : NSKeyUp location:NSZeroPoint modifierFlags:flags
-                                             timestamp:0 windowNumber:0 context:nil characters:s charactersIgnoringModifiers:s
+                                             timestamp:0 windowNumber:0 context:nil characters:s charactersIgnoringModifiers:t
                                              isARepeat:NO keyCode:code]
                      atStart:NO];
         }
     }
 }
+
+static void press(CGKeyCode code, unichar character, NSUInteger flags) { press_with(code, character, character, flags); }
 
 static void double_click(float x, float y)
 {
@@ -77,15 +79,36 @@ static OSStatus quit(EventHandlerCallRef next, EventRef event, void *data)
     return CallNextEventHandler(next, event);
 }
 
+static void add_item(MenuRef menu, CFStringRef text, UInt32 command, UInt16 key, UInt8 modifiers)
+{
+    MenuItemIndex item;
+    AppendMenuItemTextWithCFString(menu, text, 0, command, &item);
+    SetMenuItemCommandKey(menu, item, false, key);
+    SetMenuItemModifiers(menu, item, modifiers);
+}
+
 static void add_menu(void)
 {
     MenuRef menu;
-    MenuItemIndex item;
     CreateNewMenu(300, 0, &menu);
     SetMenuTitleWithCFString(menu, CFSTR("Test"));
-    AppendMenuItemTextWithCFString(menu, CFSTR("Look"), 0, 'look', &item);
-    SetMenuItemCommandKey(menu, item, false, 'K');
+    add_item(menu, CFSTR("Look"), 'look', 'K', 0);
+    add_item(menu, CFSTR("Join"), 'join', 'J', kMenuOptionModifier);
+    add_item(menu, CFSTR("Full Screen"), 'full', 'F', kMenuControlModifier);
+    add_item(menu, CFSTR("Help"), 'help', '?', 0);
+    add_item(menu, CFSTR("Back"), 'back', kLeftArrowCharCode, 0);
     InsertMenu(menu, 0);
+}
+
+/* A classic program finds the item in the event record, whose character is the one that Option gives. */
+static void classic_key(void)
+{
+    UInt32 state = 0, plain = KeyTranslate(NULL, 38, &state);
+    state = 0;
+    EventRecord e = {keyDown, 38 << 8 | (KeyTranslate(NULL, 38 | cmdKey | optionKey, &state) & 0xFF), 0, {0, 0}, cmdKey | optionKey};
+    SetMenuItemCommandKey(GetMenuHandle(300), 2, false, (UInt16)(plain & 0xFF));
+    printf("item %d\n", (int)(MenuEvent(&e) & 0xFFFF));
+    HiliteMenu(0);
 }
 
 static ControlRef add_button(CFStringRef title, short x, UInt32 id)
@@ -116,6 +139,21 @@ static void next_step(EventLoopTimerRef timer, void *data)
         press(40, 'k', NSCommandKeyMask);
         break;
     case 4:
+        press_with(38, 0x2206, 'j', NSCommandKeyMask | NSAlternateKeyMask);
+        break;
+    case 5:
+        press_with(3, 6, 'f', NSCommandKeyMask | NSControlKeyMask);
+        break;
+    case 6:
+        press_with(44, '/', '?', NSCommandKeyMask | NSShiftKeyMask);
+        break;
+    case 7:
+        press(123, NSLeftArrowFunctionKey, NSCommandKeyMask | NSShiftKeyMask);
+        press_with(40, 'k', 'K', NSCommandKeyMask | NSShiftKeyMask);
+        press(123, NSLeftArrowFunctionKey, NSCommandKeyMask);
+        break;
+    case 8:
+        classic_key();
         DeleteMenu(300);
         press(12, 'q', NSCommandKeyMask);
         break;

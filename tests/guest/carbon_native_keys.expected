@@ -3,6 +3,11 @@ content click 2, shift 1
 command yes 
 command no  
 command look
+command join
+command full
+command help
+command back
+item 2
 command quit
-quit, 0 of the keys were not commands
+quit, 2 of the keys were not commands
 done
