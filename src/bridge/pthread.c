@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 enum {
     MUTEX_SIG_INIT = 0x32aaaba7,
@@ -670,9 +671,25 @@ static int thread_finished(uint32_t guest)
     return keep;
 }
 
-/* The process ends with its last thread, and the runtime's threads do not count. */
-static int running_threads, main_left;
+static int running_threads;
 void bridge_guest_exit(int status) __attribute__((noreturn));
+
+static void count_running(struct gthread *t, void *count) { *(int *)count += t->depth > 0; }
+
+/* After pthread_exit on the main thread the process ends with its last thread. The runtime's threads do not count, and those that
+   macOS makes for NSThread and for queues tell nothing when they come and go. */
+static void *wait_for_last(void *unused)
+{
+    (void)unused;
+    enum { LOOKS = 10, PAUSE = 10000 };
+    for (int quiet = 0; quiet < LOOKS; ++quiet) {
+        int running = 0;
+        usleep(PAUSE);
+        s32_signals_with_thread(0, count_running, &running);
+        if (running || __atomic_load_n(&running_threads, __ATOMIC_SEQ_CST)) quiet = -1;
+    }
+    bridge_guest_exit(0);
+}
 
 static void run_cleanup_handlers(struct gthread *t)
 {
@@ -693,7 +710,7 @@ static void thread_ended(struct gthread *t)
     uint32_t guest = t->tsd;
     run_key_destructors(t);
     if (body_finished) body_finished(body_opaque);
-    if (!__atomic_sub_fetch(&running_threads, 1, __ATOMIC_SEQ_CST) && main_left) bridge_guest_exit(0);
+    __atomic_sub_fetch(&running_threads, 1, __ATOMIC_SEQ_CST);
     t->keep_tsd = thread_finished(guest);
     gthread_detach();
 }
@@ -983,12 +1000,11 @@ BRIDGE(b_exit)
     uint32_t guest = t->tsd;
     run_cleanup_handlers(t);
     run_key_destructors(t);
-    if (pthread_main_np()) {
-        __atomic_store_n(&main_left, 1, __ATOMIC_SEQ_CST);
-        if (!__atomic_load_n(&running_threads, __ATOMIC_SEQ_CST)) bridge_guest_exit(0);
-    }
+    int main = pthread_main_np();
     t->keep_tsd = thread_finished(guest);
     gthread_detach();
+    pthread_t last;
+    if (main && pthread_create(&last, NULL, wait_for_last, NULL)) bridge_guest_exit(0);
     pthread_exit(result);
 }
 
