@@ -1417,6 +1417,7 @@ extern void objc_destroyWeak(id *location);
 @public
     uint32_t block;
     id host; /* weak: the block that this Mac got for it, which the program's block is again when it comes a second time */
+    const void *shape;
 }
 @end
 
@@ -1636,11 +1637,14 @@ static uintptr_t call_plain_block(S32GuestBlock *holder, const uintptr_t *in)
     return (uint32_t)cpu_call(gr32(holder->block + 12), words, 7);
 }
 
-static id known_host_block(uint32_t block, S32GuestBlock *otherwise)
+/* a block of another kind may lie at the address by now: one of a library that was unloaded, or one the program built itself */
+static id known_host_block(uint32_t block, const struct block_shape *shape, S32GuestBlock *otherwise)
 {
-    uint64_t v;
+    uint64_t v = 0;
     s32_rlock_lock(&objc_lock);
-    id known = umap_get(&holders, block, &v) ? objc_loadWeakRetained(&((S32GuestBlock *)(uintptr_t)v)->host) : nil;
+    umap_get(&holders, block, &v);
+    S32GuestBlock *holder = (S32GuestBlock *)(uintptr_t)v;
+    id known = holder && holder->shape == shape ? objc_loadWeakRetained(&holder->host) : nil;
     if (!known && otherwise) umap_put(&holders, block, (uintptr_t)otherwise);
     s32_rlock_unlock(&objc_lock);
     return [known autorelease];
@@ -1652,13 +1656,14 @@ id objc_host_block(uint32_t value)
     const struct guest_block_head *head = g2h(value);
     if (host_block_invoke && (head->invoke == host_block_invoke || head->invoke == host_block_invoke_memory))
         return (id)(uintptr_t)head->host;
-    id known = known_host_block(value, nil);
-    if (known) return known;
-    S32GuestBlock *holder = [[S32GuestBlock alloc] init];
-    holder->block = (uint32_t)cpu_call(block_symbols[3], &value, 1);
     uint32_t flags = gr32(value + 4), descriptor = gr32(value + 16), signature = 0;
     if ((flags & (1u << 30)) && descriptor) signature = gr32(descriptor + ((flags & (1u << 25)) ? 16 : 8));
     const struct block_shape *shape = signature ? shape_for(g2h(signature), 1) : NULL;
+    id known = known_host_block(value, shape, nil);
+    if (known) return known;
+    S32GuestBlock *holder = [[S32GuestBlock alloc] init];
+    holder->block = (uint32_t)cpu_call(block_symbols[3], &value, 1);
+    holder->shape = shape;
     uintptr_t (^wrapper)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t) =
         ^uintptr_t(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5) {
             const uintptr_t in[6] = {a0, a1, a2, a3, a4, a5};
@@ -1669,7 +1674,7 @@ id objc_host_block(uint32_t value)
     __atomic_store_n(&plain_invoke, made->invoke, __ATOMIC_RELEASE);
     if (shape && made->holder == holder) made->invoke = shape->code;
     objc_initWeak(&holder->host, copy);
-    known = known_host_block(holder->block, holder);
+    known = known_host_block(holder->block, shape, holder);
     [holder release];
     return known ? known : copy;
 }
