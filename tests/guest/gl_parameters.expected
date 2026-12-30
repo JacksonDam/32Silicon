@@ -1,0 +1,103 @@
+2D
+  2801 starts 9986, takes 2600 2601 2700 2703, error 0
+  2800 starts 9729, takes 2600 2601, error 0
+  2802 starts 10497, takes 2900 2901 812f 812d 8370 8742, error 0
+  8072 starts 10497, takes 2900 2901 812f 812d 8370 8742, error 0
+  813a starts -1000, takes 0 1 2 ffffffff 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  813c starts 0, takes 0 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  813d starts 1000, takes 0 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  84fe starts 1, takes 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  884c starts 0, takes 0 884e, error 0
+  884d starts 515, takes 203 207, error 0
+  884b starts 6409, takes 1909 1906 8049, error 0
+  85bc starts 34237, takes, error 0
+  8a48 starts 35401, takes 8a49 8a4a, error 0
+  1000 starts -7, takes, error 500
+  1234 starts -7, takes, error 500
+rectangle
+  2801 starts 9729, takes 2600 2601, error 0
+  2800 starts 9729, takes 2600 2601, error 0
+  2802 starts 33071, takes 2900 812f 812d, error 0
+  8072 starts 33071, takes 2900 812f 812d, error 0
+  813a starts -1000, takes 0 1 2 ffffffff 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  813c starts 0, takes 0, error 0
+  813d starts 1000, takes 0 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  84fe starts 1, takes 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  884c starts 0, takes 0 884e, error 0
+  884d starts 515, takes 203 207, error 0
+  884b starts 6409, takes 1909 1906 8049, error 0
+  85bc starts 34237, takes, error 0
+  8a48 starts 35401, takes 8a49 8a4a, error 0
+  1000 starts -7, takes, error 500
+  1234 starts -7, takes, error 500
+cube
+  2801 starts 9986, takes 2600 2601 2700 2703, error 0
+  2800 starts 9729, takes 2600 2601, error 0
+  2802 starts 10497, takes 2900 2901 812f 812d 8370 8742, error 0
+  8072 starts 10497, takes 2900 2901 812f 812d 8370 8742, error 0
+  813a starts -1000, takes 0 1 2 ffffffff 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  813c starts 0, takes 0 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  813d starts 1000, takes 0 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  84fe starts 1, takes 1 2 2600 2601 2700 2703 2900 2901 812f 812d 8370 8742 884e 203 207 1909 1906 8049 8a49 8a4a, error 0
+  884c starts 0, takes 0 884e, error 0
+  884d starts 515, takes 203 207, error 0
+  884b starts 6409, takes 1909 1906 8049, error 0
+  85bc starts 34237, takes, error 0
+  8a48 starts 35401, takes 8a49 8a4a, error 0
+  1000 starts -7, takes, error 500
+  1234 starts -7, takes, error 500
+one face of it
+  2801 starts -7, takes, error 500
+  2800 starts -7, takes, error 500
+  2802 starts -7, takes, error 500
+  8072 starts -7, takes, error 500
+  813a starts -7, takes, error 500
+  813c starts -7, takes, error 500
+  813d starts -7, takes, error 500
+  84fe starts -7, takes, error 500
+  884c starts -7, takes, error 500
+  884d starts -7, takes, error 500
+  884b starts -7, takes, error 500
+  85bc starts -7, takes, error 500
+  8a48 starts -7, takes, error 500
+  1000 starts -7, takes, error 500
+  1234 starts -7, takes, error 500
+proxy
+  2801 starts -7, takes, error 500
+  2800 starts -7, takes, error 500
+  2802 starts -7, takes, error 500
+  8072 starts -7, takes, error 500
+  813a starts -7, takes, error 500
+  813c starts -7, takes, error 500
+  813d starts -7, takes, error 500
+  84fe starts -7, takes, error 500
+  884c starts -7, takes, error 500
+  884d starts -7, takes, error 500
+  884b starts -7, takes, error 500
+  85bc starts -7, takes, error 500
+  8a48 starts -7, takes, error 500
+  1000 starts -7, takes, error 500
+  1234 starts -7, takes, error 500
+64 by 64 with 7 levels: 2 3 4 5 6 6 error 0
+64 by 64 with 9 levels: 2 3 4 5 6 6 error 0
+48 by 48 with 7 levels: 2 3 4 5 5 5 error 0
+32 by 8 with 8 levels: 1 2 3 4 5 5 error 0
+1 by 1 with 3 levels: 0 0 0 0 0 0 error 0
+80f0 4352 error 0
+81a8 0 error 0
+8534 4352 error 0
+855a 34140 error 0
+85b0 0 error 0
+8820 0 error 0
+8834 0 error 0
+8863 0 error 0
+8a0d 5125 error 0
+8a0f 0 error 0
+8a14 0 error 0
+8c1c 0 error 0
+8dba 0 error 0
+891a 1 error 0
+891b 35101 error 0
+891c 35101 error 0
+clamping error 500 0 891d
+enabled: lighting 0 0, line width 0 500, nothing known 0 500

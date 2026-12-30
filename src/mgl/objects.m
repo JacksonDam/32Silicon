@@ -1517,9 +1517,11 @@ void mgl_texture_realize(struct mgl_ctx *ctx, struct mgl_texture *t)
         if (t->levels[l].defined) want = l + 1;
     if (t->target == GL_TEXTURE_1D) want = 1;
     if (t->mtl && (int)t->mtl.mipmapLevelCount >= want) return;
-    if (t->mtl && want > 1) {
+    if (want > 1) {
         struct mgl_level whole = whole_size(t);
-        want = full_chain(whole.width, whole.height, t->target == GL_TEXTURE_3D ? whole.depth : 1);
+        int most = full_chain(whole.width, whole.height, t->target == GL_TEXTURE_3D ? whole.depth : 1);
+        if (t->mtl || want > most) want = most;
+        if (t->mtl && (int)t->mtl.mipmapLevelCount >= want) return; /* programs define levels past the last one */
     }
     id<MTLTexture> fresh = make_texture(ctx, t, want);
     if (!fresh) return;
@@ -1844,7 +1846,9 @@ static void swizzle_for_format(struct mgl_texture *t)
     memcpy(t->swizzle, out, sizeof(out));
     [t->view release];
     [t->undecoded release];
+    [t->sampler_state release];
     t->view = t->undecoded = nil;
+    t->sampler_state = nil;
 }
 
 static int unpack_row_bytes(struct mgl_ctx *ctx, int width, GLenum format, GLenum type)
@@ -2559,18 +2563,47 @@ static void texture_param(struct mgl_texture *t, struct mgl_sampler_params *p, G
     }
 }
 
+/* A refused value leaves the one before it: programs ask for mipmaps in the magnifying filter, or repeating rectangles. */
+static GLenum parameter_error(GLenum target, GLenum pname, GLfloat v, GLint e)
+{
+    int rectangle = target == GL_TEXTURE_RECTANGLE, ok = 1;
+    switch (pname) {
+    case GL_TEXTURE_MIN_FILTER: ok = e == GL_NEAREST || e == GL_LINEAR || (!rectangle && e >= GL_NEAREST_MIPMAP_NEAREST && e <= GL_LINEAR_MIPMAP_LINEAR); break;
+    case GL_TEXTURE_MAG_FILTER: ok = e == GL_NEAREST || e == GL_LINEAR; break;
+    case GL_TEXTURE_WRAP_S: case GL_TEXTURE_WRAP_T: case GL_TEXTURE_WRAP_R:
+        ok = e == GL_CLAMP_TO_EDGE || e == GL_CLAMP_TO_BORDER || e == 0x2900 /* GL_CLAMP */ ||
+             (!rectangle && (e == GL_REPEAT || e == GL_MIRRORED_REPEAT || e == 0x8742 || e == 0x8743 || e == 0x8912 /* mirrored once */));
+        break;
+    case GL_TEXTURE_BASE_LEVEL: return e < 0 ? GL_INVALID_VALUE : rectangle && e ? GL_INVALID_OPERATION : 0;
+    case GL_TEXTURE_MAX_LEVEL: return e < 0 ? GL_INVALID_VALUE : 0;
+    case GL_TEXTURE_MAX_ANISOTROPY_EXT: return v < 1 ? GL_INVALID_VALUE : 0;
+    case GL_TEXTURE_COMPARE_MODE: ok = e == GL_NONE || e == GL_COMPARE_REF_TO_TEXTURE; break;
+    case GL_TEXTURE_COMPARE_FUNC: ok = e >= GL_NEVER && e <= GL_ALWAYS; break;
+    case GL_DEPTH_TEXTURE_MODE: ok = e == 0x1909 || e == GL_ALPHA || e == 0x8049 || e == GL_RED; break;
+    case 0x85BC /* GL_TEXTURE_STORAGE_HINT_APPLE */: ok = e >= 0x85BD && e <= 0x85BF; break;
+    case 0x8A48 /* GL_TEXTURE_SRGB_DECODE_EXT */: ok = e == 0x8A49 || e == 0x8A4A; break;
+    case GL_TEXTURE_MIN_LOD: case GL_TEXTURE_MAX_LOD: case GL_TEXTURE_LOD_BIAS: case GL_TEXTURE_BORDER_COLOR: case GL_TEXTURE_PRIORITY:
+    case 0x8191 /* GL_GENERATE_MIPMAP */: case 0x80BF /* GL_TEXTURE_COMPARE_FAIL_VALUE_ARB */:
+    case GL_TEXTURE_SWIZZLE_R: case GL_TEXTURE_SWIZZLE_G: case GL_TEXTURE_SWIZZLE_B: case GL_TEXTURE_SWIZZLE_A: case GL_TEXTURE_SWIZZLE_RGBA:
+        break;
+    default: ok = 0; break;
+    }
+    return ok ? 0 : GL_INVALID_ENUM;
+}
+
 static void tex_parameter(GLenum target, GLenum pname, const GLfloat *f, const GLint *i)
 {
     CTX;
     MGL_LISTS_COPY(f ? (const void *)f : i, pname == GL_TEXTURE_BORDER_COLOR || pname == GL_TEXTURE_SWIZZLE_RGBA ? 16 : 4,
                    tex_parameter(target, pname, f ? kept : NULL, f ? NULL : kept));
     struct mgl_texture *t = mgl_texture_object(ctx, target);
-    if (!t) {
-        mgl_error(ctx, GL_INVALID_OPERATION);
+    if (!t || target != base_target(target)) {
+        mgl_error(ctx, GL_INVALID_ENUM);
         return;
     }
-    if (pname == 0x85B7 || (pname == 0x85BC && ((f ? (GLint)f[0] : i[0]) < 0x85BD || (f ? (GLint)f[0] : i[0]) > 0x85BF))) {
-        mgl_error(ctx, GL_INVALID_ENUM);
+    GLenum error = parameter_error(target, pname, f ? f[0] : (GLfloat)i[0], f ? (GLint)f[0] : i[0]);
+    if (error) {
+        mgl_error(ctx, error);
         return;
     }
     texture_param(t, &t->sampler, pname, f, i);
@@ -2687,7 +2720,7 @@ void mgl_glGetTexParameterfv(GLenum target, GLenum pname, GLfloat *out)
 {
     CTX;
     struct mgl_texture *t = mgl_texture_object(ctx, target);
-    if (!t || !texture_get(t, &t->sampler, pname, out)) mgl_error(ctx, GL_INVALID_ENUM);
+    if (!t || target != base_target(target) || !texture_get(t, &t->sampler, pname, out)) mgl_error(ctx, GL_INVALID_ENUM);
 }
 
 void mgl_glGetTexParameteriv(GLenum target, GLenum pname, GLint *out)
@@ -2695,7 +2728,7 @@ void mgl_glGetTexParameteriv(GLenum target, GLenum pname, GLint *out)
     CTX;
     struct mgl_texture *t = mgl_texture_object(ctx, target);
     GLfloat f[4];
-    int n = t ? texture_get(t, &t->sampler, pname, f) : 0;
+    int n = t && target == base_target(target) ? texture_get(t, &t->sampler, pname, f) : 0;
     if (!n) {
         mgl_error(ctx, GL_INVALID_ENUM);
         return;

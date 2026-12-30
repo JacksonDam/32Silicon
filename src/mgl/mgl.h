@@ -431,6 +431,7 @@ struct mgl_ctx {
     int texture_barrier;
     GLboolean depth_mask;
     int clamp_vertex_color;
+    GLenum clamp_color[3]; /* as asked for: vertices, fragments, reading */
     GLfloat polygon_factor, polygon_units, line_width, point_size;
     GLuint sample_mask;
     struct mgl_blend blend[MGL_DRAW_BUFFERS];

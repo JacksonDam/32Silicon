@@ -1161,6 +1161,16 @@ static id<MTLTexture> undecoded(struct mgl_ctx *ctx, struct mgl_texture *t)
     return t->undecoded ? t->undecoded : tex;
 }
 
+/* Metal knows three border colors: the channels that a format lacks must not choose among them. */
+static id<MTLSamplerState> texture_sampler(struct mgl_ctx *ctx, const struct mgl_texture *t)
+{
+    struct mgl_sampler_params p = t->sampler;
+    GLenum base = mgl_base_format(t->internal);
+    if (base == GL_ALPHA) p.border[0] = p.border[1] = p.border[2] = p.border[3];
+    else if (base != GL_RGBA && base != 0x190A && base != 0x8049) p.border[3] = 1;
+    return mgl_sampler_state(ctx, &p);
+}
+
 static int is_target(const struct targets *t, const struct mgl_texture *tex)
 {
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k)
@@ -1267,7 +1277,7 @@ static void bind_textures(struct mgl_ctx *ctx, struct mgl_program *p, unsigned s
                 if (!so->state) so->state = [mgl_sampler_state(ctx, &so->params) retain];
                 s = so->state;
             } else if (t) {
-                if (!t->sampler_state) t->sampler_state = [mgl_sampler_state(ctx, &t->sampler) retain];
+                if (!t->sampler_state) t->sampler_state = [texture_sampler(ctx, t) retain];
                 s = t->sampler_state;
             } else {
                 struct mgl_sampler_params def;

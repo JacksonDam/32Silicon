@@ -125,6 +125,8 @@ void mgl_reset_state(struct mgl_ctx *ctx)
     ctx->depth_range[0] = 0;
     ctx->depth_range[1] = 1;
     ctx->clamp_vertex_color = 1;
+    ctx->clamp_color[0] = GL_TRUE;
+    ctx->clamp_color[1] = ctx->clamp_color[2] = GL_FIXED_ONLY;
     ctx->cull_face = GL_BACK;
     ctx->front_face = GL_CCW;
     ctx->polygon_mode = ctx->polygon_mode_back = GL_FILL;

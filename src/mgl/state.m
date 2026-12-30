@@ -304,7 +304,10 @@ GLboolean mgl_glIsEnabled(GLenum cap)
     int *f = flag(ctx, cap, &dirty);
     GLboolean legacy;
     if (!f && ctx->ffp && mgl_ffp_is_enabled(ctx, cap, &legacy)) return legacy;
-    if (!f) return GL_FALSE;
+    if (!f) {
+        if (cap != GL_TEXTURE_CUBE_MAP_SEAMLESS && (cap < GL_CLIP_DISTANCE0 || cap > GL_CLIP_DISTANCE0 + 7)) mgl_error(ctx, GL_INVALID_ENUM);
+        return GL_FALSE;
+    }
     return (GLboolean)(*f != 0);
 }
 
@@ -785,7 +788,12 @@ void mgl_glClampColor(GLenum target, GLenum clamp)
 {
     MGL_LISTS(mgl_glClampColor(target, clamp));
     CTX;
-    if (target == 0x891A /* GL_CLAMP_VERTEX_COLOR */) ctx->clamp_vertex_color = clamp != GL_FALSE;
+    if (target < 0x891A /* GL_CLAMP_VERTEX_COLOR */ || target > 0x891C || (clamp != GL_TRUE && clamp != GL_FALSE && clamp != GL_FIXED_ONLY)) {
+        mgl_error(ctx, GL_INVALID_ENUM);
+        return;
+    }
+    if (target == 0x891A) ctx->clamp_vertex_color = clamp != GL_FALSE;
+    ctx->clamp_color[target - 0x891A] = clamp;
 }
 
 void mgl_glClampColorARB(GLenum target, GLenum clamp) { mgl_glClampColor(target, clamp); }
@@ -855,6 +863,22 @@ static int unit_slot(GLenum binding)
     default: return -1;
     }
 }
+
+/* what stays the same here: hints, conveniences of one card maker, buffers past the last one */
+static const struct {
+    GLenum name;
+    int count, value[4];
+} legacy_values[] = {
+    {0x808C /* GL_EDGE_FLAG_ARRAY_STRIDE */, 1, {0}}, {0x80F0 /* GL_CLIP_VOLUME_CLIPPING_HINT_EXT */, 1, {GL_DONT_CARE}},
+    {0x81A8 /* GL_ARRAY_ELEMENT_LOCK_FIRST_EXT */, 1, {0}}, {0x81A9, 1, {0}}, {0x8534 /* GL_MULTISAMPLE_FILTER_HINT_NV */, 1, {GL_DONT_CARE}},
+    {0x855A /* GL_FOG_DISTANCE_MODE_NV */, 1, {0x855C}}, {0x85B0 /* GL_LIGHT_MODEL_SPECULAR_VECTOR_APPLE */, 1, {0}},
+    {0x8820 /* GL_RGBA_FLOAT_MODE_ARB */, 1, {0}}, {0x882D /* GL_DRAW_BUFFER8 */, 1, {0}}, {0x882E, 1, {0}}, {0x882F, 1, {0}}, {0x8830, 1, {0}},
+    {0x8831, 1, {0}}, {0x8832, 1, {0}}, {0x8833, 1, {0}}, {0x8834, 1, {0}}, {0x8863 /* GL_POINT_SPRITE_R_MODE_NV */, 1, {0}},
+    {0x889B /* GL_EDGE_FLAG_ARRAY_BUFFER_BINDING */, 1, {0}}, {0x8A0D /* GL_ELEMENT_ARRAY_TYPE_APPLE */, 1, {GL_UNSIGNED_INT}},
+    {0x8A0F /* GL_COLOR_FLOAT_APPLE */, 1, {0}}, {0x8A14 /* GL_AUX_DEPTH_STENCIL_APPLE */, 1, {0}}, {0x8C1C, 1, {0}},
+    {0x8C3C /* GL_RGBA_SIGNED_COMPONENTS_EXT */, 4, {0}}, {0x8DBA /* GL_FRAMEBUFFER_SRGB_CAPABLE_EXT */, 1, {0}},
+    {0x8E4C /* GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION_EXT */, 1, {0}},
+};
 
 static int query(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, struct value *v)
 {
@@ -936,6 +960,7 @@ static int query(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, s
         put_i(v, 1, samples < 2 ? 0 : pname == GL_SAMPLES ? samples : 1);
         return 1;
     }
+    case 0x891A: case 0x891B: case 0x891C: put_i(v, 1, ctx->clamp_color[pname - 0x891A]); return 1;
     case 0x0C00 /* GL_AUX_BUFFERS */: put_i(v, 1, ctx->aux_buffers); return 1;
     case GL_READ_FRAMEBUFFER_BINDING: put_i(v, 1, (GLint64)ctx->read_fb->name); return 1;
     case GL_RENDERBUFFER_BINDING: put_i(v, 1, name_of_texture(ctx->renderbuffer)); return 1;
@@ -1062,6 +1087,12 @@ static int query(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, s
             v->kind = V_FLOAT;
         return 1;
     }
+    for (int k = 0; ctx->ffp && k < (int)(sizeof(legacy_values) / sizeof(legacy_values[0])); ++k)
+        if (legacy_values[k].name == pname) {
+            put_i(v, legacy_values[k].count, 0);
+            for (int j = 0; j < v->count; ++j) v->i[j] = legacy_values[k].value[j], v->f[j] = legacy_values[k].value[j];
+            return 1;
+        }
     static GLenum warned[64];
     static int nwarned;
     int seen = 0;
