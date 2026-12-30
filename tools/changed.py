@@ -6,6 +6,10 @@ import re
 import subprocess
 import sys
 
+SEARCH_PATHS = ('CPATH', 'C_INCLUDE_PATH', 'CPLUS_INCLUDE_PATH', 'OBJC_INCLUDE_PATH', 'OBJCPLUS_INCLUDE_PATH', 'LIBRARY_PATH')
+for variable in SEARCH_PATHS:  # Apple's python3 adds /usr/local/include, where old copies of system headers may lie
+    os.environ.pop(variable, None)
+
 
 def state(files):
     found = {}

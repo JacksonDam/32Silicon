@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import sys
 
+import changed  # noqa: F401, keeps the search paths of the environment out
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, 'build')
 TARGETS = {'arm64': 'arm64-apple-macos11.0', 'x86_64': 'x86_64-apple-macos10.15'}

@@ -2,6 +2,8 @@ CLANG := $(shell xcrun --find clang)
 LIBTOOL := $(shell xcrun --find libtool)
 SDK := $(shell xcrun --sdk macosx --show-sdk-path)
 BUILD := build
+# Apple's python3 adds /usr/local/include, where old copies of system headers may lie
+unexport CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH OBJCPLUS_INCLUDE_PATH LIBRARY_PATH
 WARN := -Wall -Wextra -Werror -Wno-unused-parameter
 COMMON := -isysroot $(SDK) -O2 -g -fdebug-compilation-dir=. -std=gnu11 $(WARN)
 
