@@ -5,3 +5,7 @@ complex 16538 Hz: 2700 of 2700 buffers full, 0 frames off, read as much as neede
 complex 22050 Hz: 400 of 400 buffers full, 0 frames off, read as much as needed
 unit 38404 Hz: 400 of 400 renders
 unit 22050 Hz: 100 of 100 renders
+unit one frame at a time: 60 calls, 0 samples wrong
+planar 22050 Hz: 400 of 400 buffers full, 400 the same on both sides, 6 buffers refused 400 times
+planar 38404 Hz: 400 of 400 buffers full, 400 the same on both sides, 6 buffers refused 400 times
+planar 38404 Hz with resets: 400 of 400 buffers full, 400 the same on both sides, 6 buffers refused 400 times

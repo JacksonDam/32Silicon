@@ -36,6 +36,7 @@ static void look(AudioConverterRef converter, struct audio_ahead *a)
     AudioConverterGetProperty(converter, kAudioConverterCurrentOutputStreamDescription, &size, &out);
     a->known = 1;
     a->bytes = out.mBytesPerFrame;
+    a->buffers = out.mFormatFlags & kAudioFormatFlagIsNonInterleaved ? out.mChannelsPerFrame : 1;
     a->resamples = in.mFormatID == kAudioFormatLinearPCM && out.mFormatID == kAudioFormatLinearPCM &&
                    in.mSampleRate != out.mSampleRate && out.mBytesPerFrame;
 }
@@ -51,29 +52,34 @@ OSStatus audio_fill(AudioConverterRef converter, struct audio_ahead *a, AudioCon
 {
     if (!a->known) look(converter, a);
     UInt32 count = out->mNumberBuffers, bytes = a->bytes, want = *packets;
-    if (!a->resamples || !count || want > out->mBuffers[0].mDataByteSize / bytes)
-        return AudioConverterFillComplexBuffer(converter, proc, user, packets, out, descriptions);
+    int fits = a->resamples && count && count == a->buffers;
+    for (UInt32 i = 0; fits && i < count; ++i) fits = want <= out->mBuffers[i].mDataByteSize / bytes;
+    if (!fits) return AudioConverterFillComplexBuffer(converter, proc, user, packets, out, descriptions);
     size_t list_size = offsetof(AudioBufferList, mBuffers) + count * sizeof(AudioBuffer);
     uint64_t few[33];
     AudioBufferList *list = list_size <= sizeof(few) ? (AudioBufferList *)few : malloc(list_size);
     if (!list) return kAudio_MemFullError;
     memcpy(list, out, list_size);
-    UInt32 done = a->frames < want ? a->frames : want;
+    /* the program's function may reset the converter, which drops what a has */
+    uint8_t *kept = a->data;
+    UInt32 left = a->frames, done = left < want ? left : want;
+    a->data = NULL;
+    a->frames = 0;
     for (UInt32 i = 0; done && i < count; ++i) {
-        uint8_t *kept = a->data + i * MORE * bytes;
-        memcpy(out->mBuffers[i].mData, kept, done * bytes);
-        memmove(kept, kept + done * bytes, (a->frames - done) * bytes);
+        uint8_t *from = kept + i * MORE * bytes;
+        memcpy(out->mBuffers[i].mData, from, done * bytes);
+        memmove(from, from + done * bytes, (left - done) * bytes);
     }
-    a->frames -= done;
+    left -= done;
     OSStatus s = noErr;
     uint8_t *spare = NULL;
     for (UInt32 more = 0; done < want && more < MORE; ++more) {
         UInt32 rest = want - done, n = rest + more;
         if (more) {
             uint8_t *room = realloc(spare, (size_t)n * bytes * count);
-            if (!a->data) a->data = malloc((size_t)MORE * bytes * count);
-            if (!room || !a->data) break;
-            spare = room;
+            if (room) spare = room;
+            if (!kept) kept = malloc((size_t)MORE * bytes * count);
+            if (!room || !kept) break;
         }
         for (UInt32 i = 0; i < count; ++i) {
             list->mBuffers[i].mData = more ? spare + (size_t)i * n * bytes : (uint8_t *)out->mBuffers[i].mData + done * bytes;
@@ -86,14 +92,16 @@ OSStatus audio_fill(AudioConverterRef converter, struct audio_ahead *a, AudioCon
         for (UInt32 i = 0; more && i < count; ++i) {
             uint8_t *made = spare + (size_t)i * room * bytes;
             memcpy((uint8_t *)out->mBuffers[i].mData + done * bytes, made, used * bytes);
-            memcpy(a->data + i * MORE * bytes, made + used * bytes, (n - used) * bytes);
+            memcpy(kept + i * MORE * bytes, made + used * bytes, (n - used) * bytes);
         }
-        a->frames = n - used;
+        left = n - used;
         done += used;
         if (s != STALLED) break;
         s = noErr;
     }
     free(spare);
+    if (a->known && !a->data) a->data = kept, a->frames = left;
+    else free(kept);
     if ((void *)list != few) free(list);
     for (UInt32 i = 0; i < count; ++i) out->mBuffers[i].mDataByteSize = done * bytes;
     *packets = done;

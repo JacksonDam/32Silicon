@@ -6,7 +6,7 @@
 /* frames a resampling converter made beyond the last request; zeroed at first, one for each converter */
 struct audio_ahead {
     int known, resamples;
-    UInt32 bytes, frames;
+    UInt32 buffers, bytes, frames;
     uint8_t *data;
 };
 

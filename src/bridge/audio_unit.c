@@ -39,6 +39,7 @@ struct callback {
     AudioUnitElement element;
     uint32_t cells;
     UInt32 singles;
+    uint32_t turn;
     struct gabl abl;
     struct callback *next;
 };
@@ -143,10 +144,13 @@ static void call_guest_render(struct callback *cb, AudioUnitRenderActionFlags *f
     if (status) *status = s;
 }
 
+static __thread uint32_t render_turn; /* the program's call of AudioUnitRender that runs, 0 when the device asks */
+
 /* Apple's converter unit can ask for one more frame without an end; an empty answer ends its request */
 static int stalls(struct callback *cb, UInt32 frames, AudioBufferList *io)
 {
-    if (frames != 1) {
+    if (frames != 1 || cb->turn != render_turn) {
+        cb->turn = render_turn;
         cb->singles = 1;
         return 0;
     }
@@ -1257,7 +1261,11 @@ BRIDGE(b_AudioUnitRender)
     s32_time_field_to_host(&time, 8);
     struct habl h;
     AudioBufferList *list = habl_from_guest(&h, A(c, 5));
+    static uint32_t turns;
+    const uint32_t outer = render_turn;
+    render_turn = __atomic_add_fetch(&turns, 1, __ATOMIC_RELAXED);
     OSStatus s = AudioUnitRender(u->host, A(c, 1) ? &flags : NULL, &time, A(c, 3), A(c, 4), list);
+    render_turn = outer;
     if (list) habl_to_guest(&h, A(c, 5), &u->render_scratch);
     habl_free(&h);
     if (A(c, 1)) gw32(A(c, 1), flags);
