@@ -18,3 +18,7 @@ scaled 8.250 6.500 4.750 3.000
 cosines 24.000 -2.532 0.000 -2.824 0.000 -3.742 0.000 -8.571
 frequencies 24.000 0.000 0.000 0.000 -8.000 0.000 0.000 0.000
 integers 11 22 33
+largest 3 3, size 7.0
+letters 1 0, not a number 1 0
+block 1
+** On entry to DGESV , parameter number  3 had an illegal value

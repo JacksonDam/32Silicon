@@ -23,6 +23,13 @@ double dlange_(char *norm, int *m, int *n, double *a, int *lda, double *work);
 double slamch_(char *what);
 int dgemm_(char *ta, char *tb, int *m, int *n, int *k, double *alpha, double *a, int *lda, double *b, int *ldb, double *beta, double *c, int *ldc);
 double sdot_(int *n, float *x, int *incx, float *y, int *incy);
+int isamax_(int *n, float *x, int *incx);
+int idamax_(int *n, double *x, int *incx);
+double dcabs1_(double *z);
+int lsame_(char *a, char *b);
+int disnan_(double *x);
+int ilaenv_(int *what, char *name, char *options, int *n1, int *n2, int *n3, int *n4, int name_length, int options_length);
+int xerbla_(char *name, int *argument);
 
 void *vDSP_biquad_CreateSetup(const double *coefficients, count_t sections);
 void vDSP_biquad_DestroySetup(void *setup);
@@ -121,5 +128,14 @@ int main(void)
     int i1[3] = {1, 2, 3}, i2[3] = {10, 20, 30}, i3[3];
     vDSP_vaddi(i1, 1, i2, 1, i3, 1, 3);
     printf("integers %d %d %d\n", i3[0], i3[1], i3[2]);
+
+    float peaks[4] = {1, 2, -9, 3};
+    double deep[4] = {1, 2, -9, 3}, pair[2] = {3, -4}, not = NAN;
+    int hundred = 100, unused = -1, block = 1;
+    printf("largest %d %d, size %.1f\n", isamax_(&four, peaks, &one), idamax_(&four, deep, &one), dcabs1_(pair));
+    printf("letters %d %d, not a number %d %d\n", lsame_("a", "A"), lsame_("a", "b"), disnan_(&not), disnan_(deep));
+    printf("block %d\n", ilaenv_(&block, "DGETRF", " ", &hundred, &hundred, &unused, &unused, 6, 1) > 1);
+    fflush(stdout);
+    xerbla_("DGESV ", &n);
     return 0;
 }
