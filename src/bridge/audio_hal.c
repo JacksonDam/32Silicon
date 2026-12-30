@@ -1,7 +1,9 @@
 #include "audio.h"
+#include "cfm.h"
 #include "handles.h"
 #include "../log.h"
 
+#include <Block.h>
 #include <stdlib.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -138,6 +140,7 @@ struct ioproc {
     AudioDeviceID device;
     uint32_t guest_proc;
     uint32_t guest_client;
+    uint32_t block;
     uint32_t handle;
     int legacy;
     int dead;
@@ -840,6 +843,84 @@ BRIDGE(b_AudioObjectRemovePropertyListener) { take(c, address_listener(c, L_OBJE
 BRIDGE(b_AudioHardwareServiceAddPropertyListener) { add(c, address_listener(c, L_SERVICE), A(c, 3)); }
 BRIDGE(b_AudioHardwareServiceRemovePropertyListener) { take(c, address_listener(c, L_SERVICE)); }
 
+/* Listeners that are blocks, called on a queue of the program's choice. */
+struct block_listener {
+    AudioObjectID object;
+    AudioObjectPropertyAddress address;
+    uint32_t queue, block, copy;
+    AudioObjectPropertyListenerBlock host;
+    struct block_listener *next;
+};
+
+static struct block_listener *block_listeners;
+
+static void run_listener(const void *block, UInt32 count, const AudioObjectPropertyAddress *addresses)
+{
+    const uint32_t guest = s32_host_block_guest(block), list = gmalloc(count * sizeof(*addresses) + 4);
+    if (!list) return;
+    memcpy(g2h(list), addresses, count * sizeof(*addresses));
+    const uint32_t args[3] = {guest, count, list};
+    audio_guest_call(gr32(guest + 12), args, 3);
+    gfree(list);
+}
+
+BRIDGE(b_AudioObjectAddPropertyListenerBlock)
+{
+    if (!A(c, 1) || !A(c, 3)) {
+        R32(c, (uint32_t)kAudioHardwareIllegalOperationError);
+        return;
+    }
+    struct block_listener *l = calloc(1, sizeof(*l));
+    l->object = A(c, 0);
+    memcpy(&l->address, AP(c, 1), sizeof(l->address));
+    l->queue = A(c, 2);
+    l->block = A(c, 3);
+    l->host = s32_host_block(l->block, run_listener);
+    l->copy = s32_host_block_guest(l->host);
+    const OSStatus s = AudioObjectAddPropertyListenerBlock(l->object, &l->address, s32_dispatch_queue_host(l->queue), l->host);
+    if (s) {
+        _Block_release(l->host);
+        free(l);
+    } else {
+        pthread_mutex_lock(&listeners_lock);
+        l->next = block_listeners;
+        block_listeners = l;
+        pthread_mutex_unlock(&listeners_lock);
+    }
+    R32(c, (uint32_t)s);
+}
+
+BRIDGE(b_AudioObjectRemovePropertyListenerBlock)
+{
+    AudioObjectPropertyAddress address = {0, 0, 0};
+    if (A(c, 1)) memcpy(&address, AP(c, 1), sizeof(address));
+    pthread_mutex_lock(&listeners_lock);
+    struct block_listener **link = &block_listeners, *l;
+    while ((l = *link) && (l->object != A(c, 0) || l->queue != A(c, 2) || (l->block != A(c, 3) && l->copy != A(c, 3)) ||
+                           memcmp(&l->address, &address, sizeof(address))))
+        link = &l->next;
+    if (l) *link = l->next;
+    pthread_mutex_unlock(&listeners_lock);
+    OSStatus s = noErr;
+    if (l) {
+        s = AudioObjectRemovePropertyListenerBlock(l->object, &l->address, s32_dispatch_queue_host(l->queue), l->host);
+        _Block_release(l->host);
+        free(l);
+    }
+    R32(c, (uint32_t)s);
+}
+
+BRIDGE(b_AudioHardwareCreateAggregateDevice)
+{
+    CFTypeRef description = s32_cf_from_guest(A(c, 0));
+    AudioObjectID made = 0;
+    OSStatus s = AudioHardwareCreateAggregateDevice(description, &made);
+    if (description) CFRelease(description);
+    if (A(c, 1)) gw32(A(c, 1), made);
+    R32(c, (uint32_t)s);
+}
+BRIDGE(b_AudioHardwareDestroyAggregateDevice) { R32(c, (uint32_t)AudioHardwareDestroyAggregateDevice(A(c, 0))); }
+
 static UInt32 frames_of(const struct ioproc *p, const AudioBufferList *out)
 {
     if (!out || !out->mNumberBuffers) return 0;
@@ -872,7 +953,8 @@ static OSStatus ioproc_trampoline(AudioObjectID device, const AudioTimeStamp *no
         uint32_t gout = out && out->mNumberBuffers ? gabl_from_host(&p->out, out, 0) : p->empty_list;
         uint32_t args[7] = {device, now ? p->times : 0, gin, in_time ? p->times + 64 : 0, gout,
                             out_time ? p->times + 128 : 0, p->guest_client};
-        status = (OSStatus)audio_guest_call(p->guest_proc, args, 7);
+        if (p->block) args[0] = p->block;
+        status = (OSStatus)audio_guest_call(p->block ? gr32(p->block + 12) : p->guest_proc, args, p->block ? 6 : 7);
         if (out && out->mNumberBuffers && gout) gabl_to_host(&p->out, out);
     } else if (out) {
         for (UInt32 k = 0; k < out->mNumberBuffers; ++k) {
@@ -883,13 +965,21 @@ static OSStatus ioproc_trampoline(AudioObjectID device, const AudioTimeStamp *no
     return status;
 }
 
-static struct ioproc *add_proc(AudioDeviceID device, uint32_t proc, uint32_t client, int legacy, OSStatus *status)
+static OSStatus create_with_block(struct ioproc *p, uint32_t queue)
+{
+    return AudioDeviceCreateIOProcIDWithBlock(&p->host_id, p->device, s32_dispatch_queue_host(queue),
+        ^(const AudioTimeStamp *now, const AudioBufferList *in, const AudioTimeStamp *in_time, AudioBufferList *out,
+          const AudioTimeStamp *out_time) { ioproc_trampoline(p->device, now, in, in_time, out, out_time, p); });
+}
+
+static struct ioproc *add_any(AudioDeviceID device, uint32_t proc, uint32_t client, int legacy, uint32_t block,
+                              uint32_t queue, OSStatus *status)
 {
     pthread_mutex_lock(&procs_lock);
-    struct ioproc *p = procs;
-    while (p && (p->dead || p->device != device || p->guest_proc != proc)) p = p->next;
+    struct ioproc *p = block ? NULL : procs;
+    while (p && (p->dead || p->device != device || p->block || p->guest_proc != proc)) p = p->next;
     pthread_mutex_unlock(&procs_lock);
-    if (p || !proc) {
+    if (p || (!proc && !block)) {
         *status = kAudioHardwareIllegalOperationError;
         return NULL;
     }
@@ -905,8 +995,10 @@ static struct ioproc *add_proc(AudioDeviceID device, uint32_t proc, uint32_t cli
     p->times = gcalloc(1, 3 * G_TIMESTAMP_SIZE);
     p->empty_list = gcalloc(1, g_abl_size(1));
     p->tap = audio_tap_new("ioproc");
-    *status = AudioDeviceCreateIOProcID(device, ioproc_trampoline, p, &p->host_id);
+    p->block = s32_block_copy(block);
+    *status = block ? create_with_block(p, queue) : AudioDeviceCreateIOProcID(device, ioproc_trampoline, p, &p->host_id);
     if (*status) {
+        s32_block_release(p->block);
         free(p);
         return NULL;
     }
@@ -917,6 +1009,11 @@ static struct ioproc *add_proc(AudioDeviceID device, uint32_t proc, uint32_t cli
     pthread_mutex_unlock(&procs_lock);
     if (audio_trace()) audio_log("ioproc 0x%08x added on device %u (guest proc 0x%08x)", p->handle, device, proc);
     return p;
+}
+
+static struct ioproc *add_proc(AudioDeviceID device, uint32_t proc, uint32_t client, int legacy, OSStatus *status)
+{
+    return add_any(device, proc, client, legacy, 0, 0, status);
 }
 
 static void update_format(struct ioproc *p)
@@ -957,6 +1054,14 @@ BRIDGE(b_AudioDeviceCreateIOProcID)
     OSStatus s;
     struct ioproc *p = add_proc(A(c, 0), A(c, 1), A(c, 2), 0, &s);
     if (A(c, 3)) gw32(A(c, 3), p ? p->handle : 0);
+    R32(c, (uint32_t)s);
+}
+
+BRIDGE(b_AudioDeviceCreateIOProcIDWithBlock)
+{
+    OSStatus s;
+    struct ioproc *p = add_any(A(c, 1), 0, 0, 0, A(c, 3), A(c, 2), &s);
+    if (A(c, 0)) gw32(A(c, 0), p ? p->handle : 0);
     R32(c, (uint32_t)s);
 }
 
@@ -1085,6 +1190,11 @@ static const struct bridge_def defs[] = {
     BFN("_AudioDeviceRemoveIOProc", b_AudioDeviceRemoveIOProc),
     BFN("_AudioDeviceCreateIOProcID", b_AudioDeviceCreateIOProcID),
     BFN("_AudioDeviceDestroyIOProcID", b_AudioDeviceDestroyIOProcID),
+    BFN("_AudioDeviceCreateIOProcIDWithBlock", b_AudioDeviceCreateIOProcIDWithBlock),
+    BFN("_AudioObjectAddPropertyListenerBlock", b_AudioObjectAddPropertyListenerBlock),
+    BFN("_AudioObjectRemovePropertyListenerBlock", b_AudioObjectRemovePropertyListenerBlock),
+    BFN("_AudioHardwareCreateAggregateDevice", b_AudioHardwareCreateAggregateDevice),
+    BFN("_AudioHardwareDestroyAggregateDevice", b_AudioHardwareDestroyAggregateDevice),
     BFN("_AudioDeviceStart", b_AudioDeviceStart),
     BFN("_AudioDeviceStartAtTime", b_AudioDeviceStartAtTime),
     BFN("_AudioDeviceStop", b_AudioDeviceStop),

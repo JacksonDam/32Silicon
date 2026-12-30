@@ -579,6 +579,24 @@ BRIDGE(b_AudioComponentGetVersion)
     R32(c, (uint32_t)s);
 }
 
+BRIDGE(b_AudioComponentCopyConfigurationInfo)
+{
+    AudioComponent comp = component_of(A(c, 0));
+    CFDictionaryRef info = NULL;
+    OSStatus s = comp ? AudioComponentCopyConfigurationInfo(comp, &info) : (OSStatus)badComponentInstance;
+    if (A(c, 1)) gw32(A(c, 1), s ? 0 : audio_guest_cf(info));
+    R32(c, (uint32_t)s);
+}
+
+BRIDGE(b_AudioComponentValidate)
+{
+    AudioComponent comp = component_of(A(c, 0));
+    AudioComponentValidationResult result = kAudioComponentValidationResult_Unknown;
+    OSStatus s = comp ? AudioComponentValidate(comp, audio_host_cf(A(c, 1)), &result) : (OSStatus)badComponentInstance;
+    if (A(c, 2)) gw32(A(c, 2), result);
+    R32(c, (uint32_t)s);
+}
+
 BRIDGE(b_AudioComponentInstanceNew)
 {
     uint32_t instance = 0;
@@ -1218,6 +1236,52 @@ BRIDGE(b_AudioUnitRender)
     OSStatus s = AudioUnitRender(u->host, A(c, 1) ? &flags : NULL, &time, A(c, 3), A(c, 4), list);
     if (list) habl_to_guest(&h, A(c, 5), &u->render_scratch);
     habl_free(&h);
+    if (A(c, 1)) gw32(A(c, 1), flags);
+    R32(c, (uint32_t)s);
+}
+
+BRIDGE(b_AudioUnitProcess)
+{
+    struct unit *u = unit_of(A(c, 0));
+    AudioUnitRenderActionFlags flags = A(c, 1) ? gr32(A(c, 1)) : 0;
+    AudioTimeStamp time;
+    memset(&time, 0, sizeof(time));
+    if (A(c, 2)) memcpy(&time, AP(c, 2), sizeof(time));
+    s32_time_field_to_host(&time, 8);
+    struct habl h;
+    AudioBufferList *list = habl_from_guest(&h, A(c, 4));
+    OSStatus s = u ? AudioUnitProcess(u->host, A(c, 1) ? &flags : NULL, &time, A(c, 3), list) : (OSStatus)badComponentInstance;
+    if (list && u) habl_to_guest(&h, A(c, 4), &u->render_scratch);
+    habl_free(&h);
+    if (A(c, 1)) gw32(A(c, 1), flags);
+    R32(c, (uint32_t)s);
+}
+
+BRIDGE(b_AudioUnitProcessMultiple)
+{
+    enum { MOST = 32 };
+    struct unit *u = unit_of(A(c, 0));
+    const uint32_t in = A(c, 4), out = A(c, 6);
+    if (!u || in > MOST || out > MOST) {
+        R32(c, (uint32_t)(u ? kAudio_ParamError : badComponentInstance));
+        return;
+    }
+    AudioUnitRenderActionFlags flags = A(c, 1) ? gr32(A(c, 1)) : 0;
+    AudioTimeStamp time;
+    memset(&time, 0, sizeof(time));
+    if (A(c, 2)) memcpy(&time, AP(c, 2), sizeof(time));
+    s32_time_field_to_host(&time, 8);
+    struct habl *h = calloc(in + out + 1, sizeof(*h));
+    AudioBufferList *lists[2 * MOST];
+    for (uint32_t k = 0; k < in + out; ++k)
+        lists[k] = habl_from_guest(&h[k], gr32(k < in ? A(c, 5) + 4 * k : A(c, 7) + 4 * (k - in)));
+    OSStatus s = AudioUnitProcessMultiple(u->host, A(c, 1) ? &flags : NULL, &time, A(c, 3), in, (const AudioBufferList **)lists,
+                                          out, lists + in);
+    for (uint32_t k = 0; k < in + out; ++k) {
+        if (k >= in && lists[k]) habl_to_guest(&h[k], gr32(A(c, 7) + 4 * (k - in)), &u->render_scratch);
+        habl_free(&h[k]);
+    }
+    free(h);
     if (A(c, 1)) gw32(A(c, 1), flags);
     R32(c, (uint32_t)s);
 }
@@ -2102,6 +2166,10 @@ static const struct bridge_def defs[] = {
     BFN("_AudioUnitSetParameter", b_AudioUnitSetParameter),
     BFN("_AudioUnitScheduleParameters", b_AudioUnitScheduleParameters),
     BFN("_AudioUnitRender", b_AudioUnitRender),
+    BFN("_AudioUnitProcess", b_AudioUnitProcess),
+    BFN("_AudioUnitProcessMultiple", b_AudioUnitProcessMultiple),
+    BFN("_AudioComponentCopyConfigurationInfo", b_AudioComponentCopyConfigurationInfo),
+    BFN("_AudioComponentValidate", b_AudioComponentValidate),
     BFN("_AudioUnitAddRenderNotify", b_AudioUnitAddRenderNotify),
     BFN("_AudioUnitRemoveRenderNotify", b_AudioUnitRemoveRenderNotify),
     BFN("_AudioUnitAddPropertyListener", b_AudioUnitAddPropertyListener),

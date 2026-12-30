@@ -1,0 +1,13 @@
+block for a device: 0 1
+start 0
+stop 0
+destroy 0
+called 1, bad 0
+listener 0
+no such object 1
+removed 0
+heard 0
+effect 1 0
+configuration 0 1
+ready 0
+processed 0: the high tone is gone 1, the steady level stays 1
