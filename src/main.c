@@ -159,6 +159,19 @@ static int launcher_mode(struct launch *out)
     return result >= 0 ? result : launch_bare(out);
 }
 
+/* An app whose Info.plist no longer names the program: an update or a repair of the game put its files back. */
+static int not_patched_whole(void)
+{
+    static const char why[] = "the app does not say any more which program 32Silicon is to run. Patch or export the app again";
+    char path[PATH_MAX];
+    uint32_t length = sizeof(path);
+    if (_NSGetExecutablePath(path, &length) != 0 || !strstr(path, ".app/Contents/MacOS/")) return 0;
+    launch_log_by_name();
+    s32_error("%s", why);
+    s32_host_open()->not_loaded(why);
+    return 1;
+}
+
 static int is_script(const char *path)
 {
     char magic[2] = {0};
@@ -413,6 +426,7 @@ int main(int argc, char **argv)
         }
     }
     if (!launched && index >= argc) {
+        if (not_patched_whole()) return 66;
         usage();
         return 64;
     }

@@ -718,6 +718,41 @@ def check_ends(shop):
     print('reasons for an end passed')
 
 
+def check_broken(shop):
+    """An app that lost a part of the patch says so in its log: it would seem to do nothing otherwise."""
+    program = shop.build('broken', 'int main(void) { return 0; }\n')
+    del shop.env['S32_NO_LOG_FILE']
+    for name, reason in (('No image', 'Game: No such file or directory'), ('Old list', 'does not say any more which program'),
+                         ('No library', 'libs32host.dylib is missing beside the runtime'), ('PowerPC image', 'has only PowerPC code')):
+        contents = shop.app(name, program)
+        original = (contents / 'Info.plist').read_bytes()
+        shop.run(TOOL, '--patch', contents.parent)
+        support, log = contents / 'SharedSupport/32Silicon', shop.root / f'Library/Logs/32Silicon/{name}.log'
+        image = contents / plistlib.loads((contents / 'Info.plist').read_bytes())['S32GuestImage']
+        if name == 'No image':
+            image.unlink()
+        elif name == 'Old list':
+            (contents / 'Info.plist').write_bytes(original)
+        elif name == 'PowerPC image':
+            image.write_bytes(struct.pack('>7I', 0xfeedface, 18, 0, 2, 0, 0, 0).ljust(4096, b'\0'))
+        elif not (support / 'Runtime/libs32host.dylib').exists():
+            continue
+        else:
+            (support / 'Runtime/libs32host.dylib').unlink()
+        result = subprocess.run([contents / 'MacOS/Game'], env=shop.env, capture_output=True, text=True, timeout=45)
+        logged = log.read_text() if log.exists() else ''
+        if not result.returncode or reason not in logged:
+            raise SystemExit(f'{name}: status {result.returncode}, log\n{logged}')
+        if 'image' in name:
+            record = json.loads(log.with_suffix('.record.json').read_text())
+            if record['exit'] != 'not loaded' or reason not in record['fatal']:
+                raise SystemExit(f'{name}: record {record["exit"]}, {record["fatal"]}')
+        shutil.rmtree(shop.common / name)
+        shutil.rmtree(log.parent)
+    shop.env['S32_NO_LOG_FILE'] = '1'
+    print('apps that lost a part of the patch passed')
+
+
 STARTER = r'''#include <libgen.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -1216,7 +1251,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors]
+    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
