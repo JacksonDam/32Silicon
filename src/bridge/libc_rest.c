@@ -705,7 +705,7 @@ static void walk_tree(struct gcall *c, int wide, int extended)
 {
     struct walk saved = walk;
     walk = (struct walk){A(c, 1), gcalloc(1, 2048), gcalloc(1, 128), gcalloc(1, 8), wide, extended};
-    int r = extended ? nftw(AS(c, 0), walk_step, (int)A(c, 2), (int)A(c, 3)) : ftw(AS(c, 0), plain_step, (int)A(c, 2));
+    int r = extended ? nftw(s32_system_file(AS(c, 0)), walk_step, (int)A(c, 2), (int)A(c, 3)) : ftw(s32_system_file(AS(c, 0)), plain_step, (int)A(c, 2));
     gfree(walk.path);
     gfree(walk.stat);
     gfree(walk.info);

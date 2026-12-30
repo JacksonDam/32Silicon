@@ -1372,7 +1372,7 @@ static int16_t pb_hget_dir_access(uint32_t pb)
     int16_t err = access_target(pb, path, sizeof(path), &st);
     if (err) return err;
     uint8_t own = (uint8_t)((access(path, X_OK) == 0 ? 1 : 0) | (access(path, R_OK) == 0 ? 2 : 0) |
-                            (access(path, W_OK) == 0 ? 4 : 0) | (st.st_uid == getuid() ? 0x80 : 0));
+                            (s32_access(path, W_OK) == 0 ? 4 : 0) | (st.st_uid == getuid() ? 0x80 : 0));
     uint32_t value = (uint32_t)own << 24 | (uint32_t)rights_from_mode(st.st_mode & 7) << 16 |
                      (uint32_t)rights_from_mode((st.st_mode >> 3) & 7) << 8 | rights_from_mode((st.st_mode >> 6) & 7);
     gw32(pb + 36, (uint32_t)st.st_uid);

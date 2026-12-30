@@ -1,8 +1,12 @@
 before: folder 0, child -43, path -43, spec -43, stat -1
+not there yet: spec -43, in the folder given 1, its path 0 /Library/Application Support/32Silicon test folder, the parent 0 0
 may write 0
 made 0
 after: folder 0, child 0, path 0, spec 0, stat 0
   the same folder 1
+there: spec 0, in the folder given 1, its path 0 /Library/Application Support/32Silicon test folder, the parent 0 0
+  the parent of its reference 0, the shared folder 1
+creat 1, doubled slashes 0 0, another case 0, chdir 0 0 0 0, chdir 0 0, chdir 0 1, mkstemp 1 1 0
 again -48
 renamed 0
 read 0 "shared"

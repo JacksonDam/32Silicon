@@ -273,7 +273,9 @@ int64_t s32_file_size(const char *path, int64_t size); /* size, or that of the p
 const char *s32_old_path(const char *path);
 const char *s32_library_file(const char *path, char *out, size_t size);
 void s32_library_ready(const char *path);
-int s32_is_shared_library(const char *path);
+const char *s32_library_folder(const char *path);
+int s32_access(const char *path, int mode); /* a folder where s32_new_file can make something counts as writable */
+int s32_chdir(int result);                  /* after the working folder changed */
 void s32_note_refused(const char *path);    /* names a path in the log that errno says this user may not change */
 void s32_note_unwritable(const char *path); /* the same when no errno tells why it could not be written */
 struct stat;

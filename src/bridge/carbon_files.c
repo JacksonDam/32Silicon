@@ -196,6 +196,8 @@ void s32_parent_path(const char *path, char *out, size_t size)
     if (!slash) strlcpy(out, "/", size);
     else if (slash == out) out[1] = '\0';
     else *slash = '\0';
+    const char *known = s32_library_folder(out);
+    if (known != out) strlcpy(out, known, size);
 }
 
 const char *s32_base_name(const char *path)
@@ -609,7 +611,7 @@ static void fill_catalog(uint32_t info, uint32_t which, const char *path, const 
     uint16_t mode = (uint16_t)st->st_mode;
     memcpy(p + 66, &mode, 2);
     if (which & (kFSCatInfoUserPrivs | kFSCatInfoUserAccess)) {
-        int can = (access(path, R_OK) ? 0 : 4) | (access(path, W_OK) ? 0 : 2) | (access(path, X_OK) ? 0 : 1);
+        int can = (access(path, R_OK) ? 0 : 4) | (s32_access(path, W_OK) ? 0 : 2) | (access(path, X_OK) ? 0 : 1);
         if (which & kFSCatInfoUserPrivs)
             p[13] = (uint8_t)((can & 4 ? 0 : kioACUserNoSeeFolderMask | kioACUserNoSeeFilesMask) |
                               (can & 2 ? 0 : kioACUserNoMakeChangesMask) | (st->st_uid == geteuid() ? 0 : kioACUserNotOwnerMask));

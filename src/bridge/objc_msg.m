@@ -45,6 +45,7 @@ enum {
     SP_CONTENT_VIEW,
     SP_IN_FULL_SCREEN,
     SP_FILE,
+    SP_PATH,
     SP_GRADIENT,
     SP_TEXT_EDITING,
     SP_STRING_VALUE,
@@ -288,6 +289,48 @@ static const struct special specials[] = {
     {"writeToFile:atomically:", SP_WRITES, 0, -1, NULL},
     {"writeToFile:options:error:", SP_WRITES, 0, -1, NULL},
     {"writeToFile:atomically:encoding:error:", SP_WRITES, 0, -1, NULL},
+    {"fileExistsAtPath:", SP_PATH, 0, -1, NULL},
+    {"fileExistsAtPath:isDirectory:", SP_PATH, 0, -1, NULL},
+    {"isReadableFileAtPath:", SP_PATH, 0, -1, NULL},
+    {"isExecutableFileAtPath:", SP_PATH, 0, -1, NULL},
+    {"isDeletableFileAtPath:", SP_PATH, 0, -1, NULL},
+    {"changeCurrentDirectoryPath:", SP_PATH, 0, -1, NULL},
+    {"removeItemAtPath:error:", SP_PATH, 0, -1, NULL},
+    {"removeItemAtURL:error:", SP_PATH, 0, -1, NULL},
+    {"removeFileAtPath:handler:", SP_PATH, 0, -1, NULL},
+    {"moveItemAtPath:toPath:error:", SP_PATH, 0, 1, NULL},
+    {"moveItemAtURL:toURL:error:", SP_PATH, 0, 1, NULL},
+    {"movePath:toPath:handler:", SP_PATH, 0, 1, NULL},
+    {"linkItemAtPath:toPath:error:", SP_PATH, 0, 1, NULL},
+    {"linkItemAtURL:toURL:error:", SP_PATH, 0, 1, NULL},
+    {"linkPath:toPath:handler:", SP_PATH, 0, 1, NULL},
+    {"copyItemAtPath:toPath:error:", SP_FILE, 0, 1, NULL},
+    {"copyItemAtURL:toURL:error:", SP_FILE, 0, 1, NULL},
+    {"copyPath:toPath:handler:", SP_FILE, 0, 1, NULL},
+    {"contentsEqualAtPath:andPath:", SP_FILE, 0, 1, NULL},
+    {"setAttributes:ofItemAtPath:error:", SP_PATH, 1, -1, NULL},
+    {"changeFileAttributes:atPath:", SP_PATH, 1, -1, NULL},
+    {"attributesOfFileSystemForPath:error:", SP_PATH, 0, -1, NULL},
+    {"fileSystemAttributesAtPath:", SP_PATH, 0, -1, NULL},
+    {"createSymbolicLinkAtPath:withDestinationPath:error:", SP_WRITES, 0, -1, NULL},
+    {"createSymbolicLinkAtPath:pathContent:", SP_WRITES, 0, -1, NULL},
+    {"createDirectoryAtURL:withIntermediateDirectories:attributes:error:", SP_WRITES, 0, -1, NULL},
+    {"writeToURL:atomically:", SP_WRITES, 0, -1, NULL},
+    {"writeToURL:options:error:", SP_WRITES, 0, -1, NULL},
+    {"writeToURL:atomically:encoding:error:", SP_WRITES, 0, -1, NULL},
+    {"archiveRootObject:toFile:", SP_WRITES, 1, -1, NULL},
+    {"fileHandleForWritingAtPath:", SP_PATH, 0, -1, NULL},
+    {"fileHandleForUpdatingAtPath:", SP_PATH, 0, -1, NULL},
+    {"fileHandleForWritingToURL:error:", SP_PATH, 0, -1, NULL},
+    {"fileHandleForUpdatingURL:error:", SP_PATH, 0, -1, NULL},
+    {"initToFileAtPath:append:", SP_WRITES, 0, -1, NULL},
+    {"outputStreamToFileAtPath:append:", SP_WRITES, 0, -1, NULL},
+    {"initWithURL:append:", SP_WRITES, 0, -1, NULL},
+    {"outputStreamWithURL:append:", SP_WRITES, 0, -1, NULL},
+    {"unarchiveObjectWithFile:", SP_FILE, 0, -1, NULL},
+    {"initWithContentsOfFile:byReference:", SP_FILE, 0, -1, NULL},
+    {"initWithContentsOfURL:byReference:", SP_FILE, 0, -1, NULL},
+    {"initByReferencingFile:", SP_FILE, 0, -1, NULL},
     {"isActive", SP_REPLACE, 0, -1, "s32_guestIsActive"},
     {"graphicsContextWithWindow:", SP_REPLACE, 0, -1, "s32_guestGraphicsContextWithWindow:"},
     {"graphicsContext", SP_REPLACE, 0, -1, "s32_guestGraphicsContext"},
@@ -1898,18 +1941,18 @@ static void call_host_simple(struct gcall *c, const struct plan *p, id target, C
 }
 
 static void call_host_general(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
-                              uint32_t hidden, int stret, NSString *format_override) __attribute__((noinline));
+                              uint32_t hidden, int stret, NSString *format_override, id second) __attribute__((noinline));
 
 static void call_host(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
                       uint32_t hidden, int stret, NSString *format_override)
 {
     s32_gl_changed();
     if (p->simple && !format_override) call_host_simple(c, p, target, start, sel, args, hidden, stret);
-    else call_host_general(c, p, target, start, sel, args, hidden, stret, format_override);
+    else call_host_general(c, p, target, start, sel, args, hidden, stret, format_override, nil);
 }
 
 static void call_host_general(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
-                              uint32_t hidden, int stret, NSString *format_override)
+                              uint32_t hidden, int stret, NSString *format_override, id second)
 {
     uint8_t arena[4096] __attribute__((aligned(16)));
     size_t offsets[48];
@@ -1925,6 +1968,7 @@ static void call_host_general(struct gcall *c, const struct plan *p, id target, 
         return;
     }
     if (format_override) memcpy(arena + offsets[p->special_arg], &format_override, sizeof(format_override));
+    if (second) memcpy(arena + offsets[p->special_arg2], &second, sizeof(second));
     id exception = nil;
     invoke(p, target, start, sel, arena, offsets, hret, &exception);
     unmarshal_args(p, args, temps, counts);
@@ -2090,16 +2134,18 @@ static NSInteger guest_compare(id a, id b, void *info)
     return (NSInteger)(int32_t)(uint32_t)cpu_call(s->function, args, 3);
 }
 
-static id system_file_argument(id value)
+typedef const char *(*path_map)(const char *path);
+
+static id system_file_argument(id value, path_map map)
 {
     if ([value isKindOfClass:[NSURL class]]) {
         if (![(NSURL *)value isFileURL]) return nil;
-        NSString *mapped = system_file_argument([(NSURL *)value path]);
+        NSString *mapped = system_file_argument([(NSURL *)value path], map);
         return mapped ? [NSURL fileURLWithPath:mapped] : nil;
     }
     if (![value isKindOfClass:[NSString class]]) return nil;
     const char *path = [(NSString *)value fileSystemRepresentation];
-    const char *mapped = s32_read_file(path);
+    const char *mapped = path ? map(path) : NULL;
     return mapped && mapped != path ? [NSString stringWithUTF8String:mapped] : nil;
 }
 
@@ -2476,17 +2522,32 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         R32(c, (uint32_t)state);
         return 1;
     }
-    case SP_FILE: {
-        if (p->special_arg >= p->nargs || *otype_skip_qualifiers(p->args[p->special_arg].htype) != '@') return 0;
-        id value = objc_from_guest(gr32(args + p->args[p->special_arg].goff));
-        id file = nil;
-        @try {
-            file = value ? system_file_argument(value) : nil;
-        } @catch (id e) {
-            file = nil;
+    case SP_FILE:
+    case SP_PATH:
+    case SP_WRITES: {
+        const int slots[2] = {p->special_arg, p->special_arg2};
+        const path_map maps[2] = {p->special == SP_FILE ? s32_read_file : p->special == SP_PATH ? s32_system_file : s32_new_file,
+                                  s32_new_file};
+        id asked[2] = {nil, nil}, files[2] = {nil, nil};
+        for (int k = 0; k < 2 && slots[k] >= 0; ++k) {
+            if (slots[k] >= p->nargs || *otype_skip_qualifiers(p->args[slots[k]].htype) != '@') return 0;
+            asked[k] = objc_from_guest(gr32(args + p->args[slots[k]].goff));
+            @try {
+                files[k] = asked[k] ? system_file_argument(asked[k], maps[k]) : nil;
+            } @catch (id e) {
+                files[k] = nil;
+            }
         }
-        if (!file) return 0;
-        call_host(c, p, target, start, sel, args, hidden, stret, file);
+        int moves = sel == @selector(changeCurrentDirectoryPath:);
+        if (!files[0] && !files[1] && !moves && p->special != SP_WRITES) return 0;
+        if (files[0] || files[1]) call_host_general(c, p, target, start, sel, args, hidden, stret, files[0], files[1]);
+        else call_host(c, p, target, start, sel, args, hidden, stret, nil);
+        if (moves) s32_chdir(0);
+        if (p->special != SP_WRITES || p->ret_kind == R_VOID || (c->eax & 0xff)) return 1;
+        id path = [asked[0] isKindOfClass:[NSURL class]] ? [(NSURL *)asked[0] path] : asked[0];
+        if (![path isKindOfClass:[NSString class]] || ![path length]) return 1;
+        if (sel == @selector(isWritableFileAtPath:) && s32_access([path fileSystemRepresentation], W_OK) == 0) R32(c, 1);
+        else s32_note_unwritable([path fileSystemRepresentation]);
         return 1;
     }
     case SP_PERFORM: {
@@ -2502,13 +2563,6 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         } else {
             call_in_mode(c, other, target, start, inner, args + 4, hidden, 0);
         }
-        return 1;
-    }
-    case SP_WRITES: {
-        id path = objc_from_guest(gr32(args));
-        call_host(c, p, target, start, sel, args, hidden, stret, nil);
-        if (p->ret_kind != R_VOID && !(c->eax & 0xff) && [path isKindOfClass:[NSString class]] && [path length])
-            s32_note_unwritable([path fileSystemRepresentation]);
         return 1;
     }
     case SP_CODE_VALUES: {

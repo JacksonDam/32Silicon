@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "../loader/loader.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -11,31 +12,64 @@
 
 /* Administrators could write to these two, and programs kept there what all users share. Only root can today. So what is not
    there and cannot be made there goes to a folder of the user's, and is looked for in it. */
-static const char *const shared[] = {"/Library/Application Support/", "/Library/Preferences/"};
+static const char *const shared[] = {"/Library/Application Support", "/Library/Preferences"};
 enum { NSHARED = sizeof(shared) / sizeof(shared[0]) };
+
+#define USERS "/Library/Application Support/32Silicon"
+
+static _Atomic int working_in; /* 1 + the one of them that relative paths start in */
 
 static int instead(size_t k, char *out, size_t size)
 {
     const char *home = getenv("HOME");
-    int n = home && *home ? snprintf(out, size, "%s/Library/Application Support/32Silicon%s", home, shared[k]) : 0;
+    int n = home && *home ? snprintf(out, size, "%s" USERS "%s/", home, shared[k]) : 0;
     return n > 0 && (size_t)n < size;
+}
+
+static const char *past_slashes(const char *p)
+{
+    while (*p == '/' || (*p == '.' && (p[1] == '/' || !p[1]))) ++p;
+    return p;
+}
+
+/* What follows the folder in a path, NULL for a path that leads elsewhere */
+static const char *inside(const char *path, const char *folder)
+{
+    while (*folder == '/') {
+        if (*path != '/') return NULL;
+        path = past_slashes(path);
+        for (++folder; *folder && *folder != '/'; ++folder, ++path)
+            if (tolower((unsigned char)*path) != tolower((unsigned char)*folder)) return NULL;
+    }
+    return !*path ? path : *path == '/' ? past_slashes(path) : NULL;
+}
+
+static const char *shared_part(const char *path, size_t *which)
+{
+    if (!path || !*path) return NULL;
+    if (*path != '/') {
+        *which = (size_t)working_in - 1;
+        return working_in ? past_slashes(path) : NULL;
+    }
+    for (size_t k = 0; k < NSHARED; ++k) {
+        const char *rest = inside(path, shared[k]);
+        *which = k;
+        if (rest) return rest;
+    }
+    return NULL;
 }
 
 const char *s32_library_file(const char *path, char *out, size_t size)
 {
-    if (!path || strncmp(path, "/Library/", 9)) return path;
-    for (size_t k = 0; k < NSHARED; ++k) {
-        size_t length = strlen(shared[k]);
-        if (strncmp(path, shared[k], length)) continue;
-        size_t name = strcspn(path + length, "/");
-        char there[PATH_MAX];
-        struct stat st;
-        if (!name || (size_t)snprintf(there, sizeof(there), "%.*s", (int)(length + name), path) >= sizeof(there)) return path;
-        if (lstat(there, &st) == 0 || errno != ENOENT || access(shared[k], W_OK) == 0 || !instead(k, there, sizeof(there)))
-            return path;
-        return (size_t)snprintf(out, size, "%s%s", there, path + length) < size ? out : path;
-    }
-    return path;
+    size_t k;
+    const char *rest = shared_part(path, &k);
+    size_t name = rest ? strcspn(rest, "/") : 0;
+    char there[PATH_MAX];
+    struct stat st;
+    if (!name || (size_t)snprintf(there, sizeof(there), "%s/%.*s", shared[k], (int)name, rest) >= sizeof(there)) return path;
+    if (lstat(there, &st) == 0 || errno != ENOENT || access(shared[k], W_OK) == 0 || !instead(k, there, sizeof(there)))
+        return path;
+    return (size_t)snprintf(out, size, "%s%s", there, rest) < size ? out : path;
 }
 
 /* before something is made at a path from s32_library_file */
@@ -51,6 +85,35 @@ void s32_library_ready(const char *path)
             *p = '/';
         }
     }
+}
+
+/* The folder the program knows, for the one of the user's that stands for it */
+const char *s32_library_folder(const char *path)
+{
+    const char *users = strstr(path, USERS "/");
+    for (size_t k = 0; users && k < NSHARED; ++k)
+        if (!strcmp(users + strlen(USERS), shared[k])) return shared[k];
+    return path;
+}
+
+int s32_access(const char *path, int mode)
+{
+    size_t k;
+    const char *rest = mode & W_OK ? shared_part(path, &k) : NULL;
+    return access(path, rest && !*rest ? mode & ~W_OK : mode);
+}
+
+int s32_chdir(int result)
+{
+    char now[PATH_MAX];
+    int saved = errno, found = 0;
+    if (result) return result;
+    if (getcwd(now, sizeof(now)))
+        for (int k = 0; k < NSHARED; ++k)
+            if (!strcasecmp(now, shared[k])) found = k + 1;
+    working_in = found;
+    errno = saved;
+    return result;
 }
 
 /* HFS+ took FILE/rsrc for the resource fork of a file until 10.6 */
@@ -105,13 +168,4 @@ const char *s32_new_file(const char *path)
     const char *file = s32_system_file(path);
     if (file && file != path) s32_library_ready(file);
     return file;
-}
-
-int s32_is_shared_library(const char *path)
-{
-    for (size_t k = 0; path && k < NSHARED; ++k) {
-        size_t length = strlen(shared[k]) - 1;
-        if (!strncmp(path, shared[k], length) && !path[length + (path[length] == '/')]) return 1;
-    }
-    return 0;
 }

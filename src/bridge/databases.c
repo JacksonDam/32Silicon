@@ -119,7 +119,7 @@ BRIDGE(b_dbopen)
         };
     }
     current = d;
-    d->host = dbopen(AP(c, 0), (int)A(c, 1), (int)A(c, 2), (DBTYPE)type, info ? &host : NULL);
+    d->host = dbopen(((int)A(c, 1) & O_CREAT ? s32_new_file : s32_system_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2), (DBTYPE)type, info ? &host : NULL);
     if (!d->host) {
         guest_set_errno(errno);
         free(d);

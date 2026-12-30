@@ -307,7 +307,7 @@ static int with_filesec(struct gcall *c, unsigned index, filesec_t *out)
 BRIDGE(b_chmodx_np)
 {
     filesec_t fs;
-    if (with_filesec(c, 1, &fs)) fail(c, chmodx_np(AS(c, 0), fs));
+    if (with_filesec(c, 1, &fs)) fail(c, chmodx_np(s32_system_file(AS(c, 0)), fs));
 }
 BRIDGE(b_fchmodx_np)
 {
@@ -317,7 +317,7 @@ BRIDGE(b_fchmodx_np)
 BRIDGE(b_mkdirx_np)
 {
     filesec_t fs;
-    if (with_filesec(c, 1, &fs)) fail(c, mkdirx_np(AS(c, 0), fs));
+    if (with_filesec(c, 1, &fs)) fail(c, mkdirx_np(s32_new_file(AS(c, 0)), fs));
 }
 BRIDGE(b_mkfifox_np)
 {
@@ -327,7 +327,7 @@ BRIDGE(b_mkfifox_np)
 BRIDGE(b_openx_np)
 {
     filesec_t fs;
-    if (with_filesec(c, 2, &fs)) fail(c, openx_np(s32_system_file(AS(c, 0)), (int)A(c, 1), fs));
+    if (with_filesec(c, 2, &fs)) fail(c, openx_np(((int)A(c, 1) & O_CREAT ? s32_new_file : s32_system_file)(AS(c, 0)), (int)A(c, 1), fs));
 }
 BRIDGE(b_umaskx_np)
 {
@@ -536,7 +536,7 @@ BRIDGE(b_copyfile_state_set)
 BRIDGE(b_copyfile)
 {
     struct work *w = work_at(A(c, 2));
-    fail(c, copyfile(s32_system_file(AS(c, 0)), s32_new_file(AS(c, 1)), w ? w->host : NULL, (copyfile_flags_t)A(c, 3)));
+    fail(c, copyfile(s32_read_file(AS(c, 0)), s32_new_file(AS(c, 1)), w ? w->host : NULL, (copyfile_flags_t)A(c, 3)));
 }
 BRIDGE(b_fcopyfile)
 {

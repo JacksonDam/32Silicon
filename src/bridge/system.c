@@ -1599,7 +1599,7 @@ BRIDGE(b_open)
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
-BRIDGE(b_openat) { fail_errno(c, openat((int)A(c, 0), s32_system_file(AS(c, 1)), (int)A(c, 2), (int)A(c, 3))); }
+BRIDGE(b_openat) { fail_errno(c, openat((int)A(c, 0), ((int)A(c, 2) & O_CREAT ? s32_new_file : s32_system_file)(AS(c, 1)), (int)A(c, 2), (int)A(c, 3))); }
 BRIDGE(b_close) { fail_errno(c, close((int)A(c, 0))); }
 BRIDGE(b_read)
 {
@@ -1654,7 +1654,7 @@ BRIDGE(b_isatty)
 }
 BRIDGE(b_access)
 {
-    int r = access(s32_system_file(AS(c, 0)), (int)A(c, 1) & (s32_is_shared_library(AS(c, 0)) ? ~W_OK : ~0));
+    int r = s32_access(s32_system_file(AS(c, 0)), (int)A(c, 1));
     if (r < 0 && (A(c, 1) & W_OK)) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
@@ -1666,8 +1666,8 @@ BRIDGE(b_mkdir)
     if (r < 0) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
-BRIDGE(b_chdir) { fail_errno(c, chdir(s32_system_file(AS(c, 0)))); }
-BRIDGE(b_fchdir) { fail_errno(c, fchdir((int)A(c, 0))); }
+BRIDGE(b_chdir) { fail_errno(c, s32_chdir(chdir(s32_system_file(AS(c, 0))))); }
+BRIDGE(b_fchdir) { fail_errno(c, s32_chdir(fchdir((int)A(c, 0)))); }
 BRIDGE(b_chmod) { fail_errno(c, chmod(s32_system_file(AS(c, 0)), (mode_t)A(c, 1))); }
 BRIDGE(b_fchmod) { fail_errno(c, fchmod((int)A(c, 0), (mode_t)A(c, 1))); }
 BRIDGE(b_umask) { R32(c, umask((mode_t)A(c, 0))); }

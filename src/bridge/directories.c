@@ -382,7 +382,7 @@ static void open_walk(struct gcall *c, int wide, int block)
     w->roots = calloc(count + 1, sizeof(*w->roots));
     int empty = 0, follow = 0;
     for (size_t k = 0; k < count; ++k) {
-        w->roots[k] = strdup(g2h(gr32(A(c, 0) + 4 * (uint32_t)k)));
+        w->roots[k] = strdup(s32_system_file(g2h(gr32(A(c, 0) + 4 * (uint32_t)k))));
         empty |= !*w->roots[k];
         if (s32_is_shown_folder(w->roots[k])) follow = FTS_COMFOLLOW;
     }

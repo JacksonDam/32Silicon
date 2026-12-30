@@ -5,6 +5,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -164,7 +165,7 @@ BRIDGE(b_fdopen)
 BRIDGE(b_freopen)
 {
     FILE *old = FP(c, 2);
-    FILE *f = old ? freopen(s32_system_file(AS(c, 0)), AS(c, 1), old) : NULL;
+    FILE *f = old ? freopen((strpbrk(AS(c, 1), "wa") ? s32_new_file : s32_read_file)(AS(c, 0)), AS(c, 1), old) : NULL;
     set_errno_if(!f);
     R32(c, f ? A(c, 2) : 0);
 }
@@ -338,8 +339,16 @@ BRIDGE(b_perror)
 }
 BRIDGE(b_remove) { int r = remove(s32_system_file(AS(c, 0))); set_errno_if(r != 0); R32(c, (uint32_t)r); }
 BRIDGE(b_rename) { int r = rename(s32_system_file(AS(c, 0)), s32_new_file(AS(c, 1))); set_errno_if(r != 0); R32(c, (uint32_t)r); }
-BRIDGE(b_mkstemp) { int r = mkstemp(AP(c, 0)); set_errno_if(r < 0); R32(c, (uint32_t)r); }
-BRIDGE(b_mkdtemp) { char *r = mkdtemp(AP(c, 0)); set_errno_if(!r); R32(c, r ? A(c, 0) : 0); }
+static int make_temporary(char *name, int folder)
+{
+    char path[PATH_MAX];
+    if (strlcpy(path, s32_new_file(name), sizeof(path)) >= sizeof(path)) return errno = ENAMETOOLONG, -1;
+    int r = folder ? (mkdtemp(path) ? 0 : -1) : mkstemp(path);
+    for (char *to = name + strlen(name), *from = path + strlen(path); to > name && to[-1] == 'X';) *--to = *--from;
+    return r;
+}
+BRIDGE(b_mkstemp) { int r = make_temporary(AP(c, 0), 0); set_errno_if(r < 0); R32(c, (uint32_t)r); }
+BRIDGE(b_mkdtemp) { int r = make_temporary(AP(c, 0), 1); set_errno_if(r < 0); R32(c, r ? 0 : A(c, 0)); }
 
 static void write_formatted(FILE *f, const char *text, size_t length, struct gcall *c)
 {

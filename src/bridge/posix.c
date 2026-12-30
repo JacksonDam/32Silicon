@@ -1067,7 +1067,7 @@ BRIDGE(b_setpriority) { fail(c, setpriority((int)A(c, 0), (id_t)A(c, 1), (int)A(
 
 BRIDGE(b_creat)
 {
-    int r = open(AS(c, 0), O_CREAT | O_WRONLY | O_TRUNC, (mode_t)A(c, 1));
+    int r = open(s32_new_file(AS(c, 0)), O_CREAT | O_WRONLY | O_TRUNC, (mode_t)A(c, 1));
     if (r < 0) s32_note_refused(AS(c, 0));
     fail(c, r);
 }

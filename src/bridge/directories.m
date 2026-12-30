@@ -68,7 +68,7 @@ const struct __CFArray *s32_folder_order(const struct __CFArray *items)
 
 static NSArray *names_in(NSString *path)
 {
-    struct s32_dir *d = s32_opendir([path fileSystemRepresentation]);
+    struct s32_dir *d = s32_opendir(s32_system_file([path fileSystemRepresentation]));
     if (!d) return nil;
     NSMutableArray *names = [NSMutableArray array];
     for (const struct dirent *e; (e = s32_readdir(d));) {
@@ -80,12 +80,19 @@ static NSArray *names_in(NSString *path)
     return names;
 }
 
+static NSString *library_path(NSString *path)
+{
+    const char *asked = [path length] ? [path fileSystemRepresentation] : NULL, *file = s32_system_file(asked);
+    return file != asked ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:file length:strlen(file)] : path;
+}
+
 static NSString *behind_link(NSString *path)
 {
     const char *folder = getenv("S32_GUEST_FOLDER");
-    return folder && [path length] && s32_is_shown_folder([path fileSystemRepresentation])
-               ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:folder length:strlen(folder)]
-               : path;
+    if (![path length]) return path;
+    const char *asked = [path fileSystemRepresentation];
+    const char *file = folder && s32_is_shown_folder(asked) ? folder : s32_read_file(asked);
+    return file != asked ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:file length:strlen(file)] : path;
 }
 
 static NSArray *urls_in(NSFileManager *files, NSURL *url, NSArray *keys, NSDirectoryEnumerationOptions options, NSError **error)
@@ -206,6 +213,7 @@ typedef BOOL (^url_error_handler)(NSURL *url, NSError *error);
 
 static S32DirectoryEnumerator *path_enumerator(NSString *path)
 {
+    path = library_path(path);
     NSArray *names = names_in(path);
     if (!names) return nil;
     S32DirectoryEnumerator *e = [[[S32DirectoryEnumerator alloc] init] autorelease];
@@ -219,6 +227,8 @@ static S32DirectoryEnumerator *url_enumerator(NSURL *url, NSArray *keys, NSDirec
                                               url_error_handler handler)
 {
     struct stat st;
+    NSURL *file = [(NSURL *)cf_copy_system_file_url((CFURLRef)url) autorelease];
+    if (file) url = file;
     if (![url isFileURL] || s32_lstat([[url path] fileSystemRepresentation], &st) != 0 || !S_ISDIR(st.st_mode)) return nil;
     S32DirectoryEnumerator *e = [[[S32DirectoryEnumerator alloc] init] autorelease];
     e->levels = [[NSMutableArray alloc] init];

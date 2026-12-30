@@ -600,7 +600,7 @@ static void gz_result(struct gcall *c, gzFile f)
     R32(c, f ? handle_for_opaque(f) : 0);
 }
 
-BRIDGE(b_gzopen) { gz_result(c, AS(c, 0) && AS(c, 1) ? gzopen(AS(c, 0), AS(c, 1)) : NULL); }
+BRIDGE(b_gzopen) { gz_result(c, AS(c, 0) && AS(c, 1) ? gzopen((strpbrk(AS(c, 1), "wa") ? s32_new_file : s32_read_file)(AS(c, 0)), AS(c, 1)) : NULL); }
 BRIDGE(b_gzdopen) { gz_result(c, AS(c, 1) ? gzdopen((int)A(c, 0), AS(c, 1)) : NULL); }
 BRIDGE(b_gzsetparams) { R32(c, (uint32_t)(GZ(c, 0) ? gzsetparams(GZ(c, 0), (int)A(c, 1), (int)A(c, 2)) : Z_STREAM_ERROR)); }
 BRIDGE(b_gzread) { R32(c, (uint32_t)(GZ(c, 0) ? gzread(GZ(c, 0), AP(c, 1), A(c, 2)) : -1)); }
