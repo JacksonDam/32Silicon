@@ -107,7 +107,7 @@ enum Guest {
             try fileManager.createDirectory(at: folder.appendingPathComponent("Contents/\(part)"), withIntermediateDirectories: true)
         }
         try fileManager.copyItem(at: list, to: folder.appendingPathComponent("Contents/_CodeSignature/CodeResources"))
-        try fileManager.copyItem(at: source.appendingPathComponent("Contents/Info.plist"), to: folder.appendingPathComponent("Contents/Info.plist"))
+        try fileManager.copyItem(at: source.appendingPathComponent("Contents/Info.plist").resolvingSymlinksInPath(), to: folder.appendingPathComponent("Contents/Info.plist"))
         try fileManager.createSymbolicLink(atPath: folder.appendingPathComponent("Contents/MacOS/\(name)").path,
                                            withDestinationPath: "\(programs)/\(name)")
     }
@@ -231,12 +231,21 @@ enum Guest {
 
     private static let sharedFolders: Set<String> = ["Applications", "Desktop", "Documents", "Downloads", "Utilities"]
 
-    private static func filesBeside(_ bundle: URL) -> [String] {
+    private static func filesBeside(_ bundle: URL, shortNames: Bool = false) -> [String] {
         let parent = bundle.deletingLastPathComponent().standardized
         let home = FileManager.default.homeDirectoryForCurrentUser.standardized
         guard !sharedFolders.contains(parent.lastPathComponent), parent.path != home.path, parent.path != "/",
               let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path) else { return [] }
-        return names.sorted().filter { !$0.hasPrefix(".") && !$0.hasSuffix(".app") && $0.count > 2 }
+        return names.sorted().filter { !$0.hasPrefix(".") && !$0.hasSuffix(".app") && (shortNames || $0.count > 2) }
+    }
+
+    /// An installer finds the packages it installs in the folder it lies in, and rarely names them in its program.
+    static func isInstaller(_ bundle: URL) -> Bool {
+        let info = BundleInfo(bundle)
+        let names = [bundle.deletingPathExtension().lastPathComponent, info?.executableName ?? "",
+                     info?.identifier?.components(separatedBy: ".").last ?? ""].map { $0.lowercased() }
+        return !names.contains { $0.contains("uninstall") }
+            && names.contains { name in ["install", "setup", "set-up"].contains(where: name.contains) }
     }
 
     /// Files beside an app that its .strings files name as a folder: Aspyr's games have "data-folder-name" there.
@@ -271,12 +280,17 @@ enum Guest {
 
     /// Everything beside an app that has to come along when the app is moved.
     static func companions(of bundle: URL) -> [String] {
-        let folder = bundle.appendingPathComponent("Contents/MacOS")
+        if isInstaller(bundle) { return filesBeside(bundle, shortNames: true) }
+        let folder = bundle.appendingPathComponent("Contents/MacOS"), libraries = bundle.appendingPathComponent("Contents/Frameworks")
+        var files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).map(folder.appendingPathComponent)
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: libraries.path)) ?? [] {
+            let item = libraries.appendingPathComponent(name)
+            files.append(item.pathExtension == "framework" ? item.appendingPathComponent(item.deletingPathExtension().lastPathComponent) : item)
+        }
         var found = scriptReferences(of: bundle)
         for name in namedFolders(of: bundle) where !found.contains(where: { $0 == name || $0.hasPrefix(name + "/") }) { found.append(name) }
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
-            guard let data = try? Data(contentsOf: folder.appendingPathComponent(name), options: .alwaysMapped),
-                  let image = MachOFile.i386Slice(of: data) else { continue }
+        for file in files {
+            guard let data = try? Data(contentsOf: file, options: .alwaysMapped), let image = MachOFile.i386Slice(of: data) else { continue }
             for neighbor in neighbors(of: bundle, image: image)
             where !found.contains(where: { $0 == neighbor || $0.hasPrefix(neighbor + "/") }) {
                 found.append(neighbor)

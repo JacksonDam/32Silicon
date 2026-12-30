@@ -1082,8 +1082,64 @@ def check_launch_folder(shop):
     print('launch folder passed')
 
 
+INSTALLER = r'''#include <libgen.h>
+#include <stdio.h>
+#include <string.h>
+#include <mach-o/dyld.h>
+int main(void)
+{
+    char path[2048], file[2300], line[100] = "nothing";
+    unsigned size = sizeof(path);
+    _NSGetExecutablePath(path, &size);
+    snprintf(file, sizeof(file), "%s/../../../%s/%s", dirname(path), PLACE, "core.pimx");
+    FILE *f = fopen(file, "r");
+    if (f) fgets(line, sizeof(line), f), fclose(f);
+    printf("%s\n", line);
+    return 0;
+}
+'''
+
+
+def check_installer(shop):
+    """an installer brings its packages along, another app the folders its program or libraries name"""
+    program = shop.build('install', 'static const char *place(void);\n#define PLACE place()\n' + INSTALLER +
+                         'static const char *place(void) { static char s[] = "qbdl"; if (*s == 113) for (int k = 0; k < 4; ++k) --s[k]; return s; }\n', room='400')
+    naming = shop.build('naming', 'const char *folder(void) { return "../Common/Data"; }\n', install_name='@executable_path/../Frameworks/naming.dylib')
+
+    def app(folder, name, id, library=None):
+        contents = shop.root / folder / (name + '.app') / 'Contents'
+        (contents / 'MacOS').mkdir(parents=True)
+        shutil.copy2(program, contents / 'MacOS' / name)
+        if library:
+            (contents / 'Frameworks').mkdir()
+            shutil.copy2(library, contents / 'Frameworks/naming.dylib')
+        plist(contents / 'Info.plist', CFBundleIdentifier=id, CFBundleExecutable=name, CFBundlePackageType='APPL')
+        for kept in ('pack', 'en', 'Common', 'Other.app'):
+            (shop.root / folder / kept).mkdir(exist_ok=True)
+            (shop.root / folder / kept / 'core.pimx').write_text('the core package of ' + folder)
+        return contents.parent
+
+    def export(source, name):
+        out = shop.root / 'out' / (name + '.app')
+        out.parent.mkdir(exist_ok=True)
+        shop.run(TOOL, '--export', source, out)
+        guest = out / 'Contents/SharedSupport/32Silicon/Guest'
+        return shop.run(out / 'Contents/MacOS' / name).strip(), sorted(f.name for f in guest.iterdir())
+
+    results = [export(app('Disc', 'Install', 'example.s32.Install'), 'First'),
+               export(app('Set', 'Start', 'example.s32.CoreSetup'), 'Second'),
+               export(app('Place', 'Uninstaller', 'example.s32.Uninstall'), 'Third'),
+               export(app('Suite', 'Draw', 'example.s32.draw', naming), 'Fourth')]
+    expected = [('the core package of Disc', ['Common', 'Install.app', 'en', 'pack']),
+                ('the core package of Set', ['Common', 'Start.app', 'en', 'pack']),
+                ('nothing', ['Uninstaller.app']), ('nothing', ['Common', 'Draw.app'])]
+    if results != expected:
+        raise SystemExit(f'exported installers: {results}')
+    print('installers passed')
+
+
 def main():
-    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
