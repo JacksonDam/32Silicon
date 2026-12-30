@@ -2,13 +2,13 @@
 #if defined(__x86_64__)
 
 #include "backend.h"
+#include "fault_report.h"
 #include "../gmem.h"
 #include "../log.h"
 
 #include <architecture/i386/table.h>
 #include <errno.h>
 #include <i386/user_ldt.h>
-#include <execinfo.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <signal.h>
@@ -431,12 +431,7 @@ static void compat32_fault(int signal_number, siginfo_t *info, void *opaque)
         if ((ss->__cs & 0xffff) == s32_c32_cs32) set_context_mask(context);
         return;
     }
-    fprintf(stderr, "32silicon: host signal %d at %p (rip %p)\n", signal_number, info->si_addr, (void *)ss->__rip);
-    void *frames[48];
-    int count = backtrace(frames, 48);
-    backtrace_symbols_fd(frames, count, 2);
-    signal(signal_number, SIG_DFL);
-    raise(signal_number);
+    fault_report(signal_number, info->si_addr, context);
 }
 
 static int compat32_init(void)

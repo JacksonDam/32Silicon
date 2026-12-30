@@ -3,6 +3,7 @@
 #include "decode.h"
 #include "low_page.h"
 #include "../cpu/backend.h"
+#include "../cpu/fault_report.h"
 #include "../host.h"
 #include "../log.h"
 #include "../footprint.h"
@@ -10,7 +11,6 @@
 #include <math.h>
 #include <stddef.h>
 #include <pthread.h>
-#include <execinfo.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -4319,8 +4319,6 @@ static void host_stack(void)
     backtrace_symbols_fd(frames, backtrace(frames, 48), 2);
 }
 
-#include "fault_names.h"
-
 static void fault_handler(int signal_number, siginfo_t *info, void *context)
 {
     struct ithread *t = current;
@@ -4364,13 +4362,10 @@ static void fault_handler(int signal_number, siginfo_t *info, void *context)
         t->cpu.exc_addr = (uint32_t)(uintptr_t)address;
         interp_jump(&t->cpu, LEVEL_FAULT);
     }
-    fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, (void *)address);
-    host_stack();
-    signal(SIGSEGV, SIG_DFL);
-    signal(SIGBUS, SIG_DFL);
-    fault_names(context);
-    raise(signal_number);
+    fault_report(signal_number, address, context);
 }
+
+static void trap_handler(int signal_number, siginfo_t *info, void *context) { fault_report(signal_number, info->si_addr, context); }
 
 static int interp_init(void)
 {
@@ -4391,6 +4386,9 @@ static int interp_init(void)
     sigemptyset(&action.sa_mask);
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);
+    action.sa_sigaction = trap_handler;
+    sigaction(SIGTRAP, &action, NULL);
+    sigaction(SIGILL, &action, NULL);
     return 0;
 }
 

@@ -1,9 +1,14 @@
 #pragma once
 
 #include <dlfcn.h>
+#include <execinfo.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <signal.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <string.h>
+#include <sys/ucontext.h>
 
 extern void *_NSConcreteMallocBlock[32], *_NSConcreteStackBlock[32];
 
@@ -57,4 +62,19 @@ static void fault_names(const ucontext_t *context)
     int blocks = 0;
     fault_blocks(found, &blocks, registers, count);
     if (fault_read(stack, words, sizeof(words))) fault_blocks(found, &blocks, words, 64);
+}
+
+/* the last words of a process that a fault, or a framework that found something broken, brings down */
+static void fault_report(int signal_number, const void *address, const ucontext_t *context)
+{
+    fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, address);
+    fflush(stderr);
+    signal(SIGSEGV, SIG_DFL);
+    signal(SIGBUS, SIG_DFL);
+    signal(signal_number, SIG_DFL);
+    void *frames[48];
+    int count = backtrace(frames, 48);
+    backtrace_symbols_fd(frames, count, 2);
+    fault_names(context);
+    raise(signal_number);
 }
