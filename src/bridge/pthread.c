@@ -29,6 +29,8 @@ enum {
     ATTR_SIG = 0x54485244,
     ATTR_QOS = 36, /* the class, and 256 times the relative priority */
     MUTEXATTR_SIG = 0x4d415452,
+    MUTEXATTR_TYPE = 4,
+    MUTEXATTR_POLICY = 5,
     KEY_COUNT = 256,
 };
 
@@ -187,7 +189,7 @@ BRIDGE(b_mutex_init)
         R32(c, EINVAL);
         return;
     }
-    if (attr) type = (int)gr32(attr + 4);
+    if (attr) type = gr8(attr + MUTEXATTR_TYPE);
     reset_object(A(c, 0), KIND_MUTEX, type);
     R32(c, 0);
 }
@@ -251,13 +253,13 @@ BRIDGE(b_mutexattr_settype)
         R32(c, EINVAL);
         return;
     }
-    gw32(A(c, 0) + 4, A(c, 1));
+    gw8(A(c, 0) + MUTEXATTR_TYPE, (uint8_t)A(c, 1));
     R32(c, 0);
 }
 BRIDGE(b_mutexattr_gettype)
 {
     if (!mutexattr_ok(c)) return;
-    gw32(A(c, 1), gr32(A(c, 0) + 4));
+    gw32(A(c, 1), gr8(A(c, 0) + MUTEXATTR_TYPE));
     R32(c, 0);
 }
 BRIDGE(b_attr_noop) { R32(c, 0); }
@@ -1088,7 +1090,6 @@ enum {
     MUTEXATTR_PROTOCOL = 8,
     MUTEXATTR_PSHARED = 9,
     MUTEXATTR_CEILING = 10,
-    MUTEXATTR_POLICY = 11,
     CONDATTR_SIG = 0x434e4441,
     RWLOCKATTR_SIG = 0x52574c41,
 };

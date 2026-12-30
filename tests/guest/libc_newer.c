@@ -64,6 +64,15 @@ static void locks(void)
     printf("policy %d", pthread_mutexattr_setpolicy_np(&attributes, 3));
     printf(" %d", pthread_mutexattr_getpolicy_np(&attributes, &policy));
     printf(" %d, wrong %d\n", policy, pthread_mutexattr_setpolicy_np(&attributes, 77) == EINVAL);
+    int ceiling = -1, type = -1;
+    pthread_mutexattr_getprioceiling(&attributes, &ceiling);
+    printf("ceiling beside it %d", ceiling);
+    pthread_mutexattr_setprioceiling(&attributes, 20);
+    pthread_mutexattr_settype(&attributes, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutexattr_getpolicy_np(&attributes, &policy);
+    pthread_mutexattr_getprioceiling(&attributes, &ceiling);
+    pthread_mutexattr_gettype(&attributes, &type);
+    printf(", then policy %d, ceiling %d, type %d\n", policy, ceiling, type);
 
     pthread_attr_t thread;
     qos_class_t class = 0;

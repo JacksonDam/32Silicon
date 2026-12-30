@@ -1,5 +1,6 @@
 counted 80000, free 1, taken 0
 policy 0 0 3, wrong 1
+ceiling beside it 0, then policy 3, ceiling 20, type 2
 class 0, kept 1 -3, in the thread 1 -3
 "number 42" 9
 309 long, ends in lmn
