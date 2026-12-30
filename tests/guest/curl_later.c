@@ -160,6 +160,21 @@ int main(void)
     curl_multi_cleanup(multi);
     printf("closed with the multi handle: %d, others %d\n", other.count, closed.count);
     printf("no handle: %d\n", (int)wait_for(NULL, NULL, 0, 0, &ready));
+    multi = curl_multi_init();
+    curl = curl_easy_init();
+    curl_easy_setopt(curl, CURLOPT_URL, "http://32silicon.invalid/");
+    printf("no connection: add %d", (int)curl_multi_add_handle(multi, curl));
+    for (running = 1, waits = 0; running && waits < 100; ++waits) {
+        while (curl_multi_perform(multi, &running) == CURLM_CALL_MULTI_PERFORM) {}
+        if (running) wait_for(multi, NULL, 0, 100, &ready);
+    }
+    int left = 0;
+    CURLMsg *end = curl_multi_info_read(multi, &left);
+    int failed = end && (end->data.result == CURLE_COULDNT_CONNECT || end->data.result == CURLE_COULDNT_RESOLVE_HOST);
+    printf(" done %d failed %d\n", end && end->msg == CURLMSG_DONE, failed);
+    curl_multi_remove_handle(multi, curl);
+    curl_easy_cleanup(curl);
+    curl_multi_cleanup(multi);
     curl_global_cleanup();
     return 0;
 }

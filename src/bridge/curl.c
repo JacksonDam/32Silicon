@@ -23,6 +23,7 @@ struct easy {
     uint32_t text[64];
     struct curl_slist *lists[8];
     int kept_lists;
+    struct curl_slist *nowhere;
 };
 
 struct multi {
@@ -195,6 +196,29 @@ static int refused(struct easy *e)
     return stop;
 }
 
+/* Such a transfer ends the way it does on a Mac without a connection: "Couldn't connect to server". */
+static void cut_off(struct easy *e)
+{
+    char *text = NULL, *host = NULL, *port = NULL, *entry = NULL;
+    CURLU *url = curl_url();
+    curl_easy_getinfo(e->host, CURLINFO_EFFECTIVE_URL, &text);
+    curl_url_set(url, CURLUPART_URL, text, CURLU_GUESS_SCHEME | CURLU_NON_SUPPORT_SCHEME);
+    curl_url_get(url, CURLUPART_HOST, &host, 0);
+    curl_url_get(url, CURLUPART_PORT, &port, CURLU_DEFAULT_PORT);
+    if (host && port && asprintf(&entry, "%s:%s:192.0.2.1", host, port) > 0) { /* an address for documentation; open_loopback refuses it */
+        curl_slist_free_all(e->nowhere);
+        e->nowhere = curl_slist_append(NULL, entry);
+        curl_easy_setopt(e->host, CURLOPT_RESOLVE, e->nowhere);
+        curl_easy_setopt(e->host, CURLOPT_OPENSOCKETFUNCTION, open_loopback);
+        curl_easy_setopt(e->host, CURLOPT_OPENSOCKETDATA, e);
+        curl_easy_setopt(e->host, CURLOPT_PROXY, "");
+    }
+    free(entry);
+    curl_free(host);
+    curl_free(port);
+    curl_url_cleanup(url);
+}
+
 static void set_callback_data(struct easy *e, int which)
 {
     void *context = which == CLOSESOCKET ? (void *)((uintptr_t)e->function[which] << 32 | e->data[which]) : e;
@@ -320,6 +344,7 @@ BRIDGE(b_easy_cleanup)
     if (!e) return;
     curl_easy_cleanup(e->host);
     free_lists(e);
+    curl_slist_free_all(e->nowhere);
     for (size_t k = 0; k < sizeof(e->text) / sizeof(e->text[0]); ++k) gfree(e->text[k]);
     gfree(e->buffer);
     handle_drop(e->handle);
@@ -653,7 +678,8 @@ BRIDGE(b_multi_add_handle)
 {
     MULTI(c);
     struct easy *e = easy_at(A(c, 1));
-    R32(c, (uint32_t)(e && !refused(e) ? curl_multi_add_handle(m->host, e->host) : CURLM_BAD_EASY_HANDLE));
+    if (e && refused(e)) cut_off(e);
+    R32(c, (uint32_t)(e ? curl_multi_add_handle(m->host, e->host) : CURLM_BAD_EASY_HANDLE));
 }
 
 BRIDGE(b_multi_remove_handle)

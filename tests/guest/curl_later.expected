@@ -8,3 +8,4 @@ multi: 11 bytes, few waits 1, woken by data 1
 kept open: 1
 closed with the multi handle: 1, others 1
 no handle: 1
+no connection: add 0 done 1 failed 1
