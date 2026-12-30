@@ -1,0 +1,3 @@
+0xf0000000
+the other program: 0xf0000000, reads through a pointer
+status 0, and answers

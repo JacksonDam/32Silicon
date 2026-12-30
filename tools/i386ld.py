@@ -16,7 +16,7 @@ usage: i386ld.py [--format classic|compressed] [--entry thread|main]
                   [-compatibility_version V]]
                  [-dylib_file INSTALL_NAME=PATH]... [-rpath PATH]...
                  [-libsystem_version V] [-headerpad HEX] [-image_base HEX]
-                 [-pagezero_name NAME]
+                 [-pagezero_name NAME] [-pagezero_prot PROT]
                  [-o OUTPUT] INPUT...
 
 INPUTs are i386 (thin or fat) MH_OBJECT files, plus MH_DYLIB files (or an SDK's
@@ -581,6 +581,7 @@ class Options(object):
         self.headerpad = 0
         self.image_base = None
         self.pagezero_name = '__PAGEZERO'
+        self.pagezero_prot = 0
         self.dylib_files = []
         self.rpaths = []
         self.inputs = []
@@ -974,7 +975,7 @@ class Linker(object):
         self.segments = []
         if not self.is_dylib:
             if self.base:
-                self.segments.append(Segment('__PAGEZERO', 0, 0))
+                self.segments.append(Segment('__PAGEZERO', self.opts.pagezero_prot, self.opts.pagezero_prot))
         for name in names:
             if name not in segs and name != '__TEXT':
                 continue
@@ -1642,7 +1643,7 @@ def parse_args(argv):
     opts = Options()
     takes_value = {'-o', '--format', '--entry', '-install_name', '-dylib_install_name', '-current_version',
                    '-compatibility_version', '-dylib_file', '-rpath', '-arch', '-libsystem_version', '-headerpad', '-image_base',
-                   '-pagezero_name'}
+                   '-pagezero_name', '-pagezero_prot'}
     i = 0
     while i < len(argv):
         arg = argv[i]
@@ -1679,6 +1680,8 @@ def parse_args(argv):
             opts.image_base = int(value, 16)
         elif arg == '-pagezero_name':
             opts.pagezero_name = value
+        elif arg == '-pagezero_prot':
+            opts.pagezero_prot = int(value, 16)
         elif arg == '-headerpad':
             opts.headerpad = int(value, 16)
         elif arg == '-dylib_file':

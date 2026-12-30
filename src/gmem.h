@@ -92,6 +92,11 @@ int gmem_is_free(uint32_t address, uint32_t size);
 /* These two never wait for a lock, so they work beside a thread that was stopped anywhere. */
 int gmem_is_mapped(uint32_t address, uint32_t size);
 int gmem_page_prot(uint32_t address);
+/* A program without a page zero can have memory at 0, which looks like the failure of gmem_map. */
+static inline int gmem_map_failed(uint32_t result, uint32_t address, int fixed)
+{
+    return !result && !(fixed && !address && gmem_page_prot(0) >= 0);
+}
 /* also true of a freed block's pages, which the heap may hand out again at any time */
 int gmem_page_writable(uint32_t address);
 void gmem_dump(void);

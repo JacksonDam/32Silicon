@@ -93,7 +93,7 @@ BRIDGE(b_vm_map_64)
     } else {
         result = gmem_map(hint, size, prot, fixed);
     }
-    if (!result) {
+    if (gmem_map_failed(result, hint, fixed)) {
         R32(c, KERN_NO_SPACE);
         return;
     }

@@ -1,0 +1,14 @@
+old, in order: at 4000, holds baa.
+old, offset within a page: errno 22, still 1
+old, address and offset within a page: at 4400, holds bea.
+old, address within a page: errno 22, still 1
+old, no such file: errno 9, still 1
+old, neither private nor shared: at 4000, holds caa.
+  anywhere: 230, holds bcd.
+new, in order: at 4000, holds baa.
+new, offset within a page: errno 22, still 1
+new, address and offset within a page: errno 22, still 1
+new, address within a page: errno 22, still 1
+new, no such file: errno 9, still 1
+new, neither private nor shared: errno 22, still 1
+  anywhere: errno 22

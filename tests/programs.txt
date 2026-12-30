@@ -4,6 +4,8 @@
 # arm64    runs on Apple silicon only
 # varies   its answer is a different one each time under Rosetta: not run there
 program_at_zero arm64 programs at address 0 need it
+map_at_zero arm64 programs at address 0 need it
+reserved_addresses arm64 programs at address 0 need it
 jit_held_state varies threads are stopped at places of Rosetta's choosing
 audio_devices quiet waits for the sound system
 carbon_help_tags quiet a help tag has to open in time

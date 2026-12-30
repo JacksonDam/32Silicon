@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 enum {
-    HANDLE_BASE = 0xf0000000u,
+    HANDLE_BASE = 0xf8000000u, /* programs ask for 0xf0000000 themselves */
     HANDLE_SIZE = 0x04000000u,
     HANDLE_STRIDE = 16,
     HANDLE_MAGIC = 0x53333248u,

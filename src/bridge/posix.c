@@ -218,31 +218,35 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
         *error = EINVAL;
         return G_MAP_FAILED;
     }
+    struct stat st;
+    if (!(flags & G_MAP_ANON)) {
+        if (offset & (GMEM_PAGE - 1)) {
+            *error = EINVAL;
+            return G_MAP_FAILED;
+        }
+        if (fstat(fd, &st) != 0) {
+            *error = EBADF;
+            return G_MAP_FAILED;
+        }
+    }
     if (fixed) release_range(address, (uint32_t)round_up(length, GMEM_PAGE), 1);
     if (flags & G_MAP_ANON) {
         uint32_t result = gmem_map(address, length, prot & GPROT_RWX, fixed);
-        if (!result) {
+        if (gmem_map_failed(result, address, fixed)) {
             *error = ENOMEM;
             return G_MAP_FAILED;
         }
         return result;
     }
-    if (offset & (GMEM_PAGE - 1)) {
-        *error = EINVAL;
-        return G_MAP_FAILED;
-    }
-    struct stat st;
-    if (fstat(fd, &st) != 0) {
-        *error = EBADF;
-        return G_MAP_FAILED;
-    }
     int shared = (flags & G_MAP_SHARED) != 0;
     if (shared && gmem_share_hook) gmem_share_hook();
-    uint64_t hp = gmem_host_page();
-    if (!(offset % (int64_t)hp) && (!fixed || !(address % hp))) {
+    uint64_t hp = gmem_host_page(), span = round_up(length, hp);
+    uint32_t used = (uint32_t)round_up(length, GMEM_PAGE);
+    /* the rest of the last host page may belong to something else */
+    int whole = !fixed || (address && !(address % hp) && (span == used || gmem_is_free(address + used, (uint32_t)span - used)));
+    if (!(offset % (int64_t)hp) && whole) {
         uint32_t result = gmem_reserve(address, length, (uint32_t)hp, prot & GPROT_RWX, fixed);
         if (result) {
-            uint64_t span = round_up(length, hp);
             void *target = g2h(result);
             void *mapped = mmap(target, (size_t)span, host_prot(prot),
                                 MAP_FIXED | (shared ? MAP_SHARED : MAP_PRIVATE), fd, (off_t)offset);
@@ -250,7 +254,6 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
                 gmem_note(result, (uint32_t)span, GKIND_FILE);
                 pthread_mutex_lock(&mappings_lock);
                 add_mapping((struct gmapping){result, (uint32_t)span, MAP_KIND_HOST, -1, 0, offset});
-                uint32_t used = (uint32_t)round_up(length, GMEM_PAGE);
                 if (span > used) gmem_spare(result + used, (uint32_t)span - used);
                 pthread_mutex_unlock(&mappings_lock);
                 return result;
@@ -265,7 +268,7 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
         }
     }
     uint32_t result = gmem_map(address, length, GPROT_RW, fixed);
-    if (!result) {
+    if (gmem_map_failed(result, address, fixed)) {
         *error = ENOMEM;
         return G_MAP_FAILED;
     }
@@ -285,12 +288,28 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
     return result;
 }
 
-BRIDGE(b_mmap)
+static void map_file(struct gcall *c, uint32_t within)
 {
     int error = 0;
-    uint32_t result = guest_mmap(A(c, 0), A(c, 1), (int)A(c, 2), (int)A(c, 3), (int)A(c, 4), AQ(c, 5), &error);
+    uint32_t address = A(c, 0), length = A(c, 1);
+    if (length) length += within;
+    if (A(c, 3) & G_MAP_FIXED) address -= within;
+    uint32_t result = guest_mmap(address, length, (int)A(c, 2), (int)A(c, 3), (int)A(c, 4), AQ(c, 5) - within, &error);
     if (result == G_MAP_FAILED) guest_set_errno(error);
+    else result += within;
     R32(c, result);
+}
+
+BRIDGE(b_mmap) { map_file(c, A(c, 3) & G_MAP_ANON ? 0 : A(c, 5) & (GMEM_PAGE - 1)); }
+
+BRIDGE(b_mmap_unix2003)
+{
+    if (!(A(c, 5) & (GMEM_PAGE - 1)) && A(c, 3) & (G_MAP_SHARED | G_MAP_PRIVATE)) {
+        map_file(c, 0);
+        return;
+    }
+    guest_set_errno(EINVAL);
+    R32(c, G_MAP_FAILED);
 }
 
 BRIDGE(b_map_fd)
@@ -1468,7 +1487,7 @@ BRIDGE(b_vm_allocate)
         mmap(g2h(result), span, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, S32_VM(S32_VM_GUEST), 0);
         if (span > used) gmem_spare(result + used, span - used);
     }
-    if (!result) {
+    if (gmem_map_failed(result, hint, !(flags & VM_FLAGS_ANYWHERE))) {
         R32(c, KERN_NO_SPACE);
         return;
     }
@@ -1626,6 +1645,7 @@ BRIDGE(b_mach_msg_destroy)
 
 static const struct bridge_def defs[] = {
     BFN("_mmap", b_mmap),
+    BFN("_mmap$UNIX2003", b_mmap_unix2003),
     BFN("_map_fd", b_map_fd),
     BFN("_munmap", b_munmap),
     BFN("_mprotect", b_mprotect),
