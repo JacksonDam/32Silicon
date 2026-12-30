@@ -400,24 +400,28 @@ char **s32_tool_arguments(const char *path, char **args)
     return out;
 }
 
-/* One word of a shell command; what only the shell can know the value of gives an empty one. */
-static const char *shell_word(const char *at, char out[PATH_MAX])
+/* One word of a shell command. known is 0 for what only the shell can know the value of. */
+static const char *shell_word(const char *at, char out[PATH_MAX], int *known)
 {
     size_t n = 0;
-    int unknown = 0;
     char quote = 0;
+    *known = 1;
     for (; *at && (quote || !strchr(" \t\n;&|()<>", *at)); ++at) {
         char c = *at;
         if (quote ? c == quote : c == '\'' || c == '"') {
             quote = quote ? 0 : c;
             continue;
         }
-        if (quote != '\'' && (c == '$' || c == '`')) unknown = 1;
-        if (!quote && (strchr("*?[{", c) || (c == '~' && !n))) unknown = 1;
-        if (c == '\\' && quote != '\'' && at[1] && (!quote || strchr("$`\"\\\n", at[1]))) c = *++at;
+        if (quote != '\'' && !strncmp(at, "\\\n", 2)) {
+            ++at;
+            continue;
+        }
+        if (quote != '\'' && (c == '$' || c == '`')) *known = 0;
+        if (!quote && (strchr("*?[{", c) || (c == '~' && !n))) *known = 0;
+        if (c == '\\' && quote != '\'' && at[1] && (!quote || strchr("$`\"\\", at[1]))) c = *++at;
         if (n + 1 < PATH_MAX) out[n++] = c;
     }
-    out[unknown ? 0 : n] = 0;
+    out[n] = 0;
     return at;
 }
 
@@ -428,63 +432,130 @@ static void put_quoted(FILE *f, const char *text)
     fputs("' ", f);
 }
 
-static int unprepared(const char *folder, const char *word, char path[PATH_MAX])
+static int unprepared(const char *folder, const char *word)
 {
-    char image[PATH_MAX];
+    char path[PATH_MAX], image[PATH_MAX];
     if (!strchr(word, '/') || (!folder && word[0] != '/')) return 0;
     int length = word[0] == '/' ? snprintf(path, PATH_MAX, "%s", word) : snprintf(path, PATH_MAX, "%s/%s", folder, word);
     return length < PATH_MAX && !launch_wrapped_image(path, image) && run_i386(path, NULL);
 }
 
+/* What the shell knows at one place of a command. Parentheses have a separate one, which ends with them. */
+struct shell_place {
+    char folder[PATH_MAX];
+    int known, starts, enters; /* known: the folder. starts: a command's name comes next. enters: a folder does */
+};
+
+struct shell_text {
+    char end[256];
+    int tabs;
+};
+
+/* the lines that follow a command with <<END, up to the one with that word */
+static const char *shell_text_end(const char *at, const struct shell_text *text)
+{
+    while (*at) {
+        const char *line = at + (text->tabs ? strspn(at, "\t") : 0);
+        size_t length = strcspn(line, "\n");
+        at = line + length + (line[length] != 0);
+        if (length == strlen(text->end) && !strncmp(line, text->end, length)) break;
+    }
+    return at;
+}
+
+static void enter_folder(struct shell_place *here, const char *word, int known)
+{
+    here->enters = here->starts = 0;
+    if (!known || !word[0] || word[0] == '-') here->known = 0;
+    else if (word[0] == '/') snprintf(here->folder, sizeof(here->folder), "%s", word);
+    else if (here->known)
+        here->known = strlcat(here->folder, "/", PATH_MAX) < PATH_MAX && strlcat(here->folder, word, PATH_MAX) < PATH_MAX;
+}
+
+static int before_command(const char *word)
+{
+    static const char *const words[] = {"exec", "nohup", "command", "env", "nice", "time", "!", "{", "if", "then", "elif", "else", "while", "until", "do"};
+    for (size_t k = 0; k < sizeof(words) / sizeof(words[0]); ++k)
+        if (!strcmp(word, words[k])) return 1;
+    return word[strcspn(word, "=/")] == '=';
+}
+
 /* A shell can't start an i386 program that was not there when the app was prepared, such as one that another has just unpacked.
-   The command with the runtime before each of those, or NULL when it has none. */
+   The command with the runtime before each of those, or NULL when it has none. The runtime gets the name as it stands there and
+   looks for it itself, because only the shell knows which folder it is in by then: a cd may fail or never be reached. */
 char *s32_shell_command(const char *command)
 {
     static char *none[] = {NULL};
-    char *out = NULL, folder[PATH_MAX], word[PATH_MAX], path[PATH_MAX];
+    enum { DEEPEST = 12, MOST_TEXTS = 4 };
+    struct shell_place outer[DEEPEST], here = {.starts = 1};
+    struct shell_text texts[MOST_TEXTS];
+    char *out = NULL, word[PATH_MAX], first[PATH_MAX], *start = getcwd(first, sizeof(first));
     size_t size;
-    int starts = 1, enters = 0, known = getcwd(folder, sizeof(folder)) != NULL, changed = 0;
+    int depth = 0, waiting = 0, changed = 0, clear = 1, known;
     FILE *f = command ? open_memstream(&out, &size) : NULL;
     if (!f) return NULL;
-    for (const char *at = command; *at;) {
-        if (strchr(" \t\n;&|()<>", *at)) {
-            if (strchr("\n;&|(", *at)) starts = 1;
-            fputc(*at++, f);
-            continue;
-        }
+    if (start) strcpy(here.folder, start), here.known = 1;
+    for (const char *at = command; clear && *at;) {
         const char *begin = at;
-        at = shell_word(begin, word);
-        if (enters) {
-            enters = starts = 0;
-            if (!word[0]) known = 0;
-            else if (word[0] == '/') snprintf(folder, sizeof(folder), "%s", word);
-            else if (known) known = strlcat(folder, "/", sizeof(folder)) < sizeof(folder) && strlcat(folder, word, sizeof(folder)) < sizeof(folder);
-        } else if (starts && !strcmp(word, "cd")) {
-            enters = 1;
-        } else if (starts && unprepared(known ? folder : NULL, word, path)) {
-            char **before = s32_tool_arguments(path, none);
-            fputs("/usr/bin/env ", f);
-            for (char **item = before; item && *item; ++item) {
-                if (!strncmp(*item, "S32_CHILD_NAME=", 15)) {
-                    char name[PATH_MAX + 16];
-                    snprintf(name, sizeof(name), "S32_CHILD_NAME=%s", word);
-                    put_quoted(f, name);
-                } else if (strcmp(*item, "S32_NO_LOG_FILE=1") || getenv("S32_NO_LOG_FILE")) {
-                    put_quoted(f, *item);
-                }
-                free(*item);
+        if (*at == '<' || *at == '>' || !strncmp(at, "&>", 2)) {
+            int text = !strncmp(at, "<<", 2) && at[2] != '<';
+            at += strspn(at, "&<>");
+            int tabs = text && *at == '-';
+            if (tabs || *at == '|') ++at;
+            at += strspn(at, " \t");
+            at = shell_word(at, word, &known);
+            if (text) {
+                clear = waiting < MOST_TEXTS && strlen(word) < sizeof(texts[0].end);
+                if (clear) texts[waiting].tabs = tabs, strcpy(texts[waiting++].end, word);
             }
-            if (before) changed = 1;
-            free(before);
-            starts = 0;
-            continue;
-        } else if (starts && !strchr(word, '=') && strcmp(word, "exec") && strcmp(word, "nohup") && strcmp(word, "then") && strcmp(word, "do") && strcmp(word, "else")) {
-            starts = 0;
+        } else if (*at == '(') {
+            clear = depth < DEEPEST;
+            if (clear) outer[depth++] = here;
+            here.starts = 1;
+            ++at;
+        } else if (*at == ')') {
+            if (depth) here = outer[--depth];
+            ++at;
+        } else if (strchr("\n;&|", *at)) {
+            if (here.enters) enter_folder(&here, "", 0);
+            here.starts = 1;
+            int line = *at++ == '\n';
+            for (int k = 0; line && k < waiting; ++k) at = shell_text_end(at, &texts[k]);
+            if (line) waiting = 0;
+        } else if (*at == ' ' || *at == '\t') {
+            ++at;
+        } else if (!strncmp(at, "\\\n", 2)) {
+            at += 2;
+        } else if (*at == '#') {
+            at += strcspn(at, "\n");
+        } else {
+            at = shell_word(begin, word, &known);
+            if (here.enters) {
+                enter_folder(&here, word, known);
+            } else if (here.starts && !strcmp(word, "cd")) {
+                here.enters = 1;
+            } else if (here.starts && !strcmp(word, "case")) {
+                clear = 0; /* its patterns look like commands */
+            } else if (here.starts && known && (unprepared(here.known ? here.folder : NULL, word) || unprepared(start, word))) {
+                char **before = s32_tool_arguments(word, none);
+                fputs("/usr/bin/env ", f);
+                for (char **item = before; item && *item; ++item) {
+                    if (strcmp(*item, "S32_NO_LOG_FILE=1") || getenv("S32_NO_LOG_FILE")) put_quoted(f, *item);
+                    free(*item);
+                }
+                if (before) changed = 1;
+                else clear = 0;
+                free(before);
+                here.starts = 0;
+                continue;
+            } else if (here.starts && !before_command(word) && !(strchr("<>", *at) && *at && strspn(word, "0123456789") == strlen(word))) {
+                here.starts = 0;
+            }
         }
         fwrite(begin, 1, (size_t)(at - begin), f);
     }
     fclose(f);
-    if (changed) return out;
+    if (changed && clear) return out;
     free(out);
     return NULL;
 }

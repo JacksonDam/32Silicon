@@ -1,0 +1,92 @@
+[(cd inner && ./tool one); ./tool two]
+./tool, the one in inner <one>
+./tool, the one in outer <two>
+  0
+[(cd inner); (cd plain && (cd ../inner; ./tool one); ./tool two); ./tool three]
+./tool, the one in inner <one>
+a script two
+./tool, the one in outer <three>
+  0
+[cd inner | cat; ./tool one]
+./tool, the one in outer <one>
+  0
+[cd none 2>/dev/null; ./tool one]
+./tool, the one in outer <one>
+  0
+[test -d none && cd inner; ./tool one]
+./tool, the one in outer <one>
+  0
+[test -d none && cd plain; ./tool one]
+./tool, the one in outer <one>
+  0
+[cd plain; ./tool one]
+a script one
+  0
+[cd inner
+./tool one]
+./tool, the one in inner <one>
+  0
+[cd; test -e ./tool || echo not here]
+not here
+  0
+[<./tool cat | cmp - ./tool && echo the same]
+the same
+  0
+[</dev/null ./tool one]
+./tool, the one in outer <one>
+  0
+[2>/dev/null ./tool one >&1]
+./tool, the one in outer <one>
+  0
+[cat ./tool >./copy; cmp ./copy ./tool && ./tool one 2>&1 | cat]
+./tool, the one in outer <one>
+  0
+[cat >made <<END
+./tool one
+END
+cat made; ./tool two]
+./tool one
+./tool, the one in outer <two>
+  0
+[cat <<-'A B' <<END | cat
+	./tool one
+	A B
+./tool two
+END
+./tool three]
+./tool two
+./tool, the one in outer <three>
+  0
+[if ./tool one; then ./tool two; else ./tool three; fi]
+./tool, the one in outer <one>
+./tool, the one in outer <two>
+  0
+[! ./tool one]
+./tool, the one in outer <one>
+  1
+[{ ./tool one; ./tool two; }]
+./tool, the one in outer <one>
+./tool, the one in outer <two>
+  0
+[for f in ./tool 2; do ./tool $f; done]
+./tool, the one in outer <./tool>
+./tool, the one in outer <2>
+  0
+[case ./tool in ./tool) echo matches;; esac]
+matches
+  0
+[./tool a\
+b \
+ c && \
+./tool two # it's ./tool three
+./tool four]
+./tool, the one in outer <ab> <c>
+./tool, the one in outer <two>
+./tool, the one in outer <four>
+  0
+[A=$(echo ./tool) ./tool $(./tool one)]
+./tool, the one in outer <./tool,> <the> <one> <in> <outer> <<one>>
+  0
+[nice ./tool one]
+./tool, the one in outer <one>
+  0

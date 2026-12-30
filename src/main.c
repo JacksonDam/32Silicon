@@ -372,6 +372,16 @@ static void find_home(void)
     if (user && user->pw_dir) setenv("HOME", user->pw_dir, 1);
 }
 
+/* A shell looked for the program in another folder than s32_shell_command did, and it is no i386 program there. */
+static int run_other(const char *program, char *name, char **argv)
+{
+    argv[0] = name;
+    execvp(program, argv);
+    int error = errno;
+    fprintf(stderr, "%s: %s\n", program, strerror(error));
+    return error == ENOENT ? 127 : 126;
+}
+
 int main(int argc, char **argv)
 {
     find_home();
@@ -442,6 +452,8 @@ int main(int argc, char **argv)
     if (child && launch_wrapped_image(program, image)) {
         loader_process.executable_path = strdup(program);
         program = image;
+    } else if (child && child_name && !s32_is_guest_program(program)) {
+        return run_other(program, child_name, argv);
     }
     if (launch.logical) {
         loader_process.executable_path = launch.logical;
