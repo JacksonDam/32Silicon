@@ -1,0 +1,10 @@
+mkdir 0
+mkdtemp 1, there 0
+gzopen 3 3 abc
+dbopen 1, there 0
+fts 4, ftw 0 4
+openat in the folder 1, there 0
+fchdir 0, there 0
+openat beside another working folder 1, there 0
+catalog 0, may write 1
+removed 0, there -1
