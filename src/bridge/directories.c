@@ -86,6 +86,7 @@ struct s32_dir {
     size_t count, at, room;
     struct chunk *chunks;
     int loaded;
+    const char *shared; /* one of the folders that s32_library_rest knows */
 };
 
 static int dots(const char *name) { return !strcmp(name, ".") ? 1 : !strcmp(name, "..") ? 2 : 0; }
@@ -154,18 +155,26 @@ static void add(struct s32_dir *d, const struct dirent *e)
     }
 }
 
+static void load_host(struct s32_dir *d, DIR *host, const char *beside)
+{
+    struct dirent *e;
+    while ((e = readdir(host))) {
+        struct stat st;
+        char there[PATH_MAX];
+        if (beside && (dots(e->d_name) || (size_t)snprintf(there, sizeof(there), "%s/%s", beside, e->d_name) >= sizeof(there) || !lstat(there, &st))) continue;
+        size_t size = offsetof(struct dirent, d_name) + e->d_namlen + 1u;
+        struct chunk *c = new_chunk(d, size);
+        if (!c) break;
+        memcpy(c->bytes, e, size);
+        add(d, (const struct dirent *)(const void *)c->bytes);
+    }
+}
+
 static void load(struct s32_dir *d)
 {
     d->loaded = 1;
     if (d->host) {
-        struct dirent *e;
-        while ((e = readdir(d->host))) {
-            size_t size = offsetof(struct dirent, d_name) + e->d_namlen + 1u;
-            struct chunk *c = new_chunk(d, size);
-            if (!c) break;
-            memcpy(c->bytes, e, size);
-            add(d, (const struct dirent *)(const void *)c->bytes);
-        }
+        load_host(d, d->host, NULL);
     } else {
         uint32_t flags = 0;
         for (size_t size = CHUNK; !(flags & FLAG_END); size = LARGE_CHUNK) {
@@ -185,6 +194,12 @@ static void load(struct s32_dir *d)
             }
         }
     }
+    char rest[PATH_MAX];
+    DIR *more = d->shared && s32_library_rest(d->shared, rest, sizeof(rest)) ? opendir(rest) : NULL;
+    if (more) {
+        load_host(d, more, d->shared);
+        closedir(more);
+    }
     if (d->count > 1) qsort(d->list, d->count, sizeof(*d->list), listed_order);
 }
 
@@ -197,7 +212,7 @@ static struct s32_dir *wrap(DIR *host, int fd)
     return d;
 }
 
-struct s32_dir *s32_opendir(const char *path)
+static struct s32_dir *open_folder(const char *path)
 {
     if (!__getdirentries64) return wrap(opendir(path), -1);
     int fd = open(path, O_RDONLY | O_NONBLOCK | O_DIRECTORY | O_CLOEXEC);
@@ -206,6 +221,14 @@ struct s32_dir *s32_opendir(const char *path)
     if (!fstatfs(fd, &fs) && !(fs.f_flags & MNT_UNION)) return wrap(NULL, fd);
     close(fd);
     return wrap(opendir(path), -1);
+}
+
+struct s32_dir *s32_opendir(const char *path)
+{
+    char rest[PATH_MAX];
+    struct s32_dir *d = open_folder(path);
+    if (d) d->shared = s32_library_rest(path, rest, sizeof(rest));
+    return d;
 }
 
 struct s32_dir *s32_fdopendir(int fd) { return wrap(fdopendir(fd), -1); }

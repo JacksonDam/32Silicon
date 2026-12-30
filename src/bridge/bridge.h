@@ -274,6 +274,7 @@ const char *s32_old_path(const char *path);
 const char *s32_library_file(const char *path, char *out, size_t size);
 void s32_library_ready(const char *path);
 const char *s32_library_folder(const char *path);
+const char *s32_library_rest(const char *path, char *out, size_t size);
 int s32_access(const char *path, int mode); /* a folder where s32_new_file can make something counts as writable */
 int s32_chdir(int result);                  /* after the working folder changed */
 void s32_note_refused(const char *path);    /* names a path in the log that errno says this user may not change */

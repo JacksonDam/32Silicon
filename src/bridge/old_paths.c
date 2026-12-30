@@ -96,6 +96,14 @@ const char *s32_library_folder(const char *path)
     return path;
 }
 
+/* For one of the shared folders its name, and in out the user's folder with the rest of what it holds */
+const char *s32_library_rest(const char *path, char *out, size_t size)
+{
+    size_t k;
+    const char *rest = shared_part(path, &k);
+    return rest && !*rest && access(shared[k], W_OK) != 0 && instead(k, out, size) ? shared[k] : NULL;
+}
+
 int s32_access(const char *path, int mode)
 {
     size_t k;

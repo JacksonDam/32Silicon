@@ -1599,7 +1599,15 @@ BRIDGE(b_open)
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
-BRIDGE(b_openat) { fail_errno(c, openat((int)A(c, 0), ((int)A(c, 2) & O_CREAT ? s32_new_file : s32_system_file)(AS(c, 1)), (int)A(c, 2), (int)A(c, 3))); }
+static const char *file_at(int folder, const char *path, const char *(*map)(const char *))
+{
+    return folder != AT_FDCWD && path && *path != '/' ? path : map(path);
+}
+BRIDGE(b_openat)
+{
+    const char *path = file_at((int)A(c, 0), AS(c, 1), (int)A(c, 2) & O_CREAT ? s32_new_file : s32_system_file);
+    fail_errno(c, openat((int)A(c, 0), path, (int)A(c, 2), (int)A(c, 3)));
+}
 BRIDGE(b_close) { fail_errno(c, close((int)A(c, 0))); }
 BRIDGE(b_read)
 {
@@ -1958,7 +1966,7 @@ STAT_BRIDGE(b_fstat64, fstat((int)A(c, 0), &s), stat64_out)
 static void stat_at(struct gcall *c, void (*out)(uint32_t, const struct stat *))
 {
     struct stat s;
-    int r = fstatat((int)A(c, 0), s32_system_file(AS(c, 1)), &s, (int)A(c, 3));
+    int r = fstatat((int)A(c, 0), file_at((int)A(c, 0), AS(c, 1), s32_system_file), &s, (int)A(c, 3));
     if (!r) out(A(c, 2), &s);
     fail_errno(c, r);
 }

@@ -2,8 +2,10 @@
 /* A program that may write to /Library/Application Support saves there with NSFileManager, NSData and the others, and finds it
    again. Files made with C functions and with Cocoa are the same ones. */
 #import <Foundation/Foundation.h>
+#include <dirent.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -75,6 +77,17 @@ int main(void)
                       includingPropertiesForKeys:nil
                                          options:0
                                            error:NULL] count]);
+
+    DIR *shared = opendir([SHARED fileSystemRepresentation]);
+    int mine = 0, installed_ones = 0;
+    for (struct dirent *e; shared && (e = readdir(shared));) {
+        mine += !strcmp(e->d_name, "32Silicon cocoa folder");
+        installed_ones += !strcmp(e->d_name, "CrashReporter");
+    }
+    closedir(shared);
+    printf("the shared folder lists it %d %d, for C %d with the installed %d\n",
+           [[files contentsOfDirectoryAtPath:SHARED error:NULL] containsObject:@"32Silicon cocoa folder"],
+           [[files directoryContentsAtPath:SHARED] containsObject:@"32Silicon cocoa folder"], mine, installed_ones);
 
     printf("work in it %d", [files changeCurrentDirectoryPath:SHARED]);
     printf(" %d", [files fileExistsAtPath:@"32Silicon cocoa folder/a/d5"]);

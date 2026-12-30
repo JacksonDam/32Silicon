@@ -2543,8 +2543,9 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         if (files[0] || files[1]) call_host_general(c, p, target, start, sel, args, hidden, stret, files[0], files[1]);
         else call_host(c, p, target, start, sel, args, hidden, stret, nil);
         if (moves) s32_chdir(0);
-        if (p->special != SP_WRITES || p->ret_kind == R_VOID || (c->eax & 0xff)) return 1;
-        id path = [asked[0] isKindOfClass:[NSURL class]] ? [(NSURL *)asked[0] path] : asked[0];
+        int object = *otype_skip_qualifiers(p->ret.htype) == '@';
+        if (p->special != SP_WRITES || p->ret_kind == R_VOID || (object ? c->eax : c->eax & 0xff)) return 1;
+        id file = files[0] ?: asked[0], path = [file isKindOfClass:[NSURL class]] ? [(NSURL *)file path] : file;
         if (![path isKindOfClass:[NSString class]] || ![path length]) return 1;
         if (sel == @selector(isWritableFileAtPath:) && s32_access([path fileSystemRepresentation], W_OK) == 0) R32(c, 1);
         else s32_note_unwritable([path fileSystemRepresentation]);
