@@ -1,0 +1,10 @@
+show the first
+  started: action 0 show, effect 0 1, user data 0 0, visible 0
+  completed: action 0 show, effect 0 1, user data 0 0, visible 1
+hide the first, later
+show the second, later
+  started: action 0 hide, effect 0 4, user data 0 77, visible 1
+  completed: action 0 hide, effect 0 4, user data 0 77, visible 0
+  started: action 0 show, effect 0 4, user data 0 77, visible 0
+  completed: action 0 show, effect 0 4, user data 0 77, visible 1
+first 0, second 1

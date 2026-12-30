@@ -8725,6 +8725,17 @@ BRIDGE(b_HIWindowCopyDrawers)
     R32(c, noErr);
 }
 
+static void send_transition(uint32_t kind, struct cwindow *w, uint32_t effect, uint32_t action, uint32_t user_data)
+{
+    uint32_t event = carbon_event_create(kEventClassWindow, kind, nil);
+    carbon_event_set_param(event, kEventParamDirectObject, typeWindowRef, 4, &w->ref);
+    carbon_event_set_param(event, kEventParamUserData, typeVoidPtr, 4, &user_data);
+    carbon_event_set_param(event, kEventParamWindowTransitionAction, typeWindowTransitionAction, 4, &action);
+    carbon_event_set_param(event, kEventParamWindowTransitionEffect, typeWindowTransitionEffect, 4, &effect);
+    carbon_send(event, w->target, 0);
+    carbon_event_release(event);
+}
+
 static int32_t transition(struct cwindow *w, struct cwindow *parent, uint32_t effect, uint32_t action, const int16_t *rect,
                           uint32_t user_data)
 {
@@ -8742,11 +8753,7 @@ static int32_t transition(struct cwindow *w, struct cwindow *parent, uint32_t ef
     int fades = effect == kWindowFadeTransitionEffect || effect == kWindowGenieTransitionEffect;
     if (action == kWindowResizeTransitionAction && fades) return paramErr;
     uint32_t ref = w->ref;
-    uint32_t started = carbon_event_create(kEventClassWindow, kEventWindowTransitionStarted, nil);
-    carbon_event_set_param(started, kEventParamDirectObject, typeWindowRef, 4, &ref);
-    carbon_event_set_param(started, kEventParamUserData, typeVoidPtr, 4, &user_data);
-    carbon_send(started, w->target, 0);
-    carbon_event_release(started);
+    send_transition(kEventWindowTransitionStarted, w, effect, action, user_data);
     if (!carbon_window(ref)) return noErr;
     switch (action) {
     case kWindowShowTransitionAction:
@@ -8766,11 +8773,7 @@ static int32_t transition(struct cwindow *w, struct cwindow *parent, uint32_t ef
         break;
     }
     if (!carbon_window(ref)) return noErr;
-    uint32_t completed = carbon_event_create(kEventClassWindow, kEventWindowTransitionCompleted, nil);
-    carbon_event_set_param(completed, kEventParamDirectObject, typeWindowRef, 4, &ref);
-    carbon_event_set_param(completed, kEventParamUserData, typeVoidPtr, 4, &user_data);
-    carbon_send(completed, w->target, 0);
-    carbon_event_release(completed);
+    send_transition(kEventWindowTransitionCompleted, w, effect, action, user_data);
     return noErr;
 }
 
