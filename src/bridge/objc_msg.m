@@ -252,6 +252,7 @@ static const struct special specials[] = {
     {"convertScreenToBase:", SP_MODE, 0, -1, "s32_modeConvertScreenToBase:"},
     {"convertRectToScreen:", SP_MODE, 0, -1, "s32_modeConvertRectToScreen:"},
     {"convertRectFromScreen:", SP_MODE, 0, -1, "s32_modeConvertRectFromScreen:"},
+    {"backingScaleFactor", SP_MODE, 0, -1, "s32_modeBackingScaleFactor"},
     {"mouseLocationOutsideOfEventStream", SP_MODE, 0, -1, "s32_modeMouseLocation"},
     {"convertPoint:fromView:", SP_MODE, 0, -1, "s32_modeConvertPoint:fromView:"},
     {"convertPoint:toView:", SP_MODE, 0, -1, "s32_modeConvertPoint:toView:"},

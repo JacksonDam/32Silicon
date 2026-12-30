@@ -223,6 +223,7 @@ static void mode_changed(void *unused)
     }
     NSSize before = last;
     last = mode_size();
+    s32_gl_views_follow_mode();
     for (NSWindow *window in [NSApp windows]) {
         S32ModeWindow *state = state_of(window);
         NSView *full = state && state->full ? state->content : nil;
@@ -245,11 +246,28 @@ static BOOL between_window_and_screen(SEL sel)
            sel == @selector(convertRectFromScreen:);
 }
 
+static BOOL about_pixels(SEL sel)
+{
+    const char *name = sel_getName(sel);
+    return sel == @selector(backingScaleFactor) || (!strncmp(name, "convert", 7) && strstr(name, "Backing:"));
+}
+
+static BOOL on_first_screen(NSWindow *window)
+{
+    NSScreen *screen = [window screen];
+    return !screen || [screen isEqual:[[NSScreen screens] firstObject]];
+}
+
 int s32_mode_answers(id target, SEL sel)
 {
     int switched = s32_display_mode_switched(), full = s32_cgl_fullscreen_contexts();
     int strip = s32_display_strip() > 0;
     if (!switched && !s32_mode_placed && !full && !strip) return 0;
+    if (about_pixels(sel)) {
+        if ([target isKindOfClass:[NSScreen class]]) return (switched || s32_display_pretended()) && [target isEqual:[[NSScreen screens] firstObject]];
+        if (!switched) return 0;
+        return on_first_screen([target isKindOfClass:[NSView class]] ? [(NSView *)target window] : [target isKindOfClass:[NSWindow class]] ? target : nil);
+    }
     if (sel == @selector(mainScreen)) return switched && target == (id)[NSScreen class];
     if ([target isKindOfClass:[NSScreen class]]) return (switched || strip) && [target isEqual:[[NSScreen screens] firstObject]];
     if ([target isKindOfClass:[NSEvent class]]) {
@@ -264,6 +282,11 @@ int s32_mode_answers(id target, SEL sel)
     return state && (sel != @selector(frame) || state->content == target);
 }
 
+static NSPoint times(NSPoint p, double scale) { return NSMakePoint(p.x * scale, p.y * scale); }
+static NSSize size_times(NSSize s, double scale) { return NSMakeSize(s.width * scale, s.height * scale); }
+static NSRect rect_times(NSRect r, double scale) { return (NSRect){times(r.origin, scale), size_times(r.size, scale)}; }
+
+/* A mode that was switched to has one pixel a point, whatever the real display has. */
 @implementation NSScreen (S32Mode)
 /* The one with the keyboard focus may be another, whose size the mode does not change. */
 + (NSScreen *)s32_modeMainScreen { return [[NSScreen screens] firstObject]; }
@@ -284,6 +307,9 @@ int s32_mode_answers(id target, SEL sel)
     [d setObject:[NSValue valueWithSize:mode_size()] forKey:NSDeviceSize];
     return d;
 }
+- (CGFloat)s32_modeBackingScaleFactor { return s32_display_scale(); }
+- (NSRect)s32_modeConvertRectToBacking:(NSRect)r { return rect_times(r, s32_display_scale()); }
+- (NSRect)s32_modeConvertRectFromBacking:(NSRect)r { return rect_times(r, 1 / s32_display_scale()); }
 @end
 
 /* A full screen context has no window on a real Mac, and its events are at a point of the screen. */
@@ -338,6 +364,9 @@ static NSRect rect_between(NSRect r, NSPoint (*convert)(NSPoint p))
     NSPoint origin = guest_frame(self).origin;
     return NSOffsetRect(r, -origin.x, -origin.y);
 }
+- (CGFloat)s32_modeBackingScaleFactor { return 1; }
+- (NSRect)s32_modeConvertRectToBacking:(NSRect)r { return r; }
+- (NSRect)s32_modeConvertRectFromBacking:(NSRect)r { return r; }
 - (NSPoint)s32_modeMouseLocation
 {
     NSPoint p = [self mouseLocationOutsideOfEventStream];
@@ -346,9 +375,14 @@ static NSRect rect_between(NSRect r, NSPoint (*convert)(NSPoint p))
 }
 @end
 
-static NSPoint times(NSPoint p, double scale) { return NSMakePoint(p.x * scale, p.y * scale); }
-static NSSize size_times(NSSize s, double scale) { return NSMakeSize(s.width * scale, s.height * scale); }
-static NSRect rect_times(NSRect r, double scale) { return (NSRect){times(r.origin, scale), size_times(r.size, scale)}; }
+static double pixels_of(NSView *view)
+{
+    NSSize one = NSMakeSize(1000, 1000);
+    NSSize pixels = NATIVE(NSSize, view, @selector(convertSizeToBacking:), NSSize)(view, @selector(convertSizeToBacking:), one);
+    NSSize points = NATIVE(NSSize, view, @selector(convertSize:toView:), NSSize, NSView *)(view, @selector(convertSize:toView:), one, nil);
+    double scale = fabs(points.width) > 0 && fabs(pixels.width) > 0 ? fabs(pixels.width / points.width) : 1;
+    return scale * scale_of([view window]);
+}
 
 @implementation NSView (S32Mode)
 - (NSRect)s32_modeFrame
@@ -386,17 +420,17 @@ static NSRect rect_times(NSRect r, double scale) { return (NSRect){times(r.origi
     return view ? r : rect_times(r, 1 / scale_of([self window]));
 }
 - (NSPoint)s32_modeConvertPointToBase:(NSPoint)v { return times(NATIVE(NSPoint, self, @selector(convertPointToBase:), NSPoint)(self, @selector(convertPointToBase:), v), 1 / scale_of([self window])); }
-- (NSPoint)s32_modeConvertPointToBacking:(NSPoint)v { return times(NATIVE(NSPoint, self, @selector(convertPointToBacking:), NSPoint)(self, @selector(convertPointToBacking:), v), 1 / scale_of([self window])); }
+- (NSPoint)s32_modeConvertPointToBacking:(NSPoint)v { return times(NATIVE(NSPoint, self, @selector(convertPointToBacking:), NSPoint)(self, @selector(convertPointToBacking:), v), 1 / pixels_of(self)); }
 - (NSPoint)s32_modeConvertPointFromBase:(NSPoint)v { return NATIVE(NSPoint, self, @selector(convertPointFromBase:), NSPoint)(self, @selector(convertPointFromBase:), times(v, scale_of([self window]))); }
-- (NSPoint)s32_modeConvertPointFromBacking:(NSPoint)v { return NATIVE(NSPoint, self, @selector(convertPointFromBacking:), NSPoint)(self, @selector(convertPointFromBacking:), times(v, scale_of([self window]))); }
+- (NSPoint)s32_modeConvertPointFromBacking:(NSPoint)v { return NATIVE(NSPoint, self, @selector(convertPointFromBacking:), NSPoint)(self, @selector(convertPointFromBacking:), times(v, pixels_of(self))); }
 - (NSSize)s32_modeConvertSizeToBase:(NSSize)v { return size_times(NATIVE(NSSize, self, @selector(convertSizeToBase:), NSSize)(self, @selector(convertSizeToBase:), v), 1 / scale_of([self window])); }
-- (NSSize)s32_modeConvertSizeToBacking:(NSSize)v { return size_times(NATIVE(NSSize, self, @selector(convertSizeToBacking:), NSSize)(self, @selector(convertSizeToBacking:), v), 1 / scale_of([self window])); }
+- (NSSize)s32_modeConvertSizeToBacking:(NSSize)v { return size_times(NATIVE(NSSize, self, @selector(convertSizeToBacking:), NSSize)(self, @selector(convertSizeToBacking:), v), 1 / pixels_of(self)); }
 - (NSSize)s32_modeConvertSizeFromBase:(NSSize)v { return NATIVE(NSSize, self, @selector(convertSizeFromBase:), NSSize)(self, @selector(convertSizeFromBase:), size_times(v, scale_of([self window]))); }
-- (NSSize)s32_modeConvertSizeFromBacking:(NSSize)v { return NATIVE(NSSize, self, @selector(convertSizeFromBacking:), NSSize)(self, @selector(convertSizeFromBacking:), size_times(v, scale_of([self window]))); }
+- (NSSize)s32_modeConvertSizeFromBacking:(NSSize)v { return NATIVE(NSSize, self, @selector(convertSizeFromBacking:), NSSize)(self, @selector(convertSizeFromBacking:), size_times(v, pixels_of(self))); }
 - (NSRect)s32_modeConvertRectToBase:(NSRect)v { return rect_times(NATIVE(NSRect, self, @selector(convertRectToBase:), NSRect)(self, @selector(convertRectToBase:), v), 1 / scale_of([self window])); }
-- (NSRect)s32_modeConvertRectToBacking:(NSRect)v { return rect_times(NATIVE(NSRect, self, @selector(convertRectToBacking:), NSRect)(self, @selector(convertRectToBacking:), v), 1 / scale_of([self window])); }
+- (NSRect)s32_modeConvertRectToBacking:(NSRect)v { return rect_times(NATIVE(NSRect, self, @selector(convertRectToBacking:), NSRect)(self, @selector(convertRectToBacking:), v), 1 / pixels_of(self)); }
 - (NSRect)s32_modeConvertRectFromBase:(NSRect)v { return NATIVE(NSRect, self, @selector(convertRectFromBase:), NSRect)(self, @selector(convertRectFromBase:), rect_times(v, scale_of([self window]))); }
-- (NSRect)s32_modeConvertRectFromBacking:(NSRect)v { return NATIVE(NSRect, self, @selector(convertRectFromBacking:), NSRect)(self, @selector(convertRectFromBacking:), rect_times(v, scale_of([self window]))); }
+- (NSRect)s32_modeConvertRectFromBacking:(NSRect)v { return NATIVE(NSRect, self, @selector(convertRectFromBacking:), NSRect)(self, @selector(convertRectFromBacking:), rect_times(v, pixels_of(self))); }
 @end
 
 static NSRect (*original_constrain)(id, SEL, NSRect, NSScreen *);

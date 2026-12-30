@@ -127,6 +127,29 @@ int s32_display_mode_switched(void)
     return switched;
 }
 
+int s32_display_pretended(void)
+{
+    return s32_headless() && getenv("S32_HEADLESS_SCREEN");
+}
+
+double s32_display_scale(void)
+{
+    pthread_mutex_lock(&lock);
+    ensure_native();
+    double scale = switched ? 1 : (double)native_pixels[0] / native_mode.width;
+    pthread_mutex_unlock(&lock);
+    return scale;
+}
+
+void s32_display_pixels(uint32_t *width, uint32_t *height)
+{
+    pthread_mutex_lock(&lock);
+    ensure_native();
+    *width = native_pixels[0];
+    *height = native_pixels[1];
+    pthread_mutex_unlock(&lock);
+}
+
 /* Whether a point of the program's display is at another place of the real one */
 int s32_display_mapped(void)
 {

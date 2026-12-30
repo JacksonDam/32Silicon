@@ -6,6 +6,7 @@
 
 #include "bridge.h"
 #include "cfm.h"
+#include "cgdisplay.h"
 #include "glcontext.h"
 #include "handles.h"
 #include "surface_texture.h"
@@ -100,11 +101,28 @@ static char headless_view;
 static char told_view;
 static char prepared;
 static char chose_best;
+static NSHashTable *best_views;
 
 static void replacement_set_best(id self, SEL _cmd, BOOL flag)
 {
-    objc_setAssociatedObject(self, &chose_best, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    original_set_best(self, _cmd, flag);
+    objc_setAssociatedObject(self, &chose_best, @((BOOL)(flag != 0)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (flag && pthread_main_np()) {
+        if (!best_views) best_views = [[NSHashTable weakObjectsHashTable] retain];
+        [best_views addObject:self];
+    }
+    original_set_best(self, _cmd, flag && !s32_display_mode_switched());
+}
+
+static int wants_best(NSView *view)
+{
+    return view && [objc_getAssociatedObject(view, &chose_best) boolValue];
+}
+
+/* A mode the program switched to has one pixel a point: the display's pixels are not in it. */
+void s32_gl_views_follow_mode(void)
+{
+    for (NSView *view in [best_views allObjects])
+        if (wants_best(view)) original_set_best(view, @selector(setWantsBestResolutionOpenGLSurface:), !s32_display_mode_switched());
 }
 
 /* A program of 10.6 gets one pixel a point, and convertRectToBacking: has to say so too: for a program linked today
@@ -118,7 +136,7 @@ static void attach_headless(NSOpenGLContext *context, NSView *view)
 {
     if (pthread_main_np()) default_resolution(view);
     NSSize size = view ? [view bounds].size : NSMakeSize(640, 480);
-    if (view && objc_getAssociatedObject(view, &chose_best) && [view wantsBestResolutionOpenGLSurface])
+    if (wants_best(view) && !s32_display_mode_switched())
         size = [view convertSizeToBacking:size];
     if (size.width < 1 || size.height < 1) size = NSMakeSize(640, 480);
     s32_gl_attach_offscreen([context CGLContextObj], (int)size.width, (int)size.height);
@@ -378,8 +396,7 @@ static void replacement_set_view(id self, SEL _cmd, NSView *view)
         objc_setAssociatedObject(self, &attached_view, view, OBJC_ASSOCIATION_ASSIGN);
         note_context(self, view);
         if (view && !objc_getAssociatedObject(view, &chose_best)) on_main(^{ default_resolution(view); });
-        int best = view && objc_getAssociatedObject(view, &chose_best) && [view wantsBestResolutionOpenGLSurface];
-        s32_cgl_metal_view([(NSOpenGLContext *)self CGLContextObj], view, best, another);
+        s32_cgl_metal_view([(NSOpenGLContext *)self CGLContextObj], view, wants_best(view), another);
         watch_view(self, view);
         if (view) objc_setAssociatedObject(view, &reshaped_size, [NSValue valueWithSize:[view bounds].size],
                                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);

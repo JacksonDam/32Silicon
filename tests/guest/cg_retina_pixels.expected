@@ -1,0 +1,5 @@
+desktop: 1280 x 832 at scale 2, 2560 x 1664 pixels, back to 1280 x 832
+largest 2560 x 1664
+switched: 2560 x 1664 at scale 1, 2560 x 1664 pixels, back to 2560 x 1664
+window at scale 1, 300 x 200 are 300 x 200, its view has 2560 x 1664 pixels, 640 x 480 pixels are 640 x 480
+back: 1280 x 832 at scale 2, 2560 x 1664 pixels, back to 1280 x 832

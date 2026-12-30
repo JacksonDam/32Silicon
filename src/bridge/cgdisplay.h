@@ -5,6 +5,9 @@
 
 void s32_display_mode(uint32_t *width, uint32_t *height, uint32_t *depth);
 int s32_display_mode_switched(void);
+int s32_display_pretended(void);
+double s32_display_scale(void); /* pixels a point has in the program's mode */
+void s32_display_pixels(uint32_t *width, uint32_t *height);
 int s32_display_mapped(void);
 double s32_display_strip(void); /* points at the top of the main screen, beside the camera, that no program is told of */
 int s32_display_captured(void);

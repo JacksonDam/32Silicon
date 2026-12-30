@@ -1179,7 +1179,7 @@ static int is_desktop_mode(CGDisplayModeRef mode)
     return !listed_mode(mode) && CGDisplayModeGetWidth(mode) == (size_t)real.size.width && CGDisplayModeGetHeight(mode) == (size_t)real.size.height;
 }
 
-/* The mode of the screen itself has the size the program's display has. */
+/* The mode of the screen itself has the size the program's display has, and the modes of its shape have the place beside the camera too. */
 static void mode_size(CGDisplayModeRef mode, uint32_t size[2])
 {
     if (listed_mode(mode)) {
@@ -1190,7 +1190,12 @@ static void mode_size(CGDisplayModeRef mode, uint32_t size[2])
     size[0] = (uint32_t)CGDisplayModeGetWidth(mode);
     size[1] = (uint32_t)CGDisplayModeGetHeight(mode);
     if ((!s32_headless() || !getenv("S32_HEADLESS_SCREEN")) && !s32_display_strip()) return;
-    if (is_desktop_mode(mode)) s32_display_native(&size[0], &size[1]);
+    uint32_t desktop[2];
+    s32_display_native(&desktop[0], &desktop[1]);
+    CGRect real = CGDisplayBounds(CGMainDisplayID());
+    if (is_desktop_mode(mode)) memcpy(size, desktop, sizeof(desktop));
+    else if (s32_display_strip() && fabs(size[0] * real.size.height - size[1] * real.size.width) <= real.size.width)
+        size[1] = (uint32_t)lround(size[1] * desktop[1] / real.size.height);
 }
 
 BRIDGE(b_CGDisplayModeGetWidth)
@@ -1219,7 +1224,7 @@ BRIDGE(b_CGDisplayModeGetPixelHeight)
 {
     CFTypeRef mode = obj(c, 0);
     uint32_t pixels = listed_mode(mode) ? listed_int(mode, CFSTR("Height")) : is_mode(mode) ? (uint32_t)CGDisplayModeGetPixelHeight((CGDisplayModeRef)mode) : 0;
-    if (pixels && s32_display_strip() && is_desktop_mode((CGDisplayModeRef)mode)) {
+    if (pixels && s32_display_strip() && !listed_mode(mode)) {
         uint32_t size[2];
         mode_size((CGDisplayModeRef)mode, size);
         pixels = (uint32_t)((uint64_t)pixels * size[1] / CGDisplayModeGetHeight((CGDisplayModeRef)mode));
@@ -1285,7 +1290,9 @@ static int same_mode(CGDisplayModeRef a, CGDisplayModeRef b)
 /* The emulated display (CGDisplayBounds, the current mode, CGDisplayAvailableModes) is measured in points, as the
    desktop is. On a Retina display the list macOS gives by default holds no mode in points: on Apple silicon MacBooks it
    is a few modes in pixels, every one larger than the desktop. A program that keeps only the modes that fit the desktop
-   (BioShock Infinite does) is left with none, so the list also takes in the modes in points, one per size. */
+   (BioShock Infinite does) is left with none, so the list also takes in the modes in points, one per size. The display's
+   pixels are always in it: a program written for Retina displays switches to the largest mode there is, and then takes
+   a point for a pixel. */
 static CFArrayRef copy_modes(CGDirectDisplayID display, CFTypeRef asked)
 {
     CFMutableDictionaryRef options =
@@ -1305,11 +1312,12 @@ static CFArrayRef copy_modes(CGDirectDisplayID display, CFTypeRef asked)
         if (!seen) CFArrayAppendValue(modes, mode);
     }
     CFRelease(all);
-    uint32_t sizes[64][2], desktop[2];
+    uint32_t sizes[64][2], desktop[2], pixels[2];
     s32_display_native(&desktop[0], &desktop[1]);
+    s32_display_pixels(&pixels[0], &pixels[1]);
     int n = s32_is_display(display) ? s32_display_sizes(sizes, 64) : 0;
     for (int k = 0; k < n; ++k) {
-        int seen = sizes[k][0] > desktop[0] || sizes[k][1] > desktop[1];
+        int seen = (sizes[k][0] > desktop[0] || sizes[k][1] > desktop[1]) && memcmp(sizes[k], pixels, sizeof(pixels));
         for (CFIndex j = 0; j < CFArrayGetCount(modes) && !seen; ++j) {
             uint32_t size[2];
             mode_size((CGDisplayModeRef)CFArrayGetValueAtIndex(modes, j), size);
