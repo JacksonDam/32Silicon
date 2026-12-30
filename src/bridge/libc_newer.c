@@ -182,8 +182,9 @@ BRIDGE(b_mkdtempat_np)
 }
 BRIDGE(b_clock_settime)
 {
-    const struct timespec to = {(int32_t)gr32(A(c, 1)), (int32_t)gr32(A(c, 1) + 4)};
-    result(c, clock_settime(A(c, 0), &to));
+    /* as settimeofday: the system's clock is not a program's to set */
+    guest_set_errno(A(c, 0) == CLOCK_REALTIME ? EPERM : EINVAL);
+    R32(c, (uint32_t)-1);
 }
 BRIDGE(b_sysdir_start) { R32(c, sysdir_start_search_path_enumeration(A(c, 0), A(c, 1))); }
 BRIDGE(b_sysdir_next) { R32(c, sysdir_get_next_search_path_enumeration(A(c, 0), AP(c, 1))); }
