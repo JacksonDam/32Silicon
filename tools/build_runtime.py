@@ -333,8 +333,10 @@ def compile_one(job):
     library, source, extra, sysroot = job
     cxx = source.endswith(('.cc', '.cxx', '.cpp'))
     obj = os.path.join(OUT, 'obj', library['name'], os.path.basename(source) + '.o')
+    # clang prefers C++ headers that an older version of the tools left beside it
+    headers = ['-stdlib++-isystem', sysroot + '/usr/include/c++/v1'] if cxx and '-nostdinc++' not in library['cxxflags'] else []
     command = (['clang'] + TARGET + ['-isysroot', sysroot] + COMMON + ['-I' + SHIMS, '-I' + os.path.dirname(source)] +
-               library['flags'] + (['-x', 'c++'] + library['cxxflags'] * (not extra) if cxx else []) + extra +
+               library['flags'] + headers + (['-x', 'c++'] + library['cxxflags'] * (not extra) if cxx else []) + extra +
                ['-MMD', '-MF', obj + '.d', '-c', source, '-o', obj])
     record.make(command, obj, [source], obj + '.d')
     return obj
