@@ -740,10 +740,13 @@ void gmem_dump(void)
     }
 }
 
+/* Behind a large block HEAP_TAIL bytes stay mapped, which its capacity leaves out. Programs read a little past the end of
+   their blocks and nobody notices, because on a Mac more memory follows. */
 enum {
     HEAP_HEADER = 16,
     HEAP_ARENA = 0x00400000,
     HEAP_LARGE = 0x10000,
+    HEAP_TAIL = GMEM_PAGE,
     HEAP_LIVE = 0x5333324c,
     HEAP_FREE = 0x53333246,
     HEAP_CLASSES = 64,
@@ -976,7 +979,7 @@ static uint32_t heap_reuse_locked(uint32_t good, size_t alignment, uint32_t *tot
         for (unsigned k = heap_parked_count; k-- > 0 && least != *total;) {
             uint32_t has = heap_parked[k].total;
             if (has >= least || has - *total / 4 > *total) continue;
-            if (large_pointer(heap_parked[k].region, alignment) + (uint64_t)good > (uint64_t)heap_parked[k].region + has) continue;
+            if (large_pointer(heap_parked[k].region, alignment) + (uint64_t)good + HEAP_TAIL > (uint64_t)heap_parked[k].region + has) continue;
             best = k;
             least = has;
         }
@@ -1051,7 +1054,7 @@ static uint32_t heap_alloc(size_t size, size_t alignment, enum heap_content cont
     }
     if (alignment < 16) alignment = 16;
     if (size > HEAP_SMALL && alignment < GMEM_PAGE) alignment = GMEM_PAGE;
-    uint64_t total = (uint64_t)good + (alignment > HEAP_HEADER ? alignment : HEAP_HEADER);
+    uint64_t total = (uint64_t)good + (alignment > HEAP_HEADER ? alignment : HEAP_HEADER) + HEAP_TAIL;
     total = (total + GMEM_PAGE - 1) & ~(uint64_t)(GMEM_PAGE - 1);
     if (total > 0xf0000000u) return 0;
     uint32_t whole = (uint32_t)total, region = 0;
@@ -1074,14 +1077,14 @@ static uint32_t heap_alloc(size_t size, size_t alignment, enum heap_content cont
         heap_count_locked(&heap_large, good);
         os_unfair_lock_unlock(&map_lock);
     }
-    uint32_t pointer = large_pointer(region, alignment);
+    uint32_t pointer = large_pointer(region, alignment), capacity = region + whole - HEAP_TAIL - pointer;
     if (reused && (content != HEAP_AS_IS || size <= HEAP_SMALL)) {
-        size_t rest = region + whole - pointer - filled;
+        size_t rest = capacity - filled;
         g_keep_near(g2h(pointer + filled), rest);
         memset(g2h(pointer + filled), 0, rest);
     }
     struct heap_header *header = heap_header_of(pointer);
-    header->capacity = region + whole - pointer;
+    header->capacity = capacity;
     header->magic = HEAP_LIVE;
     header->requested = (uint32_t)size;
     header->offset = pointer - region;
@@ -1141,7 +1144,7 @@ void gfree(uint32_t pointer)
     uint32_t good = gmalloc_good_size(header->requested);
     if (header->offset) {
         uint32_t region = pointer - header->offset;
-        uint32_t total = header->offset + header->capacity;
+        uint32_t total = header->offset + header->capacity + HEAP_TAIL;
         header->magic = HEAP_FREE;
         os_unfair_lock_lock(&map_lock);
         heap_large.reserved -= total;
