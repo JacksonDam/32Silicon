@@ -983,6 +983,8 @@ BRIDGE(b_InvokeRegionToRectsUPP)
     R32(c, A(c, 4) ? (uint32_t)cpu_call(A(c, 4), args, 4) : (uint32_t)paramErr);
 }
 
+extern void CGContextResetClip(CGContextRef context);
+
 BRIDGE(b_ClipCGContextToRegion)
 {
     CGContextRef gc = (CGContextRef)s32_cf_from_guest(A(c, 0));
@@ -999,8 +1001,9 @@ BRIDGE(b_ClipCGContextToRegion)
     int16_t (*rects)[4] = qrgn_rects(&s, &n);
     CGRect *clip = calloc((size_t)(n ? n : 1), sizeof(CGRect));
     for (int k = 0; k < n; ++k)
-        clip[k] = CGRectMake(rects[k][1] - port[1], port[2] - rects[k][2], rects[k][3] - rects[k][1],
+        clip[k] = CGRectMake(rects[k][1], port[2] - port[0] - rects[k][2], rects[k][3] - rects[k][1],
                              rects[k][2] - rects[k][0]);
+    CGContextResetClip(gc);
     if (n) CGContextClipToRects(gc, clip, (size_t)n);
     else CGContextClipToRect(gc, CGRectZero);
     free(clip);
