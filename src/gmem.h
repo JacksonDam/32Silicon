@@ -92,6 +92,7 @@ int gmem_is_free(uint32_t address, uint32_t size);
 /* These two never wait for a lock, so they work beside a thread that was stopped anywhere. */
 int gmem_is_mapped(uint32_t address, uint32_t size);
 int gmem_page_prot(uint32_t address);
+uint64_t gmem_mapped_size(void);
 /* A program without a page zero can have memory at 0, which looks like the failure of gmem_map. */
 static inline int gmem_map_failed(uint32_t result, uint32_t address, int fixed)
 {

@@ -1424,6 +1424,45 @@ BRIDGE(b_host_statistics)
     R32(c, (uint32_t)r);
 }
 
+/* The kernel answers TASK_BASIC_INFO_64 in the 32-bit layout on arm64, and with the size of this process. */
+static kern_return_t task_basic(uint32_t flavor, uint32_t out, mach_msg_type_number_t *count)
+{
+    int narrow = flavor == TASK_BASIC_INFO_32 || flavor == TASK_BASIC2_INFO_32;
+    uint32_t words = narrow ? 8 : flavor == MACH_TASK_BASIC_INFO ? 12 : 10;
+    if (*count < words) return KERN_INVALID_ARGUMENT;
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t n = MACH_TASK_BASIC_INFO_COUNT;
+    kern_return_t r = task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t)&info, &n);
+    if (r != KERN_SUCCESS) return r;
+    uint64_t size = gmem_mapped_size(), resident = info.resident_size < size ? info.resident_size : size;
+    uint64_t most = info.resident_size_max < size ? info.resident_size_max : size;
+    uint32_t times[4] = {(uint32_t)info.user_time.seconds, (uint32_t)info.user_time.microseconds,
+                         (uint32_t)info.system_time.seconds, (uint32_t)info.system_time.microseconds};
+    if (flavor == TASK_BASIC2_INFO_32) resident = most;
+    if (narrow) {
+        gw32(out, (uint32_t)info.suspend_count);
+        gw32(out + 4, size > UINT32_MAX ? UINT32_MAX : (uint32_t)size);
+        gw32(out + 8, resident > UINT32_MAX ? UINT32_MAX : (uint32_t)resident);
+        memcpy(gp(out + 12), times, sizeof(times));
+        gw32(out + 28, (uint32_t)info.policy);
+    } else if (flavor == MACH_TASK_BASIC_INFO) {
+        gw64(out, size);
+        gw64(out + 8, resident);
+        gw64(out + 16, most);
+        memcpy(gp(out + 24), times, sizeof(times));
+        gw32(out + 40, (uint32_t)info.policy);
+        gw32(out + 44, (uint32_t)info.suspend_count);
+    } else {
+        gw32(out, (uint32_t)info.suspend_count);
+        gw64(out + 4, size);
+        gw64(out + 12, resident);
+        memcpy(gp(out + 20), times, sizeof(times));
+        gw32(out + 36, (uint32_t)info.policy);
+    }
+    *count = words;
+    return KERN_SUCCESS;
+}
+
 BRIDGE(b_task_info)
 {
     if (A(c, 1) == TASK_DYLD_INFO) {
@@ -1440,7 +1479,19 @@ BRIDGE(b_task_info)
         return;
     }
     mach_msg_type_number_t count = A(c, 3) ? gr32(A(c, 3)) : 0;
-    kern_return_t r = task_info(mach_task_self(), (task_flavor_t)A(c, 1), (task_info_t)AP(c, 2), &count);
+    uint32_t flavor = A(c, 1);
+    kern_return_t r;
+    switch (flavor) {
+        case TASK_BASIC_INFO_32: case TASK_BASIC2_INFO_32: case 5: case 18: case MACH_TASK_BASIC_INFO:
+            r = task_basic(flavor, A(c, 2), &count);
+            break;
+        default:
+            r = task_info(mach_task_self(), flavor, (task_info_t)AP(c, 2), &count);
+            if (r == KERN_SUCCESS && flavor == TASK_VM_INFO && count >= 4) {
+                gw64(A(c, 2), gmem_mapped_size());
+                gw32(A(c, 2) + 12, GMEM_PAGE);
+            }
+    }
     if (A(c, 3)) gw32(A(c, 3), count);
     R32(c, (uint32_t)r);
 }

@@ -1,0 +1,6 @@
+wide 0, 10 words, suspended 0, fits 1, resident 1, policy 1
+untouched 1
+a mapping adds 1, unmapping takes 1
+narrow 0, 8 words, same size 1
+most 0, 8 words, same size 1
+too small 4

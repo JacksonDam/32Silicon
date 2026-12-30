@@ -258,6 +258,16 @@ int gmem_page_prot(uint32_t address)
     return state & PAGE_MAPPED ? (state & 7) : -1;
 }
 
+uint64_t gmem_mapped_size(void)
+{
+    uint32_t count = 0;
+    os_unfair_lock_lock(&map_lock);
+    tag_parked_locked();
+    for (uint32_t page = 0; page < sizeof(pages); ++page) count += (pages[page] & PAGE_MAPPED) != 0;
+    os_unfair_lock_unlock(&map_lock);
+    return (uint64_t)count * GMEM_PAGE;
+}
+
 int gmem_page_writable(uint32_t address)
 {
     return (pages[address >> 12] & (GPROT_W | PAGE_PARKED)) != 0;
