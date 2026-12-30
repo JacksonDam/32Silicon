@@ -124,11 +124,13 @@ static void post_carbon_mouse(NSEventType type, NSInteger clicks)
 {
     double h, v;
     carbon_screen_to_global(pointer, &h, &v);
-    uint32_t kind = type == NSEventTypeLeftMouseDown    ? kEventMouseDown
-                  : type == NSEventTypeLeftMouseUp      ? kEventMouseUp
+    int right = type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp;
+    uint32_t kind = type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown ? kEventMouseDown
+                  : type == NSEventTypeLeftMouseUp || type == NSEventTypeRightMouseUp     ? kEventMouseUp
                   : type == NSEventTypeLeftMouseDragged ? kEventMouseDragged
                                                         : kEventMouseMoved;
-    uint32_t event = carbon_mouse_event(kind, h, v, kEventMouseButtonPrimary, 0, clicks > 0 ? (uint32_t)clicks : 1);
+    uint32_t event = carbon_mouse_event(kind, h, v, right ? kEventMouseButtonSecondary : kEventMouseButtonPrimary, 0,
+                                        clicks > 0 ? (uint32_t)clicks : 1);
     carbon_event_post(event);
     carbon_event_release(event);
 }
@@ -184,11 +186,31 @@ static void focus_view(NSView *view)
     if (view != [window firstResponder] && [view acceptsFirstResponder]) [window makeFirstResponder:view];
 }
 
+static NSEvent *with_delta(NSEvent *event)
+{
+    static NSPoint last;
+    static int known;
+    double dx = known ? pointer.x - last.x : 0, dy = known ? last.y - pointer.y : 0;
+    last = pointer;
+    known = 1;
+    CGEventRef moved = CGEventCreateCopy([event CGEvent]);
+    if (!moved) return event;
+    CGEventSetIntegerValueField(moved, kCGMouseEventDeltaX, (int64_t)lround(dx));
+    CGEventSetIntegerValueField(moved, kCGMouseEventDeltaY, (int64_t)lround(dy));
+    CGEventSetIntegerValueField(moved, kCGMouseEventWindowUnderMousePointer, [event windowNumber]);
+    CGEventSetIntegerValueField(moved, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, [event windowNumber]);
+    NSEvent *result = [NSEvent eventWithCGEvent:moved];
+    CFRelease(moved);
+    return result && [result window] == [event window] ? result : event;
+}
+
 static void post_mouse(NSEventType type, NSInteger clicks)
 {
     point_held = 0;
     if (type == NSEventTypeLeftMouseDown || type == NSEventTypeLeftMouseUp)
         s32_input_hold_button(1, type == NSEventTypeLeftMouseDown);
+    if (type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp)
+        s32_input_hold_button(2, type == NSEventTypeRightMouseDown);
     if (s32_headless() && carbon_menu_has_bar()) {
         double h, v;
         carbon_screen_to_global(pointer, &h, &v);
@@ -208,7 +230,9 @@ static void post_mouse(NSEventType type, NSInteger clicks)
                                        timestamp:[[NSProcessInfo processInfo] systemUptime]
                                     windowNumber:window ? [window windowNumber] : 0 context:nil eventNumber:0
                                       clickCount:clicks pressure:pressed ? 1 : 0];
-    if (!window || !s32_headless() || type == NSEventTypeMouseMoved || in_mouse_down) {
+    if (!s32_headless() && (type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged)) event = with_delta(event);
+    if (!window || !s32_headless() || type == NSEventTypeMouseMoved || type == NSEventTypeRightMouseDown ||
+        type == NSEventTypeRightMouseUp || in_mouse_down) {
         s32_event_poll_reset();
         [NSApp postEvent:event atStart:NO];
         return;
@@ -281,7 +305,7 @@ static void post_carbon_key(uint16_t code, NSString *characters, int up, uint32_
 static void post_key_event(uint16_t code, NSString *characters, int up, uint32_t modifiers)
 {
     s32_input_hold_key(code, !up);
-    NSWindow *window = s32_headless() && [NSApp keyWindow] ? [NSApp keyWindow] : window_under_pointer();
+    NSWindow *window = [NSApp keyWindow] ? [NSApp keyWindow] : window_under_pointer();
     if ((!window && s32_headless()) || carbon_target(window)) {
         post_carbon_key(code, characters, up, modifiers);
         return;
@@ -716,6 +740,11 @@ static void perform(const char *action, const char *argument)
         post_mouse(NSEventTypeMouseMoved, 0);
         defer_mouse(0.05, NSEventTypeLeftMouseDown);
         defer_mouse(0.13, NSEventTypeLeftMouseUp);
+    } else if (!strcmp(action, "rclick")) {
+        move_to(argument);
+        post_mouse(NSEventTypeMouseMoved, 0);
+        defer_mouse(0.05, NSEventTypeRightMouseDown);
+        defer_mouse(0.13, NSEventTypeRightMouseUp);
     } else if (!strcmp(action, "dclick")) {
         move_to(argument);
         post_mouse(NSEventTypeMouseMoved, 0);
@@ -810,6 +839,10 @@ static void perform(const char *action, const char *argument)
         NSWindow *window = *argument == '@' ? titled_window(argument + 1) : app_window();
         NSView *content = carbon_guest_view_for_ns(window);
         struct cwindow *carbon = window ? carbon_window_for_ns(window) : NULL;
+        double h, v;
+        NSRect frame = [window convertRectToScreen:[content convertRect:[content bounds] toView:nil]];
+        carbon_screen_to_global(NSMakePoint(NSMinX(frame), NSMaxY(frame)), &h, &v);
+        s32_debug("input script: %s \"%s\" begins at %.0f,%.0f", object_getClassName(window), [[window title] UTF8String], h, v);
         if (carbon) carbon_log_views(carbon);
         if (content) list_views(content, content, 0);
         carbon_dump_windows();
@@ -878,7 +911,7 @@ static void run_script(void)
             post_key_event(code, characters, type == NSEventTypeKeyUp, modifiers);
             continue;
         }
-        pressed = type == NSEventTypeLeftMouseDown;
+        if (type != NSEventTypeRightMouseDown && type != NSEventTypeRightMouseUp) pressed = type == NSEventTypeLeftMouseDown;
         post_mouse(type, code ? code : 1);
     }
     if (deferred_count) return;

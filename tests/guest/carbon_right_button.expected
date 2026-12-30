@@ -1,0 +1,5 @@
+button 1 down at 300,250, clicks 1, in content of the window: 1
+button 1 up at 300,250, clicks 1, in content of the window: 1
+button 2 down at 350,280, clicks 1, in content of the window: 1
+button 2 up at 350,280, clicks 1, in content of the window: 1
+end
