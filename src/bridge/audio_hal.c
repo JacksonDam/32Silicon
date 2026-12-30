@@ -915,7 +915,6 @@ BRIDGE(b_AudioHardwareCreateAggregateDevice)
     CFTypeRef description = s32_cf_from_guest(A(c, 0));
     AudioObjectID made = 0;
     OSStatus s = AudioHardwareCreateAggregateDevice(description, &made);
-    if (description) CFRelease(description);
     if (A(c, 1)) gw32(A(c, 1), made);
     R32(c, (uint32_t)s);
 }
