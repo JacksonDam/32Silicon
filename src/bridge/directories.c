@@ -161,7 +161,9 @@ static void load_host(struct s32_dir *d, DIR *host, const char *beside)
     while ((e = readdir(host))) {
         struct stat st;
         char there[PATH_MAX];
-        if (beside && (dots(e->d_name) || (size_t)snprintf(there, sizeof(there), "%s/%s", beside, e->d_name) >= sizeof(there) || !lstat(there, &st))) continue;
+        if (beside && dots(e->d_name)) continue;
+        if (beside && ((size_t)snprintf(there, sizeof(there), "%s/%s", beside, e->d_name) >= sizeof(there) || !lstat(there, &st)))
+            continue;
         size_t size = offsetof(struct dirent, d_name) + e->d_namlen + 1u;
         struct chunk *c = new_chunk(d, size);
         if (!c) break;
