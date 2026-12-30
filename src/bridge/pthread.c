@@ -625,6 +625,9 @@ struct start_context {
     pthread_mutex_t lock;
     pthread_cond_t ready;
     int started;
+    int on_stack; /* the argument points into the stack of the thread that starts this one */
+    int begun;
+    int holders;
 };
 
 static void register_thread(uint32_t guest, int detached)
@@ -691,6 +694,25 @@ static void thread_cancelled(void *opaque)
     thread_ended(t);
 }
 
+static void let_go(struct start_context *context)
+{
+    int last = --context->holders == 0;
+    pthread_mutex_unlock(&context->lock);
+    if (!last) return;
+    pthread_mutex_destroy(&context->lock);
+    pthread_cond_destroy(&context->ready);
+    free(context);
+}
+
+static void thread_begun(void *opaque)
+{
+    struct start_context *context = opaque;
+    pthread_mutex_lock(&context->lock);
+    context->begun = 1;
+    pthread_cond_signal(&context->ready);
+    let_go(context);
+}
+
 static void *thread_main(void *opaque)
 {
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
@@ -708,6 +730,11 @@ static void *thread_main(void *opaque)
     semaphore_t suspended = context->suspended;
     pthread_mutex_lock(&context->lock);
     if (context->id_at) gw32(context->id_at, t->tsd);
+    if (context->on_stack) {
+        t->begun = thread_begun;
+        t->begun_context = context;
+        ++context->holders;
+    }
     context->started = 1;
     pthread_cond_signal(&context->ready);
     pthread_mutex_unlock(&context->lock);
@@ -719,13 +746,27 @@ static void *thread_main(void *opaque)
     pthread_cleanup_push(thread_cancelled, t);
     result = run ? run(body_opaque) : (uint32_t)cpu_call(function, &argument, 1);
     pthread_cleanup_pop(0);
+    cpu_begun(t);
     thread_ended(t);
     return (void *)(uintptr_t)result;
+}
+
+/* A thread that gets the address of a local variable must read it before that function returns. On a Mac of the time it
+   does: it runs a few microseconds after pthread_create, and nobody translates its code first. */
+static void wait_for_begin(struct start_context *context)
+{
+    enum { LONGEST = 50000000 };
+    uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + LONGEST, now;
+    while (!context->begun && (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) < until) {
+        struct timespec rest = {0, (long)(until - now)};
+        pthread_cond_timedwait_relative_np(&context->ready, &context->lock, &rest);
+    }
 }
 
 static int start_thread(struct start_context *context, pthread_t *host)
 {
     s32_host_before_threads();
+    context->holders = 1;
     pthread_mutex_init(&context->lock, NULL);
     pthread_cond_init(&context->ready, NULL);
     pthread_attr_t host_attr;
@@ -737,18 +778,24 @@ static int start_thread(struct start_context *context, pthread_t *host)
     if (!r) {
         pthread_mutex_lock(&context->lock);
         while (!context->started) pthread_cond_wait(&context->ready, &context->lock);
-        pthread_mutex_unlock(&context->lock);
         if (context->suspended) {
             thread_suspend(pthread_mach_thread_np(*host));
             semaphore_signal(context->suspended);
+        } else if (context->on_stack) {
+            wait_for_begin(context);
         }
-    } else if (context->suspended) {
-        semaphore_destroy(mach_task_self(), context->suspended);
+    } else {
+        if (context->suspended) semaphore_destroy(mach_task_self(), context->suspended);
+        pthread_mutex_lock(&context->lock);
     }
-    pthread_mutex_destroy(&context->lock);
-    pthread_cond_destroy(&context->ready);
-    free(context);
+    let_go(context);
     return r;
+}
+
+static int on_this_stack(uint32_t address)
+{
+    struct gthread *t = gthread_attach();
+    return address > t->sp && address < t->stack_high;
 }
 
 static void create_thread(struct gcall *c, int suspended);
@@ -781,11 +828,13 @@ static void create_thread(struct gcall *c, int suspended)
         return;
     }
     context->id_at = A(c, 0);
+    context->on_stack = !suspended && on_this_stack(context->argument);
     pthread_t host;
     R32(c, (uint32_t)start_thread(context, &host));
 }
 
-int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *opaque, uint32_t stack_size, pthread_t *out)
+int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *opaque, uint32_t argument, uint32_t stack_size,
+                     pthread_t *out)
 {
     struct start_context *context = calloc(1, sizeof(*context));
     context->run = run;
@@ -793,6 +842,7 @@ int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *op
     context->opaque = opaque;
     context->stack_size = stack_size;
     context->detached = 1;
+    context->on_stack = on_this_stack(argument);
     return start_thread(context, out);
 }
 

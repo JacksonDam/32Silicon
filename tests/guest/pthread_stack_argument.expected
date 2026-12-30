@@ -1,0 +1,2 @@
+object on the heap: 200 ran, 0 read something else
+value on the stack: 200 ran, 0 read something else

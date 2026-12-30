@@ -160,6 +160,13 @@ uint64_t cpu_call(uint32_t function, const uint32_t *args, unsigned count)
     return backend->call(t, function, args, count, NULL);
 }
 
+void cpu_begun(struct gthread *t)
+{
+    void (*begun)(void *) = t->begun;
+    t->begun = NULL;
+    if (begun) begun(t->begun_context);
+}
+
 double cpu_call_fp(uint32_t function, const uint32_t *args, unsigned count)
 {
     struct gthread *t = gthread_attach();

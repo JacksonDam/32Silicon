@@ -92,7 +92,8 @@ uint64_t interp_call(struct gthread *g, uint32_t function, const uint32_t *args,
 {
     struct icore *t = g->backend;
     struct icpu *c = &t->cpu;
-    if (__builtin_expect(!c->level, 0)) interp_first_run(t);
+    int first = !c->level;
+    if (__builtin_expect(first, 0)) interp_first_run(t);
     __attribute__((cleanup(level_end))) struct level level;
     level_begin(&level, t);
     uint32_t sp = level.slot = cpu_frame_top(g, count + 1);
@@ -103,6 +104,7 @@ uint64_t interp_call(struct gthread *g, uint32_t function, const uint32_t *args,
     ++g->depth;
     t->jit_frame = NULL;
     c->level = &level;
+    if (__builtin_expect(first, 0) && g->begun) interp_run_begin(c);
     interp_run(c);
     if (__builtin_expect(!returned_to(c, sp), 0)) returned_elsewhere(c);
     if (fp) *fp = x87_pop(c);

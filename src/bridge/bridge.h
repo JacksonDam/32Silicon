@@ -157,7 +157,8 @@ void s32_sleep_took(uint64_t left, uint64_t asked, uint64_t took);
 int s32_sleep(uint64_t ns, uint64_t *left);
 int bridge_cancel_point_begin(void);
 void bridge_cancel_point_end(int enabled);
-int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *opaque, uint32_t stack_size, pthread_t *out);
+int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *opaque, uint32_t argument, uint32_t stack_size,
+                     pthread_t *out);
 void bridge_report_unused(void);
 void bridge_app_terminating(void);
 int bridge_imported(const char *name);

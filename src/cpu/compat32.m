@@ -532,6 +532,7 @@ uint64_t s32_c32_dispatch(uint32_t id, uint32_t *args, uint32_t ret)
     call.sp = (uint32_t)(uintptr_t)args - 4;
     call.ret = ret;
     call.id = id;
+    if (__builtin_expect(g->begun != NULL, 0)) cpu_begun(g);
     struct c32_thread *t = g->backend;
     uint32_t saved = g->sp, stub = t->stub;
     g->sp = call.sp;

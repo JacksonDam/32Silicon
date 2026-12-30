@@ -61,6 +61,8 @@ struct gthread {
     uint32_t start_function; /* what pthread_create was given, and who called it */
     uint32_t start_argument;
     uint32_t start_caller;
+    void (*begun)(void *); /* called once the thread's first code has run up to its first call of a function of macOS */
+    void *begun_context;
 };
 
 int cpu_init(enum cpu_kind kind);
@@ -115,6 +117,7 @@ uint32_t cpu_leaf_work(uint32_t (*work)(void *), void *opaque);
 
 void cpu_report_current(const char *what);
 uint64_t cpu_call(uint32_t function, const uint32_t *args, unsigned count);
+void cpu_begun(struct gthread *t);
 double cpu_call_fp(uint32_t function, const uint32_t *args, unsigned count);
 __attribute__((noreturn)) void cpu_start(uint32_t eip, uint32_t esp);
 

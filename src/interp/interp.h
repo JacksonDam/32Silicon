@@ -214,6 +214,7 @@ int interp_many_left(struct icpu *c);
 void interp_first_run(struct icore *t);
 __attribute__((noreturn)) void interp_leave_frame(struct icpu *c, void *frame);
 void interp_run(struct icpu *c);
+void interp_run_begin(struct icpu *c);
 void interp_arrive(struct icpu *c, int why);
 
 static inline uint8_t mr8(uint32_t a) { return g_load8(g2h(a)); }

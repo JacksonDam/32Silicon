@@ -4064,6 +4064,26 @@ void interp_run(struct icpu *c)
     else run_blocks(t);
 }
 
+/* Interprets the first instructions of a thread that another one waits for, which is sooner than translating them. */
+__attribute__((noinline)) void interp_run_begin(struct icpu *c)
+{
+    enum { MOST = 4096 };
+    struct ithread *t = TH(c);
+    c->level->placed = 1;
+    place_save(c->level->at);
+    for (int k = 0; k < MOST && c->eip < STUB_BASE; ++k) {
+        struct insn in;
+        t->cur = NULL;
+        c->insn_eip = c->eip;
+        int length = interp_decode(c->eip, &in);
+        if (length <= 0) interp_raise(c, EXC_UD, length == -2 ? 0x67 : 0);
+        c->eip = in.next;
+        exec(c, &in);
+    }
+    c->level->placed = 0;
+    cpu_begun(t->owner);
+}
+
 static void state_get(struct icpu *c, struct cpu_state *s)
 {
     memcpy(s->regs, c->r, sizeof(s->regs));
