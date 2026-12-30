@@ -67,10 +67,10 @@ PB(CatalogSearch, {
     return call("_FSCatalogSearch", args, 10);
 })
 
-static int host_ref(uint32_t guest, FSRef *out)
+static int host_ref(uint32_t guest, FSRef *out, OptionBits options)
 {
     const char *path = guest ? s32_fsref_path(guest) : NULL;
-    return path && FSPathMakeRef((const UInt8 *)path, out, NULL) == noErr;
+    return path && FSPathMakeRefWithOptions((const UInt8 *)path, options, out, NULL) == noErr;
 }
 
 static void guest_ref(const FSRef *ref, uint32_t out)
@@ -81,7 +81,7 @@ static void guest_ref(const FSRef *ref, uint32_t out)
 
 PB(FSCopyFile, {
     FSRef source, parent, made;
-    if (!host_ref(gr32(pb + 28), &source) || !host_ref(gr32(pb + 56), &parent)) return errFSBadFSRef;
+    if (!host_ref(gr32(pb + 28), &source, kFSPathMakeRefDoNotFollowLeafSymlink) || !host_ref(gr32(pb + 56), &parent, kFSPathMakeRefDefaultOptions)) return errFSBadFSRef;
     if (gr32(pb + 36) || gr32(pb + 52) || gr32(pb + 68)) s32_warn("PBFSCopyFile: catInfo, spec and outName are not converted");
     FSRefParam host;
     memset(&host, 0, sizeof(host));

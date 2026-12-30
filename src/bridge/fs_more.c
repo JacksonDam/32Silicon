@@ -23,6 +23,7 @@
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
 extern OSStatus host_FSPathMakeRef(const UInt8 *, FSRef *, Boolean *) __asm("_FSPathMakeRef");
+extern OSStatus host_FSPathMakeRefWithOptions(const UInt8 *, OptionBits, FSRef *, Boolean *) __asm("_FSPathMakeRefWithOptions");
 extern OSStatus host_FSRefMakePath(const FSRef *, UInt8 *, UInt32) __asm("_FSRefMakePath");
 extern OSStatus host_FNNotify(const FSRef *, FNMessage, OptionBits) __asm("_FNNotify");
 extern OSStatus host_FNSubscribe(const FSRef *, FNSubscriptionUPP, void *, OptionBits, FNSubscriptionRef *) __asm("_FNSubscribe");
@@ -69,11 +70,30 @@ static int copy_path(uint32_t ref, char *out, size_t size)
 
 static int host_ref(const char *path, FSRef *out) { return host_FSPathMakeRef((const UInt8 *)path, out, NULL) == noErr; }
 
+/* a link itself, not what it names */
+static int link_path(const char *path, char *out, size_t size)
+{
+    char parent[PATH_MAX], real[PATH_MAX];
+    s32_parent_path(path, parent, sizeof(parent));
+    if (!realpath(parent, real)) return 0;
+    s32_join(out, size, real, s32_base_name(path));
+    s32_show_folder(out, size);
+    return 1;
+}
+
+static void store_item(uint32_t ref, const char *path)
+{
+    char item[PATH_MAX];
+    struct stat st;
+    if (s32_lstat(path, &st) == 0 && S_ISLNK(st.st_mode) && link_path(path, item, sizeof(item))) s32_fsref_store_exact(ref, item);
+    else s32_fsref_store(ref, path);
+}
+
 static int guest_ref_from_host(const FSRef *ref, uint32_t out)
 {
     char path[PATH_MAX];
     if (!ref || !out || host_FSRefMakePath(ref, (UInt8 *)path, sizeof(path)) != noErr) return 0;
-    s32_fsref_store(out, path);
+    store_item(out, path);
     return 1;
 }
 
@@ -81,6 +101,17 @@ static int guest_host_ref(uint32_t guest, FSRef *out)
 {
     char path[PATH_MAX];
     return copy_path(guest, path, sizeof(path)) && host_ref(path, out);
+}
+
+static int host_item(const char *path, FSRef *out)
+{
+    return host_FSPathMakeRefWithOptions((const UInt8 *)path, kFSPathMakeRefDoNotFollowLeafSymlink, out, NULL) == noErr;
+}
+
+static int guest_host_item(uint32_t guest, FSRef *out)
+{
+    char path[PATH_MAX];
+    return copy_path(guest, path, sizeof(path)) && host_item(path, out);
 }
 
 static int32_t move_object(uint32_t ref, uint32_t dir, uint32_t out)
@@ -138,7 +169,7 @@ static void sync_copy_or_move(struct gcall *c, int move)
     OSStatus err = move ? FSPathMoveObjectSync(from, to, name, &target, A(c, 4)) : FSPathCopyObjectSync(from, to, name, &target, A(c, 4));
     if (!err && target) {
         if (move) s32_node_moved(from, target);
-        if (A(c, 3)) s32_fsref_store(A(c, 3), target);
+        if (A(c, 3)) store_item(A(c, 3), target);
     }
     free(target);
     R32(c, (uint32_t)err);
@@ -312,12 +343,8 @@ BRIDGE(b_FSPathMakeRefWithOptions)
     char canonical[PATH_MAX];
     if (follow) {
         if (!realpath(path, canonical)) FAIL(c, fnfErr);
-    } else {
-        char parent[PATH_MAX], real[PATH_MAX];
-        s32_parent_path(path, parent, sizeof(parent));
-        if (!realpath(parent, real)) FAIL(c, fnfErr);
-        s32_join(canonical, sizeof(canonical), real, s32_base_name(path));
-        s32_show_folder(canonical, sizeof(canonical));
+    } else if (!link_path(path, canonical, sizeof(canonical))) {
+        FAIL(c, fnfErr);
     }
     if (follow) s32_fsref_store(A(c, 2), canonical);
     else s32_fsref_store_exact(A(c, 2), canonical);
@@ -851,7 +878,7 @@ static void copy_or_move(struct gcall *c, int move)
 {
     FSRef src, dir;
     FSFileOperationClientContext ctx;
-    if (!guest_host_ref(A(c, 1), &src) || !guest_host_ref(A(c, 2), &dir)) FAIL(c, fnfErr);
+    if (!guest_host_item(A(c, 1), &src) || !guest_host_ref(A(c, 2), &dir)) FAIL(c, fnfErr);
     struct file_op *r = start_op(c, 5, 8, &ctx);
     if (!r) FAIL(c, paramErr);
     CFStringRef name = (CFStringRef)s32_cf_from_guest(A(c, 3));
@@ -868,7 +895,7 @@ BRIDGE(b_FSMoveObjectToTrashAsync)
 {
     FSRef src;
     FSFileOperationClientContext ctx;
-    if (!guest_host_ref(A(c, 1), &src)) FAIL(c, fnfErr);
+    if (!guest_host_item(A(c, 1), &src)) FAIL(c, fnfErr);
     struct file_op *r = start_op(c, 3, 6, &ctx);
     if (!r) FAIL(c, paramErr);
     op_started(c, r, host_FSMoveObjectToTrashAsync(r->host, &src, A(c, 2), op_status, AD(c, 4), &ctx));
@@ -878,13 +905,13 @@ BRIDGE(b_FSMoveObjectToTrashSync)
 {
     FSRef src, target;
     char path[PATH_MAX];
-    if (!copy_path(A(c, 0), path, sizeof(path)) || !host_ref(path, &src)) FAIL(c, fnfErr);
+    if (!copy_path(A(c, 0), path, sizeof(path)) || !host_item(path, &src)) FAIL(c, fnfErr);
     OSStatus err = host_FSMoveObjectToTrashSync(&src, &target, A(c, 2));
     if (!err) {
         char moved[PATH_MAX];
         if (host_FSRefMakePath(&target, (UInt8 *)moved, sizeof(moved)) == noErr) {
             s32_node_moved(path, moved);
-            if (A(c, 1)) s32_fsref_store(A(c, 1), moved);
+            if (A(c, 1)) store_item(A(c, 1), moved);
         }
     }
     R32(c, (uint32_t)err);

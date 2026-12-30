@@ -1,0 +1,20 @@
+Program.app copied in the background: 0 0, complete
+Short.app copied in the background: 0 0, complete
+short copied in the background: 0 0, complete
+dangling copied in the background: 0 0, complete
+folder: folder
+link to a folder: link 11 to Program.app
+link to a file: link 4 to file
+file nobody asked for: nothing
+link to nowhere: link 7 to nowhere
+copied at once: 0
+link: link 11 to Program.app
+folder nobody asked for: nothing
+reference to Short.app
+copied by path: 0
+link: link 11 to Program.app
+path of Short.app
+Short.app moved in the background: 0 0, complete
+moved link: link 11 to Program.app
+link that was moved: nothing
+folder it names: folder
