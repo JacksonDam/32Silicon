@@ -838,9 +838,10 @@ static int short_weights(struct mgl_ctx *ctx)
     return ctx->ffp->s.vertex_blend && a->enabled && a->size < 4;
 }
 
-void mgl_fetch_vertex(struct mgl_ctx *ctx, GLint i, float raw[][4])
+void mgl_fetch_vertex(struct mgl_ctx *ctx, unsigned arrays, GLint i, float raw[][4])
 {
-    for (int loc = 0; loc < MGL_ATTRIBS; ++loc) fetch(&ctx->vao->attribs[loc], i, raw[loc]);
+    for (int loc = 0; loc < MGL_ATTRIBS; ++loc)
+        if (arrays >> loc & 1) fetch(&ctx->vao->attribs[loc], i, raw[loc]);
     if (short_weights(ctx)) raw[MGL_ATTRIB_WEIGHT][3] = 0;
     fetch(&ctx->ffp->edge_flags, i, raw[MGL_ATTRIB_EDGE_FLAG]);
 }
@@ -860,14 +861,20 @@ void mgl_glArrayElement(GLint i)
     }
 }
 
-int mgl_client_arrays_needed(struct mgl_ctx *ctx)
+/* those of the arrays a draw reads that Metal cannot read itself */
+static unsigned copied_arrays(struct mgl_ctx *ctx)
 {
-    if (!ctx->ffp || ctx->ffp->shadowed) return 0;
+    unsigned found = 0;
     for (int k = 0; k < MGL_ATTRIBS; ++k) {
         const struct mgl_attrib *a = &ctx->vao->attribs[k];
-        if (a->enabled && ((!a->buffer && a->offset) || mgl_attrib_turned(a))) return 1;
+        found |= (unsigned)(a->enabled && ((!a->buffer && a->offset) || mgl_attrib_turned(a))) << k;
     }
-    return 0;
+    return found ? found & mgl_arrays_read(ctx) : 0;
+}
+
+int mgl_client_arrays_needed(struct mgl_ctx *ctx)
+{
+    return ctx->ffp && !ctx->ffp->shadowed && copied_arrays(ctx);
 }
 
 enum { COPIED = 255 };
@@ -919,11 +926,10 @@ int mgl_client_arrays(struct mgl_ctx *ctx, GLint lo, GLint hi)
     if (!f || f->shadowed || hi < lo) return 0;
     uint8_t own[MGL_ATTRIBS];
     int nown = 0, strided = 0;
-    for (int k = 0; k < MGL_ATTRIBS; ++k) {
-        const struct mgl_attrib *a = &v->attribs[k];
-        if (!a->enabled || !((!a->buffer && a->offset) || mgl_attrib_turned(a))) continue;
+    for (unsigned left = copied_arrays(ctx); left; left &= left - 1) {
+        int k = __builtin_ctz(left);
         own[nown++] = (uint8_t)k;
-        strided += a->stride != 0;
+        strided += v->attribs[k].stride != 0;
     }
     if (!nown) return 0;
     f->shadow = *v;
@@ -1043,9 +1049,10 @@ int mgl_picked_arrays(struct mgl_ctx *ctx, GLint base, const uint32_t *picks, GL
     f->shadow = *ctx->vao;
     f->shadow.others = NULL;
     f->shadow_saved = ctx->vao;
+    unsigned read = mgl_arrays_read(ctx);
     for (int k = 0; k < MGL_ATTRIBS; ++k) {
         struct mgl_attrib *a = &f->shadow.attribs[k];
-        if (!a->enabled) continue;
+        if (!a->enabled || !(read >> k & 1)) continue;
         int size = mgl_attrib_bytes(a), n = a->size == GL_BGRA ? 4 : a->size, turned = mgl_attrib_turned(a);
         size_t stride = (size_t)(a->stride ? a->stride : size), out = (size_t)((turned ? 4 * n : size) + 3) & ~(size_t)3, off;
         const uint8_t *from = element(a, 0);

@@ -1,0 +1,16 @@
+engine 0
+in the buffer: red
+deleted: bound 0 0, enabled 1
+coordinates, no program: elements red, arrays red, far apart red, point red, line red, feedback 23, select 1, error 0
+vertices in memory: elements red, arrays red, far apart red, point red, line red, feedback 23, select 1, error 0
+never in a buffer: elements red, arrays red, far apart red, point red, line red, feedback 23, select 1, error 0
+a program without colors: elements green, arrays green, far apart green, point green, line green, feedback 23, select 1, error 0
+a shader: elements blue, arrays blue, far apart blue, point blue, line blue, feedback 23, select 1, error 0
+engine 1
+in the buffer: red
+deleted: bound 0 0, enabled 1
+coordinates, no program: elements red, arrays red, far apart red, point red, line red, feedback 23, select 1, error 0
+vertices in memory: elements red, arrays red, far apart red, point red, line red, feedback 23, select 1, error 0
+never in a buffer: elements red, arrays red, far apart red, point red, line red, feedback 23, select 1, error 0
+a program without colors: elements green, arrays green, far apart green, point green, line green, feedback 23, select 1, error 0
+a shader: elements blue, arrays blue, far apart blue, point blue, line blue, feedback 23, select 1, error 0

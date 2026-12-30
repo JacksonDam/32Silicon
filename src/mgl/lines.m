@@ -444,6 +444,8 @@ int mgl_lines_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count,
     m.edge = malloc((size_t)count);
     m.placed = malloc((size_t)count);
     mgl_arrays_readable(ctx);
+    unsigned arrays = 1u << MGL_ATTRIB_VERTEX;
+    for (int k = 0; k < l->nlocs; ++k) arrays |= 1u << l->locs[k];
     float raw[MGL_ATTRIBS + 1][4];
     memcpy(raw, ctx->current_attrib, sizeof(raw));
     int from = 0, flat = mgl_flat_shading(ctx);
@@ -454,7 +456,7 @@ int mgl_lines_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count,
             from = m.n;
             continue;
         }
-        mgl_fetch_vertex(ctx, (GLint)index + first, raw);
+        mgl_fetch_vertex(ctx, arrays, (GLint)index + first, raw);
         add_vertex(&m, l, index + (uint32_t)first, raw, matrix, ctx->viewport);
     }
     assemble(&m, mode, from, outline, flat);

@@ -641,6 +641,11 @@ void mgl_feedback_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei co
     struct mgl_shading g;
     float raw[MGL_ATTRIBS + 1][4];
     int colors = colors_needed(ctx);
+    unsigned arrays = made ? 0 : 1u << MGL_ATTRIB_VERTEX | 1u << MGL_ATTRIB_WEIGHT;
+    if (!made && colors) {
+        arrays |= 1u << MGL_ATTRIB_COLOR | 1u << MGL_ATTRIB_SECONDARY_COLOR | mgl_arrays_read(ctx);
+        if (ctx->ffp->feedback.type != GL_3D_COLOR) arrays |= 1u << MGL_ATTRIB_TEXCOORD0;
+    }
     memcpy(raw, ctx->current_attrib, sizeof(raw));
     mgl_shade_setup(ctx, &g);
     for (GLsizei i = 0; i < instances; ++i) {
@@ -652,7 +657,7 @@ void mgl_feedback_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei co
                 n = 0;
                 continue;
             }
-            mgl_fetch_vertex(ctx, (GLint)index + first, raw);
+            mgl_fetch_vertex(ctx, arrays, (GLint)index + first, raw);
             if (made) v[n].v = made[(size_t)i * (size_t)each + at[k]].v;
             else mgl_shade(ctx, &g, raw, colors, &v[n].v);
             v[n].added = 0;

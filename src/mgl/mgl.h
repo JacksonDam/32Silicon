@@ -218,6 +218,7 @@ struct mgl_vao {
 struct mgl_attrib *mgl_vao_array(struct mgl_vao *v, unsigned index, int fixed);
 const struct mgl_attrib *mgl_vao_kept(const struct mgl_vao *v, unsigned index, int fixed);
 void mgl_vao_choose(struct mgl_ctx *ctx);
+unsigned mgl_arrays_read(struct mgl_ctx *ctx); /* a bit for each; the others may point nowhere */
 
 struct mgl_shader {
     uint32_t name;

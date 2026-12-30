@@ -737,6 +737,13 @@ static void arrays_of(struct mgl_program *p)
     p->arrays_serial = p->serial + 1;
 }
 
+unsigned mgl_arrays_read(struct mgl_ctx *ctx)
+{
+    struct mgl_program *p = mgl_vertex_stage(ctx);
+    if (p && p->arrays_serial != p->serial + 1) arrays_of(p);
+    return p ? p->arrays_read : 0;
+}
+
 /* Puts the arrays that the vertex program reads into attribs. Positions may come from either kind, weights too. */
 void mgl_vao_choose(struct mgl_ctx *ctx)
 {

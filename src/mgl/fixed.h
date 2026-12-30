@@ -328,7 +328,7 @@ void mgl_buffer_readable(struct mgl_ctx *ctx, struct mgl_buffer *b);
 int mgl_gpu_writing(struct mgl_ctx *ctx, struct mgl_buffer *b);
 GLsizei mgl_indices_left(const struct mgl_buffer *b, uintptr_t offset, GLenum type);
 struct mgl_vao *mgl_imm_vao(struct mgl_ctx *ctx, const float *verts, size_t count);
-void mgl_fetch_vertex(struct mgl_ctx *ctx, GLint i, float raw[][4]);
+void mgl_fetch_vertex(struct mgl_ctx *ctx, unsigned arrays, GLint i, float raw[][4]);
 void mgl_feedback_immediate(struct mgl_ctx *ctx);
 void mgl_feedback_raster(struct mgl_ctx *ctx);
 void mgl_feedback_pixels(struct mgl_ctx *ctx, GLenum token);
