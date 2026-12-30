@@ -295,6 +295,35 @@ static S32DirectoryEnumerator *url_enumerator(NSURL *url, NSArray *keys, NSDirec
 }
 @end
 
+static NSString *shown_path(NSString *path)
+{
+    if (!getenv("S32_SHOWN_FOLDER") || ![path length]) return path;
+    char real[PATH_MAX], shown[PATH_MAX];
+    if (!realpath([path fileSystemRepresentation], real)) strlcpy(real, [path fileSystemRepresentation], sizeof(real));
+    strlcpy(shown, real, sizeof(shown));
+    s32_show_folder(shown, sizeof(shown));
+    return strcmp(shown, real) ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:shown length:strlen(shown)] : path;
+}
+
+@interface NSString (S32Shown)
+@end
+
+@implementation NSString (S32Shown)
+- (NSString *)s32_stringByResolvingSymlinksInPath { return shown_path([self stringByResolvingSymlinksInPath]); }
+@end
+
+@interface NSURL (S32Shown)
+@end
+
+@implementation NSURL (S32Shown)
+- (NSURL *)s32_URLByResolvingSymlinksInPath
+{
+    NSURL *url = [self URLByResolvingSymlinksInPath];
+    NSString *path = [url isFileURL] ? [url path] : nil, *shown = shown_path(path);
+    return shown == path ? url : [NSURL fileURLWithPath:shown isDirectory:CFURLHasDirectoryPath((CFURLRef)url)];
+}
+@end
+
 @interface NSBundle (S32Order)
 @end
 

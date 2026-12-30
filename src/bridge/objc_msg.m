@@ -205,6 +205,8 @@ static const struct special specials[] = {
     {"fileAttributesAtPath:traverseLink:", SP_REPLACE, 0, -1, "s32_fileAttributesAtPath:traverseLink:"},
     {"destinationOfSymbolicLinkAtPath:error:", SP_REPLACE, 0, -1, "s32_destinationOfSymbolicLinkAtPath:error:"},
     {"pathContentOfSymbolicLinkAtPath:", SP_REPLACE, 0, -1, "s32_pathContentOfSymbolicLinkAtPath:"},
+    {"stringByResolvingSymlinksInPath", SP_REPLACE, 0, -1, "s32_stringByResolvingSymlinksInPath"},
+    {"URLByResolvingSymlinksInPath", SP_REPLACE, 0, -1, "s32_URLByResolvingSymlinksInPath"},
     {"pathsForResourcesOfType:inDirectory:", SP_REPLACE, 0, -1, "s32_pathsForResourcesOfType:inDirectory:"},
     {"pathsForResourcesOfType:inDirectory:forLocalization:", SP_REPLACE, 0, -1,
      "s32_pathsForResourcesOfType:inDirectory:forLocalization:"},

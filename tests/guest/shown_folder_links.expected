@@ -5,6 +5,7 @@ a folder
   destination none, error 256 22, none
   FSIsAliasFile folder, LSCopyItemInfoForRef folder, LSCopyItemInfoForURL folder
   fts folder, 6 entries, 6 below the path
+  resolved in Folder, Folder
   URLs in it 2, 2 below the path; all 3, 3
 the folder of an exported app
   lstat folder, readlink none
@@ -13,6 +14,7 @@ the folder of an exported app
   destination none, error 256 22, none
   FSIsAliasFile folder, LSCopyItemInfoForRef folder, LSCopyItemInfoForURL folder
   fts folder, 6 entries, 6 below the path
+  resolved in 1a2b3c4d, 1a2b3c4d
   URLs in it 2, 2 below the path; all 3, 3
 another link
   lstat link, readlink found
@@ -21,4 +23,5 @@ another link
   destination found, error 0 0, found
   FSIsAliasFile link, LSCopyItemInfoForRef link, LSCopyItemInfoForURL link
   fts link, 1 entries, 1 below the path
+  resolved in 1a2b3c4d, 1a2b3c4d
   URLs in it 0, 0 below the path; all 0, 0

@@ -84,6 +84,9 @@ static void look(const char *how, const char *path)
 
     NSArray *items = [files contentsOfDirectoryAtURL:url includingPropertiesForKeys:nil options:0 error:NULL];
     NSArray *all = [[files enumeratorAtURL:url includingPropertiesForKeys:nil options:0 errorHandler:nil] allObjects];
+    NSString *file = [name stringByAppendingPathComponent:@"a.txt"];
+    printf("  resolved in %s, %s\n", [[[[file stringByResolvingSymlinksInPath] stringByDeletingLastPathComponent] lastPathComponent] UTF8String],
+           [[[[[[NSURL fileURLWithPath:file] URLByResolvingSymlinksInPath] path] stringByDeletingLastPathComponent] lastPathComponent] UTF8String]);
     printf("  URLs in it %d, %d below the path; all %d, %d\n", (int)[items count], below(items, path), (int)[all count], below(all, path));
 }
 
