@@ -833,6 +833,13 @@ static void perform(const char *action, const char *argument)
         [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
     } else if (!strcmp(action, "shot")) {
         s32_gl_shot(argument);
+    } else if (!strcmp(action, "trace")) {
+        s32_trace_gate = atoi(argument);
+    } else if (!strcmp(action, "peek")) {
+        char *end;
+        uint32_t at = (uint32_t)strtoul(argument, &end, 16);
+        for (int left = *end == ',' ? atoi(end + 1) : 1; left > 0 && gmem_is_mapped(at, 4); --left, at += 4)
+            s32_debug("input script: %08x holds %08x", at, gr32(at));
     } else {
         s32_warn("input script: unknown action %s", action);
     }
