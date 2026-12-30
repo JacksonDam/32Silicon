@@ -1,0 +1,3 @@
+try a free lock 1, a held one 0
+OSSpinLockTry on it 0
+counted 80000, lock 0
