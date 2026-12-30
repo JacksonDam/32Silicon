@@ -1889,7 +1889,7 @@ static void tell_active(void)
         carbon_ui_ensure_app();
         for (int k = 0; k < 16 && CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0, true) == kCFRunLoopRunHandledSource; ++k) {}
     }
-    if (told_active) return;
+    if (told_active && told_open) return;
     carbon_ui_ensure_app();
     if (!told_open && ![NSApp isRunning]) {
         uint32_t cls = kCoreEventClass, id = kAEOpenApplication;
@@ -1900,7 +1900,7 @@ static void tell_active(void)
         carbon_event_release(event);
     }
     told_open = 1;
-    if (s32_headless() || [NSApp isActive]) carbon_app_activated();
+    if (!told_active && (s32_headless() || [NSApp isActive])) carbon_app_activated();
 }
 
 struct hot_key {
