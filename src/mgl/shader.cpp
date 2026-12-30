@@ -794,6 +794,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
             options.enable_decoration_binding = true;
             options.pad_fragment_output_components = true;
             options.texture_buffer_native = true;
+            options.texture_1D_as_2D = true;
             c.set_msl_options(options);
             auto common = c.get_common_options();
             if (s == MGL_VERTEX) {

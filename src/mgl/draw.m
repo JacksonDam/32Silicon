@@ -1037,7 +1037,7 @@ static id<MTLTexture> dummy_texture(struct mgl_ctx *ctx, GLenum target, int dept
     if (cache[slot][depth]) return cache[slot][depth];
     MTLTextureDescriptor *d = [MTLTextureDescriptor new];
     d.textureType = slot == 1 ? MTLTextureType3D : slot == 2 ? MTLTextureTypeCube : slot == 3 ? MTLTextureType2DArray :
-                    slot == 4 ? MTLTextureType2DMultisample : slot == 5 ? MTLTextureType1D : MTLTextureType2D;
+                    slot == 4 ? MTLTextureType2DMultisample : MTLTextureType2D;
     d.pixelFormat = depth ? MTLPixelFormatDepth32Float : MTLPixelFormatRGBA8Unorm;
     d.width = d.height = 1;
     if (slot == 4) d.sampleCount = 4;

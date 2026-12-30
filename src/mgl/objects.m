@@ -1411,7 +1411,7 @@ static int full_chain(GLsizei w, GLsizei h, GLsizei d)
 static MTLTextureType metal_type(struct mgl_texture *t)
 {
     switch (t->target) {
-    case GL_TEXTURE_1D: return MTLTextureType1D;
+    case GL_TEXTURE_1D: return MTLTextureType2D; /* Metal has no smaller levels and no comparing for 1D */
     case GL_TEXTURE_3D: return MTLTextureType3D;
     case GL_TEXTURE_CUBE_MAP: return MTLTextureTypeCube;
     case GL_TEXTURE_2D_ARRAY: return MTLTextureType2DArray;
@@ -1518,7 +1518,6 @@ void mgl_texture_realize(struct mgl_ctx *ctx, struct mgl_texture *t)
     int want = 1;
     for (int l = 1; l < 16; ++l)
         if (t->levels[l].defined) want = l + 1;
-    if (t->target == GL_TEXTURE_1D) want = 1;
     if (t->mtl && (int)t->mtl.mipmapLevelCount >= want) return;
     if (want > 1) {
         struct mgl_level whole = whole_size(t);
