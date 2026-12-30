@@ -1034,6 +1034,17 @@ BRIDGE(b_vm_map)
         R32(c, KERN_INVALID_ARGUMENT);
         return;
     }
+    if (fixed && object == MACH_PORT_NULL) {
+        uint32_t at = gr32(address_out);
+        if (at & (GMEM_PAGE - 1)) {
+            R32(c, KERN_INVALID_ARGUMENT);
+            return;
+        }
+        uint32_t whole = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
+        int taken = at & mask || !whole || !(flags & VM_FLAGS_OVERWRITE || gmem_is_free(at, whole));
+        R32(c, taken || gmem_map_failed(gmem_map(at, size, current & GPROT_RWX, 1), at, 1) ? KERN_NO_SPACE : KERN_SUCCESS);
+        return;
+    }
     uint32_t page = (uint32_t)gmem_host_page();
     uint32_t inner = 0;
     if (object != MACH_PORT_NULL) {

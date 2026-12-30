@@ -1,0 +1,6 @@
+one page at a time: 0 refused, 0 not empty, 0 neighbours changed
+where memory is: 3, page kept 1
+half of it in use: 3, then the free half: 0 1
+five pages in two steps: 0 0, 5 empty, neighbours 1 1
+only to read: 0, reads 1, writes 0
+against the mask: 3
