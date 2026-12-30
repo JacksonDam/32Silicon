@@ -1,0 +1,39 @@
+[abc][abc][abc][abc]
+-5000000000 1.5
+1 0.1
+http://a/b
+c -- http://a/b/
+1970-01-01 00:00:00 +0000
+(
+    "a b",
+    3,
+    0
+)
+{
+    k = "<null>";
+}
+{(
+    x
+)}
+no locale (null)
+(
+    plain
+)
+1.25
+NSRange: {1, 2}
+GMT (GMT) offset 0
+Error Domain=d Code=3 "(null)"
+attr{
+}
+0.3 1.677722e+07
+(
+    "0.1"
+)
+c w z 5%
+two one
+0x1234
+because
+1,5 localized
+localized
+<null>
+a<null>

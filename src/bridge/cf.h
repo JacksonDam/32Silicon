@@ -51,6 +51,8 @@ uint32_t cf_copy_string_stub(void);
 uint32_t cf_stub_address(const char *name);
 
 CFStringRef cf_format(CFStringRef format, uint32_t args, const void *locale);
+/* as Foundation does it: every object describes itself */
+CFStringRef cf_format_objects(CFStringRef format, uint32_t args, const void *locale);
 void cf_append_format(CFMutableStringRef out, CFStringRef format, uint32_t args, const void *locale);
 
 CFBundleRef cf_main_bundle(void);
@@ -75,8 +77,12 @@ void s32_prefs_set_value(CFStringRef key, CFPropertyListRef value, CFStringRef a
 Boolean s32_prefs_synchronize(CFStringRef application, CFStringRef user, CFStringRef host);
 CFArrayRef s32_prefs_copy_key_list(CFStringRef application, CFStringRef user, CFStringRef host);
 CFDictionaryRef s32_prefs_copy_search_list(CFStringRef application);
+CFArrayRef s32_prefs_copy_applications(void);
+void s32_prefs_add_suite(CFStringRef application, CFStringRef suite);
+void s32_prefs_remove_suite(CFStringRef application, CFStringRef suite);
 
 CFStringRef s32_guest_object_description(uint32_t value);
+CFStringRef s32_guest_object_formatted(uint32_t value, const void *locale);
 const void *s32_guest_object_host(uint32_t value);
 
 void bridge_cf_register(void);

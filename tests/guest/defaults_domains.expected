@@ -1,0 +1,25 @@
+registering: 1 notifications, 0 changes 
+another instance sees registered and 2
+a volatile domain: 1 notifications, 0 changes 
+in it value, listed 1 1
+gone 1, unknown ones hold 0
+argument 1
+registration replaced, none
+a new value: 1 notifications, 1 changes x from <null> to one
+from the right object 1
+the same value: 1 notifications, 0 changes 
+a number: 1 notifications, 1 changes x from one to 2
+another key: 1 notifications, 0 changes 
+no value: 1 notifications, 1 changes x from 2 to <null>
+a registered value: 1 notifications, 1 changes x from <null> to registered
+web address http://localhost/page?a=b
+file /tmp/file, kept as /tmp/file
+no address: none
+controller has the program's store 1
+through the controller big
+set by the controller small
+control shows small
+control follows: medium
+waiting: medium, changes 1
+saved: medium, changes 1
+initial value medium

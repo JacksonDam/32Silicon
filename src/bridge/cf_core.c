@@ -609,6 +609,12 @@ __attribute__((weak)) CFStringRef s32_guest_object_description(uint32_t value)
     return NULL;
 }
 
+__attribute__((weak)) CFStringRef s32_guest_object_formatted(uint32_t value, const void *locale)
+{
+    (void)value, (void)locale;
+    return NULL;
+}
+
 const void *s32_cf_from_guest(uint32_t value)
 {
     if (!value) return NULL;

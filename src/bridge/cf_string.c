@@ -783,16 +783,20 @@ static void append_padded(CFMutableStringRef out, CFStringRef piece, const struc
     if (cut) CFRelease(cut);
 }
 
-static CFStringRef describe_guest(uint32_t value)
+static CFStringRef describe_guest(uint32_t value, const void *locale, int foundation)
 {
     if (!value) return CFRetain(CFSTR("(null)"));
+    if (foundation) {
+        CFStringRef d = s32_guest_object_formatted(value, locale);
+        if (d) return d;
+    }
     const void *o = s32_cf_from_guest(value);
     if (o) {
         if (CFGetTypeID(o) == CFStringGetTypeID()) return CFRetain(o);
         CFStringRef d = CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("%@"), o);
         return d ? d : CFRetain(CFSTR("(null)"));
     }
-    CFStringRef d = s32_guest_object_description(value);
+    CFStringRef d = s32_guest_object_formatted(value, locale);
     if (d) return d;
     return CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("<0x%08x>"), value);
 }
@@ -806,7 +810,7 @@ static CFStringRef decimal_separator(const void *locale)
     return value && CFGetTypeID(value) == CFStringGetTypeID() ? value : NULL;
 }
 
-void cf_append_format(CFMutableStringRef out, CFStringRef format, uint32_t args, const void *locale)
+static void append_format(CFMutableStringRef out, CFStringRef format, uint32_t args, const void *locale, int foundation)
 {
     if (!format) return;
     CFStringRef separator = decimal_separator(locale);
@@ -1006,7 +1010,7 @@ void cf_append_format(CFMutableStringRef out, CFStringRef format, uint32_t args,
             break;
         }
         case '@': {
-            CFStringRef piece = describe_guest(gr32(at));
+            CFStringRef piece = describe_guest(gr32(at), locale, foundation);
             CFStringAppend(out, piece);
             CFRelease(piece);
             break;
@@ -1034,13 +1038,25 @@ void cf_append_format(CFMutableStringRef out, CFStringRef format, uint32_t args,
     free(u);
 }
 
-CFStringRef cf_format(CFStringRef format, uint32_t args, const void *locale)
+void cf_append_format(CFMutableStringRef out, CFStringRef format, uint32_t args, const void *locale)
+{
+    append_format(out, format, args, locale, 0);
+}
+
+static CFStringRef create_format(CFStringRef format, uint32_t args, const void *locale, int foundation)
 {
     CFMutableStringRef out = CFStringCreateMutable(kCFAllocatorSystemDefault, 0);
-    cf_append_format(out, format, args, locale);
+    append_format(out, format, args, locale, foundation);
     CFStringRef result = CFStringCreateCopy(cf_guest_allocator(), out);
     CFRelease(out);
     return result;
+}
+
+CFStringRef cf_format(CFStringRef format, uint32_t args, const void *locale) { return create_format(format, args, locale, 0); }
+
+CFStringRef cf_format_objects(CFStringRef format, uint32_t args, const void *locale)
+{
+    return create_format(format, args, locale, 1);
 }
 
 BRIDGE(b_CFStringCreateWithFormat) { RGIVE(c, cf_format(S(2), c->sp + 16, CFA(c, 1))); }

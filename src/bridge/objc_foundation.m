@@ -394,10 +394,11 @@ static NSString *preferences_domain(void)
     return (NSString *)s32_prefs_current_application();
 }
 
+static NSDictionary *given_arguments;
+
 /* -key value among what the program was started with */
 CFDictionaryRef s32_argument_domain(void)
 {
-    static NSDictionary *domain;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSArray *given = [[NSProcessInfo processInfo] s32_guestArguments];
@@ -415,20 +416,42 @@ CFDictionaryRef s32_argument_domain(void)
             if (!value && [text length] && strchr("({<\"", [text characterAtIndex:0] & 0x7f)) continue;
             [found setObject:value ?: text forKey:[key substringFromIndex:1]];
         }
-        domain = found;
+        given_arguments = found;
     });
-    return (CFDictionaryRef)domain;
+    return (CFDictionaryRef)given_arguments;
 }
 
 static NSDictionary *argument_domain(void) { return (NSDictionary *)s32_argument_domain(); }
 
 @interface S32UserDefaults : NSObject {
     NSString *domain;
-    NSMutableDictionary *registration;
 }
 @end
 
 static S32UserDefaults *standard_defaults;
+
+/* What every instance has in common: the registered values and the domains that are never saved. A dictionary that
+   others may be reading is replaced, not changed. */
+static NSDictionary *registered;
+static NSMutableDictionary *volatile_domains;
+static pthread_mutex_t defaults_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static NSDictionary *registration(void)
+{
+    pthread_mutex_lock(&defaults_lock);
+    NSDictionary *now = [registered retain];
+    pthread_mutex_unlock(&defaults_lock);
+    return [now autorelease] ?: @{};
+}
+
+static void set_registration(NSDictionary *values)
+{
+    NSDictionary *copy = [values copy];
+    pthread_mutex_lock(&defaults_lock);
+    [registered autorelease];
+    registered = copy;
+    pthread_mutex_unlock(&defaults_lock);
+}
 
 @implementation S32UserDefaults
 + (id)standardUserDefaults
@@ -451,11 +474,32 @@ static S32UserDefaults *standard_defaults;
 
 - (id)initWithSuiteName:(NSString *)name
 {
-    if ((self = [super init])) {
-        domain = [(name ?: preferences_domain()) copy];
-        registration = [[NSMutableDictionary alloc] init];
-    }
+    if ((self = [super init])) domain = [(name ?: preferences_domain()) copy];
     return self;
+}
+
++ (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key
+{
+    return NO;
+}
+
+/* The keys are those that somebody watches and that get another value. */
+- (void)change:(NSArray *)keys by:(void (^)(void))change
+{
+    if (![self observationInfo]) keys = nil;
+    for (NSString *key in keys) [self willChangeValueForKey:key];
+    change();
+    for (NSString *key in [keys reverseObjectEnumerator]) [self didChangeValueForKey:key];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSUserDefaultsDidChangeNotification object:self];
+}
+
+- (NSArray *)keysOf:(NSDictionary *)values
+{
+    NSMutableArray *keys = [NSMutableArray array];
+    for (NSString *key in [self observationInfo] ? values : nil) {
+        if (![[self objectForKey:key] isEqual:[values objectForKey:key]]) [keys addObject:key];
+    }
+    return keys;
 }
 
 - (id)initWithUser:(NSString *)user
@@ -466,7 +510,6 @@ static S32UserDefaults *standard_defaults;
 - (void)dealloc
 {
     [domain release];
-    [registration release];
     [super dealloc];
 }
 
@@ -475,13 +518,17 @@ static S32UserDefaults *standard_defaults;
     if (!key) return nil;
     id value = [argument_domain() objectForKey:key];
     if (!value) value = [(id)s32_prefs_copy_app_value((CFStringRef)key, (CFStringRef)domain) autorelease];
-    return value ?: [registration objectForKey:key];
+    return value ?: [registration() objectForKey:key];
 }
 
 - (void)setObject:(id)value forKey:(NSString *)key
 {
     if (!key) return;
-    s32_prefs_set_app_value((CFStringRef)key, (CFPropertyListRef)value, (CFStringRef)domain);
+    const BOOL watched = [self observationInfo] && ![argument_domain() objectForKey:key];
+    id old = watched ? [self objectForKey:key] : nil;
+    [self change:watched && old != value && ![old isEqual:value] ? @[key] : nil by:^{
+        s32_prefs_set_app_value((CFStringRef)key, (CFPropertyListRef)value, (CFStringRef)domain);
+    }];
 }
 
 - (void)removeObjectForKey:(NSString *)key
@@ -559,7 +606,13 @@ static S32UserDefaults *standard_defaults;
 {
     id v = [self objectForKey:key];
     if ([v isKindOfClass:[NSString class]]) return [NSURL fileURLWithPath:[v s32_stringByExpandingTildeInPath]];
-    return nil;
+    id kept = nil;
+    @try {
+        kept = [v isKindOfClass:[NSData class]] ? [NSKeyedUnarchiver unarchiveObjectWithData:v] : nil;
+    } @catch (NSException *e) {
+        kept = nil;
+    }
+    return [kept isKindOfClass:[NSURL class]] ? kept : nil;
 }
 
 - (void)setInteger:(NSInteger)value forKey:(NSString *)key
@@ -584,12 +637,21 @@ static S32UserDefaults *standard_defaults;
 
 - (void)setURL:(NSURL *)url forKey:(NSString *)key
 {
-    [self setObject:[url isFileURL] ? [url path] : [url absoluteString] forKey:key];
+    [self setObject:[url isFileURL] ? [url path] : url ? [NSKeyedArchiver archivedDataWithRootObject:url] : nil forKey:key];
 }
 
 - (void)registerDefaults:(NSDictionary *)defaults
 {
-    [registration addEntriesFromDictionary:defaults];
+    NSMutableArray *keys = [NSMutableArray array];
+    for (NSString *key in [self observationInfo] ? defaults : nil) {
+        id now = [self objectForKey:key];
+        if (!now || now == [registration() objectForKey:key]) [keys addObject:key];
+    }
+    [self change:keys by:^{
+        NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:registration()];
+        [all addEntriesFromDictionary:defaults];
+        set_registration(all);
+    }];
 }
 
 - (BOOL)synchronize
@@ -610,11 +672,24 @@ static S32UserDefaults *standard_defaults;
 
 - (void)setPersistentDomain:(NSDictionary *)values forName:(NSString *)name
 {
-    [self removePersistentDomainForName:name];
-    for (NSString *key in values) s32_prefs_set_app_value((CFStringRef)key, (CFPropertyListRef)[values objectForKey:key], (CFStringRef)name);
+    [self change:[name isEqual:domain] ? [self keysOf:values] : nil by:^{
+        [self clearDomain:name];
+        for (NSString *key in values) s32_prefs_set_app_value((CFStringRef)key, (CFPropertyListRef)[values objectForKey:key], (CFStringRef)name);
+    }];
 }
 
 - (void)removePersistentDomainForName:(NSString *)name
+{
+    NSArray *keys = [self observationInfo] && [name isEqual:domain] ? [[self persistentDomainForName:name] allKeys] : nil;
+    [self change:keys by:^{ [self clearDomain:name]; }];
+}
+
+- (NSArray *)persistentDomainNames
+{
+    return [(NSArray *)s32_prefs_copy_applications() autorelease];
+}
+
+- (void)clearDomain:(NSString *)name
 {
     NSArray *keys = [(NSArray *)s32_prefs_copy_key_list((CFStringRef)name, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) autorelease];
     for (NSString *key in keys) s32_prefs_set_app_value((CFStringRef)key, NULL, (CFStringRef)name);
@@ -622,29 +697,76 @@ static S32UserDefaults *standard_defaults;
 
 - (NSDictionary *)dictionaryRepresentation
 {
-    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:registration];
-    [result addEntriesFromDictionary:[self persistentDomainForName:domain]];
+    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:registration()];
+    [result addEntriesFromDictionary:[(NSDictionary *)s32_prefs_copy_search_list((CFStringRef)domain) autorelease]];
     [result addEntriesFromDictionary:argument_domain()];
     return result;
 }
 
 - (NSArray *)volatileDomainNames
 {
-    return @[NSArgumentDomain, NSRegistrationDomain];
+    pthread_mutex_lock(&defaults_lock);
+    NSArray *more = [volatile_domains allKeys];
+    pthread_mutex_unlock(&defaults_lock);
+    return [@[NSArgumentDomain, NSRegistrationDomain] arrayByAddingObjectsFromArray:more];
 }
 
 - (NSDictionary *)volatileDomainForName:(NSString *)name
 {
     if ([name isEqual:NSArgumentDomain]) return argument_domain();
-    return [name isEqual:NSRegistrationDomain] ? [[registration copy] autorelease] : @{};
+    if ([name isEqual:NSRegistrationDomain]) return registration();
+    pthread_mutex_lock(&defaults_lock);
+    NSDictionary *values = [[volatile_domains objectForKey:name] retain];
+    pthread_mutex_unlock(&defaults_lock);
+    return [values autorelease] ?: @{};
+}
+
+- (void)setVolatileDomain:(NSDictionary *)values forName:(NSString *)name
+{
+    if (!name) return;
+    const BOOL arguments = [name isEqual:NSArgumentDomain], registers = [name isEqual:NSRegistrationDomain];
+    [self change:arguments || registers ? [self keysOf:values] : nil by:^{
+        if (registers) {
+            set_registration(values);
+            return;
+        }
+        if (arguments) argument_domain();
+        NSDictionary *copy = [values copy];
+        pthread_mutex_lock(&defaults_lock);
+        if (arguments) {
+            [given_arguments autorelease];
+            given_arguments = [copy retain];
+        } else {
+            if (!volatile_domains) volatile_domains = [[NSMutableDictionary alloc] init];
+            [volatile_domains setObject:copy ?: @{} forKey:name];
+        }
+        pthread_mutex_unlock(&defaults_lock);
+        [copy release];
+    }];
+}
+
+- (void)removeVolatileDomainForName:(NSString *)name
+{
+    [self change:nil by:^{
+        pthread_mutex_lock(&defaults_lock);
+        if (name) [volatile_domains removeObjectForKey:name];
+        pthread_mutex_unlock(&defaults_lock);
+    }];
 }
 
 - (void)addSuiteNamed:(NSString *)name
 {
+    s32_prefs_add_suite((CFStringRef)domain, (CFStringRef)name);
 }
 
 - (void)removeSuiteNamed:(NSString *)name
 {
+    s32_prefs_remove_suite((CFStringRef)domain, (CFStringRef)name);
+}
+
+- (BOOL)objectIsForcedForKey:(NSString *)key inDomain:(NSString *)name
+{
+    return NO;
 }
 
 - (BOOL)objectIsForcedForKey:(NSString *)key
@@ -663,6 +785,17 @@ static S32UserDefaults *standard_defaults;
     return [S32UserDefaults standardUserDefaults];
 }
 @end
+
+/* What a program binds its controls to has to be the store it reads. */
+static id shared_defaults_controller(id self, SEL _cmd)
+{
+    static NSUserDefaultsController *shared;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        shared = [[NSUserDefaultsController alloc] initWithDefaults:(NSUserDefaults *)[S32UserDefaults standardUserDefaults] initialValues:nil];
+    });
+    return shared;
+}
 
 static NSApplicationActivationPolicy wanted_policy(void)
 {
@@ -810,23 +943,28 @@ static void init_app_cell(uint32_t address)
     gw32(address, objc_to_guest(NSApp));
 }
 
-CFStringRef s32_guest_object_description(uint32_t value)
+static CFStringRef describe(uint32_t value, int localized, id locale)
 {
     id object = objc_from_guest(value);
     if (!object) return NULL;
     @try {
-        NSString *description = [object description];
+        NSString *description = [object isKindOfClass:[NSString class]] ? object
+            : localized && [object respondsToSelector:@selector(descriptionWithLocale:)] ? [object descriptionWithLocale:locale]
+            : [object description];
         return (CFStringRef)(description ? [description copy] : @"(null)");
     } @catch (id e) {
         return (CFStringRef)@"<description raised>";
     }
 }
 
+CFStringRef s32_guest_object_description(uint32_t value) { return describe(value, 0, nil); }
+CFStringRef s32_guest_object_formatted(uint32_t value, const void *locale) { return describe(value, 1, (id)locale); }
+
 CFStringRef s32_objc_create_string_with_format(uint32_t format, struct gva *va, const void *locale)
 {
     id object = objc_from_guest(format);
     if (![object isKindOfClass:[NSString class]]) return (CFStringRef)@"";
-    return cf_format((CFStringRef)object, va->p, locale);
+    return cf_format_objects((CFStringRef)object, va->p, locale);
 }
 
 BRIDGE(b_NSLog)
@@ -3160,6 +3298,8 @@ void objc_foundation_register(void)
         original_bundle_for_class = method_getImplementation(for_class);
         method_setImplementation(for_class, (IMP)bundle_for_class);
     }
+    Class controller = objc_getClass("NSUserDefaultsController");
+    if (controller) replace(object_getClass((id)controller), @selector(sharedUserDefaultsController), (IMP)shared_defaults_controller);
     Class pict = objc_getClass("NSPICTImageRep");
     if (pict) {
         original_pict_init = replace(pict, @selector(initWithData:), (IMP)pict_init);

@@ -503,9 +503,9 @@ BRIDGE(b_CFPreferencesSetMultiple)
     }
 }
 
-BRIDGE(b_CFPreferencesAddSuitePreferencesToApp)
+void s32_prefs_add_suite(CFStringRef application, CFStringRef suite)
 {
-    CFStringRef app = application_name(obj(c, 0)), suite = obj(c, 1);
+    CFStringRef app = application_name(application);
     if (!app || !suite) return;
     pthread_mutex_lock(&lock);
     if (!suites) suites = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -520,9 +520,9 @@ BRIDGE(b_CFPreferencesAddSuitePreferencesToApp)
     pthread_mutex_unlock(&lock);
 }
 
-BRIDGE(b_CFPreferencesRemoveSuitePreferencesFromApp)
+void s32_prefs_remove_suite(CFStringRef application, CFStringRef suite)
 {
-    CFStringRef app = application_name(obj(c, 0)), suite = obj(c, 1);
+    CFStringRef app = application_name(application);
     if (!app || !suite) return;
     pthread_mutex_lock(&lock);
     CFMutableArrayRef list = suites ? (CFMutableArrayRef)CFDictionaryGetValue(suites, app) : NULL;
@@ -533,7 +533,10 @@ BRIDGE(b_CFPreferencesRemoveSuitePreferencesFromApp)
     pthread_mutex_unlock(&lock);
 }
 
-BRIDGE(b_CFPreferencesCopyApplicationList)
+BRIDGE(b_CFPreferencesAddSuitePreferencesToApp) { s32_prefs_add_suite(obj(c, 0), obj(c, 1)); }
+BRIDGE(b_CFPreferencesRemoveSuitePreferencesFromApp) { s32_prefs_remove_suite(obj(c, 0), obj(c, 1)); }
+
+CFArrayRef s32_prefs_copy_applications(void)
 {
     CFMutableArrayRef out = CFArrayCreateMutable(cf_guest_allocator(), 0, &kCFTypeArrayCallBacks);
     char base[PATH_MAX];
@@ -552,8 +555,10 @@ BRIDGE(b_CFPreferencesCopyApplicationList)
         }
         if (dir) closedir(dir);
     }
-    RCF(c, out);
+    return out;
 }
+
+BRIDGE(b_CFPreferencesCopyApplicationList) { RCF(c, s32_prefs_copy_applications()); }
 
 #define CONST_OBJECT(sym) \
     static void init_##sym(uint32_t a) \
