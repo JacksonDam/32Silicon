@@ -133,6 +133,17 @@ static int volume_matches(const uint8_t *name, size_t length)
     return same;
 }
 
+static int volume_root(const uint8_t *name, size_t length, char *out, size_t size)
+{
+    char host[PATH_MAX], path[PATH_MAX];
+    struct statfs fs;
+    if (volume_matches(name, length)) return strlcpy(out, "/", size) != 0;
+    if (!host_component(name, length, host, sizeof(host))) return 0;
+    snprintf(path, sizeof(path), "/Volumes/%s", host);
+    s32_canonical(path, out, size);
+    return statfs(out, &fs) == 0 && !strcmp(fs.f_mntonname, out);
+}
+
 static int demangle(const char *directory, const uint8_t *mac, size_t length, char *out, size_t size)
 {
     const uint8_t *hash = NULL;
@@ -203,8 +214,7 @@ int16_t s32_resolve(int16_t vref, int32_t dir, const uint8_t *name, char *out, s
     char current[PATH_MAX];
     if (full || (length && !colon && dir == S32_ROOT_PARENT_ID)) {
         size_t n = colon ? (size_t)(colon - text) : length;
-        if (!volume_matches(text, n)) return nsvErr;
-        strlcpy(current, "/", sizeof(current));
+        if (!volume_root(text, n, current, sizeof(current))) return nsvErr;
         text += n;
         length -= n;
     } else if (dir == S32_ROOT_PARENT_ID) {
