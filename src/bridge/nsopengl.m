@@ -26,7 +26,7 @@
 @end
 
 #ifdef S32_MGL
-void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best);
+void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another);
 void s32_cgl_metal_update(CGLContextObj host);
 int s32_cgl_is_metal(CGLContextObj host);
 void s32_cgl_set_swap_interval(CGLContextObj host, int interval);
@@ -317,10 +317,11 @@ static void replacement_set_view(id self, SEL _cmd, NSView *view)
     s32_gl_changed();
 #ifdef S32_MGL
     if (!s32_headless() && is_metal(self)) {
+        int another = objc_getAssociatedObject(self, &attached_view) != view;
         objc_setAssociatedObject(self, &attached_view, view, OBJC_ASSOCIATION_ASSIGN);
         if (view && !objc_getAssociatedObject(view, &chose_best)) on_main(^{ default_resolution(view); });
         int best = view && objc_getAssociatedObject(view, &chose_best) && [view wantsBestResolutionOpenGLSurface];
-        s32_cgl_metal_view([(NSOpenGLContext *)self CGLContextObj], view, best);
+        s32_cgl_metal_view([(NSOpenGLContext *)self CGLContextObj], view, best, another);
         watch_view(self, view);
         if (view) objc_setAssociatedObject(view, &reshaped_size, [NSValue valueWithSize:[view bounds].size],
                                            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -381,7 +382,7 @@ static void replacement_clear_drawable(id self, SEL _cmd)
         s32_cgl_leave_fullscreen([(NSOpenGLContext *)self CGLContextObj], nil);
         watch_view(self, nil);
         objc_setAssociatedObject(self, &attached_view, nil, OBJC_ASSOCIATION_ASSIGN);
-        s32_cgl_metal_view([(NSOpenGLContext *)self CGLContextObj], nil, 0);
+        s32_cgl_metal_view([(NSOpenGLContext *)self CGLContextObj], nil, 0, 0);
         return;
     }
 #endif

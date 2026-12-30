@@ -73,6 +73,10 @@ void *s32_mgl_sync(void)
         seen.current = &mgl_current;
         mgl_current = host ? s32_cgl_mgl_for_host(host) : NULL;
         mgl_imm_left();
+        if (mgl_current && mgl_current->full_view) {
+            mgl_w_drain(mgl_current);
+            mgl_fill_view(mgl_current);
+        }
     }
     return mgl_current;
 }
@@ -1094,4 +1098,14 @@ void s32_mgl_set_surface(void *opaque, int width, int height, int depth, int ste
     if (!drawing_here) return;
     ctx->fb0_drawn = 0;
     ctx->pass_dirty = 1;
+}
+
+/* A context that comes to another view gets a viewport of the view's size, whatever the program had set. */
+void s32_mgl_fill_view(void *opaque)
+{
+    struct mgl_ctx *ctx = opaque;
+    int drawing_here = mgl_current == ctx;
+    if (drawing_here) mgl_w_drain(ctx);
+    __atomic_store_n(&ctx->full_view, 1, __ATOMIC_RELEASE);
+    if (drawing_here) mgl_fill_view(ctx);
 }

@@ -568,6 +568,7 @@ struct mgl_ctx {
     int fb0_has_depth, fb0_has_stencil;
     int fb0_drawn, showing; /* a frame begun in one size is shown before the next size counts */
     int surface_pending, surface_w, surface_h, surface_depth, surface_stencil, surface_samples;
+    int full_view; /* a new view: the viewport and scissor box become all of it */
     MTLPixelFormat fb0_depth_format;
     void *layer;
     int swap_interval;
@@ -705,6 +706,7 @@ void mgl_attach_offscreen(struct mgl_ctx *ctx, int width, int height, int depth_
                           int samples);
 void mgl_present(struct mgl_ctx *ctx);
 void mgl_apply_surface(struct mgl_ctx *ctx);
+void mgl_fill_view(struct mgl_ctx *ctx);
 void mgl_flush(struct mgl_ctx *ctx);
 void mgl_finish(struct mgl_ctx *ctx);
 void mgl_wait_serial(struct mgl_ctx *ctx, uint64_t serial);

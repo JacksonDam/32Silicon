@@ -204,6 +204,7 @@ static int writes_color(struct mgl_ctx *ctx)
 /* Turning sRGB on or off is a new pass only for something that writes colors. */
 static void settle(struct mgl_ctx *ctx, int colors)
 {
+    if (ctx->full_view) mgl_fill_view(ctx);
     if (ctx->surface_pending) mgl_apply_surface(ctx);
     if (!ctx->draw_fb->name && !ctx->showing) {
         ctx->fb0_drawn = 1;

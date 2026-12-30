@@ -1,0 +1,16 @@
+first view: 0 0 200 100, 0 0 200 100
+same view: 1 2 30 40, 3 4 50 60
+another view: 0 0 300 150, 0 0 300 150
+no view: 1 2 30 40, 3 4 50 60
+that view again: 0 0 300 150, 0 0 300 150
+set while another context is current: 0 0 200 100, 0 0 200 100
+surface of another size: 1 2 30 40, 3 4 50 60
+another view with it: 0 0 64 32, 0 0 64 32
+first view: 0 0 200 100, 0 0 200 100
+same view: 1 2 30 40, 3 4 50 60
+another view: 0 0 300 150, 0 0 300 150
+no view: 1 2 30 40, 3 4 50 60
+that view again: 0 0 300 150, 0 0 300 150
+set while another context is current: 0 0 200 100, 0 0 200 100
+surface of another size: 1 2 30 40, 3 4 50 60
+another view with it: 0 0 64 32, 0 0 64 32

@@ -250,6 +250,7 @@ void s32_mgl_present_layer(void *ctx, void *layer, int width, int height, int sy
 void s32_mgl_threads(void *ctx);
 void s32_mgl_set_surface(void *ctx, int width, int height, int depth, int stencil, int samples);
 void s32_mgl_set_pixels(void *ctx, int width, int height);
+void s32_mgl_fill_view(void *ctx);
 void *s32_mgl_device(void *ctx);
 void s32_mgl_single_buffered(void *ctx);
 void s32_mgl_format(void *ctx, int depth, int stencil, int accumulation);
@@ -827,7 +828,7 @@ static void metal_attach(struct cgl_ctx *ctx, NSView *parent, NSRect frame, int 
               ctx->surface_size[1], ctx->pixel_size[0], ctx->pixel_size[1]);
 }
 
-void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best)
+void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another)
 {
     struct cgl_ctx *ctx = s32_cgl_from_host(host);
     if (!ctx || !ctx->mgl) return;
@@ -836,6 +837,7 @@ void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best)
         return;
     }
     metal_attach(ctx, view, [view bounds], 1, best);
+    if (another) s32_mgl_fill_view(ctx->mgl);
 }
 
 void s32_cgl_metal_update(CGLContextObj host)

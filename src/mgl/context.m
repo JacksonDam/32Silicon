@@ -988,6 +988,15 @@ void mgl_cache_clear(struct mgl_cache *c)
     memset(c, 0, sizeof(*c));
 }
 
+void mgl_fill_view(struct mgl_ctx *ctx)
+{
+    if (!__atomic_exchange_n(&ctx->full_view, 0, __ATOMIC_ACQ_REL)) return;
+    ctx->viewport[0] = ctx->viewport[1] = ctx->scissor[0] = ctx->scissor[1] = 0;
+    ctx->viewport[2] = ctx->scissor[2] = ctx->surface_w;
+    ctx->viewport[3] = ctx->scissor[3] = ctx->surface_h;
+    ctx->dirty |= MGL_DIRTY_VIEWPORT | MGL_DIRTY_SCISSOR;
+}
+
 void mgl_apply_surface(struct mgl_ctx *ctx)
 {
     if (!__atomic_load_n(&ctx->surface_pending, __ATOMIC_ACQUIRE)) return;

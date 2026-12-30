@@ -331,6 +331,7 @@ void mgl_glViewport(GLint x, GLint y, GLsizei w, GLsizei h)
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
+    if (ctx->full_view) mgl_fill_view(ctx);
     ctx->viewport[0] = x;
     ctx->viewport[1] = y;
     ctx->viewport[2] = w;
@@ -369,6 +370,7 @@ void mgl_glScissor(GLint x, GLint y, GLsizei w, GLsizei h)
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
+    if (ctx->full_view) mgl_fill_view(ctx);
     ctx->scissor[0] = x;
     ctx->scissor[1] = y;
     ctx->scissor[2] = w;
@@ -917,9 +919,11 @@ static int query(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, s
     GLdouble d[4];
     switch (pname) {
     case GL_VIEWPORT:
+        if (ctx->full_view) mgl_fill_view(ctx);
         put_i(v, 4, (GLint64)ctx->viewport[0], (GLint64)ctx->viewport[1], (GLint64)ctx->viewport[2], (GLint64)ctx->viewport[3]);
         return 1;
     case GL_SCISSOR_BOX:
+        if (ctx->full_view) mgl_fill_view(ctx);
         put_i(v, 4, (GLint64)ctx->scissor[0], (GLint64)ctx->scissor[1], (GLint64)ctx->scissor[2], (GLint64)ctx->scissor[3]);
         return 1;
     case GL_DEPTH_RANGE:
