@@ -267,6 +267,7 @@ void s32_mgl_format(void *ctx, int depth, int stencil, int accumulation, int aux
 void s32_mgl_copy_state(void *source, void *target, unsigned mask);
 int s32_mgl_surface_texture(void *ctx, GLenum target, GLenum internal, void *surface);
 void s32_mgl_show(void *ctx);
+extern int mgl_ties;
 #endif
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
@@ -2645,6 +2646,9 @@ static uint32_t l_CGLSetCurrentContext(const uint32_t *a)
 {
     CGLContextObj now = CGLGetCurrentContext();
     int idle = !now || (last.ctx && last.generation == __atomic_load_n(&generation, __ATOMIC_RELAXED) && last.ctx->host == now && last.ctx->mgl);
+#ifdef S32_MGL
+    if (__atomic_load_n(&mgl_ties, __ATOMIC_RELAXED)) idle = 0; /* the long way may have to draw first */
+#endif
     struct cgl_ctx *ctx = a[0] ? s32_cgl_from_guest(a[0]) : NULL;
     if (a[0] ? ctx && ctx->mgl && !ctx->vdf_pending : idle) {
         CGLContextObj host = ctx ? ctx->host : NULL;

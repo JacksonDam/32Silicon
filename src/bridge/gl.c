@@ -143,9 +143,13 @@ void s32_gl_forget_bindings(void)
     __atomic_add_fetch(&binding_generation, 1, __ATOMIC_RELAXED);
 }
 
+/* before a thread gets another context, or none */
 void s32_gl_forget_thread_bindings(void)
 {
     thread_cache = NULL;
+#ifdef S32_MGL
+    s32_mgl_let_go();
+#endif
 }
 
 void s32_gl_forget_context(CGLContextObj context)

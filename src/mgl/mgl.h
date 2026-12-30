@@ -783,6 +783,8 @@ int mgl_texture_complete(struct mgl_texture *t);
 struct mgl_texture *mgl_define_image(struct mgl_ctx *ctx, GLenum target, GLenum internal, GLsizei w, GLsizei h);
 void mgl_texture_channels(struct mgl_texture *t);
 void mgl_textures_changed(void);
+extern int mgl_ties; /* whether any context was ever tied */
+void *s32_mgl_sync(void);
 void mgl_texture_follow(struct mgl_ctx *ctx, struct mgl_texture *t);
 void mgl_texture_unfollow(struct mgl_ctx *ctx, struct mgl_texture *t);
 int mgl_surface_texture(struct mgl_ctx *ctx, GLenum target, GLenum internal, struct mgl_ctx *surface);

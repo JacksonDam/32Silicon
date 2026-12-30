@@ -1,0 +1,10 @@
+round 1, another context: error 0
+tied, error 0
+tied, error 0
+what the first thread drew: ff0000, error 0
+after the other context is gone: 00ff00, error 0
+drawn before the swap of a thread: 00ff00, error 0
+drawn after it: 0000ff, error 0
+errors 0 0
+round 2, another context: error 0
+done

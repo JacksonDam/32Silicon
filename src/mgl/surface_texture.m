@@ -130,13 +130,15 @@ static void leave_workers(struct mgl_ctx *ctx)
     ctx->exec = NULL;
 }
 
+int mgl_ties;
+
 /* a swap, before its commands go to the GPU */
 void mgl_shown_draw(struct mgl_ctx *ctx)
 {
     struct mgl_shown *s = ctx->shown;
     if (!s || !ctx->fb0_color) return;
     leave_workers(ctx);
-    struct mgl_ctx *other = mgl_current;
+    struct mgl_ctx *other = mgl_current == ctx ? NULL : s32_mgl_sync();
     if (other && other != ctx && other->tied && other->imm_pending) mgl_imm_flush(other);
     if (ctx->load.pending && !ctx->pass_open) mgl_ensure_pass(ctx);
     id<MTLBlitCommandEncoder> blit = mgl_blit_encoder(ctx);
@@ -253,6 +255,7 @@ int mgl_surface_texture(struct mgl_ctx *ctx, GLenum target, GLenum internal, str
     if (surface->single_buffered) leave_workers(surface); /* else its next swap does it, on the thread that draws */
     else if (surface->exec) mgl_exec_drain(surface->exec);
     ctx->tied = surface->tied = 1;
+    __atomic_store_n(&mgl_ties, 1, __ATOMIC_RELAXED);
     struct mgl_texture *t = mgl_define_image(ctx, target, internal, MAX(width, 1), MAX(height, 1));
     if (!t) return 0;
     if (!surface->shown) surface->shown = shown_new(surface->share->queue);

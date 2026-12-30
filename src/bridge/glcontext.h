@@ -32,6 +32,7 @@ int s32_gl_offscreen_current(void);
 void s32_gl_flushed(void);
 void s32_gl_pass_mark(const char *what);
 void s32_gl_forget_thread_bindings(void);
+void s32_mgl_let_go(void);
 void s32_gl_forget_context(CGLContextObj context);
 void s32_gl_context_dying(CGLContextObj context, int alive);
 void s32_gl_twin_stats(void);

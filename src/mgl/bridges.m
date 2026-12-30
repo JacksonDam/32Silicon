@@ -63,12 +63,17 @@ static __thread struct {
     struct mgl_ctx **current; /* this thread's mgl_current */
 } seen = {NULL, ~0u, NULL};
 
+static void flush_tied(struct mgl_ctx *ctx)
+{
+    if (ctx->tied && ctx->imm_pending) mgl_imm_flush(ctx);
+}
+
 void *s32_mgl_sync(void)
 {
     CGLContextObj host = CGLGetCurrentContext();
     unsigned generation = s32_cgl_generation();
     if (host != seen.host || generation != seen.generation) {
-        if (mgl_current && mgl_current->tied && mgl_current->imm_pending) mgl_imm_flush(mgl_current);
+        if (mgl_current && __atomic_load_n(&mgl_ties, __ATOMIC_RELAXED) && s32_cgl_mgl_for_host(seen.host) == mgl_current) flush_tied(mgl_current);
         seen.host = host;
         seen.generation = generation;
         seen.current = &mgl_current;
@@ -82,11 +87,24 @@ void *s32_mgl_sync(void)
     return mgl_current;
 }
 
+/* Another thread may use or destroy the context as soon as this one has let go of it, so what still waits is drawn now. */
+void s32_mgl_let_go(void)
+{
+    if (!mgl_current || !__atomic_load_n(&mgl_ties, __ATOMIC_RELAXED)) return;
+    struct mgl_ctx *ctx = s32_mgl_sync();
+    if (ctx) flush_tied(ctx);
+    seen.host = NULL;
+    mgl_current = NULL;
+}
+
 /* the context, if its calls go to a worker */
 static inline struct mgl_ctx *leaf_context(void)
 {
     typeof(seen) *s = &seen;
-    if (__builtin_expect(CGLGetCurrentContext() != s->host || s32_cgl_generation() != s->generation, 0)) s32_mgl_sync();
+    if (__builtin_expect(CGLGetCurrentContext() != s->host || s32_cgl_generation() != s->generation, 0)) {
+        if (__atomic_load_n(&mgl_ties, __ATOMIC_RELAXED)) return NULL; /* the long way may have to draw first */
+        s32_mgl_sync();
+    }
     struct mgl_ctx *ctx = s->current ? *s->current : NULL;
     return ctx && ctx->worker && !ctx->worker_off ? ctx : NULL;
 }
@@ -1120,7 +1138,7 @@ void s32_mgl_present_layer(void *opaque, void *layer, int width, int height, int
     struct mgl_ctx *ctx = opaque;
     mgl_w_frame(ctx);
     int size[3] = {width, height, sync};
-    if (mgl_w_on() && mgl_current == ctx && ctx->w_layer == layer && !memcmp(size, ctx->w_size, sizeof(size))) {
+    if (mgl_current == ctx && mgl_w_on() && ctx->w_layer == layer && !memcmp(size, ctx->w_size, sizeof(size))) {
         char data[sizeof(void *) + sizeof(size)];
         [(CAMetalLayer *)layer retain];
         memcpy(data, &layer, sizeof(layer));
