@@ -1673,6 +1673,7 @@ static int rows_begin(struct rows *w, const struct qd_blit *b, const struct qt_p
     if (x->mode >= 16 && !mix && x->mode != QD_TRANSPARENT) return 0;
     if (!row_format(src->format) || !row_format(dst->format) || (b->mask && (b->mask->base == dst->base || !row_format(b->mask->format)))) return 0;
     if (qd_px_direct(dst) && (sw > dw || sh > dh)) return 0;
+    if (b->mask && b->mr[3] < b->mr[1]) return 0;
     if (x->mode == QD_TRANSPARENT && qd_format_bits(dst->format) == 1) return 0;
     memset(w, 0, sizeof(*w));
     w->b = b;
@@ -1815,10 +1816,11 @@ static void rows_draw(struct rows *w, int top, int bottom, int left, int right)
     }
     if (!n) return;
     int cbits = w->x->cbits, transparent = w->x->mode == QD_TRANSPARENT, src_bits = qd_format_bits(src->format);
-    int mask_bits = mask ? qd_format_bits(mask->format) : 0, held = -1;
+    int mask_bits = mask ? qd_format_bits(mask->format) : 0, held = INT32_MIN;
     uint32_t fixed = cbits != 8                                           ? 0
                      : w->opaque || qd_opaque_blits || dst->opaque        ? 0xff000000u
-                     : src_bits <= 8 || (!transparent && src_bits == 16)  ? 0xff000000u
+                     : src_bits <= 8                                      ? 0xff000000u
+                     : src_bits == 16 && w->x->mode == QD_SRC_COPY        ? 0xff000000u
                                                                           : 0;
     for (int y = top; y < bottom; ++y) {
         int sy, my = 0;
@@ -1839,7 +1841,7 @@ static void rows_draw(struct rows *w, int top, int bottom, int left, int right)
                 else if (cbits == 8 && !fixed)
                     for (int i = 0; i < n; ++i) w->to[i] &= 0x00ffffff;
             }
-            held = w->mix || (mask && w->soft) ? -1 : sy;
+            held = w->mix || (mask && w->soft) ? INT32_MIN : sy;
         }
         int dx = first - dst->bounds[1], dy = y - dst->bounds[0];
         if (w->mix || w->soft) row_load(dst, dx, dy, n, w->under);

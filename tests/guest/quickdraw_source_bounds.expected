@@ -1,0 +1,18 @@
+CopyMask, 32 bit, mask of 1 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+CopyMask, 32 bit, mask of 8 bits: RGBYMC#. .#CMYBGR YMC#. MYBGR
+CopyMask, 16 to 32 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+CopyDeepMask, 32 bit, mask of 8 bits: RGBYMC#. .#CMYBGR YMC#. MYBGR
+CopyDeepMask, 32 bit, mask of 32 bits: RGBYMC#. .#CMYBGR YMC#. MYBGR
+CopyDeepMask, 8 to 16 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+srcCopy, 16 to 32 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+srcCopy, 8 to 32 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+transparent, 32 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+transparent, 8 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+addPin on black, 32 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+addOver on black, 16 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+adMin on white, 32 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+srcOr on white, 32 bit: RGBYMC#. .#CMYBGR YMC#. MYBGR
+mirrored mask of 1 bits: changed outside 0
+mirrored mask of 8 bits: changed outside 0
+mirrored mask of 16 bits: changed outside 0
+mirrored mask of 32 bits: changed outside 0
