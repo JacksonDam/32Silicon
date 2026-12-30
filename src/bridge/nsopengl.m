@@ -415,7 +415,7 @@ static void replacement_make_current(id self, SEL _cmd)
     s32_gl_changed();
     s32_gl_forget_thread_bindings();
     original_make_current(self, _cmd);
-    if (s32_headless() && !s32_gl_vdf_current()) {
+    if (!s32_gl_vdf_current() && s32_headless()) {
         attach_headless(self, objc_getAssociatedObject(self, &headless_view));
     }
 }
