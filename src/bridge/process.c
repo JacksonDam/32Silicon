@@ -5,6 +5,7 @@
 #include "ls_open.h"
 #include "../host.h"
 #include "../launch.h"
+#include "../loader/loader.h"
 #include "../log.h"
 #include "../record.h"
 
@@ -337,8 +338,25 @@ const char *s32_runtime_path(void)
     return _NSGetExecutablePath(path, &size) ? NULL : path;
 }
 
+/* A program that fails to start another one often ends without a word. */
+void s32_not_started(const char *path, const char *why)
+{
+    static char told[16][256];
+    static unsigned count;
+    if (!path || !*path) path = "a program without a name";
+    unsigned k = 0;
+    while (k < count && strncmp(told[k], path, sizeof(told[k]) - 1)) ++k;
+    if (k < count || count == 16) return;
+    snprintf(told[count++], sizeof(told[0]), "%s", path);
+    const char *kind = loader_foreign_code(path);
+    if (kind && !strcmp(kind, "PowerPC")) s32_warn("could not start %s: it is a PowerPC program, and 32Silicon runs Intel programs only", path);
+    else s32_warn("could not start %s: %s", path, why);
+}
+
 static int launch_one(const char *path, char **argv, char **envp, struct spawn *spawn)
 {
+    const char *kind = spawn ? NULL : loader_foreign_code(path);
+    if (!spawn && (!kind || strcmp(kind, "PowerPC"))) s32_record_exec(path);
     if (!run_i386(path, spawn)) return host_launch(path, argv, envp, spawn);
     if (access(path, X_OK)) return errno;
     char *runtime = (char *)s32_runtime_path();
@@ -455,14 +473,13 @@ static void launch(struct gcall *c, struct spawn *spawn, uint32_t args, char **e
     int inherit = envp == environ;
     char **argv = envp ? host_vector(args) : NULL;
     int err = errno;
-    if (!spawn && file) s32_record_exec(file);
     if (argv && envp) {
         if (!file) err = EFAULT;
         else if (paths) err = launch_search(file, paths, argv, envp, spawn);
         else err = launch_one(file, argv, envp, spawn);
     }
     if (err && !spawn) s32_record_exec(NULL);
-    if (err) s32_debug("could not start %s: %s", file ? file : "(no name)", strerror(err));
+    if (err) s32_not_started(file, strerror(err));
     free(argv);
     if (!inherit) free(envp);
     if (spawn) {

@@ -21,7 +21,6 @@
 #include <pthread.h>
 #include <stdatomic.h>
 
-void bridge_guest_exit(int status) __attribute__((noreturn));
 void s32_fsref_store(uint32_t ref, const char *path);
 int32_t hiobject_default_handler(struct hiobject *o, uint32_t event);
 void carbon_target_set_object(uint32_t target, uint32_t object);
@@ -1443,7 +1442,7 @@ static void show_window(struct cwindow *w, int activate)
     if (!carbon_window(w->ref)) return;
     if (activate) activate_shown(w);
     if (!carbon_window(w->ref)) return;
-    s32_record_window();
+    s32_record_window([[w->ns title] UTF8String], (int)[w->ns contentLayoutRect].size.width, (int)[w->ns contentLayoutRect].size.height);
     dump_window(w);
     carbon_window_notify(w);
 }
@@ -5163,7 +5162,7 @@ BRIDGE(b_CPSSetFrontProcess)
     R32(c, noErr);
 }
 
-BRIDGE(b_ExitToShell) { bridge_guest_exit(0); }
+BRIDGE(b_ExitToShell) { bridge_guest_exit_from(0, c->ret); }
 
 static OSStatus give_application(NSURL *app, uint32_t ref, uint32_t url)
 {

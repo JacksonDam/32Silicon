@@ -28,7 +28,6 @@
 #include "fixes/fixes.h"
 
 extern char **environ;
-void bridge_guest_exit(int status) __attribute__((noreturn));
 
 static void usage(void)
 {
@@ -60,6 +59,19 @@ void launch_log_to_file(const char *title, int helper)
     if (read_by_another) return;
     dup2(2, 1);
     setvbuf(stdout, NULL, _IOLBF, 0);
+}
+
+/* for a runtime that lacks the library it reads its app with: the app's log bears the name of its folder */
+void launch_log_by_name(void)
+{
+    char path[PATH_MAX];
+    uint32_t length = sizeof(path);
+    if (s32_log_in_file() || _NSGetExecutablePath(path, &length) != 0) return;
+    char *end = strstr(path, ".app/Contents/MacOS/");
+    if (!end) return;
+    *end = '\0';
+    char *title = strrchr(path, '/');
+    launch_log_to_file(title ? title + 1 : path, 0);
 }
 
 void launch_default_record(const char *title)
@@ -445,7 +457,12 @@ int main(int argc, char **argv)
     struct rlimit files;
     if (getrlimit(RLIMIT_NOFILE, &files) == 0) s32_host_descriptors(files.rlim_max);
     fixes_init();
-    if (loader_load_main(program) != 0) return 66;
+    if (loader_load_main(program) != 0) {
+        const char *why = s32_last_error[0] ? s32_last_error : "the program could not be loaded";
+        s32_record_not_loaded(why);
+        if (launched && !launch.helper) s32_host_open()->not_loaded(why);
+        return 66;
+    }
     if (s32_host) s32_host->quicktime_prewarm();
     char *guest_argv[argc - index + 2];
     guest_argv[0] = child && child_name ? child_name : (char *)argv[index];
@@ -472,7 +489,7 @@ int main(int argc, char **argv)
                                  loader_process.apple};
         clear_stack_below(gthread_attach()->stack_high);
         uint32_t status = (uint32_t)cpu_call(loader_main->entry, args, 4);
-        bridge_guest_exit((int)status);
+        bridge_guest_exit_from((int)status, S32_MAIN_RETURNED);
     }
     cpu_start(loader_main->entry, kernel_stack());
 }

@@ -164,7 +164,7 @@ int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *op
 void s32_thread_let_begin(void *begins); /* with what s32_thread_start left there and no lock held: it may wait */
 void bridge_report_unused(void);
 void bridge_app_terminating(void);
-void bridge_note_exit(const char *how, int status); /* the program is about to end this way */
+void bridge_note_exit(const char *how, int status, uint32_t from); /* the program is about to end this way; from: as for bridge_guest_exit_from, or 0 */
 int bridge_imported(const char *name);
 void bridge_list(FILE *out);
 
@@ -278,6 +278,10 @@ const char *s32_library_folder(const char *path);
 const char *s32_library_rest(const char *path, char *out, size_t size);
 int s32_access(const char *path, int mode); /* a folder where s32_new_file can make something counts as writable */
 int s32_chdir(int result);                  /* after the working folder changed */
+void s32_note_missing(const char *path);
+/* from: an address in the program, or this */
+#define S32_MAIN_RETURNED 1
+void bridge_guest_exit_from(int status, uint32_t from) __attribute__((noreturn));
 void s32_note_refused(const char *path);    /* names a path in the log that errno says this user may not change */
 void s32_note_unwritable(const char *path); /* the same when no errno tells why it could not be written */
 struct stat;

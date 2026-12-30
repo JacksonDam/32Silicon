@@ -6,6 +6,7 @@
 #include "handles.h"
 #include "window.h"
 #include "../cpu/cpu.h"
+#include "../loader/loader.h"
 #include "../log.h"
 
 #import <AppKit/AppKit.h>
@@ -143,11 +144,18 @@ static OSStatus start(struct launch *l)
         l->app = item;
         l->items = nil;
     }
-    char program[PATH_MAX];
+    char program[PATH_MAX], why[64];
     OSStatus err = find_program(l, program);
-    if (err) return err;
-    l->launched = l->app;
-    return s32_is_guest_program(program) ? start_guest(l, program) : start_host(l);
+    if (!err) {
+        l->launched = l->app;
+        err = s32_is_guest_program(program) ? start_guest(l, program) : start_host(l);
+    } else {
+        snprintf(program, sizeof(program), "%s", [[l->app path] fileSystemRepresentation] ?: "");
+    }
+    const char *kind = loader_foreign_code(program);
+    snprintf(why, sizeof(why), "error %d", (int)err);
+    if (err || (kind && !strcmp(kind, "PowerPC"))) s32_not_started(program, why);
+    return err;
 }
 
 static void give_url(struct launch *l, uint32_t out)

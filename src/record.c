@@ -1,4 +1,5 @@
 #include "record.h"
+#include "cpu/cpu.h"
 #include "host.h"
 #include "log.h"
 
@@ -11,8 +12,10 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
@@ -20,7 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { MAX_MISSING = 256, MAX_ALERTS = 8, TEXT = 512, MAX_SAMPLES = 1800 };
+enum { MAX_MISSING = 256, MAX_ALERTS = 8, TEXT = 512, MAX_SAMPLES = 1800, MAX_NOTES = 12, SETTLED = 300 };
 
 struct memory {
     double resident;
@@ -52,6 +55,11 @@ static struct {
     unsigned nmissing;
     char alerts[MAX_ALERTS][TEXT];
     unsigned nalerts;
+    char notes[MAX_NOTES][TEXT];
+    unsigned nnotes, told;
+    char helper[128];
+    int opengl;
+    int looked;
     char crash[TEXT];
     char fatal[TEXT];
     char exit_how[32];
@@ -227,24 +235,6 @@ static void own_signals(void)
     signal(SIGABRT, on_abort);
 }
 
-/* A run that was killed leaves its record as it was while it ran. */
-static void log_run_before(void)
-{
-    FILE *f = fopen(r.path, "r");
-    if (!f) return;
-    char head[8192];
-    size_t n = fread(head, 1, sizeof(head) - 1, f);
-    head[n] = 0;
-    char tail[256] = "";
-    if (fseek(f, -200, SEEK_END) == 0 || fseek(f, 0, SEEK_SET) == 0) tail[fread(tail, 1, sizeof(tail) - 1, f)] = 0;
-    fclose(f);
-    const char *pid = strstr(head, "\"pid\": "), *duration = strstr(head, "\"duration\": ");
-    if (!strstr(tail, "\"crash\": \"\", \"fatal\": \"\", \"exit\": \"running\"") || !pid || !duration) return;
-    int number = atoi(pid + 7);
-    if (number <= 0 || kill(number, 0) == 0 || errno != ESRCH) return;
-    s32_note("the run before this one was stopped from outside, %.0f s or more after its start", atof(duration + 12));
-}
-
 static void sample(double t)
 {
     unsigned n = r.nsamples;
@@ -260,6 +250,36 @@ static void sample(double t)
     }
     r.samples[n].frames = __atomic_load_n(&r.frames, __ATOMIC_RELAXED);
     __atomic_store_n(&r.nsamples, n + 1, __ATOMIC_RELEASE);
+}
+
+static void log_line(const char *text)
+{
+    if (s32_log_in_file() && r.pid == getpid()) s32_log_write(text);
+}
+
+static void log_notes(void)
+{
+    if (pthread_mutex_trylock(&lock) != 0) return;
+    for (unsigned k = r.nnotes > r.told + MAX_NOTES ? r.nnotes - MAX_NOTES : r.told; k < r.nnotes; ++k) {
+        char line[TEXT + 32];
+        snprintf(line, sizeof(line), "32silicon:   earlier it %s\n", r.notes[k % MAX_NOTES]);
+        log_line(line);
+    }
+    r.told = r.nnotes;
+    pthread_mutex_unlock(&lock);
+}
+
+/* A program that shows nothing leaves no trace otherwise: neither a window nor a message. */
+static void look_for_picture(double t)
+{
+    const char *what = !r.windows && !r.frames ? "no window yet" : r.opengl && !r.frames ? "nothing drawn with OpenGL yet" : NULL;
+    r.looked = 1;
+    if (!what || r.helper[0] || !s32_log_in_file() || r.pid != getpid()) return;
+    char line[160];
+    snprintf(line, sizeof(line), "32silicon: %s after %.0f s\n", what, t - r.started);
+    log_line(line);
+    cpu_report_main_thread();
+    log_notes();
 }
 
 static void *refresh(void *unused)
@@ -289,6 +309,7 @@ static void *refresh(void *unused)
             tick += 1;
             sample(t);
         }
+        if (!r.looked && t - r.started >= 20) look_for_picture(t);
         if (t < next) continue;
         next += 5;
         if (r.memory_30s.resident < 0 && now() - r.started >= 30) memory_now(&r.memory_30s, NULL, NULL);
@@ -297,21 +318,56 @@ static void *refresh(void *unused)
     return NULL;
 }
 
-static void log_line(const char *text)
+static double number_in(const char *text, const char *key)
 {
-    if (s32_log_in_file() && r.pid == getpid()) s32_log_write(text);
+    const char *at = strstr(text, key);
+    return at ? atof(at + strlen(key)) : -1;
+}
+
+/* A run that was killed cannot say so. Its record still says that it is running. */
+static void log_previous(void)
+{
+    char text[8192];
+    FILE *f = fopen(r.path, "r");
+    if (!f) return;
+    char *whole = NULL;
+    size_t size = 0, got;
+    while ((got = fread(text, 1, sizeof(text), f)) > 0) {
+        char *more = realloc(whole, size + got + 1);
+        if (!more) break;
+        whole = more;
+        memcpy(whole + size, text, got);
+        whole[size += got] = 0;
+    }
+    fclose(f);
+    if (whole && strstr(whole, "\"exit\": \"running\"") && strstr(whole, "\"crash\": \"\"")) {
+        int pid = (int)number_in(whole, "\"pid\": ");
+        if (pid > 0 && pid != getpid() && kill(pid, 0) != 0 && errno == ESRCH) {
+            snprintf(text, sizeof(text), "32silicon: the run before this one was killed from outside, %.0f s after its start or up to 5 s later, "
+                     "with %.0f windows and %.0f frames\n", number_in(whole, "\"duration\": "), number_in(whole, "\"windows\": "),
+                     number_in(whole, "\"frames\": "));
+            log_line(text);
+        }
+    }
+    free(whole);
 }
 
 static void log_start(void)
 {
-    char line[512], system[32] = "", date[32] = "";
+    char line[1200], system[32] = "", date[32] = "";
     size_t size = sizeof(system);
     time_t when = time(NULL);
     struct tm local;
+    const char *name = strrchr(r.program, '/');
+    name = name ? name + 1 : r.program;
     sysctlbyname("kern.osproductversion", system, &size, NULL, 0);
     if (localtime_r(&when, &local)) strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &local);
-    snprintf(line, sizeof(line), "32silicon: %s: started %s%s%s on macOS %s\n", date, r.identifier[0] ? r.identifier : "a program",
-             r.version[0] ? " " : "", r.version, system);
+    if (r.helper[0]) {
+        snprintf(line, sizeof(line), "32silicon: %s: helper %s started\n", date, r.helper);
+    } else {
+        snprintf(line, sizeof(line), "32silicon: %s: started %s%s%s on macOS %s\n", date, r.identifier[0] ? r.identifier : name,
+                 r.version[0] ? " " : "", r.version, system);
+    }
     log_line(line);
 }
 
@@ -320,18 +376,24 @@ void s32_record_start(const char *program, const char *bundle)
     const char *path = getenv("S32_RECORD");
     if (!path || !*path) return;
     const char *owner = getenv("S32_RECORD_PID");
-    if (owner && atoi(owner) != (int)getpid()) return;
+    copy(r.program, sizeof(r.program), program);
+    r.pid = getpid();
+    if (owner && atoi(owner) != (int)getpid()) { /* a program that this one started: the log names it, the record is not its */
+        const char *name = strrchr(r.program, '/');
+        copy(r.helper, sizeof(r.helper), name ? name + 1 : r.program);
+        r.started = now();
+        log_start();
+        return;
+    }
     char pid[16];
     snprintf(pid, sizeof(pid), "%d", (int)getpid());
     setenv("S32_RECORD_PID", pid, 1);
     copy(r.path, sizeof(r.path), path);
-    copy(r.program, sizeof(r.program), program);
     copy(r.bundle, sizeof(r.bundle), bundle);
     if (bundle && *bundle) s32_host_open()->bundle_info(bundle, r.identifier, sizeof(r.identifier), r.version, sizeof(r.version));
     r.started = now();
-    r.pid = getpid();
-    log_run_before();
     log_start();
+    if (!owner) log_previous();
     r.first_frame = r.first_frame_cpu = r.first_window = -1;
     r.first_frame_memory.resident = r.memory_30s.resident = -1;
     r.active = 1;
@@ -369,28 +431,67 @@ void s32_record_missing_library(const char *name, const char *library)
     pthread_mutex_unlock(&lock);
 }
 
+/* What did not work before a program gave up. Kept until it has drawn for a while, printed when it ends early. */
+void s32_record_note(const char *format, ...)
+{
+    if (!r.started || r.frames > SETTLED) return;
+    int saved = errno;
+    char text[TEXT];
+    va_list arguments;
+    va_start(arguments, format);
+    vsnprintf(text, sizeof(text), format, arguments);
+    va_end(arguments);
+    pthread_mutex_lock(&lock);
+    unsigned kept = r.nnotes < MAX_NOTES ? r.nnotes : MAX_NOTES, k = 0;
+    while (k < kept && strcmp(r.notes[k], text)) ++k;
+    if (k == kept) copy(r.notes[r.nnotes++ % MAX_NOTES], TEXT, text);
+    pthread_mutex_unlock(&lock);
+    errno = saved;
+}
+
+void s32_record_opengl(void) { r.opengl = 1; }
+
+/* exec: what comes next in the log is the other program's */
+void s32_record_exec(const char *path)
+{
+    struct stat st;
+    if (!r.started || r.pid != getpid()) return;
+    if (path && (access(path, X_OK) != 0 || stat(path, &st) != 0 || !S_ISREG(st.st_mode))) return;
+    if (path) s32_note("the program turns into %s", path);
+    copy(r.exit_how, sizeof(r.exit_how), path ? "exec" : "");
+    s32_record_write();
+}
+
 void s32_record_frame(void)
 {
     if (!r.active) return;
     if (!r.frames++) {
         r.first_frame = now() - r.started;
+        char line[96];
+        snprintf(line, sizeof(line), "32silicon: first OpenGL frame after %.1f s\n", r.first_frame);
+        log_line(line);
         r.first_frame_cpu = cpu_seconds();
         memory_now(&r.first_frame_memory, NULL, NULL);
     }
 }
 
-void s32_record_window(void)
+void s32_record_window(const char *title, int width, int height)
 {
     if (!r.active) return;
-    if (!r.windows++) r.first_window = now() - r.started;
+    if (r.windows++) return;
+    r.first_window = now() - r.started;
+    char line[512];
+    snprintf(line, sizeof(line), "32silicon: first window after %.1f s: \"%s\", %d x %d\n", r.first_window, title ? title : "", width, height);
+    log_line(line);
 }
 
 void s32_record_alert(const char *message, const char *detail)
 {
-    if (!r.active || r.nalerts >= MAX_ALERTS) return;
+    if (!r.started || r.nalerts >= MAX_ALERTS) return;
+    char text[TEXT];
+    snprintf(text, sizeof(text), "%s%s%s", message ? message : "", detail && *detail ? " -- " : "", detail ? detail : "");
     pthread_mutex_lock(&lock);
-    char *text = r.alerts[r.nalerts++];
-    snprintf(text, TEXT, "%s%s%s", message ? message : "", detail && *detail ? " -- " : "", detail ? detail : "");
+    if (r.nalerts < MAX_ALERTS) copy(r.alerts[r.nalerts++], TEXT, text);
     pthread_mutex_unlock(&lock);
     s32_note("the program shows a message: %s", text);
 }
@@ -404,30 +505,39 @@ void s32_record_crash(const char *what, const char *where)
 
 void s32_record_fatal(const char *message)
 {
-    if (!r.active || r.fatal[0]) return;
+    if (!r.started || r.fatal[0]) return;
     copy(r.fatal, sizeof(r.fatal), message);
     s32_record_exit("fatal", 70);
     s32_record_write();
 }
 
-void s32_record_exec(const char *path)
+void s32_record_not_loaded(const char *why)
 {
-    if (!r.active || r.pid != getpid()) return;
-    if (path) s32_note("the program turns into %s", path);
-    copy(r.exit_how, sizeof(r.exit_how), path ? "exec" : "");
+    if (!r.started) return;
+    copy(r.fatal, sizeof(r.fatal), why);
+    s32_record_exit("not loaded", 66);
     s32_record_write();
 }
 
-void s32_record_exit(const char *how, int status)
+void s32_record_exit_from(const char *how, int status, const char *where)
 {
-    if (!r.active || r.exit_how[0]) return;
+    if (!r.started || r.exit_how[0]) return;
     copy(r.exit_how, sizeof(r.exit_how), how);
     r.exit_status = status;
-    char line[256];
-    snprintf(line, sizeof(line), "32silicon: ended (%s %d) after %.1f s with %u windows and %lu frames\n", how, status,
-             now() - r.started, r.windows, r.frames);
+    char line[512], from[256] = "";
+    double t = now() - r.started;
+    int early = r.helper[0] ? status != 0 : (!r.windows && !r.frames) || t < 10 || status;
+    if (early && where && *where) snprintf(from, sizeof(from), ", from %s", where);
+    if (r.helper[0])
+        snprintf(line, sizeof(line), "32silicon: helper %s ended (%s %d) after %.1f s%s\n", r.helper, how, status, t, from);
+    else
+        snprintf(line, sizeof(line), "32silicon: ended (%s %d) after %.1f s with %u windows and %lu frames%s\n", how, status, t, r.windows,
+                 r.frames, from);
     log_line(line);
+    if (early) log_notes();
 }
+
+void s32_record_exit(const char *how, int status) { s32_record_exit_from(how, status, NULL); }
 
 static void put_string(FILE *f, const char *text)
 {
@@ -494,6 +604,12 @@ void s32_record_write(void)
     for (unsigned k = 0; k < r.nalerts; ++k) {
         if (k) fprintf(f, ", ");
         put_string(f, r.alerts[k]);
+    }
+    fprintf(f, "], \"notes\": [");
+    unsigned kept = r.nnotes < MAX_NOTES ? r.nnotes : MAX_NOTES;
+    for (unsigned k = 0; k < kept; ++k) {
+        if (k) fprintf(f, ", ");
+        put_string(f, r.notes[(r.nnotes - kept + k) % MAX_NOTES]);
     }
     fprintf(f, "], \"crash\": ");
     put_string(f, r.crash);

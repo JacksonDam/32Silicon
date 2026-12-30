@@ -382,6 +382,7 @@ static struct cgl_ctx *new_record(CGLContextObj host, struct cgl_pf *pf, int ext
     pthread_mutex_lock(&lock);
     make_thunks();
     struct cgl_ctx *ctx = calloc(1, sizeof(*ctx));
+    s32_record_opengl();
     ctx->host = host;
     ctx->pf = pf;
     ctx->refs = 1;

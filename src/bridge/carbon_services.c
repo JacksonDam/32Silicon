@@ -2,6 +2,7 @@
 #include "carbon_files.h"
 #include "../loader/loader.h"
 #include "../log.h"
+#include "../record.h"
 
 #include <fcntl.h>
 #include <limits.h>
@@ -216,6 +217,8 @@ BRIDGE(b_Gestalt)
     if (!found) {
         s32_debug("Gestalt: unknown selector '%c%c%c%c'", selector >> 24, (selector >> 16) & 0xff,
                   (selector >> 8) & 0xff, selector & 0xff);
+        s32_record_note("asked Gestalt for '%c%c%c%c', which this Mac does not have", selector >> 24, (selector >> 16) & 0xff,
+                        (selector >> 8) & 0xff, selector & 0xff);
         answer(c, selector == 'a/ux' ? gestaltUnknownErr : gestaltUndefSelectorErr, 0);
     } else if (proc == builtin_stub) {
         b_GestaltBuiltinFunction(c);
@@ -225,6 +228,7 @@ BRIDGE(b_Gestalt)
         if (err && A(c, 1)) gw32(A(c, 1), 0);
         R32(c, (uint32_t)(int32_t)err);
     } else {
+        if (selector == 'sysv') s32_record_note("asked for the system version and was told %x.%x.%x", value >> 8, (value >> 4) & 15, value & 15);
         answer(c, noErr, value);
     }
 }

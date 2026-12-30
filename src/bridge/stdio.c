@@ -153,6 +153,7 @@ BRIDGE(b_fopen)
 {
     FILE *f = fopen((strpbrk(AS(c, 1), "wa") ? s32_new_file : s32_read_file)(AS(c, 0)), AS(c, 1));
     if (!f && strpbrk(AS(c, 1), "wa+")) s32_note_refused(AS(c, 0));
+    if (!f) s32_note_missing(AS(c, 0));
     set_errno_if(!f);
     R32(c, bridge_guest_file(f));
 }
@@ -166,6 +167,7 @@ BRIDGE(b_freopen)
 {
     FILE *old = FP(c, 2);
     FILE *f = old ? freopen((strpbrk(AS(c, 1), "wa") ? s32_new_file : s32_read_file)(AS(c, 0)), AS(c, 1), old) : NULL;
+    if (!f) s32_note_missing(AS(c, 0));
     set_errno_if(!f);
     R32(c, f ? A(c, 2) : 0);
 }

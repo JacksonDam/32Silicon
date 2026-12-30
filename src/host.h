@@ -16,6 +16,7 @@ struct s32_host {
     int (*script_prepared)(const char *bundle);
     void (*bundle_info)(const char *bundle, char *identifier, size_t identifier_size, char *version, size_t version_size);
     void (*bundle_releases)(const char *bundle, int *least, int *sdk);
+    void (*not_loaded)(const char *why);
     void (*quicktime_prewarm)(void);
     void (*frameworks_loaded)(void);
     uint32_t (*recorded_constant)(const char *symbol);

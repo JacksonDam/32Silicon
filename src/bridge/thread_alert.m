@@ -6,6 +6,22 @@
 /* Alerts from a thread other than the main one. AppKit used to show them; it ends the program now. Handing them to the
    main thread could hang, since that one may be waiting for the thread that has something to say. */
 
+/* An app that ends before its first window looks as if nothing had happened. */
+void s32_not_loaded_alert(const char *why)
+{
+    if (s32_headless() || !s32_log_in_file()) return;
+    @autoreleasepool {
+        NSString *name = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"] ?: [[NSProcessInfo processInfo] processName];
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [NSApp activateIgnoringOtherApps:YES];
+        NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+        alert.messageText = [NSString stringWithFormat:@"“%@” can’t be opened.", name];
+        alert.informativeText = [NSString stringWithFormat:@"%s\n\nThis message is also in the log in ~/Library/Logs/32Silicon.", why];
+        [alert runModal];
+    }
+}
+
 int s32_thread_alert(NSString *title, NSString *detail, NSArray *buttons, int style)
 {
     s32_record_alert(title.UTF8String ?: "", detail.UTF8String ?: "");

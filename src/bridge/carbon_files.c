@@ -372,6 +372,7 @@ BRIDGE(b_FSPathMakeRef)
     if (!path || stat(path, &st) != 0) {
         R32(c, (uint32_t)(!path ? pathNotFound : errno == EACCES ? dirNFErr : fnfErr));
         if (path) s32_debug("FSPathMakeRef: no file at %s", path);
+        if (path) s32_note_missing(path);
         return;
     }
     store_ref(A(c, 1), path);

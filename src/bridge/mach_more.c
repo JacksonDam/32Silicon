@@ -584,7 +584,7 @@ BRIDGE(b_task_create)
 BRIDGE(b_task_terminate)
 {
     if (A(c, 0) == mach_task_self()) {
-        bridge_note_exit("task_terminate", 0);
+        bridge_note_exit("task_terminate", 0, c->ret);
         s32_record_write();
         kill(getpid(), SIGKILL);
     }

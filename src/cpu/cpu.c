@@ -349,6 +349,26 @@ static void report_library(const struct gimage *image, int closed)
     fprintf(s32_log_stream(), "    %08x-%08x %s%s\n", image->low, image->high, name ? name + 1 : image->path ? image->path : "?", closed ? ", unloaded" : "");
 }
 
+void cpu_report_main_thread(void)
+{
+    struct walks *w = calloc(1, sizeof(*w));
+    if (!w) return;
+    s32_signals_with_thread(0, walk_thread, w);
+    for (unsigned k = 0; k < w->count; ++k) {
+        if (!w->thread[k].main) continue;
+        char where[512];
+        describe(where, sizeof(where), w->thread[k].eip);
+        fprintf(s32_log_stream(), "  main thread: %08x %s\n", w->thread[k].eip, where);
+        for (unsigned n = 0; n < w->thread[k].count; ++n) {
+            describe(where, sizeof(where), w->thread[k].frames[n]);
+            fprintf(s32_log_stream(), "    #%-2u %08x %s\n", n, w->thread[k].frames[n], where);
+        }
+    }
+    free(w);
+}
+
+void cpu_describe(char *out, size_t size, uint32_t address) { describe(out, size, address); }
+
 static void report_state(const char *title, const char *what, uint32_t eip, const uint32_t regs[8],
                          uint32_t eflags, uint32_t fault_address);
 

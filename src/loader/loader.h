@@ -131,6 +131,7 @@ void loader_unlock(void);
 int loader_load_main(const char *path);
 char *loader_runtime_file(const char *name);
 int loader_file_has_i386(const char *path);
+const char *loader_foreign_code(const char *path);
 struct gimage *loader_load_memory(const char *name, const void *bytes, size_t size, struct gimage *requester);
 void loader_run_inserted_initializers(void);
 struct gimage *loader_dlopen(const char *path, struct gimage *requester, int *created);

@@ -697,7 +697,7 @@ def check_ends(shop):
     log = shop.root / 'Library/Logs/32Silicon/Ends.log'
     env = dict(shop.env)
     del env['S32_NO_LOG_FILE']
-    killed = 'the run before this one was stopped from outside'
+    killed = 'the run before this one was killed from outside'
     for how, status, *said in (('exit', 3, ': exit\n', '_give_up+', ': ended (exit 3) after '), ('_exit', 0, '_give_up+', ': ended (_exit 0) after '),
                                ('syscall', 0, '_give_up+', ': ended (syscall exit 0) after '), ('kill', -9, '_give_up+', ': ended (signal from itself 9) after '),
                                ('raise', -30, '_give_up+', ': ended (signal from itself 30) after '), ('task', -9, '_give_up+', ': ended (task_terminate 0) after '),

@@ -3,6 +3,7 @@
 #include "directories.h"
 #include "../loader/loader.h"
 #include "../log.h"
+#include "../record.h"
 
 #include <dirent.h>
 #include <limits.h>
@@ -378,10 +379,21 @@ BRIDGE(b_CFBundleCopyAuxiliaryExecutableURL)
     RGIVE(c, b && name ? cf_path_url(CFBundleCopyAuxiliaryExecutableURL(b, name)) : NULL);
 }
 
+static void note_no_resource(CFStringRef name, CFStringRef type)
+{
+    char text[256] = "", kind[64] = "";
+    if (!name || CFGetTypeID(name) != CFStringGetTypeID()) return;
+    CFStringGetCString(name, text, sizeof(text), kCFStringEncodingUTF8);
+    if (type && CFGetTypeID(type) == CFStringGetTypeID()) CFStringGetCString(type, kind, sizeof(kind), kCFStringEncodingUTF8);
+    s32_record_note("looked for the resource %s%s%s, which is not in its bundle", text, kind[0] && kind[0] != '.' ? "." : "", kind);
+}
+
 BRIDGE(b_CFBundleCopyResourceURL)
 {
     CFBundleRef b = BUNDLE(0);
-    RGIVE(c, b ? cf_path_url(CFBundleCopyResourceURL(b, CFA(c, 1), CFA(c, 2), CFA(c, 3))) : NULL);
+    CFURLRef url = b ? CFBundleCopyResourceURL(b, CFA(c, 1), CFA(c, 2), CFA(c, 3)) : NULL;
+    if (!url && b) note_no_resource(CFA(c, 1), CFA(c, 2));
+    RGIVE(c, url ? cf_path_url(url) : NULL);
 }
 
 BRIDGE(b_CFBundleCopyResourceURLsOfType)

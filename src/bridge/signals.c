@@ -207,6 +207,16 @@ static void set_thread_mask(struct gthread *t, uint32_t mask)
 
 static void update_host(int sig);
 
+/* from: where the program sent it to itself, or 0 */
+static int note_end(int sig, uint32_t from)
+{
+    if (ignored_by_default(sig) || sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU) return 0;
+    if (from) bridge_note_exit("signal from itself", sig, from);
+    else s32_record_exit("signal", sig);
+    s32_record_write();
+    return 1;
+}
+
 static int take_handler(int sig, struct gsig *out)
 {
     pthread_mutex_lock(&table_lock);
@@ -221,6 +231,7 @@ static int take_handler(int sig, struct gsig *out)
     if (out->handler > G_SIG_IGN) s32_record_handled(sig);
     if (out->handler == G_SIG_DFL) {
         if (ignored_by_default(sig)) return 0;
+        note_end(sig, 0);
         signal(sig, SIG_DFL);
         sigset_t m = bit(sig);
         pthread_sigmask(SIG_UNBLOCK, &m, NULL);
@@ -686,7 +697,7 @@ static int change_mask(int how, const uint32_t *set, uint32_t *old)
     return 0;
 }
 
-static int guest_raise(int sig)
+static int guest_raise(int sig, uint32_t from)
 {
     if (!valid(sig)) {
         guest_set_errno(EINVAL);
@@ -713,11 +724,7 @@ static int guest_raise(int sig)
         run_handler(t, sig);
         return 0;
     }
-    if (handler == G_SIG_DFL && !ignored_by_default(sig) && sig != SIGSTOP && sig != SIGTSTP && sig != SIGTTIN && sig != SIGTTOU && !(t->sig_mask & bit(sig))) {
-        bridge_note_exit("signal from itself", sig);
-        s32_record_write();
-        signal(sig, SIG_DFL);
-    }
+    if (!(t->sig_mask & bit(sig)) && note_end(sig, from)) signal(sig, SIG_DFL);
     return raise(sig);
 }
 
@@ -789,7 +796,7 @@ BRIDGE(b_sigaction)
     R32(c, (uint32_t)r);
 }
 
-BRIDGE(b_raise) { R32(c, (uint32_t)guest_raise((int)A(c, 0))); }
+BRIDGE(b_raise) { R32(c, (uint32_t)guest_raise((int)A(c, 0), c->ret)); }
 
 BRIDGE(b_kill)
 {
@@ -802,7 +809,7 @@ BRIDGE(b_kill)
         for (int k = 0; k < thread_count; ++k) waited |= (threads[k]->sig_wait & bit(sig)) != 0;
         pthread_mutex_unlock(&registry_lock);
         if (!waited && !(t->sig_mask & bit(sig))) {
-            R32(c, (uint32_t)guest_raise(sig));
+            R32(c, (uint32_t)guest_raise(sig, c->ret));
             return;
         }
     }
@@ -1063,7 +1070,7 @@ BRIDGE(b_pthread_kill)
     }
     struct gthread *self = gthread_attach();
     if (guest == self->tsd) {
-        if (sig) guest_raise(sig);
+        if (sig) guest_raise(sig, c->ret);
         R32(c, 0);
         return;
     }

@@ -4,6 +4,7 @@
 #include "../gmem.h"
 #include "../log.h"
 #include "../footprint.h"
+#include "../record.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
@@ -199,6 +200,60 @@ int loader_file_has_i386(const char *path)
         (void)slice;
     }
     return 0;
+}
+
+/* The kind of a program or library that has code, but none for this runtime; NULL for anything else. */
+const char *loader_foreign_code(const char *path)
+{
+    uint8_t start[4096];
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    ssize_t n = read(fd, start, sizeof(start));
+    close(fd);
+    if (n < 12) return NULL;
+    if (!memcmp(start, "Joy!peff", 8)) return "PowerPC";
+    uint32_t magic, types[16], count = 1;
+    memcpy(&magic, start, 4);
+    memcpy(types, start + 4, 4);
+    if (magic == MH_CIGAM || magic == MH_CIGAM_64) {
+        types[0] = OSSwapInt32(types[0]);
+    } else if (magic == FAT_CIGAM) {
+        count = OSReadBigInt32(start, 4);
+        if (!count || count > 16 || sizeof(struct fat_header) + count * sizeof(struct fat_arch) > (size_t)n) return NULL;
+        for (uint32_t k = 0; k < count; ++k) types[k] = OSReadBigInt32(start, sizeof(struct fat_header) + k * sizeof(struct fat_arch));
+    } else if (magic != MH_MAGIC && magic != MH_MAGIC_64) {
+        return NULL;
+    }
+    const char *kind = NULL;
+    for (uint32_t k = 0; k < count; ++k) {
+        if (types[k] == CPU_TYPE_I386) return NULL;
+        if (types[k] == CPU_TYPE_X86_64 || types[k] == CPU_TYPE_ARM64) kind = "64-bit";
+        else if (!kind && (types[k] & ~(uint32_t)CPU_ARCH_ABI64) == CPU_TYPE_POWERPC) kind = "PowerPC";
+    }
+    return kind;
+}
+
+/* Programs try many names for a library, so only a file that is there and cannot be used is worth a message. */
+static void note_unusable(const char *path)
+{
+    static char told[16][256];
+    static unsigned count;
+    int saved = errno;
+    const char *kind = loader_foreign_code(path);
+    const char *home = getenv("HOME");
+    size_t length = home ? strlen(home) : 0;
+    int fallback = !strncmp(path, "/usr/local/lib/", 15) || !strncmp(path, "/lib/", 5) || (length && !strncmp(path, home, length) && !strncmp(path + length, "/lib/", 5));
+    if (!kind) {
+        if (!fallback && access(path, F_OK) != 0) s32_record_note("looked for the library %s, which is not there", path);
+    } else {
+        unsigned k = 0;
+        while (k < count && strncmp(told[k], path, sizeof(told[k]) - 1)) ++k;
+        if (k == count && count < 16) {
+            snprintf(told[count++], sizeof(told[0]), "%s", path);
+            s32_warn("%s has only %s code, so this program can't use it", path, kind);
+        }
+    }
+    errno = saved;
 }
 
 static int parse_commands(struct gimage *image)
@@ -1452,7 +1507,9 @@ static struct gimage *open_bytes(const char *path, void *mapping, size_t size, i
     const uint8_t *slice = find_slice(mapping, size, &slice_size);
     if (!slice) {
         release_mapping(mapping, size, heap);
-        s32_error("%s: no i386 code in this file", path);
+        const char *kind = is_main || parent ? loader_foreign_code(path) : NULL;
+        if (kind) s32_error("%s has only %s code, and 32Silicon runs 32-bit Intel code", path, kind);
+        else s32_error("%s: no i386 code in this file", path);
         return NULL;
     }
     struct gimage *image = calloc(1, sizeof(*image));
@@ -1673,6 +1730,8 @@ static int load_dependencies(struct gimage *image)
             if (dep->name[0] == '@' || (!is_system_path(dep->name) && access(dep->name, F_OK) == 0)) {
                 if (!dep->weak) s32_warn("%s: could not find i386 library %s; bridging it",
                                          image->path, dep->name);
+            } else if (!is_system_path(dep->name) && !dep->weak) {
+                s32_warn("%s needs the library %s, which is not on this Mac", image->path, dep->name);
             }
             continue;
         }
@@ -2008,7 +2067,10 @@ struct gimage *loader_dlopen(const char *path, struct gimage *requester, int *cr
     else if (system_python(path) || system_library(path)) resolved = guest_library_override(path);
     else if (!(resolved = search_library_path("DYLD_LIBRARY_PATH", path)) && !is_system_path(path))
         resolved = existing_i386(strdup(path));
-    if (!resolved) return NULL;
+    if (!resolved) {
+        if (path[0] == '/' && !is_system_path(path)) note_unusable(path);
+        return NULL;
+    }
     struct gimage *image = find_loaded(resolved);
     if (image) {
         free(resolved);

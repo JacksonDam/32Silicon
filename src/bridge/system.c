@@ -69,15 +69,18 @@ static struct exit_handler *exit_handlers;
 static int exit_handler_count, exit_handler_room;
 static pthread_mutex_t exit_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
-void bridge_note_exit(const char *how, int status)
+void bridge_note_exit(const char *how, int status, uint32_t from)
 {
-    if ((status && getenv("S32_EXIT_BACKTRACE")) || (s32_log_in_file() && s32_record_early())) cpu_report_current(how);
-    s32_record_exit(how, status);
+    char where[512] = "";
+    if (from) cpu_describe(where, sizeof(where), from - 1);
+    int returned = from == S32_MAIN_RETURNED || !strncmp(where, "start+", 6) || !strncmp(where, "_start+", 7);
+    if ((status && getenv("S32_EXIT_BACKTRACE")) || (!returned && s32_log_in_file() && s32_record_early())) cpu_report_current(how);
+    s32_record_exit_from(how, status, returned ? "the end of main" : where);
 }
 
-static void end_program(const char *how, int status)
+static void end_program(const char *how, int status, uint32_t from)
 {
-    bridge_note_exit(how, status);
+    bridge_note_exit(how, status, from);
     s32_tlv_exit();
     pthread_mutex_lock(&exit_lock);
     while (exit_handler_count > 0) {
@@ -90,16 +93,16 @@ static void end_program(const char *how, int status)
     bridge_report_unused();
 }
 
-__attribute__((noreturn)) static void guest_exit(int status)
+__attribute__((noreturn)) static void guest_exit(int status, uint32_t from)
 {
-    end_program("exit", status);
+    end_program("exit", status, from);
     s32_exit(status);
 }
 
 /* [NSApp terminate:] ends in the host's exit() */
 static void after_terminate(void)
 {
-    end_program("terminate", 0);
+    end_program("terminate", 0, 0);
     if (s32_leaves_early()) s32_exit(0);
 }
 
@@ -107,14 +110,19 @@ void bridge_app_terminating(void) { atexit(after_terminate); }
 
 void bridge_guest_exit(int status)
 {
-    guest_exit(status);
+    guest_exit(status, 0);
 }
 
-BRIDGE(b_exit) { guest_exit((int)A(c, 0)); }
+void bridge_guest_exit_from(int status, uint32_t from)
+{
+    guest_exit(status, from);
+}
+
+BRIDGE(b_exit) { guest_exit((int)A(c, 0), c->ret); }
 
 BRIDGE(b__exit)
 {
-    bridge_note_exit("_exit", (int)A(c, 0));
+    bridge_note_exit("_exit", (int)A(c, 0), c->ret);
     s32_record_write();
     _exit((int)A(c, 0));
 }
@@ -1666,6 +1674,16 @@ void s32_note_unwritable(const char *path)
     errno = saved;
 }
 
+/* errno says how a file that the program wanted to read could not be found */
+void s32_note_missing(const char *path)
+{
+    static const char *const system[] = {"/System/", "/usr/", "/dev/", "/etc/", "/var/", "/private/etc/", "/private/var/db/", "/Library/"};
+    if ((errno != ENOENT && errno != ENOTDIR) || !path || !*path) return;
+    for (size_t k = 0; k < sizeof(system) / sizeof(system[0]); ++k)
+        if (!strncmp(path, system[k], strlen(system[k]))) return;
+    s32_record_note("looked for %s, which is not there", path);
+}
+
 const char *s32_system_file(const char *path)
 {
     if (path && !strcmp(path, system_version_path)) {
@@ -1679,6 +1697,7 @@ BRIDGE(b_open)
 {
     int r = open((A(c, 1) & (O_CREAT | O_TRUNC) ? s32_new_file : s32_read_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
+    if (r < 0) s32_note_missing(AS(c, 0));
     fail_errno(c, r);
 }
 static const char *file_at(int folder, const char *path, const char *(*map)(const char *))
@@ -1746,6 +1765,7 @@ BRIDGE(b_access)
 {
     int r = s32_access(s32_system_file(AS(c, 0)), (int)A(c, 1));
     if (r < 0 && (A(c, 1) & W_OK)) s32_note_refused(AS(c, 0));
+    if (r < 0) s32_note_missing(AS(c, 0));
     fail_errno(c, r);
 }
 BRIDGE(b_unlink) { fail_errno(c, unlink(s32_system_file(AS(c, 0)))); }
@@ -2029,21 +2049,22 @@ void s32_stat_out(uint32_t address, const struct stat *s, int wide)
     else stat_out(address, s);
 }
 
-#define STAT_BRIDGE(name, call, out)                     \
+#define STAT_BRIDGE(name, call, out, path)               \
     BRIDGE(name)                                         \
     {                                                    \
         struct stat s;                                   \
         int r = call;                                    \
         if (!r) out(A(c, 1), &s);                        \
+        else if (path) s32_note_missing(AS(c, 0));       \
         fail_errno(c, r);                                \
     }
 
-STAT_BRIDGE(b_stat, stat(s32_read_file(AS(c, 0)), &s), stat_out)
-STAT_BRIDGE(b_lstat, s32_lstat(s32_read_file(AS(c, 0)), &s), stat_out)
-STAT_BRIDGE(b_fstat, fstat((int)A(c, 0), &s), stat_out)
-STAT_BRIDGE(b_stat64, stat(s32_read_file(AS(c, 0)), &s), stat64_out)
-STAT_BRIDGE(b_lstat64, s32_lstat(s32_read_file(AS(c, 0)), &s), stat64_out)
-STAT_BRIDGE(b_fstat64, fstat((int)A(c, 0), &s), stat64_out)
+STAT_BRIDGE(b_stat, stat(s32_read_file(AS(c, 0)), &s), stat_out, 1)
+STAT_BRIDGE(b_lstat, s32_lstat(s32_read_file(AS(c, 0)), &s), stat_out, 1)
+STAT_BRIDGE(b_fstat, fstat((int)A(c, 0), &s), stat_out, 0)
+STAT_BRIDGE(b_stat64, stat(s32_read_file(AS(c, 0)), &s), stat64_out, 1)
+STAT_BRIDGE(b_lstat64, s32_lstat(s32_read_file(AS(c, 0)), &s), stat64_out, 1)
+STAT_BRIDGE(b_fstat64, fstat((int)A(c, 0), &s), stat64_out, 0)
 
 static void stat_at(struct gcall *c, void (*out)(uint32_t, const struct stat *))
 {
@@ -2757,7 +2778,12 @@ BRIDGE(b_system)
         R32(c, 0);
         return;
     }
-    R32(c, (uint32_t)system(command));
+    int status = system(command);
+    if (command && WIFEXITED(status) && (WEXITSTATUS(status) == 126 || WEXITSTATUS(status) == 127))
+        s32_warn("the shell could not run %s", command);
+    else if (command && status)
+        s32_record_note("ran %s, which ended with status %d", command, WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
+    R32(c, (uint32_t)status);
 }
 BRIDGE(b_fork)
 {

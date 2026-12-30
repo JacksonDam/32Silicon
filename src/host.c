@@ -1,4 +1,5 @@
 #include "host.h"
+#include "launch.h"
 #include "log.h"
 
 #include <dlfcn.h>
@@ -142,16 +143,25 @@ static const struct s32_host *open_host(int needed)
         char path[PATH_MAX];
         int ok = 0;
         for (size_t k = 0; k < sizeof(places) / sizeof(places[0]) && !ok; ++k) ok = found(path, directory, places[k]);
-        if (!ok && !found(path, getenv("S32_GUEST_LIBRARIES"), ""))
+        if (!ok && !found(path, getenv("S32_GUEST_LIBRARIES"), "")) {
+            launch_log_by_name();
             s32_fatal("%s is missing beside the runtime in %s; install 32Silicon again", LIBRARY, directory);
+        }
         void *library = open_library(path);
-        if (!library && needed) s32_fatal("could not open %s: %s", path, dlerror());
+        const char *why = library ? NULL : dlerror();
+        if (!library && needed) {
+            launch_log_by_name();
+            s32_fatal("could not open %s: %s", path, why);
+        }
         if (!library) {
             pthread_mutex_unlock(&lock);
             return NULL;
         }
         host = dlsym(library, "s32_host_table");
-        if (!same_build(host)) s32_fatal("%s is from another build than the runtime in %s; install 32Silicon again", path, directory);
+        if (!same_build(host)) {
+            launch_log_by_name();
+            s32_fatal("%s is from another build than the runtime in %s; install 32Silicon again", path, directory);
+        }
         __atomic_store_n(&s32_host, host, __ATOMIC_RELEASE);
     }
     pthread_mutex_unlock(&lock);

@@ -3,6 +3,8 @@
 
 #import <Cocoa/Cocoa.h>
 
+void s32_not_loaded_alert(const char *why);
+
 /* 0 to 2: the button that was pressed */
 int s32_thread_alert(NSString *title, NSString *detail, NSArray *buttons, int style);
 

@@ -2093,16 +2093,24 @@ static void mark_shown(id window, BOOL visible)
     if (window == headless_main) set_main(front_shown(NO));
 }
 
+static void record_window(NSWindow *window)
+{
+    static char counted;
+    if ([@[ @"S32CarbonWindow", @"S32BlackWindow" ] containsObject:[window className]] || objc_getAssociatedObject(window, &counted)) return;
+    objc_setAssociatedObject(window, &counted, @YES, OBJC_ASSOCIATION_RETAIN);
+    s32_record_window([[window title] UTF8String], (int)[[window contentView] frame].size.width, (int)[[window contentView] frame].size.height);
+}
+
 static void shown(id self, SEL _cmd)
 {
     mark_shown(self, YES);
-    s32_record_window();
+    record_window(self);
 }
 
 static void shown_arg(id self, SEL _cmd, id arg)
 {
     mark_shown(self, YES);
-    s32_record_window();
+    record_window(self);
 }
 
 static void make_key_and_front(id self, SEL _cmd, id arg)
@@ -2110,7 +2118,7 @@ static void make_key_and_front(id self, SEL _cmd, id arg)
     mark_shown(self, YES);
     if ([self canBecomeKeyWindow]) set_key(self);
     if (can_be_main(self)) set_main(self);
-    s32_record_window();
+    record_window(self);
 }
 
 static void make_key(id self, SEL _cmd)
@@ -3114,6 +3122,11 @@ static void install_window_frames(void)
     for (NSNotificationName name in @[ NSWindowWillEnterFullScreenNotification, NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification ])
         [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             full_screen_title_bar([note object], name != NSWindowDidExitFullScreenNotification);
+        }];
+    if (s32_headless()) return;
+    for (NSNotificationName name in @[ NSWindowDidChangeOcclusionStateNotification, NSWindowDidBecomeKeyNotification ])
+        [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if ([[note object] isVisible]) record_window([note object]);
         }];
 }
 

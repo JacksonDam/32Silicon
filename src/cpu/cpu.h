@@ -1,6 +1,7 @@
 #ifndef S32_CPU_H
 #define S32_CPU_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 struct gcall {
@@ -117,6 +118,8 @@ __attribute__((noreturn)) void cpu_resume(const struct cpu_state *s);
 uint32_t cpu_leaf_work(uint32_t (*work)(void *), void *opaque);
 
 void cpu_report_current(const char *what);
+void cpu_report_main_thread(void);
+void cpu_describe(char *out, size_t size, uint32_t address);
 uint64_t cpu_call(uint32_t function, const uint32_t *args, unsigned count);
 void cpu_begun(struct gthread *t);
 double cpu_call_fp(uint32_t function, const uint32_t *args, unsigned count);

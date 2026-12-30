@@ -1,0 +1,46 @@
+end: 0
+  started game
+  ended (exit 0) after  s with 0 windows and 0 frames, from the end of main
+file: 1
+  started game
+  ended (exit 1) after  s with 0 windows and 0 frames, from _give_up
+    earlier it looked for Data/level.pak, which is not there
+    earlier it looked for Data/other.pak, which is not there
+    earlier it looked for Data/game.pak, which is not there
+library: 2
+  started game
+  warning: plugin.dylib has only PowerPC code, so this program can't use it
+  ended (exit 2) after  s with 0 windows and 0 frames, from _give_up
+    earlier it looked for the library missing.dylib, which is not there
+helper: 3
+  started game
+  warning: could not start helper: it is a PowerPC program, and 32Silicon runs Intel programs only
+  warning: could not start gone: No such file or directory
+  ended (exit 3) after  s with 0 windows and 0 frames, from the end of main
+child: 0
+  started game
+  helper child started
+  helper child ended (exit 9) after  s, from the end of main
+  ended (exit 0) after  s with 0 windows and 0 frames, from the end of main
+instead: 9
+  started game
+  the program turns into child
+  started child
+  ended (exit 9) after  s with 0 windows and 0 frames, from the end of main
+shell: 2
+  started game
+  warning: the shell could not run 'helper'
+  ended (exit 2) after  s with 0 windows and 0 frames, from the end of main
+    earlier it ran exit 4, which ended with status 4
+kill: 137
+  started game
+  ended (signal from itself 9) after  s with 0 windows and 0 frames
+trap: 133
+  started game
+  ended (signal from itself 5) after  s with 0 windows and 0 frames
+segv: 139
+  started game
+  ended (signal from itself 11) after  s with 0 windows and 0 frames
+handler: 0
+  started game
+  ended (_exit 0) after  s with 0 windows and 0 frames, from _stop

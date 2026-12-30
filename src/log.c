@@ -13,16 +13,26 @@
 
 int s32_verbose;
 char s32_last_error[512];
+static char log_path[PATH_MAX];
+static struct stat log_file;
+
+/* a program that another one started writes into its log */
+static void find_log(void)
+{
+    char path[PATH_MAX];
+    const char *home = getenv("HOME");
+    if (log_path[0] || getenv("S32_NO_LOG_FILE") || !home || fcntl(2, F_GETPATH, path) != 0) return;
+    const char *folder = strstr(path, "/Library/Logs/32Silicon/"), *end = strrchr(path, '.');
+    if (folder && end && !strcmp(end, ".log")) s32_log_opened(path);
+}
 
 void s32_log_init(void)
 {
     const char *text = getenv("S32_VERBOSE");
     s32_verbose = text && text[0] ? atoi(text) : 0;
     if (text && text[0] && !s32_verbose) s32_verbose = 1;
+    find_log();
 }
-
-static char log_path[PATH_MAX];
-static struct stat log_file;
 
 void s32_log_opened(const char *path)
 {

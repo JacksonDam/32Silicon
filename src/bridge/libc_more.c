@@ -565,7 +565,7 @@ BRIDGE(b_syscall)
     long r;
     switch (number) {
     case SYS_exit:
-        bridge_note_exit("syscall exit", (int)vararg(c, 0));
+        bridge_note_exit("syscall exit", (int)vararg(c, 0), c->ret);
         s32_record_write();
         _exit((int)vararg(c, 0));
     case SYS_getpid: r = getpid(); break;
