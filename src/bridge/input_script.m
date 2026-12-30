@@ -64,6 +64,7 @@ static NSPoint scripted_mouse_location(id self, SEL _cmd)
 
 static NSWindow *app_window(void)
 {
+    if ([[NSApp modalWindow] isVisible]) return [NSApp modalWindow];
     if (s32_headless()) {
         struct cwindow *focus = carbon_window(carbon_focus_window());
         if (focus && focus->ns) return focus->ns;
