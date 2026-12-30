@@ -1,0 +1,9 @@
+context 1
+set 1
+full screen: 640x480
+set 1
+another size: 800x600
+no drawable: as before
+again: 640x480
+in a window: as before
+no context: as before
