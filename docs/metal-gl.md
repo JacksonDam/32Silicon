@@ -36,8 +36,11 @@ Other paths into GL:
   While a GLU function runs, the entries it uses lead to mgl.
 - CoreVideo textures (`cvtextures.m`), which QuickTime texture contexts give out too, have a
   second texture in mgl with the same pixels. An IOSurface is used as a Metal texture directly.
-- Core Image, Quartz Composer and `NSOpenGLPixelBuffer` still draw into the host's own GL, so
-  what they draw into a program's GL context is not seen.
+- Core Image and Quartz Composer still draw into the host's GL, so what they draw into a program's
+  GL context is not seen.
+- Pbuffers, those of CGL, AGL and `NSOpenGLPixelBuffer`, are not the host's, which no longer makes
+  any (`gl_more.c`). A context draws into a pbuffer as into a window of its size; the pixels go
+  through main memory when it leaves for another face, level or drawable and when they become a texture.
 
 A GL function that mgl has under its core, `EXT`, `ARB`, `APPLE` or `ATI` name answers to the
 others too. A function it does not have logs its name once and does nothing. All of OpenGL 2.1 and
@@ -65,6 +68,10 @@ Known differences from Apple's GL:
 - `GL_TEXTURE_LOD_BIAS` needs macOS 26.
 - Logic operations need an Apple GPU and a colour buffer of normalized integers.
 - `CGLCopyContext` does not copy texture bindings between contexts that share nothing.
+- A blit that resolves a multisampled buffer into one of another colour format is drawn; Apple's GL refuses it.
+- One-dimensional, three-dimensional and cube textures that lack levels their filter asks for are drawn with
+  the levels they have, and cube textures are always filtered across their edges.
+- `GL_RGB5_A1` and `GL_RGBA4` are kept with 8 bits a channel.
 
 A context that enables `kCGLCEMPEngine` runs its GL calls on a worker thread,
 as Apple's multithreaded engine did. The worker gets them in pieces of 128 KB, so
@@ -174,6 +181,11 @@ they do in GL. Vertex shaders negate `gl_Position.y` and map depth from
 [-1, 1] to [0, 1]; with that, viewport, scissor and `gl_FragCoord` values are
 the same numbers in GL and Metal, and only the front-face winding is swapped.
 The default framebuffer is flipped once, when it is presented.
+A window has the samples its pixel format asks for, and each pass ends with their
+resolve. The front buffer of a double-buffered window and the auxiliary buffers are
+made when a program first draws into or reads one. A program that draws into the
+front buffer sees that on the screen after `glFlush`; one that has not touched it for 120
+pictures no longer pays for the copy.
 A program that draws more pixels than its window has points and shrinks the
 result with a last `glBlitFramebuffer` gets the large picture shown on a Retina
 display.
