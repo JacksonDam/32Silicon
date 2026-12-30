@@ -280,6 +280,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     ctx->exec = NULL;
     struct mgl_ctx *previous = mgl_current;
     mgl_current = ctx;
+    mgl_drop_targets(ctx);
     delete_objects(ctx);
     mgl_arb_release(ctx);
     mgl_current = previous == ctx ? NULL : previous;

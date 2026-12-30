@@ -1225,9 +1225,8 @@ void mgl_release_texture(struct mgl_ctx *ctx, struct mgl_texture *t)
 
 void mgl_texture_retire(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
-    if (--t->refs > 0) return;
+    if (__atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL) > 0) return;
     mgl_release_texture(ctx, t);
-    mgl_target_gone(ctx, t);
     free(t);
 }
 

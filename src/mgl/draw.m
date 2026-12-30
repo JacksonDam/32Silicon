@@ -136,18 +136,29 @@ void mgl_target_renewed(struct mgl_ctx *ctx, struct mgl_texture *t)
     ctx->pass_dirty = 1;
 }
 
-/* The texture is freed, and a clear that waits for something to be drawn into it goes with it. */
-void mgl_target_gone(struct mgl_ctx *ctx, struct mgl_texture *t)
+static struct mgl_pass_target *target_at(struct targets *t, int k)
 {
-    struct targets *now = ctx_targets(ctx);
-    for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
-        if (now->color[k].texture != t) continue;
-        memset(&now->color[k], 0, sizeof(now->color[k]));
-        ctx->load.color_mask &= ~(1u << k);
-    }
-    if (now->depth.texture == t) memset(&now->depth, 0, sizeof(now->depth)), ctx->load.has_depth = 0;
-    if (now->stencil.texture == t) memset(&now->stencil, 0, sizeof(now->stencil)), ctx->load.has_stencil = 0;
-    if (!ctx->load.color_mask && !ctx->load.has_depth && !ctx->load.has_stencil) ctx->load.pending = 0;
+    return k < MGL_DRAW_BUFFERS ? &t->color[k] : k == MGL_DRAW_BUFFERS ? &t->depth : &t->stencil;
+}
+
+/* What is drawn into stays until something else is, also when the program or another context deletes it. */
+static void take_targets(struct mgl_ctx *ctx, struct targets *fresh)
+{
+    struct targets *now = ctx_targets(ctx), old = *now;
+    for (int k = 0; k < MGL_DRAW_BUFFERS + 2; ++k)
+        if (target_at(fresh, k)->texture) __atomic_add_fetch(&target_at(fresh, k)->texture->refs, 1, __ATOMIC_RELAXED);
+    *now = *fresh;
+    for (int k = 0; k < MGL_DRAW_BUFFERS + 2; ++k)
+        if (target_at(&old, k)->texture) mgl_texture_retire(ctx, target_at(&old, k)->texture);
+}
+
+void mgl_drop_targets(struct mgl_ctx *ctx)
+{
+    struct targets none;
+    memset(&none, 0, sizeof(none));
+    memset(&ctx->load, 0, sizeof(ctx->load));
+    take_targets(ctx, &none);
+    ctx->pass_dirty = 1;
 }
 
 static int same_targets(const struct targets *a, const struct targets *b)
@@ -368,7 +379,11 @@ static void settle(struct mgl_ctx *ctx, int colors)
             ctx->fine_shown = 0;
         }
     }
-    if (!ctx->pass_dirty && !(ctx->srgb_late && (colors || !ctx->pass_open))) return;
+    if (!ctx->pass_dirty && !(ctx->srgb_late && (colors || !ctx->pass_open))) {
+        /* another context can have given a texture another size */
+        if (!ctx->pass_open) pass_size(ctx, ctx_targets(ctx), &ctx->pass_width, &ctx->pass_height);
+        return;
+    }
     struct targets fresh;
     compute_targets(ctx, &fresh);
     struct targets *old = ctx_targets(ctx);
@@ -397,7 +412,7 @@ static void settle(struct mgl_ctx *ctx, int colors)
         begin_encoder(ctx);
         mgl_end_pass(ctx);
     }
-    *old = fresh;
+    take_targets(ctx, &fresh);
     ++ctx->targets_serial;
     pass_size(ctx, old, &ctx->pass_width, &ctx->pass_height);
 }
