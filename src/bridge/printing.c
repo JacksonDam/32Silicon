@@ -25,6 +25,7 @@ enum { QD_PIXELS_PER_POINT = 4, QD_IMAGE_BYTES = 128 << 20, SOURCE_PROFILE = 'sr
 #define PROFILE_KEY CFSTR("com.32silicon.PMSourceProfile")
 
 int qd_picture_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t size, int width, int height);
+CGContextRef qd_begin_page_context(uint32_t port);
 
 struct pr_session {
     int state;
@@ -42,6 +43,8 @@ struct pr_session {
     PMRect page_rect, paper_rect;
     double scale;
     uint32_t port;
+    int lent;
+    struct pr_session *next_port;
     int colorsync;
     int use_sheets;
     uint32_t sheet_window;
@@ -120,6 +123,18 @@ static struct pr *adopt(int kind, const void *host, int owned)
     return r;
 }
 
+static struct pr_session *with_port;
+
+static void forget_port(struct pr_session *s)
+{
+    for (struct pr_session **link = &with_port; *link; link = &(*link)->next_port) {
+        if (*link == s) {
+            *link = s->next_port;
+            return;
+        }
+    }
+}
+
 static void destroy(struct pr *r)
 {
     pthread_mutex_lock(&lock);
@@ -137,6 +152,7 @@ static void destroy(struct pr *r)
             destroy(d);
         }
         if (r->s->presets) CFRelease(r->s->presets);
+        forget_port(r->s);
     }
     if (r->dialog) {
         uint32_t dispose = bridge_lookup("_DisposeDialog");
@@ -1294,6 +1310,36 @@ static OSStatus begin_document(struct pr *r, uint32_t guest_ps, uint32_t guest_p
     return noErr;
 }
 
+static uint32_t enter_port(uint32_t port)
+{
+    uint32_t saved = gcalloc(1, 8), get_args[2] = {saved, saved + 4}, set_args[2] = {port, 0};
+    toolbox("_GetGWorld", get_args, 2);
+    toolbox("_SetGWorld", set_args, 2);
+    return saved;
+}
+
+static void leave_port(uint32_t saved, uint32_t gone)
+{
+    uint32_t set_args[2] = {gr32(saved), gr32(saved + 4)};
+    if (set_args[0] == gone) set_args[0] = set_args[1] = 0;
+    toolbox("_SetGWorld", set_args, 2);
+    gfree(saved);
+}
+
+/* what is drawn into the port is recorded; it is the current one */
+static uint32_t record_page(struct pr_session *s)
+{
+    int16_t r[4] = {0, 0, round16(s->page_rect.bottom - s->page_rect.top), round16(s->page_rect.right - s->page_rect.left)};
+    uint32_t params = gcalloc(1, 24);
+    qd_write_rect(params, r);
+    gw32(params + 8, (uint32_t)lround(s->job_res.hRes * 65536));
+    gw32(params + 12, (uint32_t)lround(s->job_res.vRes * 65536));
+    gw16(params + 16, (uint16_t)-2);
+    uint32_t pic = toolbox("_OpenCPicture", &params, 1);
+    gfree(params);
+    return pic;
+}
+
 static uint32_t make_print_port(struct pr_session *s)
 {
     int16_t r[4] = {0, 0, round16(s->page_rect.bottom - s->page_rect.top), round16(s->page_rect.right - s->page_rect.left)};
@@ -1305,59 +1351,92 @@ static uint32_t make_print_port(struct pr_session *s)
     qt_region_set_rect(gr32(rec + P_CLIP), r);
     uint32_t pm = gr32(rec + P_PIXMAP);
     if (pm && gr32(pm)) qd_write_rect(gr32(pm) + 6, r);
-    uint32_t saved = gcalloc(1, 32), params = saved + 8;
-    uint32_t get_args[2] = {saved, saved + 4}, set_args[2] = {port, 0};
-    toolbox("_GetGWorld", get_args, 2);
-    toolbox("_SetGWorld", set_args, 2);
-    qd_write_rect(params, r);
-    gw32(params + 8, (uint32_t)lround(s->job_res.hRes * 65536));
-    gw32(params + 12, (uint32_t)lround(s->job_res.vRes * 65536));
-    gw16(params + 16, (uint16_t)-2);
-    uint32_t pic = toolbox("_OpenCPicture", &params, 1);
-    set_args[0] = gr32(saved);
-    set_args[1] = gr32(saved + 4);
-    toolbox("_SetGWorld", set_args, 2);
-    gfree(saved);
+    uint32_t saved = enter_port(port), pic = record_page(s);
+    leave_port(saved, 0);
     if (!pic) {
         toolbox("_DisposePort", &port, 1);
         return 0;
     }
+    s->next_port = with_port;
+    with_port = s;
     return port;
 }
 
-static void finish_print_port(struct pr_session *s)
+/* where the port lies on the page, in points; units[] is how many of the port's units make a point */
+static CGRect port_on_page(const struct pr_session *s, double units[2])
 {
-    uint32_t port = s->port;
-    s->port = 0;
-    uint32_t rec = qd_rec(port);
-    if (!rec) return;
+    units[0] = s->job_res.hRes / 72 * 100 / s->scale;
+    units[1] = s->job_res.vRes / 72 * 100 / s->scale;
+    PMRect q = s->page_rect, p = s->paper_rect;
+    return CGRectMake(-p.left / units[0], (p.bottom - q.bottom) / units[1], (q.right - q.left) / units[0],
+                      (q.bottom - q.top) / units[1]);
+}
+
+static void put_recorded(struct pr_session *s, uint32_t rec)
+{
     uint32_t pic = gr32(rec + P_PICSAVE);
-    uint32_t saved = gcalloc(1, 8);
-    uint32_t get_args[2] = {saved, saved + 4}, set_args[2] = {port, 0};
-    toolbox("_GetGWorld", get_args, 2);
-    toolbox("_SetGWorld", set_args, 2);
-    if (pic) toolbox("_ClosePicture", NULL, 0);
-    if (gr32(saved) != port) {
-        set_args[0] = gr32(saved);
-        set_args[1] = gr32(saved + 4);
-        toolbox("_SetGWorld", set_args, 2);
-    } else {
-        uint32_t none[2] = {0, 0};
-        toolbox("_SetGWorld", none, 2);
-    }
-    gfree(saved);
-    if (pic && gr32(pic) && s->page) {
-        double fh = s->job_res.hRes / 72 * 100 / s->scale, fv = s->job_res.vRes / 72 * 100 / s->scale;
-        PMRect q = s->page_rect, p = s->paper_rect;
-        CGRect image = CGRectMake(-p.left / fh, (p.bottom - q.bottom) / fv, (q.right - q.left) / fh,
-                                  (q.bottom - q.top) / fv);
-        double ppp = fmax(QD_PIXELS_PER_POINT, fmax(fh, fv));
+    int drawn = qd_pic_drawn(rec);
+    if (!pic) return;
+    toolbox("_ClosePicture", NULL, 0);
+    if (drawn && gr32(pic) && s->page) {
+        double units[2];
+        CGRect image = port_on_page(s, units);
+        double ppp = fmax(QD_PIXELS_PER_POINT, fmax(units[0], units[1]));
         while (ppp > 1 && image.size.width * ppp * image.size.height * ppp * 4 > QD_IMAGE_BYTES) ppp /= 2;
         while (ppp > 1 && (image.size.width * ppp > 16384 || image.size.height * ppp > 16384)) ppp /= 2;
         int w = (int)ceil(image.size.width * ppp), h = (int)ceil(image.size.height * ppp);
         qd_picture_to_cg(s->page, image, g2h(gr32(pic)), s32_handle_size(pic), w, h);
     }
-    if (pic) s32_handle_dispose(pic);
+    s32_handle_dispose(pic);
+}
+
+static struct pr_session *session_of_port(uint32_t port)
+{
+    struct pr_session *s = with_port;
+    while (s && s->port != port) s = s->next_port;
+    return s;
+}
+
+/* The page itself, in the port's coordinates. What QuickDraw drew so far goes onto it first. */
+CGContextRef qd_begin_page_context(uint32_t port)
+{
+    struct pr_session *s = port ? session_of_port(port) : NULL;
+    uint32_t rec = s && s->page && !s->lent ? qd_rec(port) : 0;
+    if (!rec) return NULL;
+    if (qd_pic_drawn(rec)) {
+        uint32_t saved = enter_port(port);
+        put_recorded(s, rec);
+        record_page(s);
+        leave_port(saved, 0);
+    }
+    double units[2];
+    CGRect on = port_on_page(s, units);
+    CGContextSaveGState(s->page);
+    CGContextTranslateCTM(s->page, on.origin.x, on.origin.y);
+    CGContextScaleCTM(s->page, 1 / units[0], 1 / units[1]);
+    s->lent = 1;
+    return CGContextRetain(s->page);
+}
+
+int qd_end_page_context(uint32_t port)
+{
+    struct pr_session *s = port ? session_of_port(port) : NULL;
+    if (!s || !s->lent) return 0;
+    CGContextRestoreGState(s->page);
+    s->lent = 0;
+    return 1;
+}
+
+static void finish_print_port(struct pr_session *s)
+{
+    uint32_t port = s->port, rec = qd_rec(port);
+    qd_end_page_context(port);
+    forget_port(s);
+    s->port = 0;
+    if (!rec) return;
+    uint32_t saved = enter_port(port);
+    put_recorded(s, rec);
+    leave_port(saved, port);
     toolbox("_DisposePort", &port, 1);
 }
 

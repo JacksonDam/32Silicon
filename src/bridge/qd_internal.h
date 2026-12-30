@@ -171,6 +171,8 @@ uint32_t qd_current_rec(void);
 uint32_t qd_port_of(uint32_t rec);
 uint32_t qd_port_pixmap(uint32_t port);
 uint32_t *qd_port_open_context(uint32_t port);
+int qd_end_page_context(uint32_t port);
+int qd_pic_drawn(uint32_t rec);
 void qd_port_clip(uint32_t port, struct qrgn *out);
 void qd_port_fg_rgb(uint32_t rec, uint16_t out[3]);
 void qd_port_bk_rgb(uint32_t rec, uint16_t out[3]);

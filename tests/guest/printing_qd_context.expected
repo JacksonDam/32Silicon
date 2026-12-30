@@ -1,0 +1,14 @@
+begin document 0
+a context for the port fails 1
+begin 0, given 1, a second one fails 1
+end 0, taken back 1
+end document 0, error 0
+page: 1 pages
+page: page 1 media box 0 0 400 300
+page: page 1 at 30,280 red
+page: page 1 at 60,250 blue
+page: page 1 at 85,225 black
+page: page 1 at 92,240 blue
+page: page 1 at 170,130 black
+page: page 1 at 170,135 white
+page: page 1 at 30,40 red

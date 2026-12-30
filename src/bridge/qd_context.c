@@ -8,6 +8,7 @@
 #include <string.h>
 
 CGContextRef s32_window_port_context(uint32_t port);
+CGContextRef qd_begin_page_context(uint32_t port);
 
 struct window_context {
     CGContextRef context, keeper;
@@ -132,6 +133,7 @@ BRIDGE(b_QDBeginCGContext)
 {
     uint32_t *open = qd_port_open_context(A(c, 0));
     CGContextRef context = open && !*open && A(c, 1) ? create_context(A(c, 0)) : NULL;
+    if (!context && open && !*open && A(c, 1)) context = qd_begin_page_context(A(c, 0));
     if (context) *open = s32_cf_to_guest(context);
     if (A(c, 1)) gw32(A(c, 1), context ? *open : 0);
     R32(c, (uint32_t)(context ? noErr : paramErr));
@@ -147,6 +149,7 @@ BRIDGE(b_QDEndCGContext)
     uint32_t handle = A(c, 1) ? gr32(A(c, 1)) : *open;
     CGContextRef context = handle && handle_is(handle) ? (CGContextRef)s32_cf_from_guest(handle) : NULL;
     *open = 0;
+    qd_end_page_context(A(c, 0));
     if (context && CFGetTypeID(context) == CGContextGetTypeID()) {
         CGContextFlush(context);
         if (CFGetRetainCount(context) == 1) handle_drop(handle);

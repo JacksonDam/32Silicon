@@ -32,6 +32,7 @@ struct recording {
     uint32_t rec;
     int16_t frame[4];
     struct pic_state st;
+    int drawn;
     struct recording *next;
 };
 
@@ -50,6 +51,12 @@ static struct recording *recording_of(uint32_t rec)
 }
 
 int qd_pic_recording(uint32_t rec) { return recording_of(rec) != NULL; }
+
+int qd_pic_drawn(uint32_t rec)
+{
+    struct recording *r = recording_of(rec);
+    return r && r->drawn;
+}
 
 struct out {
     uint8_t *p;
@@ -335,6 +342,7 @@ static void write_state(struct recording *r, struct out *o, unsigned use)
 {
     struct pic_state *st = &r->st;
     uint32_t rec = r->rec;
+    r->drawn = 1;
     if (!st->hilite_written) out16(o, 0x001e);
     st->hilite_written = 1;
     if (use & USE_COLORS) {
