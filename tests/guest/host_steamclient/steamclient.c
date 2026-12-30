@@ -79,7 +79,7 @@ typedef struct {
 } strings_t;
 #pragma pack(pop)
 
-enum { UGC_SET_TAGS = 20, LEADERBOARD_ENTRY = 30, GET_ACHIEVEMENT = 6, SET_ACHIEVEMENT = 7, UPLOAD_SCORE = 31, FILE_DETAILS = 23, PUBLISH = 27, VOICE = 10 };
+enum { UGC_SET_TAGS = 20, LEADERBOARD_ENTRY = 30, GET_ACHIEVEMENT = 6, SET_ACHIEVEMENT = 7, MAKE_BOARD = 22, FIND_BOARD = 23, UPLOAD_SCORE = 31, ATTACH = 32, SET_USER_STAT = 4, SET_USER_ACHIEVEMENT = 7, STORE_USER = 9, FILE_DETAILS = 23, PUBLISH = 27, VOICE = 10 };
 
 static bool query_result(void *self, uint64_t query, uint32_t index, details_t *d)
 {
@@ -139,10 +139,10 @@ static int voice(void *self, bool compressed, void *data, uint32_t room, uint32_
     return compressed && !raw ? 3 : 4;
 }
 
-static void *ugc_methods[48], *stats_methods[48], *storage_methods[48], *user_methods[48];
+static void *ugc_methods[48], *stats_methods[48], *storage_methods[48], *user_methods[48], *server_stats_methods[16];
 static struct {
     void **vtable;
-} ugc = {ugc_methods}, stats = {stats_methods}, storage = {storage_methods}, user = {user_methods};
+} ugc = {ugc_methods}, stats = {stats_methods}, storage = {storage_methods}, user = {user_methods}, server_stats = {server_stats_methods};
 
 typedef struct {
     char key[256], value[256];
@@ -274,6 +274,48 @@ static uint64_t upload_score(void *self, uint64_t board, int method, int score, 
     return 5;
 }
 
+static uint64_t make_board(void *self, const char *name, int sort, int display)
+{
+    printf("Steam makes the board %s\n", name);
+    fflush(stdout);
+    return 6;
+}
+
+static uint64_t find_board(void *self, const char *name)
+{
+    printf("Steam looks for the board %s\n", name);
+    fflush(stdout);
+    return 7;
+}
+
+static uint64_t attach(void *self, uint64_t board, uint64_t file)
+{
+    printf("Steam attaches %llu to the score\n", (unsigned long long)file);
+    fflush(stdout);
+    return 8;
+}
+
+static bool set_user_stat(void *self, uint64_t player, const char *name, int value)
+{
+    printf("Steam sets %s of a player\n", name);
+    fflush(stdout);
+    return true;
+}
+
+static bool set_user_achievement(void *self, uint64_t player, const char *name)
+{
+    printf("Steam unlocks %s for a player\n", name);
+    fflush(stdout);
+    return true;
+}
+
+static uint64_t store_user(void *self, uint64_t player)
+{
+    printf("Steam stores a player's statistics\n");
+    fflush(stdout);
+    return 9;
+}
+
 static uint32_t subscribed(void *self) { return 2; }
 
 static uint32_t subscribed_items(void *self, uint64_t *items, uint32_t room)
@@ -294,12 +336,19 @@ static void *workshop(const char *version)
     stats_methods[LEADERBOARD_ENTRY] = leaderboard_entry;
     stats_methods[GET_ACHIEVEMENT] = get_achievement;
     stats_methods[SET_ACHIEVEMENT] = set_achievement;
+    stats_methods[MAKE_BOARD] = make_board;
+    stats_methods[FIND_BOARD] = find_board;
     stats_methods[UPLOAD_SCORE] = upload_score;
+    stats_methods[ATTACH] = attach;
+    server_stats_methods[SET_USER_STAT] = set_user_stat;
+    server_stats_methods[SET_USER_ACHIEVEMENT] = set_user_achievement;
+    server_stats_methods[STORE_USER] = store_user;
     storage_methods[FILE_DETAILS] = file_details;
     storage_methods[PUBLISH] = publish;
     user_methods[VOICE] = voice;
     if (!strcmp(version, "STEAMUGC_INTERFACE_VERSION003")) return &ugc;
     if (!strcmp(version, "STEAMUSERSTATS_INTERFACE_VERSION011")) return &stats;
+    if (!strcmp(version, "SteamGameServerStats001")) return &server_stats;
     if (!strcmp(version, "STEAMREMOTESTORAGE_INTERFACE_VERSION012")) return &storage;
     if (!strcmp(version, "SteamUser017")) return &user;
     if (!strcmp(version, "SteamMatchMakingServers002")) return &servers;

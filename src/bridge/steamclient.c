@@ -296,17 +296,27 @@ static int remote_storage(struct gcall *c, const char *method, const char *sig, 
     return 1;
 }
 
-/* What would change the player's statistics, achievements or scores: a test run says it did */
-static int keep_stats(struct gcall *c, const char *method)
+/* What would change the player's statistics, achievements or scores: a test run says it did, and gives no call to wait for */
+static int keep_stats(struct gcall *c, const struct method *m)
 {
     static const char *const changes[] = {"SetStat", "UpdateAvgRateStat", "SetAchievement", "SetGroupAchievement", "ClearAchievement", "ClearGroupAchievement",
-                                          "IndicateAchievementProgress", "StoreStats", "ResetAllStats", "UploadLeaderboardScore"};
+                                          "IndicateAchievementProgress", "StoreStats", "ResetAllStats", "UploadLeaderboardScore", "AttachLeaderboardUGC",
+                                          "SetUserStat", "UpdateUserAvgRateStat", "SetUserAchievement", "ClearUserAchievement", "StoreUserStats"};
     for (unsigned k = 0; k < sizeof(changes) / sizeof(changes[0]); ++k) {
-        if (strcmp(method, changes[k])) continue;
-        R64(c, !!strcmp(method, "UploadLeaderboardScore"));
+        if (strcmp(m->name, changes[k])) continue;
+        R64(c, m->sig[0] == 'b');
         return 1;
     }
     return 0;
+}
+
+/* A leaderboard that is not there is looked for, not made. */
+static unsigned without_making(const struct descriptor *d, unsigned slot)
+{
+    if (strcmp(d->methods[slot].name, "FindOrCreateLeaderboard")) return slot;
+    for (unsigned k = 0; k < d->count; ++k)
+        if (d->methods[k].name && !strcmp(d->methods[k].name, "FindLeaderboard")) return k;
+    return slot;
 }
 
 static uint64_t host_strings(uint32_t guest, struct string_array *out)
@@ -461,9 +471,13 @@ static void call_method(struct gcall *c)
     if (remote_dir() && !strncmp(ref.iface->version, "STEAMREMOTESTORAGE", 18) &&
         remote_storage(c, d->methods[ref.slot].name, sig, x))
         return;
-    if (remote_dir() && !strncmp(ref.iface->version, "STEAMUSERSTATS", 14) && keep_stats(c, d->methods[ref.slot].name)) return;
+    unsigned slot = ref.slot;
+    if (remote_dir() && (!strncmp(ref.iface->version, "STEAMUSERSTATS", 14) || !strncmp(ref.iface->version, "SteamGameServerStats", 20))) {
+        if (keep_stats(c, &d->methods[slot])) return;
+        slot = without_making(d, slot);
+    }
     void *host = proxies[index].host;
-    void *fn = (*(void ***)host)[ref.slot];
+    void *fn = (*(void ***)host)[slot];
     if (sig[0] == 'f' || sig[0] == 'd') {
         double r = ((float_method)fn)(host, x[0], x[1], x[2], x[3], x[4], x[5], x[6], f[0], f[1], f[2], f[3]);
         RD(c, sig[0] == 'f' ? (double)float_from_double(r) : r);

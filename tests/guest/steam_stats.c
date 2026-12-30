@@ -10,6 +10,11 @@ typedef void *(*create_fn)(const char *, int *);
 typedef bool (*get_fn)(void *, const char *, bool *);
 typedef bool (*set_fn)(void *, const char *);
 typedef uint64_t (*upload_fn)(void *, uint64_t, int, int, const int *, int);
+typedef uint64_t (*attach_fn)(void *, uint64_t, uint64_t);
+typedef uint64_t (*find_fn)(void *, const char *, int, int);
+typedef bool (*set_user_stat_fn)(void *, uint64_t, const char *, int);
+typedef bool (*set_user_fn)(void *, uint64_t, const char *);
+typedef uint64_t (*store_user_fn)(void *, uint64_t);
 
 int main(int argc, char **argv)
 {
@@ -32,5 +37,14 @@ int main(int argc, char **argv)
     printf(", has it %d\n", has);
     printf("set %d\n", ((set_fn)vtable[7])(stats, "SECOND"));
     printf("score %llu\n", (unsigned long long)((upload_fn)vtable[31])(stats, 1, 1, 4000, NULL, 0));
+    printf("attached %llu\n", (unsigned long long)((attach_fn)vtable[32])(stats, 1, 99));
+    fflush(stdout);
+    printf("board %llu\n", (unsigned long long)((find_fn)vtable[22])(stats, "NEW", 1, 1));
+    void *players = create("SteamGameServerStats001", &status);
+    if (!players) return 1;
+    vtable = *(void ***)players;
+    printf("a player's statistic %d", ((set_user_stat_fn)vtable[4])(players, 1, "KILLS", 3));
+    printf(", achievement %d", ((set_user_fn)vtable[7])(players, 1, "THIRD"));
+    printf(", stored %llu\n", (unsigned long long)((store_user_fn)vtable[9])(players, 1));
     return 0;
 }
