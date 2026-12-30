@@ -546,10 +546,11 @@ static uint32_t symbol_in(CFBundleRef b, CFStringRef name, int data)
         uint32_t address = loader_lookup_support(symbol);
         if (!address) address = bridge_lookup(symbol);
         if (address) return address;
-        void *host = data ? CFBundleGetDataPointerForName(b, name) : CFBundleGetFunctionPointerForName(b, name);
-        if (!host) return 0;
         char path[PATH_MAX];
         if (!bundle_path(b, path, sizeof(path))) path[0] = '\0';
+        if (strstr(path, "/JavaVM.framework")) return 0;
+        void *host = data ? CFBundleGetDataPointerForName(b, name) : CFBundleGetFunctionPointerForName(b, name);
+        if (!host) return 0;
         return bridge_resolve(symbol, path, 0);
     }
     struct gimage *image = cf_bundle_load(b);

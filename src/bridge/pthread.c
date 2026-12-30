@@ -827,7 +827,9 @@ static int start_thread(struct start_context *context, pthread_t *host, struct s
     pthread_cond_init(&context->ready, NULL);
     pthread_attr_t host_attr;
     pthread_attr_init(&host_attr);
-    pthread_attr_setstacksize(&host_attr, 1 << 20);
+    /* Java's code runs on the host's stack, with frames up to twice as large */
+    size_t host_stack = round_page(2 * (size_t)context->stack_size);
+    pthread_attr_setstacksize(&host_attr, host_stack > 1 << 20 ? host_stack : 1 << 20);
     if (context->detached) pthread_attr_setdetachstate(&host_attr, PTHREAD_CREATE_DETACHED);
     if (context->qos & 0xff) pthread_attr_set_qos_class_np(&host_attr, context->qos & 0xff, context->qos >> 8);
     int r = pthread_create(host, &host_attr, thread_main, context);

@@ -834,7 +834,7 @@ static int host_image_count;
 
 void s32_host_framework_preload(const char *path)
 {
-    if (strncmp(path, "/System/Library/", 16) || dlopen(path, RTLD_LAZY | RTLD_GLOBAL | RTLD_NOLOAD)) return;
+    if (strncmp(path, "/System/Library/", 16) || s32_is_java(path) || dlopen(path, RTLD_LAZY | RTLD_GLOBAL | RTLD_NOLOAD)) return;
     if (dlopen(path, RTLD_LAZY | RTLD_GLOBAL) && s32_host) s32_host->frameworks_loaded();
 }
 

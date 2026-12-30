@@ -72,9 +72,18 @@ static int linked(const char *path)
     return 0;
 }
 
+/* The Mac's Java framework only asks the user to install Java, so it is never opened. */
+int s32_is_java(const char *path)
+{
+    const char *inside = strstr(path, "/JavaVM.framework/"), *leaf = inside ? strrchr(path, '/') + 1 : NULL;
+    static const char *const names[] = {"JavaVM", "libjvm.dylib", "libjvm_compat.dylib", "libclient.dylib", "libserver.dylib", NULL};
+    return leaf && (listed(names, leaf, strlen(leaf)) || !strncmp(leaf, "libjvmlinkage", 13));
+}
+
 static uint32_t open_system(const char *path, int flags)
 {
     if (!loader_is_system_path(path)) return 0;
+    if (s32_is_java(path)) return flags & RTLD_NOLOAD && !linked(path) ? 0 : library_handle(NULL, "JavaVM");
     struct stat st;
     if (!stat(path, &st) && S_ISDIR(st.st_mode)) return 0;
     size_t length;
@@ -213,7 +222,7 @@ BRIDGE(b_dlopen_preflight)
     const char *framework = path ? framework_of(path, &length) : NULL, *slash = path ? strrchr(path, '/') : NULL;
     int found = path && loader_file_has_i386(path);
     if (!found && path && loader_is_system_path(path))
-        found = dlopen_preflight(path) || (framework ? listed(old_frameworks, framework, length) : slash && listed(old_dylibs, slash + 1, strlen(slash + 1)));
+        found = s32_is_java(path) || dlopen_preflight(path) || (framework ? listed(old_frameworks, framework, length) : slash && listed(old_dylibs, slash + 1, strlen(slash + 1)));
     if (!found) snprintf(problem, sizeof(problem), "dlopen_preflight(%s): image not found", path ? path : "");
     R32(c, (uint32_t)found);
 }
