@@ -1,0 +1,20 @@
+bind 0
+timeout 0: set 0, get 0, 0 s 12 us, whole structure 1
+timeout 1: set 0, get 0, 0 s 12 us, whole structure 1
+recv -1, EAGAIN, waited 1
+half a structure: -1 EINVAL
+too many microseconds: -1 EDOM
+linger: set 0, get 0, on 3
+interfaces: 0, some 1, loopback 1
+flags of lo0: 0, up 1, loopback 1
+address of lo0: 0, 127.0.0.1
+cloners: 0, some 1, named 1
+media of lo0: -1 EOPNOTSUPP
+preallocate: 0, got 1, size 0, blocks 1
+read advice: 0
+place on the disk: 0, known 1
+set size without privileges: -1 Permission denied
+lock 0, unlock 0
+path: 0, right
+no cache 0, read ahead 0, full sync 0
+waiting: 0 3, not blocking: 0 1

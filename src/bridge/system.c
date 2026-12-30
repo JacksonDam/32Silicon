@@ -25,6 +25,7 @@
 #include <mach/mach.h>
 #include <mach/mach_time.h>
 #include <mach/semaphore.h>
+#include <net/if.h>
 #include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
@@ -34,6 +35,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
+#include <sys/sockio.h>
 #include <sys/uio.h>
 #include <sys/resource.h>
 #include <sys/select.h>
@@ -1723,13 +1725,33 @@ BRIDGE(b_fcntl)
     int r;
     switch (cmd) {
     case F_GETPATH:
-        r = fcntl(fd, cmd, AP(c, 2));
-        break;
+    case F_GETPATH_NOFIRMLINK:
     case F_GETLK:
     case F_SETLK:
     case F_SETLKW:
+    case F_GETLKPID:
+    case F_OFD_GETLK:
+    case F_OFD_SETLK:
+    case F_OFD_SETLKW:
+    case F_PREALLOCATE:
+    case F_SETSIZE:
+    case F_RDADVISE:
+    case F_LOG2PHYS:
+    case F_LOG2PHYS_EXT:
+    case F_PUNCHHOLE:
+    case F_TRIM_ACTIVE_FILE:
+    case F_SPECULATIVE_READ:
         r = fcntl(fd, cmd, AP(c, 2));
         break;
+    case F_SETLKWTIMEOUT:
+    case F_OFD_SETLKWTIMEOUT: {
+        struct flocktimeout limited;
+        const uint32_t time = A(c, 2) + (uint32_t)sizeof(limited.fl);
+        memcpy(&limited.fl, AP(c, 2), sizeof(limited.fl));
+        limited.timeout = (struct timespec){(int32_t)gr32(time), (int32_t)gr32(time + 4)};
+        r = fcntl(fd, cmd, &limited);
+        break;
+    }
     default:
         r = fcntl(fd, cmd, (int)A(c, 2));
         break;
@@ -1737,12 +1759,50 @@ BRIDGE(b_fcntl)
     fail_errno(c, r);
 }
 
+enum {
+    G_SIOCGIFCONF = 0xc0086924u,  /* int, pointer */
+    G_SIOCGIFMEDIA = 0xc0286938u, /* ends in a pointer to int */
+    G_SIOCIFGCLONERS = 0xc00c6981u,
+    G_IFMEDIAREQ = 40,
+};
+
+static int interface_list(int fd, uint32_t g)
+{
+    struct ifconf list = {.ifc_len = (int)gr32(g)};
+    list.ifc_buf = gp(gr32(g + 4));
+    int r = ioctl(fd, SIOCGIFCONF, &list);
+    if (!r) gw32(g, (uint32_t)list.ifc_len);
+    return r;
+}
+
+static int interface_media(int fd, uint32_t g)
+{
+    struct ifmediareq media;
+    memset(&media, 0, sizeof(media));
+    memcpy(&media, g2h(g), G_IFMEDIAREQ - 4);
+    media.ifm_ulist = gp(gr32(g + G_IFMEDIAREQ - 4));
+    int r = ioctl(fd, SIOCGIFMEDIA, &media);
+    if (!r) memcpy(g2h(g), &media, G_IFMEDIAREQ - 4);
+    return r;
+}
+
 BRIDGE(b_ioctl)
 {
     unsigned long request = A(c, 1);
-    int r;
-    if ((request & IOC_INOUT) && IOCPARM_LEN(request)) r = ioctl((int)A(c, 0), request, AP(c, 2));
-    else r = ioctl((int)A(c, 0), request, (int)A(c, 2));
+    int fd = (int)A(c, 0), r;
+    if (request == G_SIOCGIFCONF) {
+        r = interface_list(fd, A(c, 2));
+    } else if (request == G_SIOCGIFMEDIA) {
+        r = interface_media(fd, A(c, 2));
+    } else if (request == G_SIOCIFGCLONERS) {
+        struct if_clonereq clones = {.ifcr_count = (int)gr32(A(c, 2) + 4), .ifcr_buffer = gp(gr32(A(c, 2) + 8))};
+        r = ioctl(fd, SIOCIFGCLONERS, &clones);
+        if (!r) gw32(A(c, 2), (uint32_t)clones.ifcr_total);
+    } else if ((request & IOC_INOUT) && IOCPARM_LEN(request)) {
+        r = ioctl(fd, request, AP(c, 2));
+    } else {
+        r = ioctl(fd, request, (int)A(c, 2));
+    }
     fail_errno(c, r);
 }
 

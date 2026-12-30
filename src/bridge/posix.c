@@ -927,14 +927,34 @@ BRIDGE(b_recvfrom)
     if (r >= 0 && A(c, 5)) gw32(A(c, 5), length);
     fail(c, (int)r);
 }
+/* the timeouts are the only options whose structure is larger on the host */
+static int timeout_option(struct gcall *c)
+{
+    return (int)A(c, 1) == SOL_SOCKET && ((int)A(c, 2) == SO_RCVTIMEO || (int)A(c, 2) == SO_SNDTIMEO);
+}
 BRIDGE(b_setsockopt)
 {
+    if (timeout_option(c) && A(c, 3) && A(c, 4) >= 8) {
+        struct timeval tv = {(int32_t)gr32(A(c, 3)), (int32_t)gr32(A(c, 3) + 4)};
+        fail(c, setsockopt((int)A(c, 0), SOL_SOCKET, (int)A(c, 2), &tv, sizeof(tv)));
+        return;
+    }
     fail(c, setsockopt((int)A(c, 0), (int)A(c, 1), (int)A(c, 2), AP(c, 3), (socklen_t)A(c, 4)));
 }
 BRIDGE(b_getsockopt)
 {
     socklen_t length = A(c, 4) ? gr32(A(c, 4)) : 0;
-    int r = getsockopt((int)A(c, 0), (int)A(c, 1), (int)A(c, 2), AP(c, 3), &length);
+    int r;
+    if (timeout_option(c) && A(c, 3) && A(c, 4)) {
+        struct timeval tv = {0, 0};
+        socklen_t size = sizeof(tv);
+        r = getsockopt((int)A(c, 0), SOL_SOCKET, (int)A(c, 2), &tv, &size);
+        int32_t narrow[2] = {(int32_t)tv.tv_sec, tv.tv_usec};
+        if (length > sizeof(narrow)) length = sizeof(narrow);
+        if (!r) memcpy(AP(c, 3), narrow, length);
+    } else {
+        r = getsockopt((int)A(c, 0), (int)A(c, 1), (int)A(c, 2), AP(c, 3), &length);
+    }
     if (!r && A(c, 4)) gw32(A(c, 4), length);
     fail(c, r);
 }
