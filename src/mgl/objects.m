@@ -3001,6 +3001,8 @@ void mgl_glRenderbufferStorageMultisample(GLenum target, GLsizei samples, GLenum
         mgl_error(ctx, GL_INVALID_ENUM);
         return;
     }
+    /* a program that looks for the most samples stops at the error, one that does not look still gets a buffer */
+    if (samples > 4) mgl_error(ctx, GL_INVALID_OPERATION);
     int count = sample_count_for(ctx, samples < 4 ? samples : 4);
     if (t->mtl && t->format == f && t->levels[0].width == w && t->levels[0].height == h && t->samples == count) return;
     if (t->mtl) mgl_texture_retire_metal(ctx, t);

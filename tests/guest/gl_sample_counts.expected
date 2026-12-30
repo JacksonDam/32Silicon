@@ -3,5 +3,5 @@ max 4
 2: texture 0 2, renderbuffer 0 2
 3: texture 0 4, renderbuffer 0 4
 4: texture 0 4, renderbuffer 0 4
-5: texture 502 0
-6: texture 502 0
+5: texture 502 0, renderbuffer 502 0
+6: texture 502 0, renderbuffer 502 0

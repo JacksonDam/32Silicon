@@ -34,15 +34,12 @@ int main(void)
         glGetTexLevelParameteriv(TEXTURE_2D_MULTISAMPLE, 0, TEXTURE_SAMPLES, &in_texture);
         glGetError();
         printf("%d: texture %x %d", asked, error, error ? 0 : in_texture);
-        if (asked <= most) {
-            names(1, &buffer);
-            bind(GL_RENDERBUFFER_EXT, buffer);
-            storage(GL_RENDERBUFFER_EXT, asked, GL_RGBA8, 64, 64);
-            error = glGetError();
-            parameter(GL_RENDERBUFFER_EXT, GL_RENDERBUFFER_SAMPLES_EXT, &in_buffer);
-            printf(", renderbuffer %x %d", error, in_buffer);
-        }
-        printf("\n");
+        names(1, &buffer);
+        bind(GL_RENDERBUFFER_EXT, buffer);
+        storage(GL_RENDERBUFFER_EXT, asked, GL_RGBA8, 64, 64);
+        error = glGetError();
+        parameter(GL_RENDERBUFFER_EXT, GL_RENDERBUFFER_SAMPLES_EXT, &in_buffer);
+        printf(", renderbuffer %x %d\n", error, error ? 0 : in_buffer);
     }
     return 0;
 }
