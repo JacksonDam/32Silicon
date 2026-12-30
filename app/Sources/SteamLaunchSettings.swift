@@ -5,13 +5,7 @@ import Foundation
 enum SteamLaunchSettings {
     static func addMissingFolders(for app: URL) throws {
         let app = app.standardizedFileURL
-        var directory = app.deletingLastPathComponent()
-        while directory.deletingLastPathComponent().lastPathComponent != "common" {
-            guard directory.pathComponents.count > 2 else { return }
-            directory = directory.deletingLastPathComponent()
-        }
-        let steamapps = directory.deletingLastPathComponent().deletingLastPathComponent()
-        guard steamapps.lastPathComponent == "steamapps" else { return }
+        guard let (directory, steamapps) = SteamLibrary.installation(of: app) else { return }
         let ids = SteamLibrary.appIDs(installedIn: directory.lastPathComponent, of: steamapps)
         let place = app.pathComponents.dropFirst(directory.pathComponents.count)
         for launch in ids.flatMap(launches) {

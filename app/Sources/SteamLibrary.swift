@@ -165,6 +165,22 @@ enum SteamLibrary {
         return games
     }
 
+    /// The folder Steam installed the game in, and the library's `steamapps`.
+    static func installation(of app: URL) -> (directory: URL, steamapps: URL)? {
+        var directory = app.standardizedFileURL.deletingLastPathComponent()
+        while directory.deletingLastPathComponent().lastPathComponent != "common" {
+            guard directory.pathComponents.count > 2 else { return nil }
+            directory = directory.deletingLastPathComponent()
+        }
+        let steamapps = directory.deletingLastPathComponent().deletingLastPathComponent()
+        return steamapps.lastPathComponent == "steamapps" ? (directory, steamapps) : nil
+    }
+
+    static func language(of id: UInt32, in steamapps: URL) -> String? {
+        (try? String(contentsOf: steamapps.appendingPathComponent("appmanifest_\(id).acf"), encoding: .utf8))
+            .flatMap { value("language", in: $0) }
+    }
+
     static func appIDs(installedIn folder: String, of steamapps: URL) -> [UInt32] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: steamapps.path)) ?? []
         return names.sorted().compactMap { name in
@@ -316,6 +332,8 @@ enum SteamPatcher {
         guard let info = BundleInfo(source), let executableName = info.executableName else {
             throw ToolError("\(source.lastPathComponent) can't be read.")
         }
+
+        try SteamLanguageFiles.addMissing(for: game, progress: progress)
 
         let parent = app.deletingLastPathComponent()
         let base = app.deletingPathExtension().lastPathComponent

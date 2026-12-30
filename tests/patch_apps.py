@@ -1219,6 +1219,77 @@ def check_launch_folder(shop):
     print('launch folder passed')
 
 
+STEAM = r'''#!/bin/sh
+here=$(dirname "$0")
+[ "$1" = +download_depot ] || while :; do sleep 1; done
+echo "$2 $3" >> "$here/asked"
+log="$here/../../../../logs/console_log.txt"
+folder="$here/steamapps/content/app_$2/depot_$3"
+case $(cat "$here/answer") in
+refuse) echo "[today] Depot download failed : missing license for depot (No subscription) " >> "$log" ;;
+send)
+    mkdir -p "$folder/pc/$(cat "$here/folder")/deep"
+    echo words > "$folder/pc/$(cat "$here/folder")/deep/file.sds"
+    touch "$here/steamapps/content/app_$2/state_$2_$3.patch"
+    printf '%s\n' "[today] Depot download complete : \"$here\\steamapps\\content\\app_$2\\depot_$3\" (manifest 1) " >> "$log" ;;
+esac
+'''
+
+
+def check_language_files(shop):
+    """language files that Steam leaves out are asked for when the game is patched"""
+    program = shop.build('languages', 'int main(void) { return 0; }\n', room='400')
+    app = shop.app('Mafia II', program).parent
+    files = app.parent / 'Mafia2Data/pc'
+    (files / 'sds').mkdir(parents=True)
+    steam = shop.root / 'steam/Steam.AppBundle/Steam/Contents/MacOS'
+    steam.mkdir(parents=True)
+    (steam / 'steam_osx').write_text(STEAM)
+    (steam / 'steam_osx').chmod(0o755)
+    (shop.root / 'steam/logs').mkdir()
+    old = '[before] Depot download complete : "depot_50153" (manifest 1)\n[before] Depot download failed : earlier\n'
+    (shop.root / 'steam/logs/console_log.txt').write_text(old)
+    content = steam / 'steamapps/content/app_50130'
+
+    def patch(language, folder, answer):
+        (app.parents[2] / 'appmanifest_50130.acf').write_text(
+            '"AppState"\n{\n\t"appid"\t\t"50130"\n\t"name"\t\t"Mafia II (Classic)"\n\t"installdir"\t\t"Mafia II"\n'
+            f'\t"UserConfig"\n\t{{\n\t\t"language"\t\t"{language}"\n\t}}\n}}\n')
+        (steam / 'folder').write_text(folder)
+        (steam / 'answer').write_text(answer)
+        (steam / 'asked').write_text('')
+        result = subprocess.run([TOOL, '--patch', app], env=dict(shop.env, S32_STEAM_PATIENCE='2'), capture_output=True, text=True, timeout=45)
+        patched = app.with_name('Mafia II.app.bak').exists()
+        if patched != (result.returncode == 0):
+            raise SystemExit(f'{language}, {answer}: status {result.returncode}, patched {patched}\n{result.stdout}{result.stderr}')
+        if patched:
+            shop.run(TOOL, '--restore', app)
+        there = sorted(f.name for f in files.iterdir())
+        for name in there[1:]:
+            if (files / name / 'deep/file.sds').read_text() != 'words\n':
+                raise SystemExit(f'{name} is not whole')
+        return (steam / 'asked').read_text().strip(), there, sorted(f.name for f in content.glob('*')), result.stderr.strip()
+
+    def expect(what, found, asked, there, left=(), says=''):
+        if found[:3] != (asked, ['sds', *there], list(left)) or (says not in found[3] if says else found[3]):
+            raise SystemExit(f'{what}: {found}')
+
+    expect('without Steam', patch('spanish', 'sds_spa', 'send'), '', [], says='Open Steam and sign in')
+    running = subprocess.Popen([steam / 'steam_osx'])
+    try:
+        expect('refused', patch('spanish', 'sds_spa', 'refuse'), '50130 50153', [], says='missing license for depot (No subscription)')
+        expect('no answer', patch('spanish', 'sds_spa', 'wait'), '50130 50153', [], says='signed in and online')
+        expect('spanish', patch('spanish', 'sds_spa', 'send'), '50130 50153', ['sds_spa'])
+        expect('there already', patch('spanish', 'sds_spa', 'refuse'), '', ['sds_spa'])
+        (content / 'depot_50154').mkdir(parents=True)
+        expect('a language the game lacks', patch('japanese', 'sds_en', 'send'), '50130 50154', ['sds_en', 'sds_spa'],
+               ['depot_50154', 'state_50130_50154.patch'])
+    finally:
+        running.kill()
+        running.wait()
+    print('language files passed')
+
+
 INSTALLER = r'''#include <libgen.h>
 #include <stdio.h>
 #include <string.h>
@@ -1298,7 +1369,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
