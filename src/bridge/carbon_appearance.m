@@ -235,10 +235,26 @@ static uint32_t shape_out(uint32_t slot, HIShapeRef shape)
     return 0;
 }
 
+/* macOS 27 calls the backgrounds of dialogs white here, and draws them grey */
+static OSStatus brush_color(ThemeBrush brush, SInt16 depth, Boolean color, RGBColor *rgb)
+{
+    OSStatus err = GetThemeBrushAsColor(brush, depth, color, rgb);
+    CGColorRef drawn = NULL;
+    if (err != noErr || (rgb->red & rgb->green & rgb->blue) != 0xFFFF || HIThemeBrushCreateCGColor(brush, &drawn) != noErr || !drawn) return err;
+    const CGFloat *v = CGColorGetComponents(drawn);
+    if (v && CGColorGetNumberOfComponents(drawn) == 4) {
+        rgb->red = (uint16_t)lround(v[0] * 0xFFFF);
+        rgb->green = (uint16_t)lround(v[1] * 0xFFFF);
+        rgb->blue = (uint16_t)lround(v[2] * 0xFFFF);
+    }
+    CGColorRelease(drawn);
+    return err;
+}
+
 BRIDGE(b_GetThemeBrushAsColor)
 {
     RGBColor rgb = {0, 0, 0};
-    OSStatus err = GetThemeBrushAsColor((ThemeBrush)(int16_t)A(c, 0), (SInt16)A(c, 1), (uint8_t)A(c, 2), &rgb);
+    OSStatus err = brush_color((ThemeBrush)(int16_t)A(c, 0), (SInt16)A(c, 1), (uint8_t)A(c, 2), &rgb);
     if (A(c, 3) && err == noErr) {
         gw16(A(c, 3), rgb.red);
         gw16(A(c, 3) + 2, rgb.green);
@@ -1919,7 +1935,7 @@ BRIDGE(b_GetThemeTextDimensions)
 int ctl_theme_brush_rgb(int16_t brush, uint16_t rgb[3])
 {
     RGBColor color;
-    if (GetThemeBrushAsColor(brush, 32, true, &color) != noErr) return 0;
+    if (brush_color(brush, 32, true, &color) != noErr) return 0;
     rgb[0] = color.red;
     rgb[1] = color.green;
     rgb[2] = color.blue;
