@@ -796,9 +796,33 @@ static void place_shield(void)
     [shield setFrame:main_display_frame() display:NO];
     if (s32_headless()) return;
     place_bars(game);
-    [shield setLevel:game ? [game level] : NSNormalWindowLevel];
+    NSInteger level = game ? [game level] : NSNormalWindowLevel;
+    if ([shield level] != level) [shield setLevel:level]; /* also brings it to the front of its level, and that may come later than the order */
     if (game) [shield orderWindow:NSWindowBelow relativeTo:[game windowNumber]];
     else [shield orderFront:nil];
+}
+
+/* When a program becomes active, macOS can bring its windows forward in another order after place_shield. */
+static void check_order(void)
+{
+    static int checking;
+    NSWindow *game = shield_on && !checking && !s32_headless() ? largest_window() : nil;
+    if (!game) return;
+    for (NSNumber *number in [NSWindow windowNumbersWithOptions:0]) {
+        if ([number integerValue] == [game windowNumber]) return;
+        if ([number integerValue] != [shield windowNumber]) continue;
+        s32_debug("display: the black cover was in front of the program's window");
+        checking = 1;
+        place_shield();
+        checking = 0;
+        return;
+    }
+}
+
+static void check_order_soon(void)
+{
+    static const double after[] = {0, 0.1, 0.5, 2};
+    for (int k = 0; k < 4; ++k) s32_main_turn_after(after[k], ^{ check_order(); });
 }
 
 void s32_display_order_cover(void)
@@ -818,9 +842,12 @@ static void show_shield(int on)
         if (!shield) {
             [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:nil
                                                                queue:nil usingBlock:^(NSNotification *n) { place_shield(); }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification object:nil
+                                                               queue:nil usingBlock:^(NSNotification *n) { check_order_soon(); }];
             shield = black_window();
         }
         place_shield();
+        check_order_soon();
     });
 }
 
@@ -859,6 +886,7 @@ void s32_display_check_cover(void)
     }
     if (strip) follow_menu_bar();
     if (shield_on) place_bars(largest_window());
+    if (shield_on) check_order();
     if (now == covered) return;
     covered = now;
     if (!captured) show_shield(covered);
