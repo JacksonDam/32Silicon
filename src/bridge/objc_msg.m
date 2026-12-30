@@ -3262,6 +3262,16 @@ BRIDGE(b_escape)
     }
 }
 
+BRIDGE(b_note_caught)
+{
+    if (!s32_record_noting()) return;
+    id exception = objc_from_guest(A(c, 0));
+    if ([exception isKindOfClass:[NSException class]])
+        s32_record_note("threw the exception %s: %s", [[exception name] UTF8String], [[exception reason] UTF8String]);
+    else
+        s32_record_note("threw an object of the class %s", exception ? object_getClassName(exception) : "nil");
+}
+
 BRIDGE(b_report_uncaught)
 {
     id exception = objc_from_guest(A(c, 0));
@@ -4624,6 +4634,7 @@ static const struct bridge_def objc_msg_bridges[] = {
     BFN("__objc_msgForward", b_forward),
     BFN("__objc_msgForward_stret", b_forward_stret),
     BFN("_s32_objc_report_uncaught", b_report_uncaught),
+    BFN("_s32_objc_note_caught", b_note_caught),
 };
 
 void objc_msg_register(void)

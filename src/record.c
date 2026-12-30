@@ -431,10 +431,12 @@ void s32_record_missing_library(const char *name, const char *library)
     pthread_mutex_unlock(&lock);
 }
 
+int s32_record_noting(void) { return r.started && r.frames <= SETTLED; }
+
 /* What did not work before a program gave up. Kept until it has drawn for a while, printed when it ends early. */
 void s32_record_note(const char *format, ...)
 {
-    if (!r.started || r.frames > SETTLED) return;
+    if (!s32_record_noting()) return;
     int saved = errno;
     char text[TEXT];
     va_list arguments;

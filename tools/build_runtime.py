@@ -269,7 +269,7 @@ def libraries():
             'install': '/usr/lib/libgcc_s.1.dylib',
             'sources': [os.path.join(unwind, 'src', f) for f in
                         ('UnwindLevel1.c', 'UnwindLevel1-gcc-ext.c', 'libuwind.cxx',
-                         'Registers.s', 'unw_getcontext.s')],
+                         'Registers.s', 'unw_getcontext.s')] + [os.path.join(ROOT, 'runtime', 'unwind', 'raise.S')],
             'flags': ['-I' + os.path.join(unwind, 'include'), '-I' + os.path.join(unwind, 'src')],
             'cxxflags': ['-std=gnu++98', '-fno-rtti'],
             'links': [],
@@ -284,7 +284,7 @@ def libraries():
                          'private_typeinfo', 'stdlib_exception', 'stdlib_new_delete', 'stdlib_stdexcept',
                          'stdlib_typeinfo')],
             'flags': [],
-            'cxxflags': llvm + ['-D_LIBCXXABI_BUILDING_LIBRARY'],
+            'cxxflags': llvm + ['-D_LIBCXXABI_BUILDING_LIBRARY', '-D_Unwind_RaiseException=s32_raise_exception'],
             'links': ['libgcc_s.1.dylib'],
         },
         {

@@ -13,6 +13,7 @@ extern SEL sel_registerName(const char *name);
 extern int s32_objc_nesting(void);
 extern void s32_objc_escape(id exception, int handler_depth);
 extern void s32_objc_report_uncaught(id exception);
+extern void s32_objc_note_caught(id exception);
 
 typedef struct {
     int buf[18];
@@ -76,6 +77,7 @@ void objc_exception_throw(id exception)
         s32_objc_report_uncaught(exception);
         abort();
     }
+    s32_objc_note_caught(exception);
     int depth = (int)(intptr_t)data->pointers[2];
     if (depth != s32_objc_nesting()) s32_objc_escape(exception, depth);
     set_top(data->pointers[1]);

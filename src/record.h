@@ -6,6 +6,7 @@ int s32_record_missing(const char *name);
 void s32_record_missing_library(const char *name, const char *library);
 void s32_record_frame(void);
 void s32_record_window(const char *title, int width, int height);
+int s32_record_noting(void);
 void s32_record_opengl(void);
 void s32_record_note(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void s32_record_alert(const char *message, const char *detail);

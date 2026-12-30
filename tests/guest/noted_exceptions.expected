@@ -1,0 +1,20 @@
+tidied
+0: no renderer
+tidied
+1: failure 7
+tidied
+2: intro.cmo
+tidied
+3: number 5
+tidied
+4: out of range
+tidied
+5: no sound
+tidied
+ended with 3
+threw the C++ exception std::runtime_error: no renderer
+threw the C++ exception engine::Failure
+threw the C++ exception Missing: intro.cmo
+threw the C++ exception i
+threw the C++ exception std::out_of_range: vector::_M_range_check
+threw the C++ exception const char *: no sound
