@@ -124,6 +124,42 @@ static void calls(Taker *taker)
     [invocation invoke];
 }
 
+@interface NSData (Later)
+- (void)enumerateByteRangesUsingBlock:(void (^)(const void *bytes, NSRange range, BOOL *stop))block;
+@end
+
+static void as_objects(void)
+{
+    int from = 3;
+    void (^block)(void) = [[^{ printf("ran %d\n", from); } copy] autorelease], (^plain)(void) = ^{ printf("ran\n"); };
+    NSMutableArray *list = [NSMutableArray arrayWithObjects:@"a", block, plain, nil];
+    printf("contains %d, at %d and %d", [list containsObject:block], (int)[list indexOfObject:block], (int)[list indexOfObject:plain]);
+    printf(", the same %d\n", [list objectAtIndex:1] == (id)block);
+    [list removeObject:block];
+    NSMutableSet *set = [NSMutableSet setWithObject:block];
+    [set addObject:block];
+    printf("left %d, in the set %d\n", (int)[list count], (int)[set count]);
+    ((void (^)(void))[set anyObject])();
+    for (int round = 0; round < 3; ++round) {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        int sum = 0;
+        for (int k = 0; k < 200; ++k) {
+            int (^add)(int) = [^(int x) { return x + k; } copy];
+            [list addObject:add];
+            sum += ((int (^)(int))[list lastObject])(1);
+            [list removeObject:add];
+            [add release];
+        }
+        [pool release];
+        printf("%d%s", sum, round < 2 ? " " : "");
+    }
+    printf(", left %d\n", (int)[list count]);
+
+    [[NSData dataWithBytes:"hello" length:5] enumerateByteRangesUsingBlock:^(const void *bytes, NSRange range, BOOL *stop) {
+        printf("bytes %d to %d: %.*s\n", (int)range.location, (int)NSMaxRange(range), (int)range.length, (const char *)bytes);
+    }];
+}
+
 static void of_cocoa(Taker *taker)
 {
     char path[] = "/tmp/objc_block_types.XXXXXX";
@@ -148,6 +184,7 @@ int main(void)
     enumerations(@"The quick brown fox");
     kept_blocks();
     calls(taker);
+    as_objects();
     of_cocoa(taker);
     [pool drain];
     return 0;

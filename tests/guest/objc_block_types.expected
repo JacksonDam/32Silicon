@@ -23,6 +23,11 @@ asked 3 4 2.5
 made 13
 performed 5
 invoked 5
+contains 1, at 1 and 2, the same 1
+left 2, in the set 1
+ran 3
+20100 20100 20100, left 2
+bytes 0 to 5: hello
 answer 10
 data 10
 complete, error 0

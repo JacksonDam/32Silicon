@@ -1409,15 +1409,27 @@ int objc_guest_owns(uint32_t value)
     return guest_block(value) || gclass_at(gr32(value)) || objc_class_host(value) || objc_const_string(value);
 }
 
+extern id objc_initWeak(id *location, id value);
+extern id objc_loadWeakRetained(id *location);
+extern void objc_destroyWeak(id *location);
+
 @interface S32GuestBlock : NSObject {
 @public
     uint32_t block;
+    id host; /* weak: the block that this Mac got for it, which the program's block is again when it comes a second time */
 }
 @end
+
+static struct umap holders;
 
 @implementation S32GuestBlock
 - (void)dealloc
 {
+    uint64_t v;
+    s32_rlock_lock(&objc_lock);
+    if (umap_get(&holders, block, &v) && v == (uintptr_t)self) umap_del(&holders, block);
+    s32_rlock_unlock(&objc_lock);
+    objc_destroyWeak(&host);
     if (block && block_symbols[4]) cpu_call(block_symbols[4], &block, 1);
     [super dealloc];
 }
@@ -1439,6 +1451,7 @@ struct block_shape {
     uint32_t gpointee_size[BLOCK_ARGS], hpointee_size[BLOCK_ARGS];
     uint32_t offset[BLOCK_ARGS], bytes;
     uint8_t maybe_wide[BLOCK_ARGS];                     /* an integer that may be a long here */
+    uint8_t bytes_of_range[BLOCK_ARGS];                 /* const void *, with the NSRange that says how many bytes */
 };
 
 struct host_block_head {
@@ -1505,6 +1518,7 @@ static struct block_shape *make_shape(const char *signature, int from_guest)
         list[i - 1] = type;
         s->offset[i] = s->bytes;
         s->bytes += kind == '[' ? 4 : (otype_size(s->guest[i], 1, NULL) + 3) & ~3u;
+        s->bytes_of_range[i] = !strncmp(parts[i], "r^v", 3) && i + 1 < n && !strncmp(otype_skip_qualifiers(parts[i + 1]), "{_NSRange=", 10);
         if (kind == '^' && s->host[i][1] != 'v' && s->host[i][1] != '?') {
             s->gpointee[i] = s->guest[i] + 1;
             s->hpointee[i] = s->host[i] + 1;
@@ -1558,6 +1572,11 @@ static void run_guest_block(const struct block_shape *s, uint32_t block, void **
                 otype_h2g(s->hpointee[i], pointer, s->gpointee[i], g2h(temps[i]));
             }
             memcpy(to + s->offset[i], &temps[i], 4);
+        } else if (pointer && !h_in_guest(pointer) && s->bytes_of_range[i]) {
+            NSRange range;
+            memcpy(&range, in[i], sizeof(range));
+            const uint32_t bytes = objc_guest_bytes(pointer, range.length);
+            memcpy(to + s->offset[i], &bytes, 4);
         } else if (s->maybe_wide[i]) {
             uint64_t wide;
             memcpy(&wide, value, sizeof(wide));
@@ -1623,6 +1642,11 @@ id objc_host_block(uint32_t value)
     const struct guest_block_head *head = g2h(value);
     if (host_block_invoke && (head->invoke == host_block_invoke || head->invoke == host_block_invoke_memory))
         return (id)(uintptr_t)head->host;
+    uint64_t v;
+    s32_rlock_lock(&objc_lock);
+    id known = umap_get(&holders, value, &v) ? objc_loadWeakRetained(&((S32GuestBlock *)(uintptr_t)v)->host) : nil;
+    s32_rlock_unlock(&objc_lock);
+    if (known) return [known autorelease];
     S32GuestBlock *holder = [[S32GuestBlock alloc] init];
     holder->block = (uint32_t)cpu_call(block_symbols[3], &value, 1);
     uint32_t flags = gr32(value + 4), descriptor = gr32(value + 16), signature = 0;
@@ -1637,6 +1661,10 @@ id objc_host_block(uint32_t value)
     struct host_block_head *made = (struct host_block_head *)copy;
     __atomic_store_n(&plain_invoke, made->invoke, __ATOMIC_RELEASE);
     if (shape && made->holder == holder) made->invoke = shape->code;
+    objc_initWeak(&holder->host, copy);
+    s32_rlock_lock(&objc_lock);
+    umap_put(&holders, holder->block, (uintptr_t)holder);
+    s32_rlock_unlock(&objc_lock);
     [holder release];
     return copy;
 }
