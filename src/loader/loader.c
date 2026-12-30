@@ -1284,6 +1284,11 @@ static int in_runtime_directory(const char *path)
     return directory && !strncmp(path, directory, length) && path[length] == '/';
 }
 
+static struct gimage *system_support;
+
+/* what libs32.dylib has of the system's libraries, which a program can also ask for by their handles */
+uint32_t loader_lookup_support(const char *name) { return system_support ? loader_lookup(system_support, name) : 0; }
+
 static uint32_t lookup_runtime(const char *name)
 {
     for (struct gimage *image = loader_images; image; image = image->next) {
@@ -1849,7 +1854,7 @@ int loader_load_main(const char *path)
     if (runtime) {
         char *support = existing_i386(join_path(runtime, "libs32.dylib"));
         if (support) {
-            struct gimage *library = open_image(support, image, 0);
+            struct gimage *library = system_support = open_image(support, image, 0);
             free(support);
             if (!library || load_dependencies(library) != 0) return -1;
         }

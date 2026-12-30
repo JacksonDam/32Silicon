@@ -229,7 +229,8 @@ static int offers(uint32_t index, const char *name)
 
 static uint32_t system_symbol(const char *symbol, int constants)
 {
-    uint32_t address = bridge_lookup(symbol);
+    uint32_t address = loader_lookup_support(symbol);
+    if (!address) address = bridge_lookup(symbol);
     if (!address && constants) address = s32_host_open()->recorded_constant(symbol);
     if (!address && constants) address = s32_host_open()->string_constant(symbol);
     if (!address && constants) address = s32_host_scalar_constant(symbol);
@@ -252,7 +253,7 @@ BRIDGE(b_dlsym)
     } else if (image) {
         address = loader_lookup_with_linked(image, symbol);
         if (!address && image == loader_main) address = loader_lookup_global(symbol);
-        if (!address) address = bridge_lookup(symbol);
+        if (!address) address = system_symbol(symbol, 0);
     } else if (handle >= HANDLE_HOST && handle < HANDLE_HOST + library_count) {
         if (offers(handle - HANDLE_HOST, name)) address = system_symbol(symbol, 1);
     } else if (handle == G_NEXT || handle == G_SELF) {

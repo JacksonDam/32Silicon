@@ -532,7 +532,8 @@ static uint32_t symbol_in(CFBundleRef b, CFStringRef name, int data)
     symbol[0] = '_';
     if (!CFStringGetCString(name, symbol + 1, sizeof(symbol) - 1, kCFStringEncodingUTF8)) return 0;
     if (is_system_bundle(b)) {
-        uint32_t address = bridge_lookup(symbol);
+        uint32_t address = loader_lookup_support(symbol);
+        if (!address) address = bridge_lookup(symbol);
         if (address) return address;
         void *host = data ? CFBundleGetDataPointerForName(b, name) : CFBundleGetFunctionPointerForName(b, name);
         if (!host) return 0;

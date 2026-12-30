@@ -1,0 +1,4 @@
+libobjc.A.dylib: 1 1 1, NSObject, nothing of zlib
+libobjc.dylib: 1 1 1, NSObject, nothing of zlib
+libSystem: 9 5 3 1, longjmp 1, _Block_copy 1
+NSAddImage: longjmp 1

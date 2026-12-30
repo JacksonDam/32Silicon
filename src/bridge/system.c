@@ -1015,7 +1015,8 @@ static uint32_t lookup_in_image(uint32_t header, const char *name)
 {
     if (!name) return 0;
     struct gimage *image = is_host_image(header) ? NULL : module_image(header);
-    uint32_t address = is_host_image(header) ? bridge_lookup(name) : image ? loader_lookup(image, name) : 0;
+    uint32_t address = is_host_image(header) ? loader_lookup_support(name) : image ? loader_lookup(image, name) : 0;
+    if (!address && is_host_image(header)) address = bridge_lookup(name);
     if (!address && is_host_image(header)) address = s32_host_open()->recorded_constant(name);
     if (!address && is_host_image(header)) address = s32_host_open()->string_constant(name);
     if (!address && is_host_image(header)) address = s32_host_scalar_constant(name);

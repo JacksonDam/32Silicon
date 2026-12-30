@@ -139,6 +139,7 @@ void loader_run_terminators(void);
 uint32_t loader_lookup(struct gimage *image, const char *name);
 uint32_t loader_lookup_with_linked(struct gimage *image, const char *name);
 uint32_t loader_lookup_global(const char *name);
+uint32_t loader_lookup_support(const char *name);
 const struct gsection *loader_section(const struct gimage *image, const char *segname,
                                       const char *sectname);
 struct gimage *loader_image_at(uint32_t address);
