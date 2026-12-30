@@ -340,6 +340,19 @@ static NSSize inverse(NSSize scale) { return NSMakeSize(1 / scale.width, 1 / sca
 - (NSRect)s32_modeConvertRectFromBacking:(NSRect)r { return rect_times(r, both(1 / s32_display_scale())); }
 @end
 
+@interface NSWindow (S32Mode)
+- (NSPoint)s32_modeConvertScreenToBase:(NSPoint)p;
+@end
+
+static NSPoint pointer_in(NSWindow *told, NSWindow *window, NSPoint p)
+{
+    p = s32_guest_screen_point(window ? [window convertPointToScreen:p] : p);
+    double x = p.x, height = mode_size().height, y = height - p.y;
+    s32_display_hold_pointer(&x, &y);
+    p = NSMakePoint(x, height - y);
+    return told ? [told s32_modeConvertScreenToBase:p] : p;
+}
+
 /* A full screen context has no window on a real Mac, and its events are at a point of the screen. */
 @implementation NSEvent (S32Mode)
 - (NSWindow *)s32_modeWindow
@@ -349,13 +362,7 @@ static NSSize inverse(NSSize scale) { return NSMakeSize(1 / scale.width, 1 / sca
 }
 - (NSPoint)s32_modeLocationInWindow
 {
-    NSPoint p = [self locationInWindow];
-    NSWindow *window = [self window];
-    S32ModeWindow *state = state_of(window);
-    p = state ? times(p, inverse(state->scale)) : s32_guest_screen_point(window ? [window convertPointToScreen:p] : p);
-    double x = p.x, height = mode_size().height, y = height - p.y;
-    s32_display_hold_pointer(&x, &y);
-    return NSMakePoint(x, height - y);
+    return pointer_in([self s32_modeWindow], [self window], [self locationInWindow]);
 }
 @end
 
@@ -397,7 +404,7 @@ static NSRect rect_between(NSRect r, NSPoint (*convert)(NSPoint p))
 - (NSRect)s32_modeConvertRectFromBacking:(NSRect)r { return r; }
 - (NSPoint)s32_modeMouseLocation
 {
-    return times([self mouseLocationOutsideOfEventStream], inverse(scale_of(self)));
+    return pointer_in(self, self, [self mouseLocationOutsideOfEventStream]);
 }
 @end
 

@@ -1,0 +1,21 @@
+window at 0,0 of 800x600
+click at 20,550 from the top left: in the window 20,50, in the view 20,50, on the screen 20,50
+click at 790,10 from the top left: in the window 790,590, in the view 790,590, on the screen 790,590
+click at 400,300 from the top left: in the window 400,300, in the view 400,300, on the screen 400,300
+click at 400,40 from the top left: in the window 400,560, in the view 400,560, on the screen 400,560
+click at -30,300 from the top left: in the window 0,300, in the view 0,300, on the screen 0,300
+click at 830,300 from the top left: in the window 799,300, in the view 799,300, on the screen 799,300
+window at -100,-50 of 1000x700
+click at 20,550 from the top left: in the window 120,100, in the view 120,100, on the screen 20,50
+click at 790,10 from the top left: in the window 890,640, in the view 890,640, on the screen 790,590
+click at 400,300 from the top left: in the window 500,350, in the view 500,350, on the screen 400,300
+click at 400,40 from the top left: in the window 500,610, in the view 500,610, on the screen 400,560
+click at -30,300 from the top left: in the window 100,350, in the view 100,350, on the screen 0,300
+click at 830,300 from the top left: in the window 899,350, in the view 899,350, on the screen 799,300
+window at 0,-300 of 900x900
+click at 20,550 from the top left: in the window 20,350, in the view 20,350, on the screen 20,50
+click at 790,10 from the top left: in the window 790,890, in the view 790,890, on the screen 790,590
+click at 400,300 from the top left: in the window 400,600, in the view 400,600, on the screen 400,300
+click at 400,40 from the top left: in the window 400,860, in the view 400,860, on the screen 400,560
+click at -30,300 from the top left: in the window 0,600, in the view 0,600, on the screen 0,300
+click at 830,300 from the top left: in the window 799,600, in the view 799,600, on the screen 799,300

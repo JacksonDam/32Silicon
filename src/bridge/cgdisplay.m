@@ -248,7 +248,7 @@ void s32_display_to_host(double guest_x, double guest_y, double *host_x, double 
 /* The pointer cannot leave a real display: beside the picture it is at the picture's edge. */
 void s32_display_hold_pointer(double *x, double *y)
 {
-    if (s32_headless() || !s32_display_mapped()) return;
+    if (!s32_display_mapped()) return;
     double at[2];
     uint32_t w, h, real[2];
     s32_display_to_host(*x, *y, &at[0], &at[1]);
