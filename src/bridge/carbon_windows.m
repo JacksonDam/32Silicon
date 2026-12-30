@@ -94,14 +94,14 @@ double carbon_screen_height(void)
 
 static NSPoint display_global_to_screen(double h, double v)
 {
-    if (s32_display_mode_switched()) s32_display_to_host(h, v, &h, &v);
+    if (s32_display_mapped()) s32_display_to_host(h, v, &h, &v);
     return NSMakePoint(h, carbon_screen_height() - v);
 }
 
 static void display_screen_to_global(NSPoint p, double *h, double *v)
 {
     double x = p.x, y = carbon_screen_height() - p.y;
-    if (s32_display_mode_switched()) s32_display_to_guest(x, y, &x, &y);
+    if (s32_display_mapped()) s32_display_to_guest(x, y, &x, &y);
     *h = x;
     *v = y;
 }
@@ -145,6 +145,12 @@ void carbon_screen_to_global(NSPoint p, double *h, double *v)
     *v = w->guest[0] + local.y;
 }
 
+void carbon_pointer_to_global(NSPoint p, double *h, double *v)
+{
+    carbon_screen_to_global(p, h, v);
+    s32_display_hold_pointer(h, v);
+}
+
 /* Between the host's screen and the screen a program sees, both from the bottom left: they differ while it has switched the mode. */
 NSPoint s32_guest_screen_point(NSPoint host)
 {
@@ -168,7 +174,12 @@ NSPoint s32_host_screen_point(NSPoint guest)
 + (NSPoint)s32_guestMouseLocation
 {
     s32_settle_pointer();
-    return s32_guest_screen_point([NSEvent mouseLocation]);
+    NSPoint p = s32_guest_screen_point([NSEvent mouseLocation]);
+    uint32_t height = 0;
+    s32_display_mode(NULL, &height, NULL);
+    double x = p.x, y = height - p.y;
+    s32_display_hold_pointer(&x, &y);
+    return NSMakePoint(x, height - y);
 }
 @end
 
@@ -242,7 +253,7 @@ static void shadow_for_cover(NSWindow *window)
 {
     if (!window || s32_headless()) return;
     NSScreen *screen = [window screen] ?: [NSScreen mainScreen];
-    int covers = screen && [window isVisible] && NSContainsRect([window frame], [screen frame]) &&
+    int covers = screen && [window isVisible] && NSContainsRect([window frame], s32_screen_area(screen)) &&
                  !([window styleMask] & NSWindowStyleMaskFullScreen) && !getenv("S32_FULLSCREEN_SHADOW");
     int hidden = objc_getAssociatedObject(window, &shadow_hidden_key) != nil;
     if (covers && !hidden && [window hasShadow]) {
@@ -2140,7 +2151,8 @@ static struct cocoa_window *cocoa_window_for_port(uint32_t ref)
 static void cocoa_rects(struct cocoa_window *w, int16_t content[4], int16_t structure[4])
 {
     NSRect f = s32_mode_guest_frame(w->ns), inner = [w->ns contentRectForFrameRect:f];
-    double top = carbon_screen_height();
+    uint32_t top = 0;
+    s32_display_mode(NULL, &top, NULL);
     int16_t s[4] = {(int16_t)lround(top - NSMaxY(f)), (int16_t)lround(NSMinX(f)), (int16_t)lround(top - NSMinY(f)), (int16_t)lround(NSMaxX(f))};
     int16_t r[4] = {(int16_t)lround(top - NSMaxY(inner)), (int16_t)lround(NSMinX(inner)), (int16_t)lround(top - NSMinY(inner)),
                     (int16_t)lround(NSMaxX(inner))};
@@ -2575,7 +2587,7 @@ static void available_bounds(int16_t out[4])
     if (s32_headless() || s32_display_mode_switched()) return;
     NSScreen *screen = [[NSScreen screens] firstObject];
     if (!screen) return;
-    NSRect full = [screen frame], visible = [screen visibleFrame];
+    NSRect full = s32_screen_area(screen), visible = NSIntersectionRect([screen visibleFrame], full);
     out[0] = (int16_t)lround(NSMaxY(full) - NSMaxY(visible));
     out[1] = (int16_t)lround(visible.origin.x - full.origin.x);
     out[2] = (int16_t)lround(NSMaxY(full) - visible.origin.y);
@@ -3283,7 +3295,7 @@ static void show_in_display(CGImageRef image)
 {
     double f[4];
     NSRect all = [display_window frame];
-    s32_display_picture_in(all.size.width, all.size.height, f);
+    s32_display_picture_in(all.size.width, all.size.height - s32_display_strip(), f);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [display_layer setFrame:CGRectMake(f[0], f[1], f[2], f[3])];

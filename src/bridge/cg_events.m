@@ -163,14 +163,17 @@ static CGEventFlags held_flags(void)
 
 static CGPoint to_host(double x, double y)
 {
-    if (!s32_headless() && s32_display_mode_switched()) s32_display_to_host(x, y, &x, &y);
+    if (!s32_headless() && s32_display_mapped()) s32_display_to_host(x, y, &x, &y);
     return CGPointMake(x, y);
 }
 
 static CGPoint to_guest(CGPoint p)
 {
     double x = p.x, y = p.y;
-    if (!s32_headless() && s32_display_mode_switched()) s32_display_to_guest(x, y, &x, &y);
+    if (!s32_headless() && s32_display_mapped()) {
+        s32_display_to_guest(x, y, &x, &y);
+        s32_display_hold_pointer(&x, &y);
+    }
     return CGPointMake(x, y);
 }
 

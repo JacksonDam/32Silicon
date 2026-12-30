@@ -1,6 +1,7 @@
 #import "carbon_menus.h"
 #import "carbon_controls.h"
 #include "cf.h"
+#include "cgdisplay.h"
 
 #include "../log.h"
 
@@ -57,10 +58,11 @@ static void display_size(double *width, double *height)
 {
     *width = 1440;
     *height = 900;
-    CGDirectDisplayID d = CGMainDisplayID();
-    if (!s32_headless() && d) {
-        *width = CGDisplayPixelsWide(d);
-        *height = CGDisplayPixelsHigh(d);
+    if (!s32_headless()) {
+        uint32_t w, h;
+        s32_display_mode(&w, &h, NULL);
+        *width = w;
+        *height = h;
     } else {
         NSArray *screens = [NSScreen screens];
         if ([screens count]) {

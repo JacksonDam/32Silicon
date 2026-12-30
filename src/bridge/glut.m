@@ -6,6 +6,7 @@
 #include "bridge.h"
 #include "cf.h"
 #include "cgdisplay.h"
+#include "cocoa_display.h"
 #include "glcontext.h"
 #include "glut_draw.h"
 #include "surface_texture.h"
@@ -232,7 +233,7 @@ static void place_child(struct glut_window *w)
 
 static NSRect content_frame(int x, int y, int width, int height)
 {
-    CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
+    CGFloat top = NSMaxY(s32_screen_area([[NSScreen screens] firstObject]));
     return NSMakeRect(x, top - y - height, width, height);
 }
 
@@ -254,7 +255,7 @@ static void enter_full_screen(struct glut_window *w)
     w->windowed = [w->window frame];
     [NSApp setPresentationOptions:NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar];
     [w->window setStyleMask:NSWindowStyleMaskBorderless];
-    [w->window setFrame:[([w->window screen] ?: [[NSScreen screens] firstObject]) frame] display:YES];
+    [w->window setFrame:s32_screen_area([w->window screen] ?: [[NSScreen screens] firstObject]) display:YES];
     [w->window makeFirstResponder:w->view];
 }
 
@@ -277,7 +278,7 @@ static void settle(struct glut_window *w)
         } else if (!w->game) {
             leave_full_screen(w);
             NSRect at = [w->window contentRectForFrameRect:[w->window frame]];
-            CGFloat top = NSMaxY([[[NSScreen screens] firstObject] frame]);
+            CGFloat top = NSMaxY(s32_screen_area([[NSScreen screens] firstObject]));
             int x = w->has_place ? w->want_x : (int)at.origin.x, y = w->has_place ? w->want_y : (int)(top - NSMaxY(at));
             int width = w->has_size ? w->want_width : (int)at.size.width, height = w->has_size ? w->want_height : (int)at.size.height;
             [w->window setFrame:[w->window frameRectForContentRect:content_frame(x, y, width, height)] display:YES];
@@ -638,7 +639,7 @@ static struct glut_window *new_window(struct glut_window *parent, const char *ti
         [w->window setLevel:NSMainMenuWindowLevel + 1];
         [w->window setHidesOnDeactivate:YES];
         double f[4];
-        s32_display_picture_in(screen.size.width, screen.size.height, f);
+        s32_display_picture_in(screen.size.width, screen.size.height - s32_display_strip(), f);
         NSView *black = [[NSView alloc] initWithFrame:screen];
         [w->window setContentView:black];
         [black release];
@@ -1030,7 +1031,7 @@ static void screen_place(const struct glut_window *w, int *x, int *y)
     if (w->game) return;
     NSRect r = [w->view convertRect:[w->view bounds] toView:nil];
     r = [w->window convertRectToScreen:r];
-    *x = (int)lround(r.origin.x), *y = (int)lround(NSMaxY([[[NSScreen screens] firstObject] frame]) - NSMaxY(r));
+    *x = (int)lround(r.origin.x), *y = (int)lround(NSMaxY(s32_screen_area([[NSScreen screens] firstObject])) - NSMaxY(r));
 }
 
 BRIDGE(b_glutWarpPointer)

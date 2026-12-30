@@ -313,6 +313,7 @@ void carbon_ui_ensure_app(void);
 double carbon_screen_height(void);
 NSPoint carbon_global_to_screen(double h, double v);
 void carbon_screen_to_global(NSPoint p, double *h, double *v);
+void carbon_pointer_to_global(NSPoint p, double *h, double *v); /* which stays on the display */
 
 struct cwindow *carbon_window(uint32_t ref);
 struct cwindow *carbon_window_for_ns(NSWindow *ns);

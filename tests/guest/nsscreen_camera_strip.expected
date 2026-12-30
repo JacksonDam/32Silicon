@@ -1,0 +1,8 @@
+desktop: bounds 0,0 1670x1040, pixels 1670x1040, mode 1670x1040, dictionary 1670x1040, device 0,0 1670x1040
+  screen 0,0 1670x1040, its device size 1670x1040, visible part inside 1, room for windows inside 1
+listed 1, with the camera's place 0
+switched: bounds 0,0 1024x768, pixels 1024x768, mode 1024x768, dictionary 1024x768, device 0,0 1024x768
+  screen 0,0 1024x768, its device size 1024x768, visible part inside 1, room for windows inside 1
+back: bounds 0,0 1670x1040, pixels 1670x1040, mode 1670x1040, dictionary 1670x1040, device 0,0 1670x1040
+  screen 0,0 1670x1040, its device size 1670x1040, visible part inside 1, room for windows inside 1
+full screen view 1670x1040

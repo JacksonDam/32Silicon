@@ -1816,6 +1816,7 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
     int orders = p->special == SP_PLACE_ORDER, content = sel == @selector(setContentView:);
     if ((!orders && p->special != SP_PLACE && !content) || !s32_display_mode_switched() || !pthread_main_np() || !is_window(target)) {
         call_host(c, p, target, start, sel, args, hidden, stret, nil);
+        if (orders) s32_display_check_cover();
         return;
     }
     if (orders) s32_mode_window_follow(target);
@@ -2206,7 +2207,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         return 1;
     case SP_PLACE:
     case SP_PLACE_ORDER:
-        if (!s32_display_mode_switched() || !pthread_main_np() || !is_window(target)) return 0;
+        if (!(p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) || !pthread_main_np() || !is_window(target)) return 0;
         call_in_mode(c, p, target, start, sel, args, hidden, stret);
         return 1;
     case SP_UNCOVER:

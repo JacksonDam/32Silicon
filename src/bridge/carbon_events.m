@@ -969,7 +969,7 @@ static int event_location(struct cevent *e, double *h, double *v)
         return 1;
     }
     if (e->native && is_mouse_type([e->native type])) {
-        carbon_screen_to_global(native_screen_point(e->native), h, v);
+        carbon_pointer_to_global(native_screen_point(e->native), h, v);
         return 1;
     }
     return 0;
@@ -1052,7 +1052,7 @@ static void ensure_input(void)
         input.h = width / 2.0;
         input.v = height / 2.0;
     } else {
-        carbon_screen_to_global([NSEvent mouseLocation], &input.h, &input.v);
+        carbon_pointer_to_global([NSEvent mouseLocation], &input.h, &input.v);
     }
 }
 
@@ -1088,7 +1088,7 @@ void carbon_live_mouse(double *h, double *v)
         s32_settle_pointer();
         uint64_t time = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
         if (!asked_at || time - asked_at > 2000000) {
-            carbon_screen_to_global([NSEvent mouseLocation], &asked_h, &asked_v);
+            carbon_pointer_to_global([NSEvent mouseLocation], &asked_h, &asked_v);
             asked_at = time;
         }
         *h = asked_h;
@@ -1728,7 +1728,7 @@ static void translate_native(NSEvent *ns)
         struct cwindow *w = [ns window] ? carbon_window_for_ns([ns window]) : NULL;
         if (!w && [ns window] && !s32_cgl_is_fullscreen_window([ns window])) return;
         double h, v;
-        carbon_screen_to_global(native_screen_point(ns), &h, &v);
+        carbon_pointer_to_global(native_screen_point(ns), &h, &v);
         if (!w) {
             int part = 0;
             uint32_t found = carbon_window_at(h, v, &part);

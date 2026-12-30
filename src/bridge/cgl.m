@@ -12,6 +12,7 @@
 #include "bridge.h"
 #include "cgdisplay.h"
 #include "cfm.h"
+#include "cocoa_display.h"
 #include "glcontext.h"
 #include "../record.h"
 #include "handles.h"
@@ -817,7 +818,7 @@ static void metal_measure(struct cgl_ctx *ctx)
     NSSize pixels = window ? [window convertRectToBacking:[view convertRect:(NSRect){NSZeroPoint, points} toView:nil]].size
                            : [view convertSizeToBacking:points];
     NSScreen *screen = [window screen];
-    int covers = screen && ([window styleMask] & NSWindowStyleMaskFullScreen || NSContainsRect([window frame], [screen frame]));
+    int covers = screen && ([window styleMask] & NSWindowStyleMaskFullScreen || NSContainsRect([window frame], s32_screen_area(screen)));
     [window retain];
     [view release];
     pthread_mutex_lock(&lock);
@@ -1106,7 +1107,7 @@ void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height)
 static NSRect letterbox_in(NSRect bounds)
 {
     double f[4];
-    s32_display_picture_in(bounds.size.width, bounds.size.height, f);
+    s32_display_picture_in(bounds.size.width, bounds.size.height - s32_display_strip(), f);
     return NSMakeRect(floor(f[0]), floor(f[1]), floor(f[2]), floor(f[3]));
 }
 
@@ -1148,6 +1149,8 @@ static void layout_fullscreen(struct cgl_ctx *ctx)
     }
     run_on_main(^{
         if (!ctx->window) ctx->window = s32_cgl_new_fullscreen_window();
+        NSRect all = [[[NSScreen screens] firstObject] frame];
+        if (!NSEqualRects([ctx->window frame], all)) [ctx->window setFrame:all display:NO];
         s32_cgl_show_fullscreen_window(ctx->window);
         NSView *content = [ctx->window contentView];
         GLint size[2] = {(GLint)w, (GLint)h};

@@ -8,7 +8,7 @@
 uint32_t carbon_get_resource(uint32_t type, int16_t id);
 uint8_t *s32_resource_stored(uint32_t type, int16_t id, uint32_t *size);
 int s32_named_cursor_known(const char *name);
-void carbon_screen_to_global(NSPoint p, double *h, double *v);
+void carbon_pointer_to_global(NSPoint p, double *h, double *v);
 
 enum { CURSOR_SIZE = 68, CCRSR_SIZE = 96, invalidComponentIDErr = -3000 };
 
@@ -182,7 +182,7 @@ BRIDGE(b_ShieldCursor)
     qd_read_rect(A(c, 0), r);
     int dv = (int16_t)(A(c, 1) & 0xffff), dh = (int16_t)(A(c, 1) >> 16);
     double h = 0, v = 0;
-    carbon_screen_to_global([NSEvent mouseLocation], &h, &v);
+    carbon_pointer_to_global([NSEvent mouseLocation], &h, &v);
     if (v < r[0] - dv || v >= r[2] - dv || h < r[1] - dh || h >= r[3] - dh) return;
     uint32_t hide = bridge_lookup("_HideCursor");
     if (hide) cpu_call(hide, NULL, 0);

@@ -29,6 +29,7 @@ struct mode {
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 static struct mode native_mode;
 static uint32_t native_pixels[2];
+static double camera_strip;
 static struct mode current_mode;
 static int switched;
 static double picture_aspect;
@@ -45,12 +46,32 @@ struct observer {
 static struct observer observers[16];
 static int observer_count;
 
+/* How much of a screen's top is beside its camera. No display of the time had that: AppKit's full screen leaves it out while
+   the screen's size counts it, and what a game draws there is hidden. So the program's display begins below it. */
+static double screen_strip(NSScreen *screen)
+{
+    static int pretend = -1;
+    if (pretend < 0) pretend = getenv("S32_CAMERA_STRIP") ? atoi(getenv("S32_CAMERA_STRIP")) : 0;
+    if (pretend > 0) return [screen isEqual:[[NSScreen screens] firstObject]] ? pretend : 0;
+    if (s32_headless()) return 0;
+    if (@available(macOS 12.0, *)) return [screen safeAreaInsets].top;
+    return 0;
+}
+
+NSRect s32_screen_area(NSScreen *screen)
+{
+    NSRect area = [screen frame];
+    area.size.height -= screen_strip(screen);
+    return area;
+}
+
 static void ensure_native(void)
 {
     if (native_mode.width) return;
     CGRect bounds = CGDisplayBounds(CGMainDisplayID());
     native_mode.width = bounds.size.width > 0 ? (uint32_t)bounds.size.width : 1440;
     native_mode.height = bounds.size.height > 0 ? (uint32_t)bounds.size.height : 900;
+    native_pixels[0] = native_pixels[1] = 0;
     CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
     if (mode) {
         native_pixels[0] = (uint32_t)CGDisplayModeGetPixelWidth(mode);
@@ -70,7 +91,26 @@ static void ensure_native(void)
         native_pixels[1] = native_mode.height;
     }
     native_mode.depth = 32;
+    camera_strip = 0;
+    if (CGDisplayIsBuiltin(CGMainDisplayID()) || getenv("S32_CAMERA_STRIP")) {
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        camera_strip = floor(screen_strip([[NSScreen screens] firstObject]));
+        [pool release];
+    }
+    if (camera_strip < 0 || camera_strip > native_mode.height / 4) camera_strip = 0;
+    native_pixels[1] -= (uint32_t)lround(camera_strip * native_pixels[1] / native_mode.height);
+    native_mode.height -= (uint32_t)camera_strip;
+    if (camera_strip > 0) s32_debug("display: the %.0f points beside the camera are left out", camera_strip);
     if (!current_mode.width) current_mode = native_mode;
+}
+
+double s32_display_strip(void)
+{
+    pthread_mutex_lock(&lock);
+    ensure_native();
+    double strip = camera_strip;
+    pthread_mutex_unlock(&lock);
+    return strip;
 }
 
 void s32_display_mode(uint32_t *width, uint32_t *height, uint32_t *depth)
@@ -86,6 +126,12 @@ void s32_display_mode(uint32_t *width, uint32_t *height, uint32_t *depth)
 int s32_display_mode_switched(void)
 {
     return switched;
+}
+
+/* Whether a point of the program's display is at another place of the real one */
+int s32_display_mapped(void)
+{
+    return switched || s32_display_strip() > 0;
 }
 
 int s32_display_captured(void)
@@ -143,6 +189,7 @@ void s32_display_host_frame(double frame[4])
     pthread_mutex_lock(&lock);
     ensure_native();
     s32_display_picture_in(native_mode.width, native_mode.height, frame);
+    frame[1] += camera_strip;
     pthread_mutex_unlock(&lock);
 }
 
@@ -176,11 +223,37 @@ void s32_display_to_host(double guest_x, double guest_y, double *host_x, double 
     *host_y = frame[1] + guest_y * frame[3] / h;
 }
 
+/* The pointer cannot leave a real display: beside the picture it is at the picture's edge. */
+void s32_display_hold_pointer(double *x, double *y)
+{
+    if (s32_headless() || !s32_display_mapped()) return;
+    double at[2];
+    uint32_t w, h, real[2];
+    s32_display_to_host(*x, *y, &at[0], &at[1]);
+    s32_display_native(&real[0], &real[1]);
+    if (at[0] < 0 || at[1] < 0 || at[0] > real[0] || at[1] > real[1] + s32_display_strip()) return;
+    s32_display_mode(&w, &h, NULL);
+    if (*x < 0) *x = 0;
+    else if (*x >= w) *x = w - 1;
+    if (*y < 0) *y = 0;
+    else if (*y >= h) *y = h - 1;
+}
+
 void s32_display_add_observer(void (*changed)(void *context), void *context)
 {
     pthread_mutex_lock(&lock);
     if (observer_count < 16) observers[observer_count++] = (struct observer){changed, context};
     pthread_mutex_unlock(&lock);
+}
+
+static void tell_observers(void)
+{
+    pthread_mutex_lock(&lock);
+    struct observer copy[16];
+    int count = observer_count;
+    memcpy(copy, observers, sizeof(copy));
+    pthread_mutex_unlock(&lock);
+    for (int k = 0; k < count; ++k) copy[k].changed(copy[k].context);
 }
 
 static void set_mode(struct mode mode)
@@ -192,13 +265,10 @@ static void set_mode(struct mode mode)
     current_mode = mode;
     if (changed) picture_aspect = 0;
     switched = mode.width != native_mode.width || mode.height != native_mode.height;
-    struct observer copy[16];
-    int count = observer_count;
-    memcpy(copy, observers, sizeof(copy));
     pthread_mutex_unlock(&lock);
     if (!changed) return;
     s32_debug("display: emulated mode is now %ux%u@%u", mode.width, mode.height, mode.depth);
-    for (int k = 0; k < count; ++k) copy[k].changed(copy[k].context);
+    tell_observers();
 }
 
 static void tell_reconfiguration(uint32_t flags)
@@ -314,10 +384,39 @@ static int valid_size(uint32_t width, uint32_t height)
 
 static uint32_t main_display;
 static uint64_t main_display_until;
+static uint32_t given_modes;
+
+/* The real display has another size now: a monitor was connected, or macOS keeps a program off the camera's place. */
+static void read_native_again(void)
+{
+    CGRect bounds = CGDisplayBounds(CGMainDisplayID());
+    pthread_mutex_lock(&lock);
+    struct mode before = native_mode;
+    double strip = camera_strip;
+    if (!before.width || bounds.size.width <= 0 || bounds.size.height <= 0) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
+    native_mode.width = 0;
+    ensure_native();
+    int size = memcmp(&before, &native_mode, sizeof(before)) != 0, changed = size || strip != camera_strip, follows = !switched;
+    struct mode now = {native_mode.width, native_mode.height, current_mode.depth};
+    if (follows) current_mode = now;
+    switched = current_mode.width != native_mode.width || current_mode.height != native_mode.height;
+    if (changed) given_modes = 0;
+    pthread_mutex_unlock(&lock);
+    if (!changed) return;
+    s32_debug("display: the real one is now %ux%u", now.width, now.height);
+    if (follows && size) tell_reconfiguration(kCGDisplayBeginConfigurationFlag);
+    tell_observers();
+    if (follows && size) tell_reconfiguration(kCGDisplaySetModeFlag | kCGDisplayDesktopShapeChangedFlag);
+}
 
 static void main_display_changed(CGDirectDisplayID display, CGDisplayChangeSummaryFlags flags, void *context)
 {
     __atomic_store_n(&main_display_until, 0, __ATOMIC_RELEASE);
+    if (!(flags & kCGDisplayBeginConfigurationFlag) && !s32_headless())
+        dispatch_async(dispatch_get_main_queue(), ^{ read_native_again(); });
 }
 
 uint32_t s32_main_display_id(void)
@@ -463,9 +562,8 @@ void s32_display_native(uint32_t *width, uint32_t *height)
 
 static uint32_t available_modes(void)
 {
-    static uint32_t guest;
     pthread_mutex_lock(&lock);
-    if (!guest) {
+    if (!given_modes) {
         uint32_t sizes[64][2];
         int n = size_list(sizes, 64);
         CFMutableArrayRef objects = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
@@ -473,8 +571,9 @@ static uint32_t available_modes(void)
             for (uint32_t depth = 32; depth >= 16; depth -= 16)
                 CFArrayAppendValue(objects, mode_entry((struct mode){sizes[k][0], sizes[k][1], depth})->dict);
         }
-        guest = s32_cf_to_guest(objects);
+        given_modes = s32_cf_to_guest(objects);
     }
+    uint32_t guest = given_modes;
     pthread_mutex_unlock(&lock);
     return guest;
 }
@@ -516,6 +615,16 @@ BRIDGE(b_CGDisplaySwitchToMode)
 
 @implementation S32BlackWindow
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
+@end
+
+@interface S32MenuBarWatch : NSObject
+@end
+
+@implementation S32MenuBarWatch
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context
+{
+    dispatch_async(dispatch_get_main_queue(), ^{ s32_display_check_cover(); });
+}
 @end
 
 static NSWindow *shield, *bars[4];
@@ -636,13 +745,29 @@ int s32_display_covered_by(NSWindow *window)
     return !s32_display_is_shield(window) && [window isVisible] && NSContainsRect(NSInsetRect([window frame], -1, -1), picture_frame());
 }
 
+/* The menu bar lies beside the camera, above the program's display. A game that covers its display wants that place black. */
+static int hides_menu_bar(NSWindow *window)
+{
+    if ([window styleMask] & NSWindowStyleMaskFullScreen) return 0;
+    return [window level] > NSMainMenuWindowLevel || ![NSMenu menuBarVisible];
+}
+
+static void follow_menu_bar(void)
+{
+    static id<NSObject> watched;
+    if (watched || !NSApp) return;
+    watched = [NSApp retain];
+    [NSApp addObserver:[S32MenuBarWatch new] forKeyPath:@"currentSystemPresentationOptions" options:0 context:NULL];
+}
+
 void s32_display_check_cover(void)
 {
     if (s32_headless() || ![NSThread isMainThread]) return;
-    int now = 0;
-    if (switched && [[NSScreen screens] count]) {
-        for (NSWindow *w in [NSApp windows]) now |= s32_display_covered_by(w);
+    int now = 0, strip = s32_display_strip() > 0;
+    if ((switched || strip) && [[NSScreen screens] count]) {
+        for (NSWindow *w in [NSApp windows]) now |= s32_display_covered_by(w) && (switched || hides_menu_bar(w));
     }
+    if (strip) follow_menu_bar();
     if (natural_size && shield_on) place_bars(largest_window());
     if (now == covered) return;
     covered = now;

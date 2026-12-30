@@ -71,7 +71,7 @@ static NSRect picture(void)
     s32_display_host_frame(f);
     uint32_t w = 0, h = 0;
     s32_display_native(&w, &h);
-    return NSMakeRect(f[0], h - f[1] - f[3], f[2], f[3]);
+    return NSMakeRect(f[0], h + s32_display_strip() - f[1] - f[3], f[2], f[3]);
 }
 
 static BOOL fills_mode(NSRect r)
@@ -229,7 +229,7 @@ static void mode_changed(void *unused)
         s32_mode_window_leave(window);
         keep_top(window, before);
         if (full && s32_display_mode_switched()) s32_mode_window_fill(window, full);
-        else if (full) set_frame(window, [[window screen] ?: [[NSScreen screens] firstObject] frame]);
+        else if (full) set_frame(window, s32_screen_area([window screen] ?: [[NSScreen screens] firstObject]));
         else s32_mode_window_follow(window);
     }
 }
@@ -248,9 +248,10 @@ static BOOL between_window_and_screen(SEL sel)
 int s32_mode_answers(id target, SEL sel)
 {
     int switched = s32_display_mode_switched(), full = s32_cgl_fullscreen_contexts();
-    if (!switched && !s32_mode_placed && !full) return 0;
+    int strip = s32_display_strip() > 0;
+    if (!switched && !s32_mode_placed && !full && !strip) return 0;
     if (sel == @selector(mainScreen)) return switched && target == (id)[NSScreen class];
-    if ([target isKindOfClass:[NSScreen class]]) return switched && [target isEqual:[[NSScreen screens] firstObject]];
+    if ([target isKindOfClass:[NSScreen class]]) return (switched || strip) && [target isEqual:[[NSScreen screens] firstObject]];
     if ([target isKindOfClass:[NSEvent class]]) {
         NSEventType type = [(NSEvent *)target type];
         if (type == NSEventTypePeriodic) return 0;
@@ -273,6 +274,7 @@ int s32_mode_answers(id target, SEL sel)
 }
 - (NSRect)s32_modeVisibleFrame
 {
+    if (!s32_display_mode_switched()) return NSIntersectionRect([self visibleFrame], [self s32_modeFrame]);
     NSSize size = mode_size();
     return NSMakeRect(0, 0, size.width, size.height - (carbon_menu_bar_visible() ? 22 : 0));
 }
@@ -296,8 +298,10 @@ int s32_mode_answers(id target, SEL sel)
     NSPoint p = [self locationInWindow];
     NSWindow *window = [self window];
     S32ModeWindow *state = state_of(window);
-    if (state) return NSMakePoint(p.x / state->scale, p.y / state->scale);
-    return s32_guest_screen_point(window ? [window convertPointToScreen:p] : p);
+    p = state ? NSMakePoint(p.x / state->scale, p.y / state->scale) : s32_guest_screen_point(window ? [window convertPointToScreen:p] : p);
+    double x = p.x, height = mode_size().height, y = height - p.y;
+    s32_display_hold_pointer(&x, &y);
+    return NSMakePoint(x, height - y);
 }
 @end
 

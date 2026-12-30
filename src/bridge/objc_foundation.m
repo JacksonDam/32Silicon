@@ -1829,7 +1829,7 @@ static void headless_toggle_fullscreen(id self, SEL _cmd, id sender)
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
         id<NSWindowDelegate> delegate = [(NSWindow *)self delegate];
         if (entering && [delegate respondsToSelector:@selector(window:willUseFullScreenContentSize:)])
-            [delegate window:self willUseFullScreenContentSize:[[[NSScreen screens] firstObject] frame].size];
+            [delegate window:self willUseFullScreenContentSize:s32_screen_area([[NSScreen screens] firstObject]).size];
         [center postNotificationName:entering ? NSWindowWillEnterFullScreenNotification : NSWindowWillExitFullScreenNotification
                               object:self];
         objc_setAssociatedObject(self, &headless_fullscreen_key, entering ? @YES : nil, OBJC_ASSOCIATION_RETAIN);
@@ -2559,7 +2559,7 @@ static BOOL covers_display(NSWindow *window)
 {
     if (s32_mode_window_fills(window) || (s32_display_captured() && s32_display_covered_by(window))) return YES;
     return (asked_locks & NSApplicationPresentationDisableProcessSwitching) && [window screen] &&
-           NSContainsRect([window frame], [[window screen] frame]);
+           NSContainsRect([window frame], s32_screen_area([window screen]));
 }
 
 /* A game that turns app switching off, captures the display or switches its mode never expects to be left, and keeps its full
@@ -2671,6 +2671,17 @@ static void forget_full_screen(NSView *view, NSWindow *window)
         objc_setAssociatedObject(window, &full_screen_content, nil, OBJC_ASSOCIATION_RETAIN);
 }
 
+/* AppKit leaves out the camera's place, which is not always as high as the screen says. */
+static void fit_full_screen(NSView *view)
+{
+    NSWindow *window = [view window];
+    NSRect area = s32_screen_area([window screen] ?: [[NSScreen screens] firstObject]);
+    NSSize size = [view frame].size;
+    if (!s32_display_strip() || !window || NSEqualSizes(size, area.size)) return;
+    s32_debug("appkit: the full screen view of %.0fx%.0f gets %.0fx%.0f", size.width, size.height, area.size.width, area.size.height);
+    [view setFrame:[[view superview] convertRect:[window convertRectFromScreen:area] fromView:nil]];
+}
+
 static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictionary *options)
 {
     NSWindow *window = [self window];
@@ -2683,6 +2694,7 @@ static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictio
     if (hides) s32_mode_hide(0);
     if (!entered && !already) restore_full_screen_mode(self);
     else if (hides && [self window] != window) s32_mode_window_fill([self window], self);
+    else if (entered && !already && !s32_headless()) fit_full_screen(self);
     if (entered) {
         objc_setAssociatedObject(self, &full_screen_state, @1, OBJC_ASSOCIATION_RETAIN);
         if (content) objc_setAssociatedObject(window, &full_screen_content, self, OBJC_ASSOCIATION_RETAIN);

@@ -1162,7 +1162,13 @@ BRIDGE(b_CGRestorePermanentDisplayConfiguration)
     s32_display_switch(w, h, 32);
 }
 
-/* The mode of the screen itself has the size S32_HEADLESS_SCREEN gives. */
+static int is_desktop_mode(CGDisplayModeRef mode)
+{
+    CGRect real = CGDisplayBounds(CGMainDisplayID());
+    return !listed_mode(mode) && CGDisplayModeGetWidth(mode) == (size_t)real.size.width && CGDisplayModeGetHeight(mode) == (size_t)real.size.height;
+}
+
+/* The mode of the screen itself has the size the program's display has. */
 static void mode_size(CGDisplayModeRef mode, uint32_t size[2])
 {
     if (listed_mode(mode)) {
@@ -1172,9 +1178,8 @@ static void mode_size(CGDisplayModeRef mode, uint32_t size[2])
     }
     size[0] = (uint32_t)CGDisplayModeGetWidth(mode);
     size[1] = (uint32_t)CGDisplayModeGetHeight(mode);
-    if (!s32_headless() || !getenv("S32_HEADLESS_SCREEN")) return;
-    CGRect real = CGDisplayBounds(CGMainDisplayID());
-    if (size[0] == (uint32_t)real.size.width && size[1] == (uint32_t)real.size.height) s32_display_native(&size[0], &size[1]);
+    if ((!s32_headless() || !getenv("S32_HEADLESS_SCREEN")) && !s32_display_strip()) return;
+    if (is_desktop_mode(mode)) s32_display_native(&size[0], &size[1]);
 }
 
 BRIDGE(b_CGDisplayModeGetWidth)

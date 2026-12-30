@@ -5,6 +5,8 @@
 
 void s32_display_mode(uint32_t *width, uint32_t *height, uint32_t *depth);
 int s32_display_mode_switched(void);
+int s32_display_mapped(void);
+double s32_display_strip(void); /* points at the top of the main screen, beside the camera, that no program is told of */
 int s32_display_captured(void);
 void s32_display_host_frame(double frame[4]);
 int s32_display_sharp(void); /* pictures of the switched mode are enlarged without smoothing */
@@ -12,6 +14,7 @@ void s32_display_picture_in(double width, double height, double frame[4]);
 void s32_display_set_picture_aspect(double aspect);
 void s32_display_to_guest(double host_x, double host_y, double *guest_x, double *guest_y);
 void s32_display_to_host(double guest_x, double guest_y, double *host_x, double *host_y);
+void s32_display_hold_pointer(double *x, double *y); /* on the program's display, from the top left */
 void s32_display_switch(uint32_t width, uint32_t height, uint32_t depth);
 void s32_display_check_cover(void);
 void s32_display_order_cover(void); /* below the program's window, once that has another level */
