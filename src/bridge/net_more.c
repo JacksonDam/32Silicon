@@ -683,6 +683,35 @@ BRIDGE(b_sendmsg)
     fail(c, (int)r);
 }
 
+BRIDGE(b_connectx)
+{
+    uint32_t g = A(c, 1);
+    sa_endpoints_t ends;
+    if (g) {
+        ends.sae_srcif = gr32(g);
+        ends.sae_srcaddr = gp(gr32(g + 4));
+        ends.sae_srcaddrlen = gr32(g + 8);
+        ends.sae_dstaddr = gp(gr32(g + 12));
+        ends.sae_dstaddrlen = gr32(g + 16);
+        if (s32_network_disabled() && !s32_sockaddr_is_loopback(ends.sae_dstaddr, ends.sae_dstaddrlen)) {
+            guest_set_errno(EACCES);
+            R32(c, (uint32_t)-1);
+            return;
+        }
+    }
+    struct iovec *v = A(c, 4) ? message_iovecs(A(c, 4), (int)A(c, 5)) : NULL;
+    size_t sent = 0;
+    sae_connid_t id = 0;
+    int r = connectx((int)A(c, 0), g ? &ends : NULL, A(c, 2), A(c, 3), v, A(c, 5), A(c, 6) ? &sent : NULL,
+                     A(c, 7) ? &id : NULL);
+    int saved = errno;
+    free(v);
+    if (A(c, 6)) gw32(A(c, 6), (uint32_t)sent);
+    if (A(c, 7) && !r) gw32(A(c, 7), id);
+    errno = saved;
+    fail(c, r);
+}
+
 static uint32_t sockaddr_bytes(const struct sockaddr *a)
 {
     if (!a) return 0;
@@ -790,6 +819,7 @@ static const struct bridge_def defs[] = {
     BFN("_inet6_rthdr_getaddr", b_inet6_rthdr_getaddr),
     BFN("_recvmsg", b_recvmsg),
     BFN("_sendmsg", b_sendmsg),
+    BFN("_connectx", b_connectx),
 };
 
 void bridge_net_more_register(void)

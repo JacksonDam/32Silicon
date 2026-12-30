@@ -1,0 +1,8 @@
+found 1 1
+plain 0 id changed 1 read 5 plain
+disconnect 0
+end 0
+data 0 sent 12 beside 1234 read 12 first second from 127.0.0.1
+nobody -1 refused 1
+no ends -1 Invalid argument
+no socket -1 Bad file descriptor
