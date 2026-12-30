@@ -348,7 +348,7 @@ static void render_view(struct render *r, struct hiobject *v)
         wm_rgn_free(area);
         return;
     }
-    if (cv->role == ROLE_VIEW && !(cv->features & F_DOES_NOT_DRAW)) {
+    if ((cv->role == ROLE_VIEW || cv->role == ROLE_CONTENT_VIEW) && !(cv->features & F_DOES_NOT_DRAW)) {
         CGPoint origin = ctl_local_to_window(v, CGPointZero);
         CGContextSaveGState(r->cg);
         CGContextTranslateCTM(r->cg, origin.x, origin.y);

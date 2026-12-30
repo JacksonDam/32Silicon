@@ -12,7 +12,7 @@
 static int stays, engine, settings_drawn, frames, closed, early;
 static float turn;
 
-static OSStatus pane_event(EventHandlerCallRef next, EventRef event, void *data)
+static OSStatus content_event(EventHandlerCallRef next, EventRef event, void *data)
 {
     (void)next;
     (void)data;
@@ -33,16 +33,15 @@ static OSStatus pane_event(EventHandlerCallRef next, EventRef event, void *data)
 static WindowRef settings_window(void)
 {
     WindowRef window = NULL;
-    ControlRef pane = NULL;
-    Rect whole = {0, 0, 300, 400};
+    HIViewRef content = NULL;
     Rect bounds = {260, 300, 560, 700};
     static const EventTypeSpec draws[] = {{kEventClassControl, kEventControlDraw}, {kEventClassControl, kEventControlClick}};
     static const EventTypeSpec closes[] = {{kEventClassWindow, kEventWindowClose}};
     CreateNewWindow(kDocumentWindowClass, kWindowStandardDocumentAttributes | kWindowStandardHandlerAttribute | kWindowCompositingAttribute, &bounds, &window);
     SetWindowTitleWithCFString(window, CFSTR("Settings"));
-    CreateUserPaneControl(window, &whole, kControlSupportsEmbedding, &pane);
-    InstallControlEventHandler(pane, pane_event, 2, draws, NULL, NULL);
-    InstallWindowEventHandler(window, pane_event, 1, closes, NULL, NULL);
+    HIViewFindByID(HIViewGetRoot(window), kHIViewWindowContentID, &content);
+    InstallControlEventHandler(content, content_event, 2, draws, NULL, NULL);
+    InstallWindowEventHandler(window, content_event, 1, closes, NULL, NULL);
     ShowWindow(window);
     SelectWindow(window);
     return window;
