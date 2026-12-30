@@ -1,0 +1,5 @@
+set 1 enabled 1
+asked before the window: on 1, size 640 480, pixel 600 440 is 00ff00, error 0
+after an update: on 1, size 640 480, pixel 600 440 is 00ff00, error 0
+asked after the window: on 1, size 320 240, pixel 300 220 is 00ff00, error 0
+swap interval set 1 1 error 0

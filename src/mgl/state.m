@@ -56,7 +56,7 @@ static const GLenum limit_names[] = {
     GL_MAX_TRANSFORM_FEEDBACK_INTERLEAVED_COMPONENTS, GL_MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS,
     GL_MAX_GEOMETRY_OUTPUT_VERTICES, GL_MAX_GEOMETRY_TOTAL_OUTPUT_COMPONENTS, GL_POINT_SIZE_GRANULARITY,
     GL_LINE_WIDTH_GRANULARITY, GL_SMOOTH_LINE_WIDTH_GRANULARITY, GL_MAX_VIEWPORTS, GL_VIEWPORT_SUBPIXEL_BITS,
-    GL_COMPRESSED_TEXTURE_FORMATS, GL_SAMPLE_BUFFERS, GL_SAMPLES, GL_IMPLEMENTATION_COLOR_READ_FORMAT,
+    GL_COMPRESSED_TEXTURE_FORMATS, GL_IMPLEMENTATION_COLOR_READ_FORMAT,
     GL_IMPLEMENTATION_COLOR_READ_TYPE, 0x8B4B /* GL_MAX_VERTEX_VARYING_COMPONENTS_EXT */,
     0x84E8 /* GL_MAX_RENDERBUFFER_SIZE_EXT alias */, 0x0D33 /* GL_MAX_TEXTURE_SIZE alias */,
     0x8872 /* GL_MAX_TEXTURE_IMAGE_UNITS */, 0x84E2 /* GL_MAX_TEXTURE_UNITS */, 0x8871 /* GL_MAX_TEXTURE_COORDS */,
@@ -930,6 +930,13 @@ static int query(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, s
         put_f(v, 2, ctx->depth_range);
         return 1;
     case GL_DRAW_FRAMEBUFFER_BINDING: put_i(v, 1, (GLint64)ctx->draw_fb->name); return 1;
+    case GL_SAMPLES:
+    case GL_SAMPLE_BUFFERS: {
+        int samples = mgl_draw_sample_buffers(ctx);
+        put_i(v, 1, samples < 2 ? 0 : pname == GL_SAMPLES ? samples : 1);
+        return 1;
+    }
+    case 0x0C00 /* GL_AUX_BUFFERS */: put_i(v, 1, ctx->aux_buffers); return 1;
     case GL_READ_FRAMEBUFFER_BINDING: put_i(v, 1, (GLint64)ctx->read_fb->name); return 1;
     case GL_RENDERBUFFER_BINDING: put_i(v, 1, name_of_texture(ctx->renderbuffer)); return 1;
     case GL_ARRAY_BUFFER_BINDING: put_i(v, 1, name_of_buffer(ctx->array_buffer)); return 1;

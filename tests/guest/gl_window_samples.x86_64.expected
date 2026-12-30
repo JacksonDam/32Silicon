@@ -1,0 +1,7 @@
+sample buffers 0 samples 0
+framebuffer object samples 4
+plain framebuffer object samples 0
+smooth edge 0, same as the framebuffer object 0
+blit into the window error 0
+after a clear in one corner ff0000 and elsewhere 00ff00
+depth in the triangle 0.50 beside it 1.00, stencil 5, error 0

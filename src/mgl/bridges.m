@@ -1049,13 +1049,25 @@ void s32_mgl_present_layer(void *opaque, void *layer, int width, int height, int
     mgl_present_layer(ctx, layer, width, height, sync);
 }
 
+/* glFlush after drawing in the front buffer shows it, without the next picture that the back buffer may have by now */
+int s32_mgl_front_drawn(void *opaque) { return ((struct mgl_ctx *)opaque)->front_drawn; }
+
+void s32_mgl_present_front(void *opaque, void *layer, int width, int height)
+{
+    struct mgl_ctx *ctx = opaque;
+    ctx->front_shown = 1;
+    mgl_present_layer(ctx, layer, width, height, 0);
+    ctx->front_shown = 0;
+}
+
 /* programs ask for these before they have a window to draw in */
-void s32_mgl_format(void *opaque, int depth, int stencil, int accumulation)
+void s32_mgl_format(void *opaque, int depth, int stencil, int accumulation, int auxiliary)
 {
     struct mgl_ctx *ctx = opaque;
     ctx->fb0_has_depth = depth > 0;
     ctx->fb0_has_stencil = stencil > 0;
     ctx->accum.bits = accumulation > 0 ? 32 : 0;
+    ctx->aux_buffers = auxiliary < 0 ? 0 : auxiliary > 4 ? 4 : auxiliary;
 }
 
 void s32_mgl_single_buffered(void *opaque)

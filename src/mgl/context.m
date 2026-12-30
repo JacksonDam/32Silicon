@@ -283,6 +283,9 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     free(ctx->default_vao.others);
     [ctx->fb0_color release];
     [ctx->fb0_depth release];
+    [ctx->fb0_ms release];
+    [ctx->fb0_depth_plain release];
+    mgl_drop_other_buffers(ctx);
     if (ctx->presenter) drop_presenter(ctx->presenter);
     [ctx->fine release];
     [ctx->resolved release];
@@ -586,9 +589,10 @@ static void clear_attachments(struct mgl_ctx *ctx)
 {
     @autoreleasepool {
         MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
-        p.colorAttachments[0].texture = ctx->fb0_color;
+        p.colorAttachments[0].texture = ctx->fb0_ms ? ctx->fb0_ms : ctx->fb0_color;
+        p.colorAttachments[0].resolveTexture = ctx->fb0_ms ? ctx->fb0_color : nil;
         p.colorAttachments[0].loadAction = MTLLoadActionClear;
-        p.colorAttachments[0].storeAction = MTLStoreActionStore;
+        p.colorAttachments[0].storeAction = ctx->fb0_ms ? MTLStoreActionStoreAndMultisampleResolve : MTLStoreActionStore;
         p.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
         if (ctx->fb0_depth) {
             p.depthAttachment.texture = ctx->fb0_depth;
@@ -616,6 +620,11 @@ void mgl_attach_offscreen(struct mgl_ctx *ctx, int width, int height, int depth_
     mgl_accum_release(ctx);
     [ctx->fb0_color release];
     [ctx->fb0_depth release];
+    [ctx->fb0_ms release];
+    [ctx->fb0_depth_plain release];
+    ctx->fb0_ms = ctx->fb0_depth_plain = nil;
+    memset(ctx->fb0_ms_stale, 0, sizeof(ctx->fb0_ms_stale));
+    mgl_drop_other_buffers(ctx);
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
                                                                                  width:(NSUInteger)width
                                                                                 height:(NSUInteger)height
@@ -623,6 +632,13 @@ void mgl_attach_offscreen(struct mgl_ctx *ctx, int width, int height, int depth_
     d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     d.storageMode = MTLStorageModePrivate;
     ctx->fb0_color = [ctx->device newTextureWithDescriptor:d];
+    samples = samples > 1 ? mgl_sample_count_for(ctx, samples) : 1;
+    if (samples > 1) {
+        d.textureType = MTLTextureType2DMultisample;
+        d.sampleCount = (NSUInteger)samples;
+        d.usage = MTLTextureUsageRenderTarget;
+        ctx->fb0_ms = [ctx->device newTextureWithDescriptor:d];
+    }
     ctx->fb0_depth = nil;
     ctx->fb0_has_depth = depth_bits > 0;
     ctx->fb0_has_stencil = stencil_bits > 0;
@@ -679,10 +695,12 @@ static void settle_extent(struct mgl_ctx *ctx)
 void mgl_present(struct mgl_ctx *ctx)
 {
     if (ctx->imm_pending) mgl_imm_flush(ctx);
+    mgl_front_follows(ctx);
     mgl_debug_frame_end(ctx);
     mgl_gpu_frame(ctx);
     mgl_flush(ctx);
     ctx->fb0_drawn = 0;
+    ctx->front_drawn = 0;
     settle_extent(ctx);
     frames_ahead(ctx);
     mgl_stream_trim(ctx);
@@ -884,7 +902,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
     ctx->showing = 1;
     if (ctx->imm_pending && !ctx->draw_fb->name) ctx->fine_shown = 0;
     if (ctx->imm_pending) mgl_imm_flush(ctx);
-    if (ctx->fine_shown) {
+    if (ctx->fine_shown && !ctx->front_shown) {
         width = (int)ctx->fine.width;
         height = (int)ctx->fine.height;
     }
@@ -923,7 +941,8 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
             mgl_flush(ctx);
         }
     }
-    ctx->showing = ctx->fb0_drawn = 0;
+    ctx->showing = ctx->front_drawn = 0;
+    if (!ctx->front_shown) ctx->fb0_drawn = 0;
     settle_extent(ctx);
     frames_ahead(ctx);
     mgl_stream_trim(ctx);

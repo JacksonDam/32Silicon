@@ -249,6 +249,8 @@ void s32_mgl_present(void *ctx);
 int s32_mgl_read_frame(void *ctx, int width, int height, uint8_t *rgba);
 void s32_mgl_present_layer(void *ctx, void *layer, int width, int height, int sync);
 void s32_mgl_threads(void *ctx);
+int s32_mgl_front_drawn(void *ctx);
+void s32_mgl_present_front(void *ctx, void *layer, int width, int height);
 void s32_mgl_set_surface(void *ctx, int width, int height, int depth, int stencil, int samples);
 void s32_mgl_set_pixels(void *ctx, int width, int height);
 void s32_mgl_fill_view(void *ctx);
@@ -256,7 +258,7 @@ void s32_mgl_set_whole(void *ctx, int width, int height, int cut_height);
 int s32_mgl_draws_whole(void *ctx);
 void *s32_mgl_device(void *ctx);
 void s32_mgl_single_buffered(void *ctx);
-void s32_mgl_format(void *ctx, int depth, int stencil, int accumulation);
+void s32_mgl_format(void *ctx, int depth, int stencil, int accumulation, int auxiliary);
 void s32_mgl_copy_state(void *source, void *target, unsigned mask);
 #endif
 
@@ -1049,6 +1051,7 @@ void s32_cgl_attach_view(struct cgl_ctx *ctx, NSView *parent, const int *rect)
         NSRect frame = rect ? NSMakeRect(rect[0], rect[1], rect[2], rect[3]) : bounds;
         place_view(ctx, parent, frame, rect == NULL);
         GLint size[2] = {(GLint)lround(frame.size.width), (GLint)lround(frame.size.height)};
+        if (ctx->want_backing && ctx->want_size[0] > 0 && ctx->want_size[1] > 0) memcpy(size, ctx->want_size, sizeof(size));
         if (size[0] > 0 && size[1] > 0) {
             CGLSetParameter(ctx->host, kCGLCPSurfaceBackingSize, size);
             CGLEnable(ctx->host, kCGLCESurfaceBackingSize);
@@ -1324,6 +1327,14 @@ void s32_gl_flushed(void)
 #ifdef S32_MGL
     if (ctx->mgl && ctx->mgl_single && ctx->kind == DRAWABLE_VIEW) {
         present(ctx);
+        return;
+    }
+    if (ctx->mgl && ctx->kind == DRAWABLE_VIEW && s32_mgl_front_drawn(ctx->mgl)) {
+        int sw, sh, dw, dh;
+        id layer = nil;
+        metal_surface(ctx, &sw, &sh, &dw, &dh, &layer);
+        if (layer) s32_mgl_present_front(ctx->mgl, layer, dw, dh);
+        [layer release];
         return;
     }
 #endif
@@ -1966,16 +1977,25 @@ static int known_flag(int32_t attribute)
     }
 }
 
-static int relaxable(int32_t attribute)
+/* What a pixel format can do without, the least important first. */
+static const int32_t relaxable[] = {
+    kCGLPFAPBuffer, kCGLPFABackingStore, kCGLPFARendererID, kCGLPFAAuxDepthStencil, kCGLPFASampleAlpha, kCGLPFASupersample, kCGLPFAMultisample,
+    kCGLPFAColorFloat, kCGLPFAAuxBuffers, kCGLPFAAccumSize, kCGLPFASampleBuffers, kCGLPFASamples,
+};
+
+static int without(CGLPixelFormatAttribute *list, int n, int32_t attribute)
 {
-    switch (attribute) {
-    case kCGLPFASampleBuffers: case kCGLPFASamples: case kCGLPFAAccumSize: case kCGLPFAAuxBuffers:
-    case kCGLPFAMultisample: case kCGLPFASupersample: case kCGLPFASampleAlpha: case kCGLPFAColorFloat:
-    case kCGLPFARendererID: case kCGLPFAAuxDepthStencil: case kCGLPFABackingStore: case kCGLPFAPBuffer:
-        return 1;
-    default:
-        return 0;
+    int m = 0;
+    for (int k = 0; k < n; ++k) {
+        int valued = takes_value((int32_t)list[k]) && k + 1 < n;
+        if ((int32_t)list[k] != attribute) {
+            list[m++] = list[k];
+            if (valued) list[m++] = list[k + 1];
+        }
+        k += valued;
     }
+    list[m] = 0;
+    return m;
 }
 
 struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscreen, int offscreen, CGLError *error)
@@ -2005,22 +2025,14 @@ struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscre
     CGLPixelFormatObj host = NULL;
     GLint screens = 0;
     CGLError result = CGLChoosePixelFormat(list, &host, &screens);
-    while ((result || !host) && n > 0) {
-        int m = 0, dropped = 0;
-        for (int k = 0; k < n; ++k) {
-            int valued = takes_value(list[k]);
-            if (!dropped && relaxable(list[k])) {
-                dropped = 1;
-                k += valued;
-                continue;
-            }
-            list[m++] = list[k];
-            if (valued && k + 1 < n) list[m++] = list[++k];
-        }
-        if (!dropped) break;
-        n = m;
-        list[n] = 0;
-        result = CGLChoosePixelFormat(list, &host, &screens);
+    enum { KINDS = sizeof(relaxable) / sizeof(relaxable[0]) };
+    for (int k = 0; k < 2 * KINDS && (result || !host); ++k) {
+        CGLPixelFormatAttribute fewer[130];
+        memcpy(fewer, list, sizeof(list[0]) * (size_t)(n + 1));
+        int m = without(fewer, n, relaxable[k % KINDS]);
+        if (m == n) continue;
+        if (k >= KINDS) memcpy(list, fewer, sizeof(list[0]) * (size_t)((n = m) + 1));
+        result = CGLChoosePixelFormat(fewer, &host, &screens);
     }
     *error = result;
     if (result || !host) return NULL;
@@ -2125,14 +2137,17 @@ static void adopt_mgl(struct cgl_ctx *ctx, CGLPixelFormatObj format, struct cgl_
     if (!s32_mgl_enabled || (!core && s32_mgl_enabled < 2) || (share && !share->mgl)) return;
     with_current(ctx, ^{ s32_mgl_capture(core); });
     ctx->mgl = s32_mgl_create(share ? share->mgl : NULL, core);
-    GLint doubled = 1, depth = 24, stencil = 8, accum = 0;
+    GLint doubled = 1, depth = 24, stencil = 8, accum = 0, auxiliary = 0;
     if (format) {
         CGLDescribePixelFormat(format, 0, kCGLPFADoubleBuffer, &doubled);
         CGLDescribePixelFormat(format, 0, kCGLPFADepthSize, &depth);
         CGLDescribePixelFormat(format, 0, kCGLPFAStencilSize, &stencil);
         CGLDescribePixelFormat(format, 0, kCGLPFAAccumSize, &accum);
+        CGLDescribePixelFormat(format, 0, kCGLPFAAuxBuffers, &auxiliary);
     }
-    s32_mgl_format(ctx->mgl, depth, stencil, accum);
+    s32_mgl_format(ctx->mgl, depth, stencil, accum, auxiliary);
+    static const GLint unsynced = 0;
+    CGLSetParameter(ctx->host, kCGLCPSwapInterval, &unsynced);
     if (!doubled) {
         s32_mgl_single_buffered(ctx->mgl);
         ctx->mgl_single = 1;
@@ -2327,121 +2342,104 @@ BRIDGE(b_CGLGetOffScreen)
     R32(c, kCGLNoError);
 }
 
+CGLError s32_cgl_set_parameter(struct cgl_ctx *ctx, CGLContextParameter pname, const GLint *v)
+{
+    if (pname == kCGLCPSurfaceBackingSize && v && ctx->kind != DRAWABLE_VDF) {
+        pthread_mutex_lock(&lock);
+        ctx->want_size[0] = v[0];
+        ctx->want_size[1] = v[1];
+        update_scaled(ctx);
+        int scaled = ctx->scaled;
+        pthread_mutex_unlock(&lock);
+        if (scaled) return kCGLNoError;
+    }
+    if (pname == kCGLCPSwapInterval && v) ctx->swap_interval = v[0];
+#ifdef S32_MGL
+    if (pname == kCGLCPSurfaceBackingSize && v && ctx->mgl && ctx->metal_surface) metal_push_surface(ctx);
+#endif
+    CGLError error = CGLSetParameter(ctx->host, pname, v);
+    if (!error && pname == kCGLCPSurfaceBackingSize && ctx->kind == DRAWABLE_VDF) attach_vdf(ctx, ctx->vdf.width, ctx->vdf.height);
+    return error;
+}
+
+CGLError s32_cgl_get_parameter(struct cgl_ctx *ctx, CGLContextParameter pname, GLint *v)
+{
+    if (v && pname == kCGLCPSurfaceBackingSize && (ctx->kind == DRAWABLE_VDF || ctx->scaled)) {
+        v[0] = ctx->vdf.width;
+        v[1] = ctx->vdf.height;
+        return kCGLNoError;
+    }
+    if (v && pname == kCGLCPHasDrawable && ctx->kind == DRAWABLE_VDF) {
+        *v = 1;
+        return kCGLNoError;
+    }
+    return CGLGetParameter(ctx->host, pname, v);
+}
+
+CGLError s32_cgl_enable(struct cgl_ctx *ctx, CGLContextEnable which, int on)
+{
+    GLint value;
+    if (CGLIsEnabled(ctx->host, which, &value) == kCGLBadEnumeration) return kCGLBadEnumeration;
+    if (which == kCGLCESurfaceBackingSize) {
+        pthread_mutex_lock(&lock);
+        ctx->want_backing = on;
+        update_scaled(ctx);
+        int scaled = ctx->scaled;
+        pthread_mutex_unlock(&lock);
+        if (on && scaled) return kCGLNoError;
+    }
+#ifdef S32_MGL
+    if (on && which == kCGLCEMPEngine && ctx->mgl) s32_mgl_threads(ctx->mgl);
+#endif
+    CGLError error = on ? CGLEnable(ctx->host, which) : CGLDisable(ctx->host, which);
+    if (error || which != kCGLCESurfaceBackingSize) return error;
+    if (on && ctx->kind == DRAWABLE_VDF) attach_vdf(ctx, ctx->vdf.width, ctx->vdf.height);
+#ifdef S32_MGL
+    if (ctx->mgl && ctx->metal_surface) metal_push_surface(ctx);
+#endif
+    return kCGLNoError;
+}
+
+CGLError s32_cgl_is_enabled(struct cgl_ctx *ctx, CGLContextEnable which, GLint *v)
+{
+    if (which == kCGLCESurfaceBackingSize && ctx->scaled && v) {
+        *v = 1;
+        return kCGLNoError;
+    }
+    return CGLIsEnabled(ctx->host, which, v);
+}
+
 BRIDGE(b_CGLSetParameter)
 {
     WITH_CONTEXT(ctx);
     uint32_t v = A(c, 2);
     s32_debug("gl: guest sets context %08x parameter %u to %d %d", A(c, 0), A(c, 1), v ? (int32_t)gr32(v) : 0,
               v ? (int32_t)gr32(v + 4) : 0);
-    if (A(c, 1) == kCGLCPSurfaceBackingSize && v && ctx->kind != DRAWABLE_VDF) {
-        pthread_mutex_lock(&lock);
-        ctx->want_size[0] = (GLint)gr32(v);
-        ctx->want_size[1] = (GLint)gr32(v + 4);
-        update_scaled(ctx);
-        int scaled = ctx->scaled;
-        pthread_mutex_unlock(&lock);
-        if (scaled) {
-            R32(c, kCGLNoError);
-            return;
-        }
-    }
-    if (A(c, 1) == kCGLCPSwapInterval && v) ctx->swap_interval = (int)gr32(v);
-#ifdef S32_MGL
-    if (A(c, 1) == kCGLCPSurfaceBackingSize && v && ctx->mgl && ctx->kind != DRAWABLE_VDF) {
-        pthread_mutex_lock(&lock);
-        ctx->want_size[0] = (GLint)gr32(v);
-        ctx->want_size[1] = (GLint)gr32(v + 4);
-        pthread_mutex_unlock(&lock);
-        if (ctx->metal_surface) metal_push_surface(ctx);
-    }
-#endif
-    CGLError error = CGLSetParameter(ctx->host, (CGLContextParameter)A(c, 1), AP(c, 2));
-    if (!error && A(c, 1) == kCGLCPSurfaceBackingSize && ctx->kind == DRAWABLE_VDF)
-        attach_vdf(ctx, ctx->vdf.width, ctx->vdf.height);
-    R32(c, (uint32_t)error);
+    R32(c, (uint32_t)s32_cgl_set_parameter(ctx, (CGLContextParameter)A(c, 1), AP(c, 2)));
 }
 
 BRIDGE(b_CGLGetParameter)
 {
     WITH_CONTEXT(ctx);
-    CGLContextParameter pname = (CGLContextParameter)A(c, 1);
-    if (pname == kCGLCPSurfaceBackingSize && (ctx->kind == DRAWABLE_VDF || ctx->scaled) && A(c, 2)) {
-        gw32(A(c, 2), (uint32_t)ctx->vdf.width);
-        gw32(A(c, 2) + 4, (uint32_t)ctx->vdf.height);
-        R32(c, kCGLNoError);
-        return;
-    }
-    if (pname == kCGLCPHasDrawable && ctx->kind == DRAWABLE_VDF && A(c, 2)) {
-        gw32(A(c, 2), 1);
-        R32(c, kCGLNoError);
-        return;
-    }
-    R32(c, (uint32_t)CGLGetParameter(ctx->host, pname, AP(c, 2)));
-}
-
-static int context_flag(struct cgl_ctx *ctx, CGLContextEnable which)
-{
-    GLint value;
-    return CGLIsEnabled(ctx->host, which, &value) != kCGLBadEnumeration;
+    R32(c, (uint32_t)s32_cgl_get_parameter(ctx, (CGLContextParameter)A(c, 1), AP(c, 2)));
 }
 
 BRIDGE(b_CGLEnable)
 {
     WITH_CONTEXT(ctx);
-    CGLContextEnable which = (CGLContextEnable)A(c, 1);
-    if (!context_flag(ctx, which)) {
-        R32(c, kCGLBadEnumeration);
-        return;
-    }
-    if (which == kCGLCESurfaceBackingSize) {
-        pthread_mutex_lock(&lock);
-        ctx->want_backing = 1;
-        update_scaled(ctx);
-        int scaled = ctx->scaled;
-        pthread_mutex_unlock(&lock);
-#ifdef S32_MGL
-        if (ctx->mgl && ctx->metal_surface) metal_push_surface(ctx);
-#endif
-        if (scaled) {
-            R32(c, kCGLNoError);
-            return;
-        }
-    }
-#ifdef S32_MGL
-    if (which == kCGLCEMPEngine && ctx->mgl) s32_mgl_threads(ctx->mgl);
-#endif
-    CGLError error = CGLEnable(ctx->host, which);
-    if (!error && which == kCGLCESurfaceBackingSize && ctx->kind == DRAWABLE_VDF)
-        attach_vdf(ctx, ctx->vdf.width, ctx->vdf.height);
-    R32(c, (uint32_t)error);
+    R32(c, (uint32_t)s32_cgl_enable(ctx, (CGLContextEnable)A(c, 1), 1));
 }
 
 BRIDGE(b_CGLDisable)
 {
     WITH_CONTEXT(ctx);
-    CGLContextEnable which = (CGLContextEnable)A(c, 1);
-    if (!context_flag(ctx, which)) {
-        R32(c, kCGLBadEnumeration);
-        return;
-    }
-    if (which == kCGLCESurfaceBackingSize) {
-        pthread_mutex_lock(&lock);
-        ctx->want_backing = 0;
-        update_scaled(ctx);
-        pthread_mutex_unlock(&lock);
-    }
-    R32(c, (uint32_t)CGLDisable(ctx->host, which));
+    R32(c, (uint32_t)s32_cgl_enable(ctx, (CGLContextEnable)A(c, 1), 0));
 }
 
 BRIDGE(b_CGLIsEnabled)
 {
     WITH_CONTEXT(ctx);
-    if ((CGLContextEnable)A(c, 1) == kCGLCESurfaceBackingSize && ctx->scaled && A(c, 2)) {
-        gw32(A(c, 2), 1);
-        R32(c, kCGLNoError);
-        return;
-    }
-    R32(c, (uint32_t)CGLIsEnabled(ctx->host, (CGLContextEnable)A(c, 1), AP(c, 2)));
+    R32(c, (uint32_t)s32_cgl_is_enabled(ctx, (CGLContextEnable)A(c, 1), AP(c, 2)));
 }
 
 BRIDGE(b_CGLSetVirtualScreen)

@@ -29,7 +29,7 @@ static inline NSUInteger z_of(id<MTLTexture> t, int layer)
 struct targets {
     struct mgl_pass_target color[MGL_DRAW_BUFFERS];
     struct mgl_pass_target depth, stencil;
-    int fb0_color, fb0_depth;
+    int fb0_color, fb0_depth; /* the color: 1 the back buffer, 2 the front one, 3 and on the auxiliary ones */
     int srgb;
 };
 
@@ -58,9 +58,26 @@ static id<MTLTexture> render_view(struct mgl_texture *t, int srgb)
 
 static struct targets *ctx_targets(struct mgl_ctx *ctx);
 
+/* the back buffer, or the only one, is 1, the front one 2 */
+static int fb0_number(struct mgl_ctx *ctx, GLenum buffer)
+{
+    if (buffer >= MGL_AUX0 && buffer <= MGL_AUX3) return 3 + (int)(buffer - MGL_AUX0);
+    return ctx->single_buffered || (buffer != GL_FRONT && buffer != GL_FRONT_LEFT) ? 1 : 2;
+}
+
+static int draws_both(struct mgl_ctx *ctx)
+{
+    GLenum buffer = ctx->default_fb.draw_buffers[0];
+    return !ctx->single_buffered && (buffer == GL_FRONT_AND_BACK || buffer == GL_LEFT);
+}
+
+static id<MTLTexture> fb0_pixels(struct mgl_ctx *ctx, int k) { return k < 2 ? ctx->fb0_color : ctx->fb0_other[k - 2]; }
+static id<MTLTexture> fb0_samples(struct mgl_ctx *ctx, int k) { return k < 2 ? ctx->fb0_ms : ctx->fb0_other_ms[k - 2]; }
+
 static id<MTLTexture> target_texture(struct mgl_ctx *ctx, const struct mgl_pass_target *t, int fb0, int depth)
 {
-    if (fb0) return depth ? ctx->fb0_depth : ctx->fb0_color;
+    if (fb0 && depth) return ctx->fb0_depth;
+    if (fb0) return fb0_samples(ctx, fb0) ? fb0_samples(ctx, fb0) : fb0_pixels(ctx, fb0);
     if (!t->texture) return nil;
     mgl_texture_realize(ctx, t->texture);
     return depth ? t->texture->mtl : render_view(t->texture, ctx_targets(ctx)->srgb);
@@ -73,7 +90,8 @@ static void compute_targets(struct mgl_ctx *ctx, struct targets *out)
     struct mgl_framebuffer *fb = ctx->draw_fb;
     if (!fb->name) {
         GLenum b = fb->draw_buffers[0];
-        out->fb0_color = b != GL_NONE && ctx->fb0_color != nil;
+        out->fb0_color = b == GL_NONE || !ctx->fb0_color ? 0 : fb0_number(ctx, b);
+        if (out->fb0_color && !fb0_pixels(ctx, out->fb0_color)) out->fb0_color = 1;
         out->fb0_depth = ctx->fb0_depth != nil;
         return;
     }
@@ -133,6 +151,90 @@ static void pass_size(struct mgl_ctx *ctx, const struct targets *t, int *w, int 
 
 static void begin_encoder(struct mgl_ctx *ctx);
 static void mark_all_written(struct mgl_ctx *ctx);
+static void draw_blit(struct mgl_ctx *ctx, id<MTLTexture> src, int src_level, int src_slice, id<MTLTexture> dst, int dst_level, int dst_slice,
+                      GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1, GLenum filter);
+
+static void finish_drawing(struct mgl_ctx *ctx)
+{
+    if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
+    if (ctx->pass_open) mgl_end_pass(ctx);
+}
+
+static int sample_count(struct mgl_ctx *ctx, const struct targets *t);
+
+static id<MTLTexture> like_fb0(struct mgl_ctx *ctx, MTLPixelFormat format, int samples)
+{
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:(NSUInteger)ctx->fb0_width
+                                                                                height:(NSUInteger)ctx->fb0_height mipmapped:NO];
+    if (samples > 1) d.textureType = MTLTextureType2DMultisample, d.sampleCount = (NSUInteger)samples;
+    d.usage = MTLTextureUsageRenderTarget | (samples > 1 ? 0 : MTLTextureUsageShaderRead);
+    d.storageMode = MTLStorageModePrivate;
+    return [ctx->device newTextureWithDescriptor:d];
+}
+
+static void clear_picture(struct mgl_ctx *ctx, id<MTLTexture> t)
+{
+    mgl_end_blit(ctx);
+    @autoreleasepool {
+        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+        d.colorAttachments[0].texture = t;
+        d.colorAttachments[0].loadAction = MTLLoadActionClear;
+        d.colorAttachments[0].storeAction = MTLStoreActionStore;
+        [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+    }
+}
+
+static void copy_to_front(struct mgl_ctx *ctx)
+{
+    [mgl_blit_encoder(ctx) copyFromTexture:ctx->fb0_color toTexture:ctx->fb0_other[0]];
+    ctx->fb0_ms_stale[1] = 1;
+}
+
+/* What is on the screen is the last picture handed over, which nothing has kept until now: it is still in the back buffer,
+   unless the program has started on the next one. */
+static void need_buffer(struct mgl_ctx *ctx, int k)
+{
+    if (k == 2) ctx->front_idle = 0;
+    if (k < 2 || ctx->fb0_other[k - 2] || !ctx->fb0_color) return;
+    finish_drawing(ctx);
+    ctx->fb0_other[k - 2] = like_fb0(ctx, ctx->fb0_color.pixelFormat, 1);
+    if (ctx->fb0_ms) ctx->fb0_other_ms[k - 2] = like_fb0(ctx, ctx->fb0_color.pixelFormat, ctx->fb0_samples);
+    ctx->fb0_ms_stale[k - 1] = 1;
+    if (k == 2) copy_to_front(ctx);
+    else clear_picture(ctx, ctx->fb0_other[k - 2]);
+    ctx->pass_dirty = 1;
+}
+
+static void drop_buffer(struct mgl_ctx *ctx, int k)
+{
+    [ctx->fb0_other[k - 2] release];
+    [ctx->fb0_other_ms[k - 2] release];
+    ctx->fb0_other[k - 2] = ctx->fb0_other_ms[k - 2] = nil;
+    ctx->pass_dirty = 1;
+}
+
+void mgl_drop_other_buffers(struct mgl_ctx *ctx)
+{
+    for (int k = 2; k < 7; ++k) drop_buffer(ctx, k);
+    ctx->front_drawn = 0;
+}
+
+/* a picture is handed over: a program that stopped using the front buffer no longer pays for it */
+void mgl_front_follows(struct mgl_ctx *ctx)
+{
+    if (!ctx->fb0_other[0] || ctx->front_shown) return;
+    finish_drawing(ctx);
+    if (++ctx->front_idle > 120 && fb0_number(ctx, ctx->default_fb.draw_buffers[0]) != 2) drop_buffer(ctx, 2);
+    else copy_to_front(ctx);
+}
+
+int mgl_draw_sample_buffers(struct mgl_ctx *ctx)
+{
+    struct targets t;
+    if (ctx->surface_pending) mgl_apply_surface(ctx);
+    compute_targets(ctx, &t);
+    return sample_count(ctx, &t);
+}
 
 /* Counts the clears that were put off until something reads the texture, in all contexts. */
 static unsigned put_off_clears;
@@ -214,8 +316,15 @@ static void settle(struct mgl_ctx *ctx, int colors)
     if (ctx->full_view) mgl_fill_view(ctx);
     if (ctx->surface_pending) mgl_apply_surface(ctx);
     if (!ctx->draw_fb->name && !ctx->showing) {
-        ctx->fb0_drawn = 1;
-        ctx->fine_shown = 0;
+        GLenum buffer = ctx->default_fb.draw_buffers[0];
+        int into = fb0_number(ctx, buffer);
+        need_buffer(ctx, into);
+        if (into == 2) ctx->front_drawn = 1;
+        if (draws_both(ctx)) ctx->front_drawn = 2;
+        if (into == 1) {
+            ctx->fb0_drawn = 1;
+            ctx->fine_shown = 0;
+        }
     }
     if (!ctx->pass_dirty && !(ctx->srgb_late && (colors || !ctx->pass_open))) return;
     struct targets fresh;
@@ -264,9 +373,23 @@ static void flush_mismatched(struct mgl_ctx *ctx, struct mgl_pass_target *pt)
         mgl_texture_flush_clear(ctx, x);
 }
 
+/* what was copied into the plain buffer goes back to where the samples are */
+static void refill_samples(struct mgl_ctx *ctx, int k)
+{
+    id<MTLTexture> from = fb0_pixels(ctx, k), to = fb0_samples(ctx, k);
+    if (!ctx->fb0_ms_stale[k - 1]) return;
+    ctx->fb0_ms_stale[k - 1] = 0;
+    if (!to || (ctx->load.pending && (ctx->load.color_mask & 1))) return;
+    int w = ctx->fb0_width, h = ctx->fb0_height, pending = ctx->load.pending;
+    ctx->load.pending = 0;
+    draw_blit(ctx, from, 0, 0, to, 0, 0, 0, 0, w, h, 0, 0, w, h, GL_NEAREST);
+    ctx->load.pending = pending;
+}
+
 static void begin_encoder(struct mgl_ctx *ctx)
 {
     struct targets *t = ctx_targets(ctx);
+    if (t->fb0_color) refill_samples(ctx, t->fb0_color);
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) flush_mismatched(ctx, &t->color[k]);
     flush_mismatched(ctx, &t->depth);
     flush_mismatched(ctx, &t->stencil);
@@ -286,7 +409,7 @@ static void begin_encoder(struct mgl_ctx *ctx)
         int any = 0;
         ctx->pass_id++;
         for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
-            id<MTLTexture> tex = target_texture(ctx, &t->color[k], k == 0 && t->fb0_color, 0);
+            id<MTLTexture> tex = target_texture(ctx, &t->color[k], k == 0 ? t->fb0_color : 0, 0);
             if (!tex) continue;
             MTLRenderPassColorAttachmentDescriptor *c = d.colorAttachments[(NSUInteger)k];
             if (k == 0 && t->fb0_color) c.texture = tex;
@@ -304,6 +427,10 @@ static void begin_encoder(struct mgl_ctx *ctx)
                 c.loadAction = MTLLoadActionLoad;
             }
             c.storeAction = MTLStoreActionStore;
+            if (k == 0 && t->fb0_color && tex.sampleCount > 1) {
+                c.resolveTexture = fb0_pixels(ctx, t->fb0_color);
+                c.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+            }
             int guess = x && x->resolve_count ? (x->resolve_last + 1) % x->resolve_count : -1;
             if (guess >= 0 && tex.sampleCount > 1 && x->resolve_ring[guess].pixelFormat == tex.pixelFormat &&
                 !(k == 0 && t->fb0_color) && k < 8) {
@@ -588,7 +715,7 @@ static MTLPixelFormat color_format(struct mgl_ctx *ctx, const struct targets *t,
 
 static int sample_count(struct mgl_ctx *ctx, const struct targets *t)
 {
-    if (t->fb0_color || t->fb0_depth) return 1;
+    if (t->fb0_color || t->fb0_depth) return ctx->fb0_ms ? ctx->fb0_samples : 1;
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k)
         if (t->color[k].texture) return t->color[k].texture->samples > 1 ? t->color[k].texture->samples : 1;
     if (t->depth.texture) return t->depth.texture->samples > 1 ? t->depth.texture->samples : 1;
@@ -2324,6 +2451,17 @@ void mgl_glClear(GLbitfield mask)
     if (ctx->ffp) MGL_LISTED(ctx, mgl_glClear(mask));
     if (ctx->rasterizer_discard || ctx->render_mode || (ctx->detour & MGL_DETOUR_SKIP)) return;
     if ((mask & 0x200 /* GL_ACCUM_BUFFER_BIT */) && ctx->ffp) mgl_accum_clear(ctx);
+    GLenum *buffer = &ctx->default_fb.draw_buffers[0], both = *buffer;
+    if ((mask & GL_COLOR_BUFFER_BIT) && !ctx->draw_fb->name && draws_both(ctx)) {
+        *buffer = GL_FRONT;
+        ctx->pass_dirty = 1;
+        mgl_glClear(GL_COLOR_BUFFER_BIT);
+        *buffer = GL_BACK;
+        ctx->pass_dirty = 1;
+        mgl_glClear(mask & ~(GLbitfield)0x200);
+        *buffer = both;
+        return;
+    }
     settle(ctx, (mask & GL_COLOR_BUFFER_BIT) != 0);
     struct targets *t = ctx_targets(ctx);
     struct clear_request r;
@@ -2396,12 +2534,54 @@ void mgl_glClearBufferfi(GLenum buffer, GLint drawbuffer, GLfloat depth, GLint s
 
 /* blits and reads */
 
+static void resolve_depth(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTexture> to, int level, int slice)
+{
+    if (ctx->pass_open) mgl_end_pass(ctx);
+    if (ctx->blit) {
+        [ctx->blit endEncoding];
+        [ctx->blit release];
+        ctx->blit = nil;
+    }
+    @autoreleasepool {
+        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+        d.depthAttachment.texture = from;
+        d.depthAttachment.resolveTexture = to;
+        d.depthAttachment.resolveLevel = (NSUInteger)level;
+        d.depthAttachment.resolveSlice = (NSUInteger)slice;
+        d.depthAttachment.loadAction = MTLLoadActionLoad;
+        d.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        if (mgl_format_has_stencil(from.pixelFormat)) {
+            d.stencilAttachment.texture = from;
+            d.stencilAttachment.resolveTexture = to;
+            d.stencilAttachment.resolveLevel = (NSUInteger)level;
+            d.stencilAttachment.resolveSlice = (NSUInteger)slice;
+            d.stencilAttachment.loadAction = MTLLoadActionLoad;
+            d.stencilAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        }
+        [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+    }
+}
+
+static id<MTLTexture> plain_depth(struct mgl_ctx *ctx)
+{
+    if (!ctx->fb0_depth || ctx->fb0_depth.sampleCount < 2) return ctx->fb0_depth;
+    finish_drawing(ctx);
+    if (!ctx->fb0_depth_plain) ctx->fb0_depth_plain = like_fb0(ctx, ctx->fb0_depth_format, 1);
+    resolve_depth(ctx, ctx->fb0_depth, ctx->fb0_depth_plain, 0, 0);
+    return ctx->fb0_depth_plain;
+}
+
 static id<MTLTexture> read_source(struct mgl_ctx *ctx, int depth_stencil, int *level, int *slice, struct mgl_texture **owner)
 {
     struct mgl_framebuffer *fb = ctx->read_fb;
     *level = *slice = 0;
     *owner = NULL;
-    if (!fb->name) return depth_stencil ? ctx->fb0_depth : ctx->fb0_color;
+    if (!fb->name && depth_stencil) return plain_depth(ctx);
+    if (!fb->name) {
+        int from = fb0_number(ctx, fb->read_buffer == GL_LEFT ? GL_FRONT : fb->read_buffer);
+        need_buffer(ctx, from);
+        return fb->read_buffer == GL_NONE ? nil : fb0_pixels(ctx, from);
+    }
     struct mgl_attachment *a = depth_stencil ? (fb->att[MGL_DEPTH].texture ? &fb->att[MGL_DEPTH] : &fb->att[MGL_STENCIL])
                                              : mgl_fb_color(ctx, fb, fb->read_buffer);
     if (!a || !a->texture) return nil;
@@ -2720,7 +2900,9 @@ void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0
             int dlevel, dslice;
             if (pass == 0) {
                 if (k == 0 && t->fb0_color) {
-                    dst = ctx->fb0_color;
+                    finish_drawing(ctx);
+                    dst = fb0_pixels(ctx, t->fb0_color);
+                    ctx->fb0_ms_stale[t->fb0_color - 1] = 1;
                     dlevel = dslice = 0;
                 } else {
                     dst = target_texture(ctx, &t->color[k], 0, 1);
@@ -2771,6 +2953,9 @@ void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0
                     }
                     [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
                 }
+            } else if (pass == 1 && same_size && src.sampleCount > 1 && dst.sampleCount == 1 && src.pixelFormat == dst.pixelFormat && !x0 && !y0 &&
+                       !ox && !oy && w == sw && h == sh && dw == sw && dh == sh) {
+                resolve_depth(ctx, src, dst, dlevel, dslice);
             } else if (same_size && src.pixelFormat == dst.pixelFormat && src.sampleCount == dst.sampleCount) {
                 if (x0 < 0) { w += x0; ox -= x0; x0 = 0; }
                 if (y0 < 0) { h += y0; oy -= y0; y0 = 0; }
@@ -3622,7 +3807,9 @@ void mgl_present_texture(struct mgl_ctx *ctx, id<MTLTexture> dst)
     if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
     if (ctx->pass_open) mgl_end_pass(ctx);
     if (!ctx->fb0_color) return;
-    id<MTLTexture> shown = ctx->fine_shown ? ctx->fine : ctx->fb0_color;
+    mgl_front_follows(ctx);
+    if (ctx->front_shown && ctx->front_drawn == 2 && ctx->fb0_other[0]) copy_to_front(ctx);
+    id<MTLTexture> shown = ctx->front_shown && ctx->fb0_other[0] ? ctx->fb0_other[0] : ctx->fine_shown ? ctx->fine : ctx->fb0_color;
     int w = (int)shown.width, h = (int)shown.height;
     int dw = (int)dst.width, dh = (int)dst.height;
     draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, dw == w && dh == h ? GL_NEAREST : GL_LINEAR);

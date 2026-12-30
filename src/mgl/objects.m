@@ -2477,7 +2477,7 @@ void mgl_glCompressedTexSubImage3D(GLenum target, GLint level, GLint x, GLint y,
 }
 
 /* the smallest count the GPU has that is not below the one asked for, as in Apple's OpenGL; 0 if there is none */
-static int sample_count_for(struct mgl_ctx *ctx, GLsizei asked)
+int mgl_sample_count_for(struct mgl_ctx *ctx, GLsizei asked)
 {
     if (asked <= 0) return 1;
     for (int s = 2; s <= 4; s <<= 1)
@@ -2490,7 +2490,7 @@ void mgl_glTexImage2DMultisample(GLenum target, GLsizei samples, GLint internal,
     CTX;
     (void)fixed;
     struct mgl_texture *t = mgl_texture_object(ctx, target);
-    int count = sample_count_for(ctx, samples);
+    int count = mgl_sample_count_for(ctx, samples);
     if (!t || !count) {
         mgl_error(ctx, GL_INVALID_OPERATION);
         return;
@@ -3098,7 +3098,7 @@ void mgl_glRenderbufferStorageMultisample(GLenum target, GLsizei samples, GLenum
     }
     /* a program that looks for the most samples stops at the error, one that does not look still gets a buffer */
     if (samples > 4) mgl_error(ctx, GL_INVALID_OPERATION);
-    int count = sample_count_for(ctx, samples < 4 ? samples : 4);
+    int count = mgl_sample_count_for(ctx, samples < 4 ? samples : 4);
     if (t->mtl && t->format == f && t->levels[0].width == w && t->levels[0].height == h && t->samples == count) return;
     if (t->mtl) mgl_texture_retire_metal(ctx, t);
     memset(t->levels, 0, sizeof(t->levels));

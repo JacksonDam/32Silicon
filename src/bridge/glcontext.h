@@ -81,6 +81,10 @@ CGLError s32_cgl_copy(struct cgl_ctx *src, struct cgl_ctx *dst, GLbitfield mask)
 void *s32_cgl_user(struct cgl_ctx *ctx);
 void s32_cgl_set_user(struct cgl_ctx *ctx, void *user);
 CGLError s32_cgl_make_current(struct cgl_ctx *ctx);
+CGLError s32_cgl_set_parameter(struct cgl_ctx *ctx, CGLContextParameter pname, const GLint *v);
+CGLError s32_cgl_get_parameter(struct cgl_ctx *ctx, CGLContextParameter pname, GLint *v);
+CGLError s32_cgl_enable(struct cgl_ctx *ctx, CGLContextEnable which, int on);
+CGLError s32_cgl_is_enabled(struct cgl_ctx *ctx, CGLContextEnable which, GLint *v);
 void s32_cgl_attach_view(struct cgl_ctx *ctx, NSView *parent, const int *rect);
 void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height);
 void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program); /* program: the NSOpenGLContext that was sent setFullScreen, or NULL */

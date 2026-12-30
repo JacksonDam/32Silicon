@@ -389,6 +389,8 @@ struct mgl_pass_target {
 struct mgl_ffp;
 struct mgl_stream;
 
+enum { MGL_AUX0 = 0x0409, MGL_AUX3 = 0x040C }; /* GL_AUX0, not in the core headers */
+
 struct mgl_ctx {
     struct mgl_share *share;
     id<MTLDevice> device;
@@ -563,7 +565,12 @@ struct mgl_ctx {
     struct mgl_query **pending_queries;
     int npending_queries, cap_pending_queries;
 
-    id<MTLTexture> fb0_color, fb0_depth;
+    id<MTLTexture> fb0_color, fb0_depth; /* the back buffer, or the only one; the depth buffer has as many samples as the drawing */
+    id<MTLTexture> fb0_other[5]; /* the front buffer of a program with two, and its auxiliary ones, each made when first used */
+    id<MTLTexture> fb0_ms, fb0_other_ms[5]; /* what antialiased drawing goes to; each pass ends with its pixels in the ones above */
+    id<MTLTexture> fb0_depth_plain;
+    int fb0_ms_stale[6];
+    int front_drawn, front_shown, front_idle, aux_buffers;
     int fb0_width, fb0_height;
     int fb0_samples;
     int fb0_has_depth, fb0_has_stencil;
@@ -856,6 +863,11 @@ int mgl_transfer_copy(struct mgl_ctx *ctx, GLenum target, GLint level, GLenum in
 int mgl_transfer_read(struct mgl_ctx *ctx, GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, GLvoid *pixels);
 void mgl_swap_rows(struct mgl_ctx *ctx, GLsizei w, GLsizei h, GLenum format, GLenum type, GLvoid *pixels);
 id<MTLCommandBuffer> mgl_between_passes(struct mgl_ctx *ctx);
+int mgl_sample_count_for(struct mgl_ctx *ctx, GLsizei asked);
+void mgl_front_follows(struct mgl_ctx *ctx);
+void mgl_end_blit(struct mgl_ctx *ctx);
+void mgl_drop_other_buffers(struct mgl_ctx *ctx);
+int mgl_draw_sample_buffers(struct mgl_ctx *ctx);
 void mgl_polygon_stipple(struct mgl_ctx *ctx, const void *words);
 void mgl_fragment_draw(struct mgl_ctx *ctx, int kind);
 int mgl_clip_form(struct mgl_ctx *ctx, struct mgl_program *p);

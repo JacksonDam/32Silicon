@@ -800,7 +800,7 @@ BRIDGE(b_aglSetInteger)
     }
     int cgl = cgl_parameter(pname);
     if (cgl) {
-        R32(c, CGLSetParameter(s32_cgl_host(ctx->cgl), (CGLContextParameter)cgl, gp(params)) ? GL_FALSE : GL_TRUE);
+        R32(c, s32_cgl_set_parameter(ctx->cgl, (CGLContextParameter)cgl, gp(params)) ? GL_FALSE : GL_TRUE);
         return;
     }
     switch (pname) {
@@ -840,7 +840,7 @@ BRIDGE(b_aglGetInteger)
     }
     int cgl = cgl_parameter(pname);
     if (cgl) {
-        R32(c, CGLGetParameter(s32_cgl_host(ctx->cgl), (CGLContextParameter)cgl, gp(params)) ? GL_FALSE : GL_TRUE);
+        R32(c, s32_cgl_get_parameter(ctx->cgl, (CGLContextParameter)cgl, gp(params)) ? GL_FALSE : GL_TRUE);
         return;
     }
     fail(AGL_BAD_ENUM);
@@ -874,9 +874,7 @@ static void enable(struct gcall *c, int on)
     }
     int cgl = cgl_enable(pname);
     if (cgl) {
-        CGLContextObj host = s32_cgl_host(ctx->cgl);
-        CGLError error = on ? CGLEnable(host, (CGLContextEnable)cgl) : CGLDisable(host, (CGLContextEnable)cgl);
-        R32(c, error ? GL_FALSE : GL_TRUE);
+        R32(c, s32_cgl_enable(ctx->cgl, (CGLContextEnable)cgl, on) ? GL_FALSE : GL_TRUE);
         return;
     }
     if (pname == AGL_SWAP_LIMIT) {
@@ -913,7 +911,7 @@ BRIDGE(b_aglIsEnabled)
     }
     int cgl = cgl_enable(pname);
     GLint on = 0;
-    if (cgl) CGLIsEnabled(s32_cgl_host(ctx->cgl), (CGLContextEnable)cgl, &on);
+    if (cgl) s32_cgl_is_enabled(ctx->cgl, (CGLContextEnable)cgl, &on);
     R32(c, on ? GL_TRUE : GL_FALSE);
 }
 

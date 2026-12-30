@@ -1,0 +1,14 @@
+0 samples, auxiliary buffers 1
+drawn into the front one: front 00ff00 ff0000 back 0000ff 0000ff aux 00ffff 00ffff error 0
+after the next picture: front 0000ff 0000ff back ffff00 ffff00 aux 00ffff 00ffff error 0
+aux corner: front ffffff 0000ff back ffffff ffff00 aux ff00ff 00ffff error 0
+aux copied to the back: front ffffff 0000ff back ff00ff 000000 aux ff00ff 00ffff error 0
+and handed over: front ff00ff 000000 back ff00ff 000000 aux ff00ff 00ffff error 0
+a buffer it does not have: error 502 502
+4 samples, auxiliary buffers 1
+drawn into the front one: front 00ff00 ff0000 back 0000ff 0000ff aux 00ffff 00ffff error 0
+after the next picture: front 0000ff 0000ff back ffff00 ffff00 aux 00ffff 00ffff error 0
+aux corner: front ffffff 0000ff back ffffff ffff00 aux ff00ff 00ffff error 0
+aux copied to the back: front ffffff 0000ff back ff00ff 000000 aux ff00ff 00ffff error 0
+and handed over: front ff00ff 000000 back ff00ff 000000 aux ff00ff 00ffff error 0
+a buffer it does not have: error 502 502

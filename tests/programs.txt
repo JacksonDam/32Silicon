@@ -7,6 +7,7 @@ program_at_zero arm64 programs at address 0 need it
 map_at_zero arm64 programs at address 0 need it
 reserved_addresses arm64 programs at address 0 need it
 jit_held_state varies threads are stopped at places of Rosetta's choosing
+gl_front_buffer arm64 a hidden window has one buffer on Intel
 audio_devices quiet waits for the sound system
 carbon_help_tags quiet a help tag has to open in time
 qc_render quiet counts frames

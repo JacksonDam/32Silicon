@@ -267,15 +267,22 @@ GLboolean mgl_glIsFramebuffer(GLuint name)
     return fb && fb->used;
 }
 
-void mgl_glDrawBuffers(GLsizei n, const GLenum *bufs)
+static GLenum buffer_error(struct mgl_ctx *ctx, const struct mgl_framebuffer *fb, GLenum buffer, int reading)
 {
-    if (n > 0) MGL_LISTS_COPY(bufs, sizeof(GLenum) * (size_t)n, mgl_glDrawBuffers(n, kept));
-    CTX;
-    struct mgl_framebuffer *fb = ctx->draw_fb;
-    if (n < 0 || n > MGL_DRAW_BUFFERS) {
-        mgl_error(ctx, GL_INVALID_VALUE);
-        return;
+    if (buffer == GL_NONE) return GL_NO_ERROR;
+    if (buffer >= GL_COLOR_ATTACHMENT0 && buffer < GL_COLOR_ATTACHMENT0 + MGL_DRAW_BUFFERS) return fb->name ? GL_NO_ERROR : GL_INVALID_OPERATION;
+    if (buffer < GL_FRONT_LEFT || buffer > MGL_AUX3 || (reading && buffer == GL_FRONT_AND_BACK)) return GL_INVALID_ENUM;
+    if (fb->name) return GL_INVALID_OPERATION;
+    switch (buffer) {
+    case GL_FRONT_LEFT: case GL_FRONT: case GL_LEFT: case GL_FRONT_AND_BACK: return GL_NO_ERROR;
+    case GL_BACK_LEFT: case GL_BACK: return ctx->single_buffered ? GL_INVALID_OPERATION : GL_NO_ERROR;
+    default: return buffer >= MGL_AUX0 && buffer < MGL_AUX0 + (GLenum)ctx->aux_buffers ? GL_NO_ERROR : GL_INVALID_OPERATION;
     }
+}
+
+static void set_draw_buffers(struct mgl_ctx *ctx, GLsizei n, const GLenum *bufs)
+{
+    struct mgl_framebuffer *fb = ctx->draw_fb;
     int changed = 0;
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
         GLenum b = k < n ? bufs[k] : GL_NONE;
@@ -286,20 +293,46 @@ void mgl_glDrawBuffers(GLsizei n, const GLenum *bufs)
     ctx->dirty |= MGL_DIRTY_PIPELINE;
 }
 
+void mgl_glDrawBuffers(GLsizei n, const GLenum *bufs)
+{
+    if (n > 0) MGL_LISTS_COPY(bufs, sizeof(GLenum) * (size_t)n, mgl_glDrawBuffers(n, kept));
+    CTX;
+    struct mgl_framebuffer *fb = ctx->draw_fb;
+    if (n < 0 || n > MGL_DRAW_BUFFERS) {
+        mgl_error(ctx, GL_INVALID_VALUE);
+        return;
+    }
+    for (int k = 0; k < n; ++k) {
+        GLenum error = buffer_error(ctx, fb, bufs[k], 0);
+        if (!error && !fb->name && (bufs[k] == GL_FRONT || bufs[k] == GL_BACK || bufs[k] == GL_LEFT || bufs[k] == GL_FRONT_AND_BACK)) error = GL_INVALID_OPERATION;
+        for (int j = 0; j < k && !error; ++j)
+            if (bufs[k] != GL_NONE && bufs[k] == bufs[j]) error = GL_INVALID_OPERATION;
+        if (error) {
+            mgl_error(ctx, error);
+            return;
+        }
+    }
+    set_draw_buffers(ctx, n, bufs);
+}
+
 void mgl_glDrawBuffersARB(GLsizei n, const GLenum *bufs) { mgl_glDrawBuffers(n, bufs); }
 
 void mgl_glDrawBuffer(GLenum buf)
 {
     MGL_LISTS(mgl_glDrawBuffer(buf));
-    GLenum list[1] = {buf};
-    mgl_glDrawBuffers(1, list);
+    CTX;
+    GLenum error = buffer_error(ctx, ctx->draw_fb, buf, 0);
+    if (error) mgl_error(ctx, error);
+    else set_draw_buffers(ctx, 1, &buf);
 }
 
 void mgl_glReadBuffer(GLenum buf)
 {
     MGL_LISTS(mgl_glReadBuffer(buf));
     CTX;
-    ctx->read_fb->read_buffer = buf;
+    GLenum error = buffer_error(ctx, ctx->read_fb, buf, 1);
+    if (error) mgl_error(ctx, error);
+    else ctx->read_fb->read_buffer = buf;
 }
 
 struct mgl_attachment *mgl_fb_color(struct mgl_ctx *ctx, struct mgl_framebuffer *fb, GLenum buffer)
