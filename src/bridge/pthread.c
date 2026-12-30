@@ -1020,6 +1020,21 @@ BRIDGE(b_thread_suspend)
     R32(c, (uint32_t)r);
 }
 
+/* macOS no longer ends the threads of another program, and takes the port away with its refusal. Such a thread stops for
+   good instead, outside of the kernel's waits, so that it takes no lock any more. It gets a moment to come to a wait
+   first, where it holds the fewest. */
+static kern_return_t stop_elsewhere(mach_port_t thread)
+{
+    for (int k = 0; k < 40; ++k) {
+        thread_basic_info_data_t info;
+        mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+        if (thread_info(thread, THREAD_BASIC_INFO, (thread_info_t)&info, &count) || info.run_state != TH_STATE_RUNNING) break;
+        usleep(250);
+    }
+    kern_return_t r = thread_suspend(thread);
+    return r ? r : thread_abort(thread);
+}
+
 BRIDGE(b_thread_terminate)
 {
     mach_port_t port = A(c, 0);
@@ -1028,7 +1043,17 @@ BRIDGE(b_thread_terminate)
         gthread_detach();
         pthread_exit(NULL);
     }
-    R32(c, (uint32_t)thread_terminate(port));
+    mach_port_urefs_t before = 0, after = 0;
+    int kept = !mach_port_get_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, &before) &&
+               !mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, 1);
+    kern_return_t r = thread_terminate(port);
+    if (r == KERN_DENIED && kept) r = stop_elsewhere(port);
+    if (kept && !mach_port_get_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, &after)) {
+        if (after > before) mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_SEND, -1);
+    } else if (kept) {
+        mach_port_mod_refs(mach_task_self(), port, MACH_PORT_RIGHT_DEAD_NAME, -1);
+    }
+    R32(c, (uint32_t)r);
 }
 
 BRIDGE(b_cancel)
