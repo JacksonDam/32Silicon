@@ -318,7 +318,7 @@ static void press_characters(uint16_t code, int up, uint32_t modifiers, NSString
     CGEventRef key = CGEventCreateKeyboardEvent(NULL, code, !up);
     if (!key) return;
     CGEventSetFlags(key, 0);
-    if ([[[NSEvent eventWithCGEvent:key] characters] isEqualToString:*characters]) {
+    if (![*characters length] || [[[NSEvent eventWithCGEvent:key] characters] isEqualToString:*characters]) {
         CGEventSetFlags(key, (CGEventFlags)key_flags(modifiers));
         NSEvent *pressed_key = [NSEvent eventWithCGEvent:key];
         *characters = [pressed_key characters];

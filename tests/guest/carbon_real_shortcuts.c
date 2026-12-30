@@ -36,6 +36,7 @@ int main(void)
                  {'shfS', 'S', kMenuShiftModifier},
                  {'plus', '+', 0},
                  {'osT ', 'T', kMenuOptionModifier | kMenuShiftModifier},
+                 {'excl', '!', 0},
                  {'next', 'J', kMenuOptionModifier}};
     enum { ITEMS = sizeof(items) / sizeof(items[0]) };
     setvbuf(stdout, NULL, _IOLBF, 0);

@@ -5,6 +5,7 @@ command ctlF
 command shfS
 command plus
 command osT 
+command excl
 command next
 WaitNextEvent
 character 67, MenuEvent 00c80001
@@ -13,5 +14,6 @@ character 06, MenuEvent 00c80003
 character 73, MenuEvent 00c80004
 character 3d, MenuEvent 00c80005
 character ff, MenuEvent 00c80006
-character c6, MenuEvent 00c80007
+character 31, MenuEvent 00c80007
+character c6, MenuEvent 00c80008
 Cmd Opt H is Hide Others: 1
