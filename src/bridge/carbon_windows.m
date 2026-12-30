@@ -557,9 +557,26 @@ static int takes_activation(struct cwindow *w)
     return w->activation_scope != SCOPE_NONE;
 }
 
+/* The outermost group around the window whose windows have the attribute in common */
+static struct cgroup *group_with(struct cwindow *w, uint32_t attribute)
+{
+    struct cgroup *found = NULL;
+    for (struct cgroup *g = w->group; g && g->parent; g = g->parent)
+        if (g->attributes & attribute) found = g;
+    return found;
+}
+
+static struct cgroup *layer_of(struct cwindow *w) { return group_with(w, kWindowGroupAttrLayerTogether); }
+
 static int frontmost_in_group(struct cwindow *w)
 {
     if (!w->group) return 1;
+    struct cgroup *layer = layer_of(w);
+    if (layer) {
+        for (int k = 0; k < layer->parent->nitems && layer->parent->items[k].p != layer; ++k)
+            if (!layer->parent->items[k].is_group && ((struct cwindow *)layer->parent->items[k].p)->visible) return 0;
+        return 1;
+    }
     for (int k = 0; k < w->group->nitems; ++k) {
         if (w->group->items[k].is_group) continue;
         struct cwindow *other = w->group->items[k].p;
@@ -645,11 +662,39 @@ static void host_ordered(void)
     s32_display_check_cover();
 }
 
+static void host_order_layer(struct cwindow *w, NSWindow *above, int back)
+{
+    struct cgroup *layer = layer_of(w);
+    struct cwindow **order;
+    int n = window_order(&order);
+    for (int k = 0; k < n; ++k) {
+        struct cwindow *o = order[k];
+        if (!o->visible || !o->ns || layer_of(o) != layer || (o != w && ![o->ns isVisible])) continue;
+        if (back) [o->ns orderBack:nil];
+        else if (above && [above level] == [o->ns level]) [o->ns orderWindow:NSWindowBelow relativeTo:[above windowNumber]];
+        else [o->ns orderFront:nil];
+        above = o->ns;
+    }
+    free(order);
+}
+
+static void host_bring_front(struct cwindow *w, int key)
+{
+    if (layer_of(w)) {
+        host_order_layer(w, nil, 0);
+        if (key) [w->ns makeKeyWindow];
+    } else if (key) {
+        [w->ns makeKeyAndOrderFront:nil];
+    } else {
+        [w->ns orderFront:nil];
+    }
+}
+
 static void host_make_key(struct cwindow *w)
 {
     if (s32_headless() || !w || !w->visible || !w->ns) return;
     host_syncing = 1;
-    [w->ns makeKeyAndOrderFront:nil];
+    host_bring_front(w, 1);
     host_ordered();
 }
 
@@ -708,8 +753,10 @@ static void recompute_active(void)
 static void move_to_front(struct cwindow *w)
 {
     if (!w->group) return;
-    group_remove(w->group, w);
-    group_insert(w->group, 0, 0, w);
+    struct cgroup *layer = layer_of(w), *in = layer ? layer->parent : w->group;
+    void *item = layer ? (void *)layer : w;
+    group_remove(in, item);
+    group_insert(in, 0, layer != NULL, item);
 }
 
 static void activate_shown(struct cwindow *w)
@@ -740,8 +787,7 @@ void carbon_window_select(struct cwindow *w)
     else if (activatable(w) && !behind_modal(w)) set_active(w);
     if (!s32_headless() && carbon_window(w->ref) && w->visible) {
         host_syncing = 1;
-        if (takes_activation(w) && (w->activation_scope != SCOPE_ALL || w->ref == active_window)) [w->ns makeKeyAndOrderFront:nil];
-        else [w->ns orderFront:nil];
+        host_bring_front(w, takes_activation(w) && (w->activation_scope != SCOPE_ALL || w->ref == active_window));
         host_ordered();
     }
 }
@@ -885,6 +931,7 @@ int carbon_window_part(struct cwindow *w, double h, double v)
         return !w->custom_def && pt_in(strip, h, v) ? inDrag : inDesk;
     }
     if (w->custom_def) return custom_part(w, h, v);
+    if (w->framed) return inContent;
     int16_t r[4];
     if ((w->attributes & kWindowCloseBoxAttribute) && button_rect(w, NSWindowCloseButton, r) && pt_in(r, h, v))
         return inGoAway;
@@ -931,7 +978,6 @@ int carbon_host_frame_click(struct cwindow *w, double h, double v)
 
 static int compositing(struct cwindow *w) { return (w->attributes & kWindowCompositingAttribute) != 0; }
 
-    if (w->framed) return inContent;
 static void port_flush(struct cport *port);
 int carbon_update_picture(struct cwindow *w);
 void carbon_screen_updates(int disable);
@@ -943,6 +989,8 @@ static void content_local_rect(struct cwindow *w, int16_t out[4])
     out[2] = (int16_t)(w->guest[2] - w->guest[0]);
     out[3] = (int16_t)(w->guest[3] - w->guest[1]);
 }
+
+static int see_through(struct cwindow *w) { return w->see_through || w->window_class == kOverlayWindowClass; }
 
 static int16_t class_brush(struct cwindow *w)
 {
@@ -990,8 +1038,6 @@ static void erase_local(struct cwindow *w, struct qrgn *local)
         cpu_call(w->paint_proc, args, 6);
         qt_set_current_port(old);
         uint32_t dispose = bridge_lookup("_DisposeRgn");
-static int see_through(struct cwindow *w) { return w->see_through || w->window_class == kOverlayWindowClass; }
-
         if (dispose && rgn) cpu_call(dispose, &rgn, 1);
         break;
     }
@@ -1395,8 +1441,7 @@ static void host_order_front(struct cwindow *w, int key)
 {
     if (s32_headless() || !w->visible) return;
     host_syncing = 1;
-    if (key) [w->ns makeKeyAndOrderFront:nil];
-    else [w->ns orderFront:nil];
+    host_bring_front(w, key);
     host_ordered();
 }
 
@@ -1558,11 +1603,51 @@ static uint32_t window_click_event(struct cwindow *w, uint32_t from, uint32_t ki
 
 int32_t carbon_standard_click(struct cwindow *w, uint32_t click, uint32_t kind);
 
+static uint32_t click_modifiers(uint32_t event)
+{
+    uint32_t modifiers = 0;
+    carbon_event_get_param(event, kEventParamKeyModifiers, typeUInt32, 4, &modifiers);
+    return modifiers;
+}
+
+static int behind_another(struct cwindow *w)
+{
+    return (w->ref != carbon_active_window() && w->activation_scope == SCOPE_ALL) || !frontmost_in_group(w);
+}
+
+/* returns whether the click goes on after it */
+static int click_activates(struct cwindow *w, uint32_t event)
+{
+    uint32_t window = w->ref, modifiers = click_modifiers(event), activation = kActivateAndIgnoreClick;
+    double h = 0, v = 0;
+    carbon_event_get_point(event, kEventParamMouseLocation, &h, &v);
+    float at[2] = {(float)h, (float)v};
+    int16_t part = (int16_t)carbon_window_part(w, h, v), control_part = 0;
+    struct hiobject *control = part == inContent ? ctl_find(w, ctl_global_to_window(w, h, v), &control_part, 0, 1) : NULL;
+    uint32_t ask = carbon_event_create(kEventClassWindow, kEventWindowGetClickActivation, nil);
+    carbon_event_set_param(ask, kEventParamDirectObject, typeWindowRef, 4, &window);
+    carbon_event_set_param(ask, kEventParamWindowRef, typeWindowRef, 4, &window);
+    carbon_event_set_param(ask, kEventParamMouseLocation, typeHIPoint, 8, at);
+    carbon_event_set_param(ask, kEventParamKeyModifiers, typeUInt32, 4, &modifiers);
+    carbon_event_set_param(ask, kEventParamWindowPartCode, typeWindowPartCode, 2, &part);
+    carbon_event_set_param(ask, kEventParamWindowDefPart, typeWindowDefPartCode, 2, &part);
+    if (control) carbon_event_set_param(ask, kEventParamControlRef, typeControlRef, 4, &control->ref);
+    carbon_send(ask, w->target, 0);
+    carbon_event_get_param(ask, kEventParamClickActivation, typeClickActivationResult, 4, &activation);
+    carbon_event_release(ask);
+    if (carbon_trace()) s32_warn("carbon: a click on window %08x behind another is answered with %u", window, activation);
+    if (!carbon_window(window)) return 0;
+    if (activation == kActivateAndIgnoreClick || activation == kActivateAndHandleClick) carbon_window_select(w);
+    return activation == kActivateAndHandleClick || activation == kDoNotActivateAndHandleClick;
+}
+
 static int32_t standard_mouse_down(struct cwindow *w, uint32_t event)
 {
     double h = 0, v = 0;
     if (!carbon_event_get_point(event, kEventParamMouseLocation, &h, &v)) return eventNotHandledErr;
     int part = carbon_window_part(w, h, v);
+    uint32_t ref = w->ref;
+    if (part != inDrag && behind_another(w) && (!click_activates(w, event) || !carbon_window(ref))) return noErr;
     if (part == inContent && compositing(w)) {
         int handled = 0;
         ctl_window_content_click(w, event, &handled);
@@ -1724,8 +1809,14 @@ int carbon_route_click(uint32_t window, uint32_t event)
 {
     struct cwindow *w = carbon_window(window);
     if (!w) return 1;
+    double h = 0, v = 0;
+    carbon_event_get_point(event, kEventParamMouseLocation, &h, &v);
+    int16_t part = (int16_t)carbon_window_part(w, h, v);
+    uint32_t modifiers = click_modifiers(event);
     uint32_t modality = carbon_event_create(kEventClassWindow, kEventWindowGetClickModality, nil);
     carbon_event_set_param(modality, kEventParamDirectObject, typeWindowRef, 4, &window);
+    carbon_event_set_param(modality, kEventParamKeyModifiers, typeUInt32, 4, &modifiers);
+    carbon_event_set_param(modality, kEventParamWindowPartCode, typeWindowPartCode, 2, &part);
     carbon_event_set_param(modality, kEventParamEventRef, typeEventRef, 4, &event);
     uint32_t result = kHIModalClickAllowEvent;
     if (carbon_send(modality, w->target, 0) == noErr)
@@ -1733,23 +1824,8 @@ int carbon_route_click(uint32_t window, uint32_t event)
     carbon_event_release(modality);
     if (!carbon_window(window)) return 0;
     if ((result & kHIModalClickIsModal) && !(result & kHIModalClickAllowEvent)) return 0;
-    if (carbon_event_kind(event) != kEventMouseDown) return 1;
-    int inactive = w->ref != carbon_active_window() && w->activation_scope == SCOPE_ALL;
-    if (!inactive && frontmost_in_group(w) && !(app_suspended && !s32_headless())) return 1;
-    uint32_t ask = carbon_event_create(kEventClassWindow, kEventWindowGetClickActivation, nil);
-    carbon_event_set_param(ask, kEventParamDirectObject, typeWindowRef, 4, &window);
-    double h = 0, v = 0;
-    carbon_event_get_point(event, kEventParamMouseLocation, &h, &v);
-    int16_t q[2] = {(int16_t)lround(v), (int16_t)lround(h)};
-    carbon_event_set_param(ask, kEventParamMouseLocation, typeQDPoint, 4, q);
-    carbon_event_set_param(ask, kEventParamEventRef, typeEventRef, 4, &event);
-    uint32_t activation = kActivateAndIgnoreClick;
-    carbon_send(ask, w->target, 0);
-    carbon_event_get_param(ask, kEventParamClickActivation, typeClickActivationResult, 4, &activation);
-    carbon_event_release(ask);
-    if (!carbon_window(window)) return 0;
-    if (activation == kActivateAndIgnoreClick || activation == kActivateAndHandleClick) carbon_window_select(w);
-    return activation == kActivateAndHandleClick || activation == kDoNotActivateAndHandleClick;
+    if (carbon_event_kind(event) != kEventMouseDown || !app_suspended || s32_headless()) return 1;
+    return click_activates(w, event) && carbon_window(window);
 }
 
 void carbon_cursor_change(uint32_t window, uint32_t event)
@@ -1815,8 +1891,6 @@ static NSWindowStyleMask style_for(uint32_t window_class, uint64_t attributes)
     case kDocumentWindowClass:
     case kAlertWindowClass:
     case kMovableAlertWindowClass:
-    carbon_event_set_param(modality, kEventParamKeyModifiers, typeUInt32, 4, &modifiers);
-    carbon_event_set_param(modality, kEventParamWindowPartCode, typeWindowPartCode, 2, &part);
     case kModalWindowClass:
     case kMovableModalWindowClass:
     case kFloatingWindowClass:
@@ -2027,6 +2101,38 @@ static uint32_t bounds_attributes(const int16_t old[4], const int16_t now[4], ui
     return attrs;
 }
 
+static int moves_owed;
+
+void carbon_settle_moves(void)
+{
+    if (!moves_owed) return;
+    moves_owed = 0;
+    for (struct cwindow *w = window_list; w; w = w->next) {
+        if (w->disposed || (!w->owed[0] && !w->owed[1])) continue;
+        for (int e = 0; e < 4; ++e) w->guest[e] = (int16_t)(w->guest[e] + w->owed[e & 1]);
+        w->owed[0] = w->owed[1] = 0;
+        apply_geometry(w);
+    }
+}
+
+/* The others follow when the program is back in its event loop, and get no event for it. */
+static void move_others(struct cwindow *w, const int16_t old[4])
+{
+    int by[2] = {w->guest[0] - old[0], w->guest[1] - old[1]};
+    struct cgroup *group = by[0] || by[1] ? group_with(w, kWindowGroupAttrMoveTogether) : NULL;
+    if (!group) return;
+    w->owed[0] = w->owed[1] = 0;
+    for (struct cwindow *o = window_list; o; o = o->next) {
+        if (o == w || o->disposed || group_with(o, kWindowGroupAttrMoveTogether) != group) continue;
+        o->owed[0] += by[0];
+        o->owed[1] += by[1];
+    }
+    if (moves_owed) return;
+    moves_owed = 1;
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ carbon_settle_moves(); });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_t extra, int front)
 {
     int16_t old[4], now[4];
@@ -2052,6 +2158,7 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
     memcpy(w->guest, now, 8);
     resize_port(w);
     apply_geometry(w);
+    move_others(w, old);
     if (front) carbon_window_select(w);
     if (!carbon_window(ref)) return 1;
     int grew = now[2] - now[0] > old[2] - old[0] || now[3] - now[1] > old[3] - old[1];
@@ -2250,16 +2357,35 @@ BRIDGE(b_BringToFront)
     host_order_front(w, 0);
 }
 
+/* Behind a window of another group is as close to it as the item's group allows. */
+static int index_behind(struct cgroup *in, struct cwindow *behind)
+{
+    if (!behind || !behind->group) return -1;
+    void *item = behind;
+    for (struct cgroup *g = behind->group; g; item = g, g = g->parent)
+        if (g == in) return group_index_of(in, item) + 1;
+    struct cwindow **order;
+    int n = window_order(&order), index = -1;
+    for (int k = 0; k < n && order[k] != behind; ++k)
+        if (order[k]->group == in) n = 0;
+    if (n) index = 0;
+    free(order);
+    return index;
+}
+
 BRIDGE(b_SendBehind)
 {
     struct cwindow *w = carbon_window(A(c, 0)), *behind = carbon_window(A(c, 1));
-    if (!w || !w->group) return;
-    group_remove(w->group, w);
-    int index = behind && behind->group == w->group ? group_index_of(w->group, behind) + 1 : -1;
-    group_insert(w->group, index, 0, w);
+    if (!w || !w->group || w == behind) return;
+    struct cgroup *layer = layer_of(w), *in = layer ? layer->parent : w->group;
+    if (layer && behind && layer_of(behind) == layer) return;
+    void *item = layer ? (void *)layer : w;
+    group_remove(in, item);
+    group_insert(in, index_behind(in, behind), layer != NULL, item);
     if (!s32_headless() && w->visible) {
         host_syncing = 1;
-        if (behind) [w->ns orderWindow:NSWindowBelow relativeTo:[behind->ns windowNumber]];
+        if (layer) host_order_layer(w, behind ? behind->ns : nil, !behind);
+        else if (behind) [w->ns orderWindow:NSWindowBelow relativeTo:[behind->ns windowNumber]];
         else [w->ns orderBack:nil];
         host_syncing = 0;
     }
@@ -2427,6 +2553,17 @@ static int has_button(struct cwindow *w, uint64_t attribute)
     return w->frame_class == kDocumentWindowClass || (w->attributes & attribute);
 }
 
+static void framed_content(struct cwindow *w, int16_t out[4])
+{
+    memcpy(out, w->guest, 8);
+    if (!w->framed || !w->content_view || w->content_view == w->root_view) return;
+    CGRect r = ctl_window_rect(w->content_view);
+    out[0] = (int16_t)(w->guest[0] + lround(CGRectGetMinY(r)));
+    out[1] = (int16_t)(w->guest[1] + lround(CGRectGetMinX(r)));
+    out[2] = (int16_t)(w->guest[0] + lround(CGRectGetMaxY(r)));
+    out[3] = (int16_t)(w->guest[1] + lround(CGRectGetMaxX(r)));
+}
+
 static int16_t region_rect(struct cwindow *w, uint32_t region, int16_t out[4])
 {
     int16_t s[4];
@@ -2439,6 +2576,8 @@ static int16_t region_rect(struct cwindow *w, uint32_t region, int16_t out[4])
         memcpy(out, s, 8);
         return noErr;
     case kWindowContentRgn:
+        framed_content(w, out);
+        return noErr;
     case kWindowGlobalPortRgn:
         memcpy(out, w->guest, 8);
         return noErr;
@@ -2549,21 +2688,14 @@ BRIDGE(b_SetWindowBounds)
     } else if (region != kWindowContentRgn) {
         R32(c, (uint32_t)errWindowRegionCodeInvalid);
         return;
+    } else {
+        int16_t now[4];
+        framed_content(w, now);
+        for (int k = 0; k < 4; ++k) r[k] = (int16_t)(r[k] + w->guest[k] - now[k]);
     }
     set_content_bounds(w, r, 0);
     R32(c, noErr);
 }
-static void framed_content(struct cwindow *w, int16_t out[4])
-{
-    memcpy(out, w->guest, 8);
-    if (!w->framed || !w->content_view || w->content_view == w->root_view) return;
-    CGRect r = ctl_window_rect(w->content_view);
-    out[0] = (int16_t)(w->guest[0] + lround(CGRectGetMinY(r)));
-    out[1] = (int16_t)(w->guest[1] + lround(CGRectGetMinX(r)));
-    out[2] = (int16_t)(w->guest[0] + lround(CGRectGetMaxY(r)));
-    out[3] = (int16_t)(w->guest[1] + lround(CGRectGetMaxX(r)));
-}
-
 
 BRIDGE(b_GetWindowPortBounds)
 {
@@ -2576,8 +2708,6 @@ BRIDGE(b_GetWindowPortBounds)
     write_rect(A(c, 1), r);
     R32(c, A(c, 1));
 }
-        framed_content(w, out);
-        return noErr;
 
 BRIDGE(b_SizeWindow)
 {
@@ -2688,10 +2818,6 @@ static void set_title(struct cwindow *w, CFStringRef title)
 
 BRIDGE(b_SetWindowTitleWithCFString)
 {
-    } else {
-        int16_t now[4];
-        framed_content(w, now);
-        for (int k = 0; k < 4; ++k) r[k] = (int16_t)(r[k] + w->guest[k] - now[k]);
     struct cwindow *w = carbon_window(A(c, 0));
     CFStringRef title = (CFStringRef)s32_cf_from_guest(A(c, 1));
     if (w && title && CFGetTypeID(title) == CFStringGetTypeID()) set_title(w, title);
@@ -5487,6 +5613,8 @@ BRIDGE(b_NMRemove)
 
 static char delegate_pair_key;
 
+static NSWindow *clicked_window;
+
 @implementation S32CarbonWindow
 - (void)setDelegate:(id<NSWindowDelegate>)given
 {
@@ -5529,10 +5657,24 @@ static char delegate_pair_key;
 }
 - (void)keyDown:(NSEvent *)event { (void)event; }
 - (void)cancelOperation:(id)sender { (void)sender; }
+/* A click alone does not activate a Carbon window: the program or the standard handler chooses it, once they have the event. */
+- (void)sendEvent:(NSEvent *)event
+{
+    struct cwindow *w = [event type] == NSEventTypeLeftMouseDown ? carbon_window_for_ns(self) : NULL;
+    NSWindow *key = w && [NSApp isActive] ? [NSApp keyWindow] : nil, *before = clicked_window;
+    if (key && key != self && carbon_window_for_ns(key)) clicked_window = self;
+    [super sendEvent:event];
+    clicked_window = before;
+    w = w ? carbon_window_for_ns(self) : NULL;
+    if (!w || !w->visible || !layer_of(w)) return;
+    host_syncing = 1; /* AppKit has raised it alone */
+    host_order_layer(w, nil, 0);
+    host_ordered();
+}
 - (BOOL)canBecomeKeyWindow
 {
     struct cwindow *w = carbon_window_for_ns(self);
-    return !w || takes_activation(w);
+    return !w || (takes_activation(w) && clicked_window != self);
 }
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen
 {
@@ -5549,6 +5691,7 @@ static void host_bounds_changed(struct cwindow *w, uint32_t user)
     sync_from_host(w);
     if (!memcmp(old, w->guest, 8)) return;
     resize_port(w);
+    move_others(w, old);
     if (w->guest[2] - w->guest[0] > old[2] - old[0] || w->guest[3] - w->guest[1] > old[3] - old[1])
         carbon_invalidate_window(w);
     uint32_t attrs = bounds_attributes(old, w->guest, user);
@@ -5617,6 +5760,11 @@ static void full_screen_step(NSWindow *window, uint32_t kind)
         return;
     }
     move_to_front(w);
+    if (layer_of(w)) {
+        host_syncing = 1;
+        host_order_layer(w, nil, 0);
+        host_ordered();
+    }
     if (w->activation_scope == SCOPE_ALL) set_active(w);
 }
 - (void)windowDidResignKey:(NSNotification *)note
@@ -5939,6 +6087,13 @@ BRIDGE(b_HIWindowChangeFeatures)
     }
     uint64_t set = (uint64_t)A(c, 1) | (uint64_t)A(c, 2) << 32, clear = (uint64_t)A(c, 3) | (uint64_t)A(c, 4) << 32;
     w->features = (uint32_t)((w->features | set) & ~clear);
+    int clears = (clear & kWindowIsOpaque) != 0;
+    if (w->ns && compositing(w) && clears != w->see_through && ((set | clear) & kWindowIsOpaque)) {
+        w->see_through = clears;
+        [w->ns setOpaque:!clears];
+        [w->ns setBackgroundColor:clears ? [NSColor clearColor] : [NSColor windowBackgroundColor]];
+        if (ctl_canvas(w)) mark_view_all(ctl_canvas(w));
+    }
     R32(c, noErr);
 }
 
@@ -6087,13 +6242,6 @@ BRIDGE(b_GetPreviousWindow)
 {
     struct cwindow **order;
     int n = window_order(&order);
-    int clears = (clear & kWindowIsOpaque) != 0;
-    if (w->ns && compositing(w) && clears != w->see_through && ((set | clear) & kWindowIsOpaque)) {
-        w->see_through = clears;
-        [w->ns setOpaque:!clears];
-        [w->ns setBackgroundColor:clears ? [NSColor clearColor] : [NSColor windowBackgroundColor]];
-        if (ctl_canvas(w)) mark_view_all(ctl_canvas(w));
-    }
     struct cwindow *prev = window_at_index(order, n, carbon_window(A(c, 0)), -1);
     R32(c, prev ? prev->ref : 0);
     free(order);
@@ -9316,6 +9464,33 @@ static uint32_t make_custom_window(uint32_t proc, struct tclass *t, int16_t proc
     return w->ref;
 }
 
+/* The program's view is the whole window: macOS draws no frame. The view says how much of it surrounds the content. */
+static int32_t make_framed_window(uint32_t view, uint32_t window_class, uint64_t attributes, const int16_t bounds[4], uint32_t *out)
+{
+    struct hiobject *frame = ctl_live(view);
+    if (!frame) return paramErr;
+    float metrics[4] = {0};
+    uint32_t event = carbon_event_create(kEventClassControl, kEventControlGetFrameMetrics, nil);
+    carbon_event_set_param(event, kEventParamDirectObject, typeControlRef, 4, &view);
+    if (carbon_send(event, frame->target, kEventTargetDontPropagate) == noErr)
+        carbon_event_get_param(event, kEventParamControlFrameMetrics, typeControlFrameMetrics, 16, metrics);
+    carbon_event_release(event);
+    const int16_t whole[4] = {(int16_t)(bounds[0] - lroundf(metrics[0])), (int16_t)(bounds[1] - lroundf(metrics[1])),
+                              (int16_t)(bounds[2] + lroundf(metrics[2])), (int16_t)(bounds[3] + lroundf(metrics[3]))};
+    creating_custom = 1;
+    struct cwindow *w = create_window(valid_class(window_class) ? window_class : kDocumentWindowClass,
+                                      automatic_attributes(window_class, attributes | kWindowCompositingAttribute), whole);
+    creating_custom = 0;
+    memset(w->frame_widths, 0, sizeof(w->frame_widths));
+    if (!carbon_views_adopt(w, frame)) {
+        hiobject_release(w->obj);
+        return paramErr;
+    }
+    apply_geometry(w);
+    *out = w->ref;
+    return noErr;
+}
+
 uint32_t carbon_custom_window_for_procid(int16_t proc, uint32_t window_class, const int16_t bounds[4])
 {
     int16_t res = (int16_t)(proc >> 4);
@@ -9464,33 +9639,6 @@ static void apply_color_table(struct cwindow *w, int16_t id)
         w->bg_kind = BG_COLOR;
     }
 }
-/* The program's view is the whole window: macOS draws no frame. The view says how much of it surrounds the content. */
-static int32_t make_framed_window(uint32_t view, uint32_t window_class, uint64_t attributes, const int16_t bounds[4], uint32_t *out)
-{
-    struct hiobject *frame = ctl_live(view);
-    if (!frame) return paramErr;
-    float metrics[4] = {0};
-    uint32_t event = carbon_event_create(kEventClassControl, kEventControlGetFrameMetrics, nil);
-    carbon_event_set_param(event, kEventParamDirectObject, typeControlRef, 4, &view);
-    if (carbon_send(event, frame->target, kEventTargetDontPropagate) == noErr)
-        carbon_event_get_param(event, kEventParamControlFrameMetrics, typeControlFrameMetrics, 16, metrics);
-    carbon_event_release(event);
-    const int16_t whole[4] = {(int16_t)(bounds[0] - lroundf(metrics[0])), (int16_t)(bounds[1] - lroundf(metrics[1])),
-                              (int16_t)(bounds[2] + lroundf(metrics[2])), (int16_t)(bounds[3] + lroundf(metrics[3]))};
-    creating_custom = 1;
-    struct cwindow *w = create_window(valid_class(window_class) ? window_class : kDocumentWindowClass,
-                                      automatic_attributes(window_class, attributes | kWindowCompositingAttribute), whole);
-    creating_custom = 0;
-    memset(w->frame_widths, 0, sizeof(w->frame_widths));
-    if (!carbon_views_adopt(w, frame)) {
-        hiobject_release(w->obj);
-        return paramErr;
-    }
-    apply_geometry(w);
-    *out = w->ref;
-    return noErr;
-}
-
 
 static uint32_t get_new_window(int16_t id, uint32_t behind)
 {

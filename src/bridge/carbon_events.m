@@ -124,7 +124,7 @@ static int input_ready;
 static int app_standard;
 static uint32_t builtin_options;
 
-static int carbon_trace(void)
+int carbon_trace(void)
 {
     static int cached = -1;
     if (cached < 0) cached = getenv("S32_CARBON_TRACE") != NULL;
@@ -1990,6 +1990,7 @@ static int pump_event(double wait, int for_updates)
         return 0;
     }
     tell_active();
+    carbon_settle_moves();
     pumped_at = now_seconds();
     if (wait == 0 && s32_event_poll_skip(UINT32_MAX, kCFRunLoopDefaultMode)) return 0;
     carbon_ui_ensure_app();
@@ -2200,6 +2201,10 @@ BRIDGE(b_ReceiveNextEvent)
     uint32_t event = 0;
     int32_t status = receive(A(c, 0), A(c, 1), AD(c, 2), (uint8_t)A(c, 4) != 0, &event, NULL);
     if (status == eventLoopQuitErr) this_evloop()->quit = 0;
+    for (uint32_t k = 0; carbon_trace() && k < A(c, 0); ++k) {
+        char cls[5];
+        s32_warn("carbon: asked for %s/%u within %g s: %d", fourcc(gr32(A(c, 1) + 8 * k), cls), gr32(A(c, 1) + 8 * k + 4), AD(c, 2), status);
+    }
     if (A(c, 5)) gw32(A(c, 5), status == noErr ? event : 0);
     R32(c, (uint32_t)status);
 }

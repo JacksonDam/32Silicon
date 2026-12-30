@@ -1,0 +1,92 @@
+- with the standard handler
+in the content
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 0
+    window part: 'wpar' of 2 3
+    event: 'evrf' of 4 kind 1
+  pressed
+  how does it activate
+    direct object: 'wind' of 4 the clicked window
+    mouse location: 'hipt' of 8
+    modifiers: 'magn' of 4 0
+    window part: 'wpar' of 2 3
+    window def part: 'wdpt' of 2 3
+    window: 'wind' of 4 the clicked window
+    answer 2
+  in front: the clicked window
+on the button, with the command key
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 100
+    window part: 'wpar' of 2 3
+    event: 'evrf' of 4 kind 1
+  pressed
+  how does it activate
+    direct object: 'wind' of 4 the clicked window
+    mouse location: 'hipt' of 8
+    modifiers: 'magn' of 4 100
+    window part: 'wpar' of 2 3
+    window def part: 'wdpt' of 2 3
+    control: 'ctrl' of 4 the button
+    window: 'wind' of 4 the clicked window
+    answer 2
+  in front: the clicked window
+on the title bar
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 200
+    window part: 'wpar' of 2 4
+    event: 'evrf' of 4 kind 1
+  pressed
+  in front: the clicked window
+- without the standard handler
+in the content
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 0
+    window part: 'wpar' of 2 3
+    event: 'evrf' of 4 kind 1
+  pressed
+  in front: the front window
+on the button, with the command key
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 100
+    window part: 'wpar' of 2 3
+    event: 'evrf' of 4 kind 1
+  pressed
+  in front: the front window
+on the title bar
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 200
+    window part: 'wpar' of 2 4
+    event: 'evrf' of 4 kind 1
+  pressed
+  in front: the front window
+- press taken by the program
+in the content
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 0
+    window part: 'wpar' of 2 3
+    event: 'evrf' of 4 kind 1
+  pressed
+  in front: the front window
+on the button, with the command key
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 100
+    window part: 'wpar' of 2 3
+    event: 'evrf' of 4 kind 1
+  pressed
+  in front: the front window
+on the title bar
+  may it be clicked
+    direct object: 'wind' of 4 the clicked window
+    modifiers: 'magn' of 4 200
+    window part: 'wpar' of 2 4
+    event: 'evrf' of 4 kind 1
+  pressed
+  in front: the front window

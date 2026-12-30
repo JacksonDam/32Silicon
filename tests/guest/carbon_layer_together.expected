@@ -1,0 +1,39 @@
+attributes 0x0                           beside right left frame
+  frame to the front                     beside frame right left
+  beside to the front                    beside frame right left
+  left selected                          beside left frame right
+  right behind the frame                 beside left frame right
+  right to the back                      beside left frame right
+  right behind beside, from the front    beside right frame left
+  right to the back, from the front      beside frame left right
+  frame activated                        beside frame left right
+  document added                         beside document frame left right
+  document behind the frame              beside frame document left right
+  the same without the attribute         beside frame document left right
+  frame hidden and shown                 beside frame document left right
+attributes 0x4                           beside right left frame
+  frame to the front                     right left frame beside
+  beside to the front                    beside right left frame
+  left selected                          right left frame beside
+  right behind the frame                 beside right left frame
+  right to the back                      beside right left frame
+  right behind beside, from the front    beside right left frame
+  right to the back, from the front      beside right left frame
+  frame activated                        beside right left frame
+  document added                         beside document right left frame
+  document behind the frame              beside document right left frame
+  the same without the attribute         beside right left frame document
+  frame hidden and shown                 beside right left frame document
+attributes 0x3e                          beside right left frame
+  frame to the front                     right left frame beside
+  beside to the front                    beside right left frame
+  left selected                          right left frame beside
+  right behind the frame                 beside right left frame
+  right to the back                      beside right left frame
+  right behind beside, from the front    beside right left frame
+  right to the back, from the front      beside right left frame
+  frame activated                        beside right left frame
+  document added                         beside document right left frame
+  document behind the frame              beside document right left frame
+  the same without the attribute         beside right left frame document
+  frame hidden and shown                 beside right left frame document
