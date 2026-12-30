@@ -47,6 +47,10 @@ BIND_HOOKS['glPixelStorei'] = 'mgl_w_note_store(A(c, 0), (int32_t)A(c, 1));'
 BIND_HOOKS['glPixelStoref'] = 'mgl_w_note_store(A(c, 0), (int32_t)AF(c, 1));'
 BIND_HOOKS['glClientActiveTexture'] = 'mgl_w_note_client_unit(A(c, 0));'
 BIND_HOOKS['glClientActiveTextureARB'] = 'mgl_w_note_client_unit(A(c, 0));'
+# calls that begin to use a texture, which another context of the group may have updated just now
+USES = ['glBindTexture'] + ['glFramebufferTexture' + s for s in ('', '1D', '2D', '2DEXT', '3D', 'FaceEXT', 'Layer')]
+for _f in USES:
+    BIND_HOOKS[_f] = 'mgl_w_others(mgl_current);'
 # calls whose pixels the queue can take along, with the arguments for mgl_w_texels: width, height, format, type, pixels
 TEXELS = {'glTexSubImage2D': (4, 5, 6, 7, 8)}
 POINTER_INDEX = {'glVertexAttribPointer': 'A(c, 0)', 'glVertexAttribPointerARB': 'A(c, 0)', 'glVertexAttribIPointer': 'A(c, 0)',
@@ -178,19 +182,21 @@ def main():
         if plan:
             nargs, replay, data, size, cond = plan
             hook = BIND_HOOKS.get(name, '')
+            if name in USES:
+                call = ' ' + hook + call
             bridges.append('static void d_%s(struct gcall *c, const void *data) {%s}' % (name, replay))
             on, with_ctx = 'mgl_w_on()' + cond, 'ctx' + cond
             carry = carry_leaf = ''
             if name in TEXELS:
                 source = TEXELS[name][-1]
                 bridges.append('static void t_%s(struct gcall *c, const void *data) {%s}' % (name, replay.replace('mgl_unpack_ptr(A(c, %d))' % source, 'data')))
-                put = '{ size_t size = mgl_w_texels(%s, ' + ', '.join('A(c, %d)' % k for k in TEXELS[name]) + '); if (size) { %s; return%s; } } '
-                carry = 'if (mgl_w_on()) ' + put % ('mgl_current', 'mgl_w_put(t_%s, c, %d, gp(A(c, %d)), size)' % (name, nargs, source), '')
-                carry_leaf = 'if (ctx) ' + put % ('ctx', 'mgl_w_put_in(ctx, t_%s, c, %d, gp(A(c, %d)), size)' % (name, nargs, source), ' 0')
+                put = '{ size_t size = mgl_w_texels(%s, ' + ', '.join('A(c, %d)' % k for k in TEXELS[name]) + '); if (size) { %s; mgl_w_updated(%s); return%s; } } '
+                carry = 'if (mgl_w_on()) ' + put % ('mgl_current', 'mgl_w_put(t_%s, c, %d, gp(A(c, %d)), size)' % (name, nargs, source), 'mgl_current', '')
+                carry_leaf = 'if (ctx) ' + put % ('ctx', 'mgl_w_put_in(ctx, t_%s, c, %d, gp(A(c, %d)), size)' % (name, nargs, source), 'ctx', ' 0')
             bridges.append('BRIDGE(m_%s) { %sif (%s) { %smgl_w_put(d_%s, c, %d, %s, (size_t)(%s)); return; }%s}' %
                            (name, carry, on, hook, name, nargs, data, size, call))
             bridges.append('static uint32_t l_%s(const uint32_t *a) { LEAF_CALL %sif (%s) { %smgl_w_put_in(ctx, d_%s, c, %d, %s, (size_t)(%s)); '
-                           'return 0; } LEAF_ELSE("_%s") }' % (name, carry_leaf, with_ctx, hook, name, nargs, data, size, name))
+                           'return 0; } LEAF_ELSE("_%s") }' % (name, carry_leaf, with_ctx, hook.replace('mgl_current', 'ctx'), name, nargs, data, size, name))
         else:
             bridges.append('BRIDGE(m_%s) {%s}' % (name, call))
         table.append('    {"_%s", m_%s, %d, %s},' % (name, name, 1 if plan else 0, 'l_' + name if plan else 'NULL'))

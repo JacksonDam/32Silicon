@@ -369,6 +369,8 @@ struct mgl_share {
     _Atomic unsigned buffer_deletes;
     uint32_t *leaving; /* buffers that the program has deleted and a worker hasn't yet */
     _Atomic uint32_t nleaving;
+    pthread_mutex_t updates;
+    struct mgl_ctx *_Atomic updating; /* the context whose queue may hold updates of textures */
 };
 
 struct mgl_blend {
@@ -648,6 +650,9 @@ int mgl_w_pack_ok(void);
 int mgl_w_unpack_ok(uint32_t pointer);
 size_t mgl_w_texels(struct mgl_ctx *ctx, uint32_t w, uint32_t h, uint32_t format, uint32_t type, uint32_t pointer);
 void mgl_w_note_store(uint32_t pname, int32_t value);
+void mgl_w_others(struct mgl_ctx *ctx);
+void mgl_w_updated(struct mgl_ctx *ctx);
+void mgl_w_leaves(struct mgl_ctx *ctx);
 void mgl_w_note_vao(uint32_t name);
 int mgl_w_elements_ok(void);
 int mgl_w_array_ok(uint32_t index, uint32_t pointer);

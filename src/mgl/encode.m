@@ -721,14 +721,14 @@ struct mgl_exec *mgl_exec_create(id<MTLCommandQueue> queue)
     return x;
 }
 
-void mgl_exec_drain(struct mgl_exec *x)
+/* until the worker has done what is in the queue now; from any thread */
+static void catch_up(struct mgl_exec *x)
 {
-    if (!x) return;
-    ++x->drains;
-    if (atomic_load(&x->tail) == atomic_load(&x->written)) return;
+    size_t written = atomic_load(&x->written);
+    if ((ptrdiff_t)(atomic_load(&x->tail) - written) >= 0) return;
     hand_over(x);
     uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
-    while (atomic_load_explicit(&x->tail, memory_order_acquire) != atomic_load(&x->head)) {
+    while ((ptrdiff_t)(atomic_load_explicit(&x->tail, memory_order_acquire) - written) < 0) {
         if (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start < 2000000) {
             for (int k = 0; k < 32; ++k) __asm__ volatile("yield");
         } else {
@@ -736,6 +736,13 @@ void mgl_exec_drain(struct mgl_exec *x)
             usleep(50);
         }
     }
+}
+
+void mgl_exec_drain(struct mgl_exec *x)
+{
+    if (!x) return;
+    ++x->drains;
+    catch_up(x);
 }
 
 void mgl_exec_destroy(struct mgl_exec *x)
@@ -845,9 +852,45 @@ struct mgl_buffer *mgl_w_buffer(struct mgl_ctx *ctx, uint32_t target)
     return ctx->w_buffer;
 }
 
+/* A program may use a texture in another context as soon as the call that updated it returns. One context of a group at a time has
+   updates in its queue, and the others wait for its worker before they go on with textures. */
+static void take_updates(struct mgl_ctx *ctx, struct mgl_ctx *next)
+{
+    static char taking;
+    struct mgl_share *s = ctx->share;
+    pthread_mutex_lock(&s->updates);
+    struct mgl_ctx *other = atomic_load(&s->updating);
+    if (other && other != ctx) {
+        atomic_store(&s->updating, (struct mgl_ctx *)&taking);
+        catch_up(other->worker);
+    }
+    if (next || other != ctx) atomic_store(&s->updating, next);
+    pthread_mutex_unlock(&s->updates);
+}
+
+void mgl_w_others(struct mgl_ctx *ctx)
+{
+    struct mgl_ctx *other = ctx ? atomic_load(&ctx->share->updating) : NULL;
+    if (__builtin_expect(other && other != ctx, 0)) take_updates(ctx, NULL);
+}
+
+void mgl_w_updated(struct mgl_ctx *ctx)
+{
+    if (atomic_load(&ctx->share->updating) != ctx) take_updates(ctx, ctx);
+}
+
+void mgl_w_leaves(struct mgl_ctx *ctx)
+{
+    struct mgl_share *s = ctx->share;
+    pthread_mutex_lock(&s->updates);
+    if (atomic_load(&s->updating) == ctx) atomic_store(&s->updating, NULL);
+    pthread_mutex_unlock(&s->updates);
+}
+
 static int wait_unless(int ok)
 {
     if (!ok) {
+        mgl_w_others(mgl_current);
         mgl_exec_drain(mgl_current->worker);
         ++mgl_current->sh_syncs;
     }
@@ -855,7 +898,11 @@ static int wait_unless(int ok)
 }
 
 int mgl_w_pack_ok(void) { return wait_unless(mgl_current->sh_pack != 0); }
-int mgl_w_unpack_ok(uint32_t pointer) { return wait_unless(mgl_current->sh_unpack != 0 || !pointer); }
+int mgl_w_unpack_ok(uint32_t pointer)
+{
+    mgl_w_others(mgl_current);
+    return wait_unless(mgl_current->sh_unpack != 0 || !pointer);
+}
 
 /* How much of the program's memory a texture update reads from its pointer on, if the queue is to take that along: the
    program may change its pixels as soon as the call returns, and would have to wait for the worker otherwise. 0 where
@@ -871,7 +918,9 @@ size_t mgl_w_texels(struct mgl_ctx *ctx, uint32_t w, uint32_t h, uint32_t format
         return 0;
     size_t bytes = ((size_t)row * (size_t)texel + (size_t)align - 1) / (size_t)align * (size_t)align;
     size_t size = ((size_t)ctx->sh_skip_rows + h - 1) * bytes + ((size_t)ctx->sh_skip_pixels + w) * (size_t)texel;
-    return size <= BYTES_MOST ? size : 0;
+    if (size > BYTES_MOST) return 0;
+    mgl_w_others(ctx);
+    return size;
 }
 
 /* the worker starts on what is there, however little */
@@ -1137,6 +1186,7 @@ int mgl_w_draw_ok(void)
 int s32_mgl_presync(void)
 {
     struct mgl_ctx *ctx = mgl_current;
+    mgl_w_others(ctx);
     if (!ctx || !ctx->worker || ctx->worker_off) return 0;
     mgl_exec_drain(ctx->worker);
     ++ctx->sh_syncs;

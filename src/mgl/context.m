@@ -181,6 +181,7 @@ struct mgl_ctx *mgl_context_create(struct mgl_ctx *share_with, int core)
         pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
         pthread_mutex_init(&s->lock, &attr);
         pthread_mutexattr_destroy(&attr);
+        pthread_mutex_init(&s->updates, NULL);
         s->refs = 1;
         s->device = MTLCreateSystemDefaultDevice();
         mgl_watch_memory(s, 0);
@@ -263,6 +264,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
 {
     if (!ctx) return;
     mgl_w_drain(ctx);
+    mgl_w_leaves(ctx);
     if (ctx->imm_pending) mgl_imm_flush(ctx);
     mgl_finish(ctx);
     mgl_exec_destroy(ctx->exec);

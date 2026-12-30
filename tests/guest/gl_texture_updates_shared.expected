@@ -1,0 +1,17 @@
+the engine in the first context
+  read after glFlush: right in one thread, right in two
+  drawn after glFlush: right in one thread, right in two
+  read without it, most of the time: right in one thread, right in two
+  drawn without it: done
+  deleted without it: done
+  larger ones deleted without it: done
+  larger ones deleted after glFlush: right in one thread, right in two
+the engine in both
+  read after glFlush: right in one thread, right in two
+  drawn after glFlush: right in one thread, right in two
+  read without it, most of the time: right in one thread, right in two
+  drawn without it: done
+  deleted without it: done
+  larger ones deleted without it: done
+  larger ones deleted after glFlush: right in one thread, right in two
+error 0, 0
