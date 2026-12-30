@@ -12,7 +12,9 @@
 #include <fts.h>
 #include <limits.h>
 #include <pthread.h>
+#include <pthread/introspection.h>
 #include <removefile.h>
+#include <stdatomic.h>
 #include <stdlib.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -792,6 +794,36 @@ struct file_op {
     struct file_op *next;
 };
 
+/* Between two volumes macOS reads ahead on another thread, which can still look at the stack of the thread that copied
+   after that one has ended, and crash. So the thread made in such a call ends a little later. */
+static __thread int copy_begins;
+static _Atomic(pthread_t) copy_threads[32];
+static pthread_introspection_hook_t next_hook;
+
+static void copy_thread_hook(unsigned event, pthread_t thread, void *address, size_t size)
+{
+    if (event == PTHREAD_INTROSPECTION_THREAD_CREATE ? copy_begins : event == PTHREAD_INTROSPECTION_THREAD_TERMINATE) {
+        pthread_t from = event == PTHREAD_INTROSPECTION_THREAD_CREATE ? NULL : thread, to = from ? NULL : thread;
+        for (int k = 0; k < 32; ++k) {
+            pthread_t there = from;
+            if (atomic_load_explicit(&copy_threads[k], memory_order_relaxed) != from) continue;
+            if (!atomic_compare_exchange_strong(&copy_threads[k], &there, to)) continue;
+            if (from) sleep(2);
+            break;
+        }
+    }
+    if (next_hook) next_hook(event, thread, address, size);
+}
+
+static void install_copy_hook(void) { next_hook = pthread_introspection_hook_install(copy_thread_hook); }
+
+void s32_copy_begins(int begins)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, install_copy_hook);
+    copy_begins = begins;
+}
+
 static struct file_op *file_ops;
 static pthread_mutex_t op_lock = PTHREAD_MUTEX_INITIALIZER;
 
@@ -883,8 +915,10 @@ static void copy_or_move(struct gcall *c, int move)
     if (!r) FAIL(c, paramErr);
     CFStringRef name = (CFStringRef)s32_cf_from_guest(A(c, 3));
     double interval = AD(c, 6);
+    s32_copy_begins(1);
     OSStatus err = move ? host_FSMoveObjectAsync(r->host, &src, &dir, name, A(c, 4), op_status, interval, &ctx)
                         : host_FSCopyObjectAsync(r->host, &src, &dir, name, A(c, 4), op_status, interval, &ctx);
+    s32_copy_begins(0);
     op_started(c, r, err);
 }
 
@@ -898,7 +932,10 @@ BRIDGE(b_FSMoveObjectToTrashAsync)
     if (!guest_host_item(A(c, 1), &src)) FAIL(c, fnfErr);
     struct file_op *r = start_op(c, 3, 6, &ctx);
     if (!r) FAIL(c, paramErr);
-    op_started(c, r, host_FSMoveObjectToTrashAsync(r->host, &src, A(c, 2), op_status, AD(c, 4), &ctx));
+    s32_copy_begins(1);
+    OSStatus err = host_FSMoveObjectToTrashAsync(r->host, &src, A(c, 2), op_status, AD(c, 4), &ctx);
+    s32_copy_begins(0);
+    op_started(c, r, err);
 }
 
 BRIDGE(b_FSMoveObjectToTrashSync)

@@ -542,7 +542,9 @@ BRIDGE(b_FSPathMoveObjectToTrashAsync)
     if (!op || !A(c, 1)) FAIL(c, paramErr);
     struct status *s = status_new(A(c, 3), A(c, 6));
     FSFileOperationClientContext cx = status_context(s);
+    s32_copy_begins(1);
     OSStatus err = FSPathMoveObjectToTrashAsync(op, AS(c, 1), A(c, 2), s->callback ? status_callback : NULL, AD(c, 4), &cx);
+    s32_copy_begins(0);
     status_started(s);
     R32(c, (uint32_t)err);
 }
@@ -553,8 +555,10 @@ static void path_operation(struct gcall *c, int move)
     if (!op || !A(c, 1) || !A(c, 2)) FAIL(c, paramErr);
     struct status *s = status_new(A(c, 5), A(c, 8));
     FSFileOperationClientContext cx = status_context(s);
+    s32_copy_begins(1);
     OSStatus err = (move ? FSPathMoveObjectAsync : FSPathCopyObjectAsync)(op, AS(c, 1), AS(c, 2), s32_cf_from_guest(A(c, 3)), A(c, 4),
                                                                           s->callback ? status_callback : NULL, AD(c, 6), &cx);
+    s32_copy_begins(0);
     status_started(s);
     R32(c, (uint32_t)err);
 }

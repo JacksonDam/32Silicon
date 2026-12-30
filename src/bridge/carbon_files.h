@@ -46,6 +46,7 @@ uint32_t s32_path_node(const char *path);
 const char *s32_node_path(uint32_t id);
 uint32_t s32_parent_node(const char *canonical_path);
 void s32_node_moved(const char *from, const char *to);
+void s32_copy_begins(int begins); /* 1 before and 0 after a call that starts a file operation */
 int s32_rename(const char *from, const char *to);
 int16_t s32_delete_path(const char *path, int busy_check);
 void s32_set_lock(const char *path, int locked);
