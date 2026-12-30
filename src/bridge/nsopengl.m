@@ -773,6 +773,19 @@ void s32_nsopengl_window_appears(NSWindow *window)
     make_current_in(window);
 }
 
+/* A view that came into a window already shown was drawn in the first pass of the run loop, before the program heard that it
+   had launched. */
+void s32_nsopengl_launched(void)
+{
+    @autoreleasepool {
+        for (NSWindow *window in [[[NSApp windows] copy] autorelease]) {
+            if (![window isVisible]) continue;
+            attach_in(window, 1);
+            make_current_in(window);
+        }
+    }
+}
+
 void s32_nsopengl_display(id target, const struct CGRect *area, int marked, void (^display)(void))
 {
     if ([target isKindOfClass:[NSWindow class]]) {

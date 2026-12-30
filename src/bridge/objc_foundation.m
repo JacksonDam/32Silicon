@@ -2697,6 +2697,7 @@ static void finish_launching(id self, SEL _cmd)
         s32_main_turn_after(2, ^{ [NSApp s32_launched:@0]; });
     }
     ((void (*)(id, SEL))original_finish_launching)(self, _cmd);
+    s32_nsopengl_launched();
     static int requested;
     if (!requested++) s32_request_activation();
 }
@@ -3110,9 +3111,16 @@ static id hidden_board_with_name(id self, SEL _cmd, NSString *name)
     return ((id (*)(id, SEL, id))original_board_with_name)(self, _cmd, name);
 }
 
+static void finish_launching_hidden(id self, SEL _cmd)
+{
+    ((void (*)(id, SEL))original_finish_launching)(self, _cmd);
+    s32_nsopengl_launched();
+}
+
 static void install_headless(void)
 {
     watch_launch();
+    original_finish_launching = replace(objc_getClass("NSApplication"), @selector(finishLaunching), (IMP)finish_launching_hidden);
     Class board = object_getClass(objc_getClass("NSPasteboard"));
     original_board_with_name = replace(board, @selector(pasteboardWithName:), (IMP)hidden_board_with_name);
     replace(board, @selector(generalPasteboard), (IMP)hidden_general_board);
