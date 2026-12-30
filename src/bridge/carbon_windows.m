@@ -1099,14 +1099,7 @@ static int wants_update(struct cwindow *w)
            !wm_rgn_empty(w->update);
 }
 
-int carbon_update_waits(void)
-{
-    for (struct cwindow *w = window_list; w; w = w->next)
-        if (!w->disposed && wants_update(w)) return 1;
-    return 0;
-}
-
-int carbon_pending_update(void)
+static struct cwindow *next_update(void)
 {
     struct cwindow **order;
     int n = window_order(&order);
@@ -1119,6 +1112,14 @@ int carbon_pending_update(void)
             w->update_armed = 0;
     }
     free(order);
+    return found;
+}
+
+int carbon_update_waits(void) { return next_update() != NULL; }
+
+int carbon_pending_update(void)
+{
+    struct cwindow *found = next_update();
     if (!found) return 0;
     found->update_armed = 0;
     if (carbon_update_picture(found)) return 1;

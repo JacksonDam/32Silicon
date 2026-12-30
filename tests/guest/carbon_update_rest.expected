@@ -1,0 +1,9 @@
+RunCurrentEventLoop rests
+TrackMouseLocationWithOptions rests
+ReceiveNextEvent for the mouse rests, gets nothing
+WaitNextEvent for the mouse rests
+ReceiveNextEvent that leaves the event rests, gets the update
+the next one gets the same
+asked by a timer, it gets the update
+a run loop in a timer rests, 0 updates in it
+1 after it

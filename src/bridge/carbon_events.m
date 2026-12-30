@@ -1777,8 +1777,7 @@ static uint32_t take_matching(uint32_t count, uint32_t list, int pull)
 {
     for (int round = 0; round < 256; ++round) {
         uint32_t event = find_matching(&main_events, count, list, pull);
-        if (event || !pull) return event;
-        if (!carbon_pending_update()) return 0;
+        if (event || !carbon_pending_update()) return event;
     }
     return 0;
 }
@@ -1935,16 +1934,24 @@ static NSEvent *next_event_within(double wait)
     }
 }
 
-static int sleeping;
+static struct sleep {
+    int waits, for_updates, level;
+} sleeping;
+static int loop_level;
 static double pumped_at;
 
-/* Timers and sources run inside the wait for an event. Nothing else ends it for the updates they ask for and shows what they draw. */
+/* Timers and sources run inside the wait for an event. Nothing else ends it for the updates they ask for and shows what they draw.
+   Only a wait that takes the update may end for it, and not a run loop inside that wait: they would go round without a rest. */
 static void before_sleep(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
 {
     static int showing;
-    if (!sleeping || showing) return;
+    if (activity != kCFRunLoopBeforeWaiting) {
+        loop_level += activity == kCFRunLoopEntry ? 1 : -1;
+        return;
+    }
+    if (!sleeping.waits || showing) return;
     showing = 1;
-    if (carbon_update_waits()) carbon_wake_main();
+    if (sleeping.for_updates && loop_level == sleeping.level + 1 && carbon_update_waits()) carbon_wake_main();
     if (carbon_windows_need_present()) carbon_present_dirty();
     showing = 0;
 }
@@ -1953,11 +1960,11 @@ static void watch_sleep(void)
 {
     static CFRunLoopObserverRef observer;
     if (observer) return;
-    observer = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting, true, 0, before_sleep, NULL);
+    observer = CFRunLoopObserverCreate(NULL, kCFRunLoopEntry | kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 0, before_sleep, NULL);
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
 }
 
-static int pump_one(double wait)
+static int pump_event(double wait, int for_updates)
 {
     if (!pthread_main_np()) {
         double part = wait < 0 || wait > 0.01 ? 0.01 : wait;
@@ -1971,13 +1978,14 @@ static int pump_one(double wait)
     if (wait == 0 && s32_event_poll_empty(kCFRunLoopDefaultMode)) return 0;
     @autoreleasepool {
         if (wait != 0) watch_sleep();
-        sleeping += wait != 0;
+        struct sleep before = sleeping;
+        if (wait != 0) sleeping = (struct sleep){1, for_updates, loop_level};
         NSEvent *ns = wait > 0 ? next_event_within(wait)
                                : [NSApp nextEventMatchingMask:NSEventMaskAny
                                                     untilDate:wait < 0 ? [NSDate distantFuture] : [NSDate distantPast]
                                                        inMode:NSDefaultRunLoopMode
                                                       dequeue:YES];
-        sleeping -= wait != 0;
+        sleeping = before;
         pumped_at = now_seconds();
         if (ns && peek_checked_at > 0) s32_event_peek_found(ns);
         s32_event_poll_done(ns != nil, UINT32_MAX);
@@ -2001,11 +2009,13 @@ static int pump_one(double wait)
     }
 }
 
+static int pump_one(double wait) { return pump_event(wait, 0); }
+
 /* Takes everything that waits. A program that asks once a frame falls behind if it gets one event of the system's a time:
    some mean nothing to it, like a trackpad's touches, and they keep the movements around them from being merged. */
 static void pump_all(double wait)
 {
-    for (int left = 256; left && pump_one(wait); --left) wait = 0;
+    for (int left = 256; left && pump_event(wait, 1); --left) wait = 0;
 }
 
 void carbon_pump(double wait) { pump_one(wait); }
