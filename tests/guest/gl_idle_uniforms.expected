@@ -1,0 +1,26 @@
+legacy
+6 active, longest 16
+  lamp.color, size 1, type 8b52, short none
+  lamp.power, size 1, type 1406, short none
+  only_vertex, size 1, type 1406, short none
+  scale, size 1, type 8b52, short none
+  tex_used, size 1, type 8b5e, short none
+  used_vectors[0], size 3, type 8b52, short none
+  places: idle_first no tex_used yes idle_last no in_dead_function no idle_shadow no idle_samplers no idle_in_both no idle_vector no idle_vectors no used_vectors yes used_vectors[2] yes scale yes idle_matrix no idle_light.color no lamp.color yes lamp.power yes only_vertex yes idle_vertex no, error 0
+  unit 0: 255 0 0, error 0
+  unit 1: 0 255 0, error 0
+  with the lamp: 0 255 255, error 0
+  with a vector: 255 255 255, error 0
+core
+6 active, longest 16
+  lamp.color, size 1, type 8b52, short lamp.color
+  lamp.power, size 1, type 1406, short lamp.power
+  only_vertex, size 1, type 1406, short only_vertex
+  scale, size 1, type 8b52, short scale
+  tex_used, size 1, type 8b5e, short tex_used
+  used_vectors[0], size 3, type 8b52, short used_vectors[0]
+  places: idle_first no tex_used yes idle_last no in_dead_function no idle_shadow no idle_samplers no idle_in_both no idle_vector no idle_vectors no used_vectors yes used_vectors[2] yes scale yes idle_matrix no idle_light.color no lamp.color yes lamp.power yes only_vertex yes idle_vertex no, error 0
+  unit 0: 255 0 0, error 0
+  unit 1: 0 255 0, error 0
+  with the lamp: 0 255 255, error 0
+  with a vector: 255 255 255, error 0

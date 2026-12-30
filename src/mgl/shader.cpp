@@ -255,9 +255,11 @@ struct linker {
         return it->second;
     }
 
-    void members(CompilerMSL &c, int stage, const SPIRType &type, const std::string &prefix, int base)
+    void members(CompilerMSL &c, int stage, const SPIRType &type, const std::string &prefix, int base,
+                 const std::set<uint32_t> *read = NULL)
     {
         for (uint32_t i = 0; i < type.member_types.size(); ++i) {
+            if (read && !read->count(i)) continue;
             const SPIRType &m = c.get_type(type.member_types[i]);
             std::string name = prefix + c.get_member_name(type.self, i);
             int offset = base + (int)c.type_struct_member_offset(type, i);
@@ -307,17 +309,23 @@ static void drop_idle_attributes(const CompilerMSL &c, spirv_cross::ShaderResour
         if (!active.count(inputs[k].id)) inputs.erase(inputs.begin() + (ptrdiff_t)k);
 }
 
-/* A draw needs a buffer for every bindable uniform, so those that the shader never reads have to go. */
-static void drop_idle_bindables(CompilerMSL &c, spirv_cross::ShaderResources &res)
+/* Uniforms that the shader never reads are not active: they have no name and no place for the program, and take no buffer
+   and no texture unit. */
+static void drop_idle_uniforms(CompilerMSL &c, spirv_cross::ShaderResources &res)
 {
     auto active = c.get_active_interface_variables(), kept = active;
     auto &blocks = res.uniform_buffers;
-    size_t before = blocks.size();
+    auto &images = res.sampled_images;
+    size_t before = blocks.size() + images.size();
     for (size_t k = blocks.size(); k-- > 0;)
         if (is_bindable(block_name(c, blocks[k])) && !active.count(blocks[k].id)) blocks.erase(blocks.begin() + (ptrdiff_t)k);
-    if (blocks.size() == before) return;
+    for (size_t k = images.size(); k-- > 0;)
+        if (!active.count(images[k].id)) images.erase(images.begin() + (ptrdiff_t)k);
+    if (blocks.size() + images.size() == before) return;
     for (const auto *list : {&res.uniform_buffers, &res.stage_inputs, &res.stage_outputs, &res.sampled_images})
         for (const auto &r : *list) kept.insert(r.id);
+    for (const auto *list : {&res.builtin_inputs, &res.builtin_outputs})
+        for (const auto &r : *list) kept.insert(r.resource.id);
     c.set_enabled_interface_variables(std::move(kept));
 }
 
@@ -614,7 +622,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
             CompilerMSL &c = *comp[s];
             res[s] = c.get_shader_resources();
             if (s == MGL_VERTEX) drop_idle_attributes(c, res[s]);
-            drop_idle_bindables(c, res[s]);
+            drop_idle_uniforms(c, res[s]);
         }
         for (int pass = 0; pass < 2 * MGL_STAGES; ++pass) {
             int s = pass % MGL_STAGES;
@@ -662,7 +670,9 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                     out->default_index[s] = index;
                     const SPIRType &type = c.get_type(r.base_type_id);
                     out->default_size[s] = (int)c.get_declared_struct_size(type);
-                    link.members(c, s, type, "", 0);
+                    std::set<uint32_t> read;
+                    for (const auto &range : c.get_active_buffer_ranges(r.id)) read.insert(range.index);
+                    link.members(c, s, type, "", 0, &read);
                     continue;
                 }
                 int index = 0;

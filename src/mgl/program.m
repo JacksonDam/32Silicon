@@ -1002,16 +1002,24 @@ void mgl_uniform_indices(GLuint program, GLsizei n, const GLchar *const *names, 
     }
 }
 
+static const char *uniform_name(const struct mgl_sl_uniform *u, char *buffer, size_t size)
+{
+    char gl[256];
+    snprintf(buffer, size, u->array > 1 ? "%s[0]" : "%s", visible_name(u->name, gl, sizeof(gl)));
+    return buffer;
+}
+
 void mgl_glGetActiveUniformName(GLuint program, GLuint index, GLsizei size, GLsizei *length, GLchar *out)
 {
     CTX;
     struct mgl_program *p = program_named(ctx, program);
     if (no_program(ctx, p)) return;
-    if (index >= (GLuint)p->sl.nuniforms) {
+    if (index >= (GLuint)p->nvisible) {
         mgl_error(ctx, GL_INVALID_VALUE);
         return;
     }
-    copy_out(p->sl.uniforms[index].name, size, length, out);
+    char name[512];
+    copy_out(uniform_name(&p->sl.uniforms[index], name, sizeof(name)), size, length, out);
 }
 
 void mgl_glGetActiveUniform(GLuint program, GLuint index, GLsizei size, GLsizei *length, GLint *count, GLenum *type,
@@ -1024,9 +1032,8 @@ void mgl_glGetActiveUniform(GLuint program, GLuint index, GLsizei size, GLsizei 
         return;
     }
     struct mgl_sl_uniform *u = &p->sl.uniforms[index];
-    char name[512], gl[256];
-    snprintf(name, sizeof(name), u->array > 1 ? "%s[0]" : "%s", visible_name(u->name, gl, sizeof(gl)));
-    copy_out(name, size, length, out);
+    char name[512];
+    copy_out(uniform_name(u, name, sizeof(name)), size, length, out);
     if (count) *count = u->array;
     if (type) *type = u->type;
 }
