@@ -1,0 +1,60 @@
+#pragma once
+
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <string.h>
+
+extern void *_NSConcreteMallocBlock[32], *_NSConcreteStackBlock[32];
+
+static int fault_read(uint64_t from, void *to, size_t size)
+{
+    mach_vm_size_t got = 0;
+    return from > 0x10000 && !mach_vm_read_overwrite(mach_task_self(), from, size, (mach_vm_address_t)(uintptr_t)to, &got) && got == size;
+}
+
+static void fault_name(const char *what, uint64_t address)
+{
+    Dl_info in;
+    address &= UINT64_C(0x7fffffffffff);
+    if (!address || !dladdr((void *)(uintptr_t)address, &in) || !in.dli_fname) return;
+    const char *file = strrchr(in.dli_fname, '/');
+    fprintf(stderr, "32silicon: %s is in %s, %s + %llu\n", what, file ? file + 1 : in.dli_fname, in.dli_sname ? in.dli_sname : "?",
+            (unsigned long long)(address - (uint64_t)(uintptr_t)(in.dli_sname ? in.dli_saddr : in.dli_fbase)));
+}
+
+/* a block that falls over while it is thrown away leaves no caller behind, only the code it would have run */
+static void fault_blocks(uint64_t *found, int *count, const uint64_t *words, size_t n)
+{
+    for (size_t k = 0; k < n && *count < 4; ++k) {
+        const uint64_t at = words[k] & UINT64_C(0x7fffffffffff);
+        struct { uint64_t isa; uint32_t flags, reserved; uint64_t invoke, descriptor; } block;
+        if (at & 7 || !fault_read(at, &block, sizeof(block))) continue;
+        block.isa &= UINT64_C(0x7fffffffffff);
+        if (block.isa != (uintptr_t)_NSConcreteMallocBlock && block.isa != (uintptr_t)_NSConcreteStackBlock) continue;
+        int known = 0;
+        for (int i = 0; i < *count; ++i) known |= found[i] == at;
+        if (known) continue;
+        found[(*count)++] = at;
+        fault_name("a block at hand", block.invoke);
+    }
+}
+
+static void fault_names(const ucontext_t *context)
+{
+    if (!context) return;
+#if defined(__arm64__)
+    const uint64_t *registers = context->uc_mcontext->__ss.__x, stack = arm_thread_state64_get_sp(context->uc_mcontext->__ss);
+    const size_t count = 29;
+    fault_name("the fault", arm_thread_state64_get_pc(context->uc_mcontext->__ss));
+    fault_name("its caller", arm_thread_state64_get_lr(context->uc_mcontext->__ss));
+#else
+    const uint64_t *registers = &context->uc_mcontext->__ss.__rax, stack = context->uc_mcontext->__ss.__rsp;
+    const size_t count = 16;
+    fault_name("the fault", context->uc_mcontext->__ss.__rip);
+#endif
+    uint64_t found[4], words[64];
+    int blocks = 0;
+    fault_blocks(found, &blocks, registers, count);
+    if (fault_read(stack, words, sizeof(words))) fault_blocks(found, &blocks, words, 64);
+}

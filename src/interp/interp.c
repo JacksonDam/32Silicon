@@ -4319,6 +4319,8 @@ static void host_stack(void)
     backtrace_symbols_fd(frames, backtrace(frames, 48), 2);
 }
 
+#include "fault_names.h"
+
 static void fault_handler(int signal_number, siginfo_t *info, void *context)
 {
     struct ithread *t = current;
@@ -4362,10 +4364,11 @@ static void fault_handler(int signal_number, siginfo_t *info, void *context)
         t->cpu.exc_addr = (uint32_t)(uintptr_t)address;
         interp_jump(&t->cpu, LEVEL_FAULT);
     }
-    (void)context;
     fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, (void *)address);
     host_stack();
-    signal(signal_number, SIG_DFL);
+    signal(SIGSEGV, SIG_DFL);
+    signal(SIGBUS, SIG_DFL);
+    fault_names(context);
     raise(signal_number);
 }
 
