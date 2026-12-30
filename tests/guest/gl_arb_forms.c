@@ -9,6 +9,9 @@
 #define FP "!!ARBfp1.0\n"
 #define PLACE "MOV result.position, vertex.position;\n"
 #define NV2 "OPTION NV_fragment_program2;\n"
+#define COMPARE FP "OPTION ARB_fragment_program_shadow;\n" NV2 "PARAM c = {0.25, 0.375, 0.125, 0};\nTEMP r;\n"
+#define PLACED "MAD r, c.xyyy, c.yxxx, c.xyyy;\n"
+#define LOOK "TXL result.color, r, texture[1], SHADOW2D;\nEND"
 
 static const struct {
     const char *label, *text;
@@ -28,6 +31,12 @@ static const struct {
     {"point attenuation", VP PLACE "MOV result.texcoord[0], state.point.attenuation;\nEND"},
     {"small level", FP NV2 "TXL result.color, {0.5, 0, 0, 1}, texture[0], 1D;\nEND"},
     {"comparing in 1D", FP "OPTION ARB_fragment_program_shadow;\nTEX result.color, {0.5, 0, 0.25, 1}, texture[1], SHADOW1D;\nEND"},
+    {"comparing in 2D", COMPARE "MOV r, c;\n" LOOK},
+    {"no depth to compare with", COMPARE "MOV r, c;\nTXL result.color, r.xyyy, texture[1], SHADOW2D;\nEND"},
+    {"one component of four", COMPARE "TEMP d;\nMOV r, c;\nTXL d.y, r.xyyy, texture[1], SHADOW2D;\nMOV result.color, d.y;\nEND"},
+    {"none after a sum", COMPARE PLACED LOOK},
+    {"a depth put in", COMPARE PLACED "MOV r.z, c;\n" LOOK},
+    {"a depth put in by a branch", COMPARE PLACED "MOVC r.w, c.z;\nIF GT.w;\nMOV r.z, c;\nENDIF;\n" LOOK},
     {"array of temporaries", FP "TEMP t[3];\nMOV t[0], 1;\nMOV t[2].xy, 5;\nMOV t[2].zw, 6;\nADD result.color, t[2], t[0];\nEND"},
     {"reflection", FP NV2 "TEMP r;\nRFL r.xyz, {0, 2, 0, 0}, {1, 1, 0, 0};\nMOV r.w, 1;\nMOV result.color, r;\nEND"},
     {"plane transform", FP NV2 "X2D result.color, {1, 2, 0, 0}, {3, 4, 0, 0}, {1, 10, 100, 1000};\nEND"},
@@ -56,7 +65,7 @@ int main(void)
     CGLContextObj ctx;
     CGLCreateContext(format, NULL, &ctx);
     CGLSetCurrentContext(ctx);
-    GLuint fbo, color, textures[2], programs[4];
+    GLuint fbo, color, textures[3], programs[4];
     glGenFramebuffersEXT(1, &fbo);
     glGenRenderbuffersEXT(1, &color);
     glBindRenderbufferEXT(GL_RENDERBUFFER_EXT, color);
@@ -76,13 +85,19 @@ int main(void)
     static const float eye[] = {1, 2, 3, 4}, object[] = {5, 6, 7, 8};
     glTexGenfv(GL_T, GL_EYE_PLANE, eye);
     glTexGenfv(GL_Q, GL_OBJECT_PLANE, object);
-    glGenTextures(2, textures);
+    glGenTextures(3, textures);
     static const float depths[] = {0.5f, 0.5f};
     glBindTexture(GL_TEXTURE_1D, textures[1]);
     glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
     glTexImage1D(GL_TEXTURE_1D, 0, GL_DEPTH_COMPONENT24, 2, 0, GL_DEPTH_COMPONENT, GL_FLOAT, depths);
+    glBindTexture(GL_TEXTURE_2D, textures[2]);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_R_TO_TEXTURE);
+    static const float neighbours[] = {0.5f, 0.625f, 0.75f, 0.875f};
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, 2, 2, 0, GL_DEPTH_COMPONENT, GL_FLOAT, neighbours);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_1D, textures[0]);
     glTexParameteri(GL_TEXTURE_1D, GL_TEXTURE_MIN_FILTER, GL_NEAREST_MIPMAP_NEAREST);

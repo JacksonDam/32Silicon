@@ -328,7 +328,7 @@ const struct {
     {"shadow1DLod", "mgl_shadowLod"}, {"shadow2DLod", "mgl_shadowLod"}, {"shadow1DProjLod", "mgl_shadowProjLod"},
     {"shadow2DProjLod", "mgl_shadowProjLod"}, {"shadow2DGradARB", "mgl_shadowGrad"},
     {"shadow2DProjGradARB", "mgl_shadowProjGrad"}, {"noise1", "mgl_noise1"}, {"noise2", "mgl_noise2"},
-    {"noise3", "mgl_noise3"}, {"noise4", "mgl_noise4"},
+    {"noise3", "mgl_noise3"}, {"noise4", "mgl_noise4"}, {"mgl_fetch4", "mgl_fetch4"},
 };
 
 const char *const later_names[] = {
@@ -410,6 +410,11 @@ std::string wrapper_source(const std::string &name, int stage)
         }
         return out;
     }
+    if (name == "mgl_fetch4")
+        return "vec4 mgl_fetch4(sampler2D s, vec2 c)\n{\n    ivec2 last = textureSize(s, 0) - 1, at = ivec2(floor(c * vec2(last + 1)));\n"
+               "    ivec2 a = clamp(at, ivec2(0), last), b = clamp(at + 1, ivec2(0), last);\n"
+               "    return vec4(texelFetch(s, ivec2(b.x, a.y), 0).x, texelFetch(s, ivec2(a.x, b.y), 0).x, texelFetch(s, b, 0).x,\n"
+               "                texelFetch(s, a, 0).x);\n}\n";
     if (name == "mgl_shadowLod")
         return "vec4 mgl_shadowLod(sampler1DShadow s, vec3 c, float l) { return mgl_DepthColor(textureLod(s, c, l)); }\n"
                "vec4 mgl_shadowLod(sampler2DShadow s, vec3 c, float l) { return mgl_DepthColor(textureLod(s, c, l)); }\n";

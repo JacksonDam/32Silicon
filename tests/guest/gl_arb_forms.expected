@@ -12,6 +12,12 @@ object plane: 5.000 6.000 7.000 8.000
 point attenuation: 1.500 0.250 0.500 1.000
 small level: 0.000 1.000 0.000 1.000
 comparing in 1D: 1.000 1.000 1.000 1.000
+comparing in 2D: 1.000 1.000 1.000 1.000
+no depth to compare with: 0.625 0.750 0.875 0.500
+one component of four: 0.750 0.750 0.750 0.750
+none after a sum: 0.625 0.750 0.875 0.500
+a depth put in: 1.000 1.000 1.000 1.000
+a depth put in by a branch: 1.000 1.000 1.000 1.000
 array of temporaries: 6.000 6.000 7.000 7.000
 reflection: -1.000 1.000 0.000 1.000
 plane transform: 44.000 4302.000 44.000 4302.000

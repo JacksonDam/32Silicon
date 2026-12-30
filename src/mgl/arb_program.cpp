@@ -177,6 +177,8 @@ private:
     bool jumps_ = false, repeats_ = false;
     int calls_ = 0;
     int texture_targets_[16] = {0};
+    std::set<std::string> repeats_y_; /* temporaries whose z is surely the same as their y */
+    bool all_repeat_y_ = false;       /* and all operands of this instruction so far */
 
     const token &peek(size_t ahead = 0) const { return t_[p_ + ahead < t_.size() ? p_ + ahead : t_.size() - 1]; }
     const token &next() { return t_[p_ < t_.size() - 1 ? p_++ : p_]; }
@@ -740,6 +742,8 @@ std::string translator::source_operand()
     std::string swizzle = swizzle_suffix(stage_ == MGL_FRAGMENT);
     if (o.absolute) expect("|");
     if (swizzle.empty()) swizzle = swizzle_suffix(stage_ == MGL_FRAGMENT);
+    std::string yz = swizzle.empty() ? "yz" : swizzle.substr(1, 2);
+    all_repeat_y_ &= yz[0] == yz[1] || (repeats_y_.count(base) && yz.find_first_not_of("yz") == std::string::npos);
     std::string e = "(" + base + ")";
     if (!swizzle.empty() && swizzle != "xyzw") e += "." + swizzle;
     if (o.absolute) e = "abs(" + e + ")";
@@ -830,6 +834,7 @@ void translator::close_block()
 void translator::label(const std::string &name)
 {
     if (!passed_.insert(name).second) fail("an identifier with this name already exists", 2);
+    repeats_y_.clear();
     if (!jumps_) return;
     close_block();
     emit("if (i_jump == " + std::to_string(labels_[name]) + ") i_jump = 0;");
@@ -950,6 +955,9 @@ std::string translator::texture_sample(const std::string &op, const std::string 
     }
     if (!shadow) return lookup;
     shadow_units_.insert(unit);
+    /* Shaders for ATI's Fetch4 name no depth, only y stands in its place: they compare four neighbours themselves. */
+    if (plain == "2D" && all_repeat_y_)
+        return "(mgl_ShadowCompare[" + std::to_string(unit) + "] != 0.0 ? mgl_fetch4(" + s + ", " + projected + ") : " + lookup + ")";
     std::string ss = "mgl_Shadow" + std::to_string(unit);
     std::string ssampler = plain == "1D" ? "sampler1DShadow" : plain == "2D" ? "sampler2DShadow" : "sampler2DRectShadow";
     std::string sfn = plain == "1D" ? "shadow1D" : plain == "2D" ? "shadow2D" : "shadow2DRect";
@@ -1124,6 +1132,9 @@ void translator::instruction(const std::string &word)
     if ((!rest.empty() || cc) && !(has_ & (VN | FN))) fail("unrecognised statement", 1);
     if ((sat && stage_ == MGL_VERTEX && !(has_ & V3)) || (ssat && !(has_ & V3))) fail("unrecognised statement", 1);
     ++instructions_;
+    std::set<std::string> repeating;
+    repeating.swap(repeats_y_); /* flow control returns before they are put back */
+    all_repeat_y_ = true;
 
     if (op == "IF") {
         bool paren = accept("(");
@@ -1198,6 +1209,7 @@ void translator::instruction(const std::string &word)
     }
     if (!op.compare(0, 2, "PK") || !op.compare(0, 2, "UP")) fail("unsupported instruction", 1);
 
+    repeats_y_.swap(repeating);
     std::string mask;
     bool address;
     std::string dst = destination(&mask, &address);
@@ -1300,6 +1312,10 @@ void translator::instruction(const std::string &word)
         else if (op == "TXD") need(3), value = texture_sample(op, a, b, c);
         else fail("unsupported instruction");
     }
+    static const std::set<std::string> by_component = {"ABS", "ADD", "CMP", "FLR", "FRC", "LRP", "MAD", "MAX", "MIN", "MOV", "MUL", "SUB"};
+    bool y = mask.empty() || mask.find('y') != std::string::npos, z = mask.empty() || mask.find('z') != std::string::npos;
+    if (y && z && all_repeat_y_ && guard_op_.empty() && by_component.count(op)) repeats_y_.insert(dst);
+    else if (y || z) repeats_y_.erase(dst);
     if (without_w && mask.empty()) mask = "xyz";
     else if (without_w && mask.back() == 'w') mask.pop_back();
     expect(";");
