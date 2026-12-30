@@ -14,7 +14,7 @@ build/arm64/32silicon "Some App.app"                          # runs the bundle'
 | `--cpu=compat32` / `--cpu=interp`, `S32_CPU` | Choose the CPU backend |
 | `-v`, `S32_VERBOSE=1` | Log loading, binding and initializers |
 | `S32_MISSING=stop` | Stop the program when it calls an unimplemented function. Without it, the call is logged once and returns the function's own failure value: `unimpErr` for `OSErr`/`OSStatus`, `kCGErrorFailure`, `KERN_FAILURE`, `kIOReturnUnsupported`, 0.0 for floating-point results, and 0 otherwise (`tools/gen_failure_values.py` regenerates the table from the i386 headers) |
-| `S32_RECORD=file.json` | Write a record of the run when it ends, crashes or is stopped: bundle id and version, time to the first window and first frame, frame count, unimplemented functions called (with counts, and the library each was expected from), alert texts, crash location and how it exited. Apps patched or exported by the 32Silicon app write `~/Library/Logs/32Silicon/NAME.record.json` |
+| `S32_RECORD=file.json` | Write a record of the run when it ends, crashes or is stopped: bundle id and version, time to the first window and first frame, frame count, unimplemented functions called (with counts, and the library each was expected from), alert texts, crash location, how it exited, and what the program looked for in vain before it had drawn for a while (`notes`: files, bundle resources, libraries, Gestalt selectors, shell commands that failed). Apps patched or exported by the 32Silicon app write `~/Library/Logs/32Silicon/NAME.record.json` |
 | `S32_MEMORY_REPORT=seconds` | Print every so many seconds where the memory is: guest memory by use (heap, images, stacks, files, GL buffers) with what is dirty, compressed or clean, the guest heap by block size, the translator's memory by thread, the host's `malloc` zones by block size, and every Metal texture and buffer by size, format and the function that made it. `vmmap` and `footprint` show the regions of the runtime as application-specific tags 1 to 8 (240 to 247): guest memory, guest heap, guest images, translated code, micro-ops, translator tables, the GL command ring, GL buffers |
 | `S32_REPORT_IMPORTS=1` | List the unimplemented imports the program used, at exit |
 | `S32_FILE_PAGES=1` or `0` | Let the code and constants of i386 programs and libraries be the pages of their files on every disk, or on none. Without it that is so on the startup disk, and elsewhere they are copied, since another disk may go away. Not on Intel Macs |
@@ -114,6 +114,14 @@ When the guest app's executable is a script, the runtime runs the script itself;
 An export also copies the files beside an app that its program names, or that its `.strings` files name as a folder, such as a game's `data` folder, unless the app lies in a shared folder like Applications or Downloads. An exported app runs through a link in `~/Library/Application Support/32Silicon/Apps`, and its file functions show it that link as a folder, so that its path holds no other `.app`. An exported or patched app opened without arguments gets a `-psn_…` argument, as Mac OS X up to 10.8 gave it; `S32_OPENED_FROM_FINDER=0` leaves it out and `1` forces it.
 
 Guest i386 libraries are looked up in `Contents/SharedSupport/32Silicon/Runtime`, and the log goes to `~/Library/Logs/32Silicon/NAME.log` unless stderr is a terminal or `S32_NO_LOG_FILE` is set. The log names the program, the time and the macOS version at the start, files and folders that this user has no permission to open for writing or to create (up to 32, not every function is covered), the messages the program showed, and how it ended: also by a signal, by turning into another program, or, written at the next start, by being stopped from outside. If it ended before it showed a window, the log lists the calls that led there, so a game that closes at once says where it gave up.
+
+For a program that shows nothing, the log also has:
+
+- when its first window and first OpenGL picture came. After 20 seconds without a window, or with an OpenGL context and no picture, it says so, with what the main thread is doing.
+- the place in the program that ended it, when it ends within 10 seconds, without a window or with an error, and the last 12 things it looked for in vain ("earlier it looked for …").
+- programs it could not start and libraries it could not use, such as those for PowerPC Macs, and the programs that it starts ("helper NAME started").
+
+An app that cannot run at all, because a part of the patch is missing, says why in a window and in the log.
 
 ## Sorenson Video and QDesign Music
 
