@@ -4,9 +4,9 @@ shown
 resized while shown
   run loop: prepare reshape draw
   displayed: draw
-  resized: reshape (not current)
+  resized: reshape
   run loop: draw
-  moved: reshape (not current)
+  moved: reshape
   run loop: nothing
   hidden and shown: nothing
   run loop: nothing

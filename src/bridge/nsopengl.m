@@ -670,6 +670,7 @@ static id replacement_view_context(id self, SEL _cmd)
 /* Up to 10.13 a window displayed its views as it was ordered in, or in a run loop observer of its alone. Now they are
    displayed inside a commit, where no other window appears. */
 static char attaching;
+static char drawn;
 static int asked_to_display;
 
 static int is_attached(NSOpenGLView *view)
@@ -684,6 +685,16 @@ static int is_marked(NSView *view) { return [view needsDisplay] || [[view layer]
 void s32_window_give_device(NSWindow *window)
 {
     if ([window windowNumber] <= 0) [window windowRef];
+}
+
+/* Up to 10.13 AppKit locked the focus on an OpenGL view to draw it, which made the view's context current, and left it so:
+   Apple's guide shows that lockFocus. Programs load their textures after they have shown the window. Today's AppKit puts the
+   context back that was current before. */
+static void leave_current(NSView *view)
+{
+    if (![view isKindOfClass:[NSOpenGLView class]]) return;
+    NSOpenGLContext *context = [(NSOpenGLView *)view openGLContext];
+    if (context && [NSOpenGLContext currentContext] != context) [context makeCurrentContext];
 }
 
 static void attach(NSOpenGLView *view)
@@ -726,9 +737,29 @@ static void attach_in(NSWindow *window, int marked)
     [window release];
 }
 
+static void make_current_below(NSView *view)
+{
+    if ([view isHidden]) return;
+    if ([view isKindOfClass:[NSOpenGLView class]] && !objc_getAssociatedObject(view, &drawn) && is_marked(view) &&
+        !NSIsEmptyRect([view visibleRect]))
+        leave_current(view);
+    for (NSView *below in [[[view subviews] copy] autorelease]) make_current_below(below);
+}
+
+static void make_current_in(NSWindow *window)
+{
+    @autoreleasepool {
+        NSView *top = [window contentView];
+        while ([top superview]) top = [top superview];
+        make_current_below(top);
+    }
+}
+
 void s32_nsopengl_window_appears(NSWindow *window)
 {
-    if (pthread_main_np() && ![window isVisible]) attach_in(window, 1);
+    if (!pthread_main_np() || [window isVisible]) return;
+    attach_in(window, 1);
+    make_current_in(window);
 }
 
 void s32_nsopengl_display(id target, const struct CGRect *area, int marked, void (^display)(void))
@@ -780,6 +811,9 @@ static void replacement_layer_display(CALayer *self, SEL _cmd)
         }
     }
     original_layer_display(self, _cmd);
+    if (!pthread_main_np() || ![view isKindOfClass:[NSOpenGLView class]] || [view isHiddenOrHasHiddenAncestor]) return;
+    if (!objc_getAssociatedObject(view, &drawn)) objc_setAssociatedObject(view, &drawn, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    leave_current(view);
 }
 
 static void swap_method(Class cls, SEL selector, IMP replacement, void *original)

@@ -1,0 +1,18 @@
+Plain
+  in a hidden window: none
+  window shown: the view's
+  drawn: the view's
+  its texture: kept
+  displayed: the view's
+  nothing to draw: another
+  drawn over another context: the view's
+Prepared
+  in a hidden window: none
+  window shown: the view's
+  drawn: the view's
+  its texture: kept
+  displayed: the view's
+  nothing to draw: another
+  drawn over another context: the view's
+hidden view
+  window shown: none
