@@ -248,6 +248,24 @@ enum Guest {
             && names.contains { name in ["install", "setup", "set-up"].contains(where: name.contains) }
     }
 
+    /// What an installer needs of the things beside it. On top of a disk that can be written to, other things lie there too.
+    private static func packages(beside installer: URL) -> [String] {
+        let parent = installer.deletingLastPathComponent()
+        let volume = try? parent.resourceValues(forKeys: [.isVolumeKey, .volumeIsReadOnlyKey])
+        let mixed = volume?.isVolume == true && volume?.volumeIsReadOnly == false
+        return filesBeside(installer, shortNames: true).filter { name in
+            !holdsExports(parent.appendingPathComponent(name))
+                && (!mixed || ["package", "payload", "resource", "install", "setup", "deploy"].contains(where: name.lowercased().contains))
+        }
+    }
+
+    private static func holdsExports(_ folder: URL) -> Bool {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).contains { name in
+            name.hasSuffix(".app") && FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent(name).appendingPathComponent("Contents/SharedSupport/32Silicon/Guest").path)
+        }
+    }
+
     /// Files beside an app that its .strings files name as a folder: Aspyr's games have "data-folder-name" there.
     static func namedFolders(of bundle: URL) -> [String] {
         let beside = filesBeside(bundle)
@@ -278,23 +296,25 @@ enum Guest {
         }
     }
 
-    /// Everything beside an app that has to come along when the app is moved.
-    static func companions(of bundle: URL) -> [String] {
-        if isInstaller(bundle) { return filesBeside(bundle, shortNames: true) }
+    /// Everything beside an app that has to come along when the app is copied to `output`, but never the folder `output` is in.
+    static func companions(of bundle: URL, to output: URL) -> [String] {
+        let path = { (url: URL) in url.deletingLastPathComponent().resolvingSymlinksInPath().standardized.path.lowercased() + "/" }
+        return companions(of: bundle).filter { !path(output).hasPrefix(path(bundle) + $0.lowercased() + "/") }
+    }
+
+    private static func companions(of bundle: URL) -> [String] {
         let folder = bundle.appendingPathComponent("Contents/MacOS"), libraries = bundle.appendingPathComponent("Contents/Frameworks")
         var files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).map(folder.appendingPathComponent)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: libraries.path)) ?? [] {
             let item = libraries.appendingPathComponent(name)
             files.append(item.pathExtension == "framework" ? item.appendingPathComponent(item.deletingPathExtension().lastPathComponent) : item)
         }
-        var found = scriptReferences(of: bundle)
-        for name in namedFolders(of: bundle) where !found.contains(where: { $0 == name || $0.hasPrefix(name + "/") }) { found.append(name) }
+        var found = isInstaller(bundle) ? packages(beside: bundle) : []
+        let isFound = { (name: String) in found.contains { $0 == name || $0.hasPrefix(name + "/") || name.hasPrefix($0 + "/") } }
+        for name in scriptReferences(of: bundle) + namedFolders(of: bundle) where !isFound(name) { found.append(name) }
         for file in files {
             guard let data = try? Data(contentsOf: file, options: .alwaysMapped), let image = MachOFile.i386Slice(of: data) else { continue }
-            for neighbor in neighbors(of: bundle, image: image)
-            where !found.contains(where: { $0 == neighbor || $0.hasPrefix(neighbor + "/") }) {
-                found.append(neighbor)
-            }
+            for neighbor in neighbors(of: bundle, image: image) where !isFound(neighbor) { found.append(neighbor) }
         }
         return found
     }

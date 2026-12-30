@@ -40,11 +40,14 @@ enum Exporter {
         try Shell.copy(package.main, to: guest)
         let guestName = treatmentExecutableName(info)
         if case .macProtect(_, let inner) = treatment { try Guest.mergeMacProtectInner(inner, into: guest) }
-        for relative in Guest.companions(of: package.main) {
-            progress("Copying \(relative)…")
-            let destination = guest.deletingLastPathComponent().appendingPathComponent(relative)
+        let folder = package.main.deletingLastPathComponent()
+        let companions = Guest.companions(of: package.main, to: output).map { (name: $0, size: size(of: folder.appendingPathComponent($0))) }
+        try checkSpace(for: companions.map(\.size).reduce(0, +), from: folder, to: output.deletingLastPathComponent(), name: info.name)
+        for companion in companions {
+            progress("Copying \(companion.name) (\(text(companion.size)))…")
+            let destination = guest.deletingLastPathComponent().appendingPathComponent(companion.name)
             try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Shell.copy(package.main.deletingLastPathComponent().appendingPathComponent(relative), to: destination)
+            try Shell.copy(folder.appendingPathComponent(companion.name), to: destination)
         }
         if treatment != .script, treatment != .plain {
             try Guest.writeImage(from: package.main, treatment: treatment,
@@ -110,6 +113,23 @@ enum Exporter {
         }
         try fileManager.moveItem(at: staging, to: output)
         LSRegisterURL(output as CFURL, true)
+    }
+
+    private static func size(of item: URL) -> Int64 {
+        let keys: Set<URLResourceKey> = [.fileSizeKey]
+        var total = Int64((try? item.resourceValues(forKeys: keys))?.fileSize ?? 0)
+        let files = FileManager.default.enumerator(at: item, includingPropertiesForKeys: Array(keys))
+        while let file = files?.nextObject() as? URL { total += Int64((try? file.resourceValues(forKeys: keys))?.fileSize ?? 0) }
+        return total
+    }
+
+    private static func text(_ size: Int64) -> String { ByteCountFormatter.string(fromByteCount: size, countStyle: .file) }
+
+    private static func checkSpace(for size: Int64, from source: URL, to target: URL, name: String) throws {
+        let keys: Set<URLResourceKey> = [.volumeURLKey, .volumeAvailableCapacityForImportantUsageKey]
+        guard let there = try? target.resourceValues(forKeys: keys), let free = there.volumeAvailableCapacityForImportantUsage, free > 0,
+              (try? source.resourceValues(forKeys: keys))?.volume != there.volume, size > free else { return }
+        throw ToolError("The files beside \(name) take \(text(size)), and \(target.lastPathComponent) has only \(text(free)) free.")
     }
 
     static func documentTypes(_ value: Any?, owner: String, own: Set<String>, copyIcon: (String) throws -> String?) throws

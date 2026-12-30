@@ -1135,6 +1135,19 @@ def check_installer(shop):
                 ('nothing', ['Uninstaller.app']), ('nothing', ['Common', 'Draw.app'])]
     if results != expected:
         raise SystemExit(f'exported installers: {results}')
+
+    disc = app('Again', 'Install', 'example.s32.Install').parent
+    (disc / 'pack/core.pimx').write_text('x' * 3000000)
+    grown = []
+    for folder, name in (('ready', 'First'), ('ready', 'Second'), ('ready/more', 'Third'), ('later', 'Fourth')):
+        (disc / folder).mkdir(parents=True, exist_ok=True)
+        out = disc / folder / (name + '.app')
+        said = shop.run(TOOL, '--export', disc / 'Install.app', out)
+        if 'Copying pack (3 MB)' not in said:
+            raise SystemExit(f'the export did not say how much it copies: {said}')
+        grown.append(sorted(f.name for f in (out / 'Contents/SharedSupport/32Silicon/Guest').iterdir()))
+    if grown != [['Common', 'Install.app', 'en', 'pack']] * 4:
+        raise SystemExit(f'exported beside the installer: {grown}')
     print('installers passed')
 
 
