@@ -1,0 +1,11 @@
+kCFStreamNetworkServiceTypeVideo HTTP/2.0
+kCFStreamNetworkServiceTypeVoIP
+kCFStreamPropertyConnectionIsCellular
+Kerberos
+weights -0.80 0.00 0.40 0.62
+light -0.40, again the same 1
+insets 0 0 0 0
+priority 0.25 0.50 0.75, size -1
+coordinate -180 -180, begin 1e-100
+timing 0 0 0, 72 bytes
+mapping 0 0, 96 bytes

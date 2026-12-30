@@ -1705,19 +1705,52 @@ static void *const *host_string_constant(const char *name)
     const struct section_64 *home = host_section_of(symbol);
     if (!home || (strncmp(home->segname, "__DATA", 6) && strncmp(home->segname, "__AUTH", 6))) return NULL;
     const struct section_64 *target = host_section_of(*symbol);
-    if (!target || strncmp(target->sectname, "__cfstring", 16)) return NULL;
+    if (!target || strncmp(target->sectname, "__cfstring", 10)) return NULL; /* CFNetwork calls its section __cfstring_CFN */
     return symbol;
+}
+
+/* constants of 10.7 and later that are numbers: g is a CGFloat, and the others are the same in 32 and 64 bits */
+static const struct number_constant {
+    const char *name;
+    char kind;
+    uint8_t count;
+} number_constants[] = {
+    {"_NSFontWeightUltraLight", 'g', 1}, {"_NSFontWeightThin", 'g', 1},     {"_NSFontWeightLight", 'g', 1},
+    {"_NSFontWeightRegular", 'g', 1},    {"_NSFontWeightMedium", 'g', 1},   {"_NSFontWeightSemibold", 'g', 1},
+    {"_NSFontWeightBold", 'g', 1},       {"_NSFontWeightHeavy", 'g', 1},    {"_NSFontWeightBlack", 'g', 1},
+    {"_NSEdgeInsetsZero", 'g', 4},       {"_NSURLSessionTaskPriorityDefault", 'f', 1}, {"_NSURLSessionTaskPriorityLow", 'f', 1},
+    {"_NSURLSessionTaskPriorityHigh", 'f', 1}, {"_NSURLSessionTransferSizeUnknown", 'q', 1}, {"_AVCoreAnimationBeginTimeAtZero", 'd', 1},
+    {"_kCLLocationCoordinate2DInvalid", 'd', 2}, {"_kCMTimingInfoInvalid", 'f', 18}, {"_kCMTimeMappingInvalid", 'f', 24},
+};
+
+static uint32_t number_constant(const char *name, int only_ask)
+{
+    static uint32_t cells[sizeof(number_constants) / sizeof(number_constants[0])];
+    const struct number_constant *n = NULL;
+    for (size_t k = 0; !n && k < sizeof(number_constants) / sizeof(number_constants[0]); ++k)
+        if (!strcmp(number_constants[k].name, name)) n = &number_constants[k];
+    const void *symbol = n ? dlsym(RTLD_DEFAULT, name + 1) : NULL;
+    if (!symbol || only_ask) return symbol != NULL;
+    uint32_t *known = &cells[n - number_constants];
+    if (*known) return *known;
+    const uint32_t size = n->count * (n->kind == 'g' || n->kind == 'f' ? 4u : 8u), cell = bridge_data_alloc(size);
+    if (n->kind == 'g') {
+        for (int k = 0; k < n->count; ++k) ((float *)g2h(cell))[k] = (float)((const CGFloat *)symbol)[k];
+    } else {
+        memcpy(g2h(cell), symbol, size);
+    }
+    return *known = cell;
 }
 
 int s32_objc_is_host_string_constant(const char *name)
 {
-    return host_string_constant(name) != NULL;
+    return host_string_constant(name) != NULL || number_constant(name, 1);
 }
 
 uint32_t s32_objc_host_string_constant(const char *name)
 {
     void *const *symbol = host_string_constant(name);
-    if (!symbol) return 0;
+    if (!symbol) return number_constant(name, 0);
     uint32_t cell = bridge_data_alloc(4);
     gw32(cell, objc_to_guest((id)*symbol));
     s32_debug("bridge: %s is the host's constant string \"%s\"", name, [(NSString *)*symbol UTF8String]);
