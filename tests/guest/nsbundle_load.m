@@ -76,6 +76,10 @@ int main(void)
         printf(" loaded %d\n", [plain isLoaded]);
         printf("load %d\n", [plain loadAndReturnError:&error]);
         printf("loaded %d error %d\n", [plain isLoaded], error != nil);
+        CFBundleRef same = CFBundleCreate(NULL, (CFURLRef)[NSURL fileURLWithPath:[plain bundlePath]]);
+        printf("CFBundle loaded %d\n", CFBundleIsExecutableLoaded(same));
+        CFRelease(same);
+        printf("loaded %d\n", [plain isLoaded]);
         printf("unload %d\n", [plain unload]);
         printf("loaded %d\n", [plain isLoaded]);
     }

@@ -162,7 +162,7 @@ void cf_bundle_unload(CFBundleRef b)
    executable with it, unless it was a plug-in, which its factories hold. */
 static CFIndex held_by_macos = INT32_MAX;
 
-static void note_new_bundle(CFBundleRef b)
+void cf_bundle_created(CFBundleRef b)
 {
     CFIndex others = CFGetRetainCount(b) - 1;
     pthread_mutex_lock(&bundle_lock);
@@ -313,7 +313,7 @@ BRIDGE(b_CFBundleCreate)
 {
     CFURLRef url = obj(c, 1);
     CFBundleRef b = url ? CFBundleCreate(ALLOC(0), url) : NULL;
-    if (b) note_new_bundle(b);
+    if (b) cf_bundle_created(b);
     if (b) cf_bundle_releasing(b);
     RGIVE(c, b);
 }

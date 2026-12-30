@@ -14,8 +14,15 @@ enum kind { THEIRS, OURS, MAIN, UNFIT };
 
 static CFBundleRef cf_bundle(NSBundle *bundle)
 {
+    static char key;
+    CFBundleRef held = (CFBundleRef)objc_getAssociatedObject(bundle, &key);
+    if (held) return held;
     CFBundleRef found = CFBundleCreate(NULL, (CFURLRef)[bundle bundleURL]);
-    return found ? (CFBundleRef)[(id)found autorelease] : NULL;
+    if (!found) return NULL;
+    cf_bundle_created(found);
+    objc_setAssociatedObject(bundle, &key, (id)found, OBJC_ASSOCIATION_RETAIN);
+    CFRelease(found);
+    return found;
 }
 
 static enum kind kind_of(NSBundle *bundle)
