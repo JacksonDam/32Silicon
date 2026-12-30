@@ -2884,6 +2884,16 @@ BRIDGE(b_TXNGetContinuousTypeAttributes)
     R32(c, (uint32_t)result);
 }
 
+/* The dictionary has plain targets and functions as its values, without callbacks. */
+static uint32_t event_info_value(CFDictionaryRef dict, CFStringRef key)
+{
+    const void *v = CFDictionaryGetValue(dict, key);
+    uint32_t value = 0;
+    if (!((uintptr_t)v >> 32)) return (uint32_t)(uintptr_t)v;
+    if (CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue(v, kCFNumberSInt32Type, &value);
+    return value;
+}
+
 static int32_t carbon_events_control(struct txn *t, uint32_t info)
 {
     remove_target_handlers(t);
@@ -2895,23 +2905,19 @@ static int32_t carbon_events_control(struct txn *t, uint32_t info)
         int what;
     } keys[] = {{"TextInput", H_TEXT}, {"WindowEvent", H_WINDOW_FRAMED}, {"WindowResize", H_WINDOW},
                 {"CommandTarget", H_COMMAND}, {"CommandUpdate", H_COMMAND}, {"FontPanel", H_FONT},
-                {"WheelMouseEvent", H_WHEEL}, {"TSMDocAccess", H_TEXT}};
+                {"WheelMouseEvent", H_WHEEL}, {"TSMDocumentAccess", H_TEXT}};
     for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]) && t->ntarget_handlers < 4; ++k) {
         CFStringRef key = CFStringCreateWithCString(NULL, keys[k].key, kCFStringEncodingUTF8);
-        CFTypeRef v = CFDictionaryGetValue(dict, key);
+        uint32_t target = event_info_value(dict, key);
         CFRelease(key);
-        uint32_t target = 0;
-        if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue(v, kCFNumberSInt32Type, &target);
-        else if (v) target = (uint32_t)(uintptr_t)v;
         if (!target || !carbon_target_valid(target)) continue;
         uint32_t h = install(target, keys[k].what, t->ref);
         if (h) t->target_handlers[t->ntarget_handlers++] = h;
     }
-    CFStringRef mapper = CFSTR("ActionNameMapper");
-    CFTypeRef m = CFDictionaryGetValue(dict, mapper);
-    if (m && CFGetTypeID(m) == CFNumberGetTypeID()) CFNumberGetValue(m, kCFNumberSInt32Type, &t->name_mapper);
-    m = CFDictionaryGetValue(dict, CFSTR("ActionKeyMapper"));
-    if (m && CFGetTypeID(m) == CFNumberGetTypeID()) CFNumberGetValue(m, kCFNumberSInt32Type, &t->key_mapper);
+    uint32_t mapper = event_info_value(dict, CFSTR("ActionNameMapper"));
+    if (mapper) t->name_mapper = mapper;
+    mapper = event_info_value(dict, CFSTR("ActionKeyMapper"));
+    if (mapper) t->key_mapper = mapper;
     return noErr;
 }
 
