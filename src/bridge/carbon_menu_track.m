@@ -1094,7 +1094,11 @@ static void invalidate_all_top(void)
 
 void carbon_menu_idle(void)
 {
-    if (!menu_all() || session) return;
+    if (session) return;
+    if (!menu_all()) {
+        if (carbon_windows()) menu_host_idle();
+        return;
+    }
     uint32_t focus = carbon_focus_window(), active = carbon_active_window();
     if (!idle_ready || focus != last_focus || active != last_active) {
         if (idle_ready) invalidate_all_top();
