@@ -6,6 +6,7 @@
 #include <execinfo.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -70,23 +71,23 @@ static void fault_names(const ucontext_t *context)
 /* the last words of a process that a fault, or a framework that found something broken, brings down */
 static void fault_report(int signal_number, const void *address, const ucontext_t *context)
 {
-    static int told;
-    fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, address);
-    fflush(stderr);
-    signal(SIGSEGV, SIG_DFL);
-    signal(SIGBUS, SIG_DFL);
-    signal(signal_number, SIG_DFL);
-    void *frames[48];
-    int count = backtrace(frames, 48);
-    backtrace_symbols_fd(frames, count, 2);
-    fault_names(context);
-    if (!__atomic_exchange_n(&told, 1, __ATOMIC_SEQ_CST)) {
-        /* what follows may wait forever for something that the broken thread holds */
+    static pthread_t reporter;
+    pthread_t nobody = NULL;
+    if (__atomic_compare_exchange_n(&reporter, &nobody, pthread_self(), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+        /* some of it may wait forever for something that the broken thread holds */
         signal(SIGALRM, SIG_DFL);
         alarm(5);
+        fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, address);
+        fflush(stderr);
+        void *frames[48];
+        int count = backtrace(frames, 48);
+        backtrace_symbols_fd(frames, count, 2);
+        fault_names(context);
         cpu_report_current("host fault");
         cpu_report_threads();
-        alarm(0);
+    } else if (!pthread_equal(nobody, pthread_self())) {
+        sleep(6);
     }
+    signal(signal_number, SIG_DFL);
     raise(signal_number);
 }
