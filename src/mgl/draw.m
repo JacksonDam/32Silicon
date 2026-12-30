@@ -2503,7 +2503,7 @@ static void draw_blit(struct mgl_ctx *ctx, id<MTLTexture> src, int src_level, in
         [e setViewport:vp];
         struct mgl_sampler_params sp;
         mgl_sampler_defaults(&sp, GL_TEXTURE_2D);
-        sp.min_filter = sp.mag_filter = filter == GL_LINEAR ? GL_LINEAR : GL_NEAREST;
+        sp.min_filter = sp.mag_filter = filter == GL_NEAREST ? GL_NEAREST : GL_LINEAR;
         sp.wrap[0] = sp.wrap[1] = GL_CLAMP_TO_EDGE;
         [e setFragmentTexture:view atIndex:0];
         [e setFragmentSamplerState:mgl_sampler_state(ctx, &sp) atIndex:0];
@@ -2655,6 +2655,34 @@ static void keep_fine(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int sl
     ctx->fine_shown = ctx->fine != nil;
 }
 
+/* The single-sampled picture of a multisampled one, for a blit that takes a part of it, moves it or changes its size. */
+static id<MTLTexture> resolved(struct mgl_ctx *ctx, id<MTLTexture> src, MTLPixelFormat format)
+{
+    id<MTLTexture> t = ctx->resolved;
+    if (!t || t.width != src.width || t.height != src.height || t.pixelFormat != format) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:src.width height:src.height mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+        d.storageMode = MTLStorageModePrivate;
+        [t release];
+        ctx->resolved = t = [ctx->device newTextureWithDescriptor:d];
+        if (!t) return nil;
+    }
+    if (ctx->blit) {
+        [ctx->blit endEncoding];
+        [ctx->blit release];
+        ctx->blit = nil;
+    }
+    @autoreleasepool {
+        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+        d.colorAttachments[0].texture = src.pixelFormat == format ? src : [[src newTextureViewWithPixelFormat:format] autorelease];
+        d.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        d.colorAttachments[0].resolveTexture = t;
+        [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+    }
+    return t;
+}
+
 void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1,
                            GLbitfield mask, GLenum filter)
 {
@@ -2705,6 +2733,14 @@ void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0
             int dw = (int)(dst.width >> dlevel), dh = (int)(dst.height >> dlevel);
             MTLPixelFormat raw_src = linear_of(src.pixelFormat) != MTLPixelFormatInvalid ? linear_of(src.pixelFormat) : src.pixelFormat;
             MTLPixelFormat raw_dst = linear_of(dst.pixelFormat) != MTLPixelFormatInvalid ? linear_of(dst.pixelFormat) : dst.pixelFormat;
+            int whole = same_size && x0 == ox && y0 == oy && x0 <= 0 && y0 <= 0 && x0 + w >= sw && y0 + h >= sh && sw == dw && sh == dh;
+            if (src.sampleCount > 1 && dst.sampleCount == 1 && !mgl_format_is_depth(src.pixelFormat) && !integer_format(src.pixelFormat) &&
+                !(whole && raw_src == raw_dst)) {
+                id<MTLTexture> single = resolved(ctx, src, raw_src);
+                if (!single) continue;
+                src = single;
+                level = slice = 0;
+            }
             if (src.sampleCount > 1 && dst.sampleCount == 1 && raw_src == raw_dst && !mgl_format_is_depth(src.pixelFormat)) {
                 @autoreleasepool {
                     id<MTLTexture> ms = src.pixelFormat == raw_src ? src : [[src newTextureViewWithPixelFormat:raw_src] autorelease];

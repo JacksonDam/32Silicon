@@ -577,6 +577,7 @@ struct mgl_ctx {
     struct mgl_presenter *presenter;
     const void *presented_layer; /* only compared */
     id<MTLTexture> fine; /* the picture as it was before a last blit shrank it to the points of a Retina window */
+    id<MTLTexture> resolved;
     int fine_shown, fine_limit[2];
 
     struct mgl_buffer *ring;

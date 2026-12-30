@@ -285,6 +285,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     [ctx->fb0_depth release];
     if (ctx->presenter) drop_presenter(ctx->presenter);
     [ctx->fine release];
+    [ctx->resolved release];
     mgl_cache_clear(&ctx->pipe_cache);
     mgl_cache_clear(&ctx->ds_cache);
     mgl_drop_storage(ctx);

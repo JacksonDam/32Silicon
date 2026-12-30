@@ -1,0 +1,6 @@
+context 1
+said to be there 1
+framebuffer 8cd5
+larger: ff0000 00ff00 0000ff ffff00, error 0
+a part: ffffff ff0000 00ff00 0000ff ffffff, error 0
+smaller: ff0000 00ff00 0000ff ffff00, error 0
