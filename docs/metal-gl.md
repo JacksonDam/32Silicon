@@ -36,6 +36,10 @@ Other paths into GL:
   While a GLU function runs, the entries it uses lead to mgl.
 - CoreVideo textures (`cvtextures.m`), which QuickTime texture contexts give out too, have a
   second texture in mgl with the same pixels. An IOSurface is used as a Metal texture directly.
+- Surface textures (`aglSurfaceTexture`, `glutSurfaceTexture`, NSOpenGLContext's
+  `createTexture:fromView:internalFormat:`; `surface_texture.m`): a swap of the drawn context keeps a
+  copy of its frame on the GPU, and the texture takes the newest one when it is next used. Contexts
+  that take part do not use the GL worker. `src/bridge/surface_texture.c` does the same on Apple's GL.
 - Core Image and Quartz Composer still draw into the host's GL, so what they draw into a program's
   GL context is not seen.
 - Pbuffers, those of CGL, AGL and `NSOpenGLPixelBuffer`, are not the host's, which no longer makes
