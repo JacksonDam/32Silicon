@@ -1284,7 +1284,12 @@ static uint32_t object_class(uint32_t object)
     return host ? objc_mirror(object_getClass(host)) : 0;
 }
 
-static struct umap host_method_mirrors;
+static struct umap host_method_mirrors, mirrored_methods;
+
+struct mirrored_method {
+    Class cls;
+    Method method;
+};
 
 static uint32_t host_method_mirror(Class cls, Method method, uint32_t gsel);
 
@@ -1324,29 +1329,69 @@ static uint32_t host_method_mirror(Class cls, Method method, uint32_t gsel)
         free(types);
         gw32(entry + 8, objc_forwarder(stret));
         umap_put(&host_method_mirrors, (uintptr_t)method, entry);
+        struct mirrored_method *mirrored = malloc(sizeof(*mirrored));
+        mirrored->cls = cls;
+        mirrored->method = method;
+        umap_put(&mirrored_methods, entry, (uintptr_t)mirrored);
         v = entry;
     }
     s32_rlock_unlock(&objc_lock);
     return (uint32_t)v;
 }
 
-static struct gmethod *gmethod_for_entry(uint32_t entry)
+/* the method of the system behind an entry, and the class that has it */
+static Method mirrored_method(uint32_t entry, Class *owner)
 {
-    struct gclass *owner = NULL;
+    uint64_t v = 0;
     s32_rlock_lock(&objc_lock);
-    for (uint32_t k = 0; k < class_at.capacity && !owner; ++k) {
-        if (!class_at.keys[k]) continue;
-        struct gclass *g = (struct gclass *)(uintptr_t)class_at.values[k];
+    struct mirrored_method *m = umap_get(&mirrored_methods, entry, &v) ? (struct mirrored_method *)(uintptr_t)v : NULL;
+    s32_rlock_unlock(&objc_lock);
+    if (!m) return NULL;
+    Class cls = m->cls;
+    for (Class up; (up = class_getSuperclass(cls)) && class_getInstanceMethod(up, method_getName(m->method)) == m->method;) cls = up;
+    *owner = cls;
+    return m->method;
+}
+
+static uint32_t entry_imp(uint32_t entry)
+{
+    uint32_t imp = gr32(entry + 8), original;
+    Class owner = Nil;
+    Method method = objc_is_forwarder(imp) ? mirrored_method(entry, &owner) : NULL;
+    if (!method || !(original = objc_original_imp(owner, method))) return imp;
+    gw32(entry + 8, original);
+    return original;
+}
+
+static uint32_t take_mirror(Method method)
+{
+    uint64_t v = 0;
+    if (!method || !umap_get(&host_method_mirrors, (uintptr_t)method, &v)) return 0;
+    umap_del(&host_method_mirrors, (uintptr_t)method);
+    umap_del(&mirrored_methods, (uint32_t)v);
+    return (uint32_t)v;
+}
+
+static struct gmethod *entry_among(const struct umap *classes, uint32_t entry)
+{
+    for (uint32_t k = 0; k < classes->capacity; ++k) {
+        if (!classes->keys[k]) continue;
+        struct gclass *g = (struct gclass *)(uintptr_t)classes->values[k];
         for (uint32_t j = 0; j < g->methods.capacity; ++j) {
             struct gmethod *m = (struct gmethod *)(uintptr_t)g->methods.values[j];
-            if (g->methods.keys[j] && m->entry == entry) {
-                s32_rlock_unlock(&objc_lock);
-                return m;
-            }
+            if (g->methods.keys[j] && m->entry == entry) return m;
         }
     }
-    s32_rlock_unlock(&objc_lock);
     return NULL;
+}
+
+static struct gmethod *gmethod_for_entry(uint32_t entry)
+{
+    s32_rlock_lock(&objc_lock);
+    struct gmethod *m = entry_among(&class_at, entry);
+    if (!m) m = entry_among(&category_by_class, entry);
+    s32_rlock_unlock(&objc_lock);
+    return m;
 }
 
 uint32_t objc_method_entry(uint32_t cls, uint32_t gsel) { return method_for(cls, gsel); }
@@ -1628,13 +1673,13 @@ BRIDGE(b_class_getClassMethod)
 BRIDGE(b_class_getMethodImplementation)
 {
     uint32_t m = method_for(A(c, 0), A(c, 1));
-    R32(c, m ? gr32(m + 8) : objc_forwarder(0));
+    R32(c, m ? entry_imp(m) : objc_forwarder(0));
 }
 
 BRIDGE(b_class_getMethodImplementation_stret)
 {
     uint32_t m = method_for(A(c, 0), A(c, 1));
-    R32(c, m ? gr32(m + 8) : objc_forwarder(1));
+    R32(c, m ? entry_imp(m) : objc_forwarder(1));
 }
 
 BRIDGE(b_class_respondsToSelector)
@@ -1666,14 +1711,23 @@ int objc_add_method(uint32_t cls, uint32_t gsel, uint32_t imp, uint32_t types, i
         gclass_flush_cache();
         return replace;
     }
-    if (old) {
-        SEL sel = host ? sel_host(gsel) : NULL;
-        Class parent = host ? class_getSuperclass(host) : Nil;
-        Method inherited = parent ? class_getInstanceMethod(parent, sel) : NULL;
-        uint32_t found = host && class_getInstanceMethod(host, sel) != inherited ? method_for(cls, gsel) : 0;
-        *old = found ? gr32(found + 8) : 0;
+    Method replaced = NULL;
+    if (host) {
+        SEL sel = sel_host(gsel);
+        Class parent = class_getSuperclass(host);
+        replaced = class_getInstanceMethod(host, sel);
+        if (parent && replaced == class_getInstanceMethod(parent, sel)) replaced = NULL;
     }
-    uint32_t entry = gcalloc(1, 12);
+    if (replaced && !replace) {
+        s32_rlock_unlock(&objc_lock);
+        return 0;
+    }
+    if (old) {
+        uint32_t found = replaced ? method_for(cls, gsel) : 0;
+        *old = found ? entry_imp(found) : 0;
+    }
+    uint32_t entry = take_mirror(replaced);
+    if (!entry) entry = gcalloc(1, 12);
     gw32(entry, gsel);
     gw32(entry + 4, types);
     gw32(entry + 8, imp);
@@ -1716,13 +1770,18 @@ BRIDGE(b_method_getTypeEncoding)
 
 BRIDGE(b_method_getImplementation)
 {
-    R32(c, A(c, 0) ? gr32(A(c, 0) + 8) : 0);
+    R32(c, A(c, 0) ? entry_imp(A(c, 0)) : 0);
 }
 
 static uint32_t set_imp(uint32_t entry, uint32_t imp)
 {
     if (!entry) return 0;
-    uint32_t old = gr32(entry + 8);
+    uint32_t old = entry_imp(entry);
+    Class owner = Nil;
+    if (mirrored_method(entry, &owner)) {
+        objc_add_method(objc_mirror(owner), gr32(entry), imp, gr32(entry + 4), 1, NULL);
+        return old;
+    }
     gw32(entry + 8, imp);
     struct gmethod *m = gmethod_for_entry(entry);
     if (m) {
@@ -1742,7 +1801,7 @@ BRIDGE(b_method_exchangeImplementations)
 {
     uint32_t a = A(c, 0), b = A(c, 1);
     if (!a || !b) return;
-    uint32_t ia = gr32(a + 8), ib = gr32(b + 8);
+    uint32_t ia = entry_imp(a), ib = entry_imp(b);
     set_imp(a, ib);
     set_imp(b, ia);
 }

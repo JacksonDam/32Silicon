@@ -107,6 +107,7 @@ struct plan {
     int changes_windows;
     void (*fresh)(id);
     id (*adopt)(id);
+    IMP original;
 };
 
 struct special {
@@ -1828,7 +1829,9 @@ static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t
             uintptr_t w[6] = {0};
             for (int i = 0; i < p->nargs; ++i) w[i] = (uintptr_t)host_code_word(p->args[i].hcode, arena + offsets[i]);
             uintptr_t r;
-            if (start) {
+            if (p->original) {
+                r = ((int_msg)p->original)(target, sel, w[0], w[1], w[2], w[3], w[4], w[5]);
+            } else if (start) {
                 struct objc_super sup = {target, start};
                 r = ((int_msg)objc_msgSendSuper)(&sup, sel, w[0], w[1], w[2], w[3], w[4], w[5]);
             } else {
@@ -1843,7 +1846,8 @@ static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t
             for (int i = 0; i < p->nargs && (NSUInteger)(i + 2) < [signature numberOfArguments]; ++i) {
                 [invocation setArgument:arena + offsets[i] atIndex:(NSInteger)i + 2];
             }
-            if (start) [invocation invokeUsingIMP:super_imp(start, sel, p)];
+            if (p->original) [invocation invokeUsingIMP:p->original];
+            else if (start) [invocation invokeUsingIMP:super_imp(start, sel, p)];
             else [invocation invoke];
             if ([signature methodReturnLength] && p->ret_kind != R_VOID) [invocation getReturnValue:hret];
         }
@@ -1867,7 +1871,9 @@ static void call_host_simple(struct gcall *c, const struct plan *p, id target, C
     uintptr_t r = 0;
     id exception = nil;
     @try {
-        if (start) {
+        if (p->original) {
+            r = ((int_msg)p->original)(target, sel, w[0], w[1], w[2], w[3], w[4], w[5]);
+        } else if (start) {
             struct objc_super sup = {target, start};
             r = ((int_msg)objc_msgSendSuper)(&sup, sel, w[0], w[1], w[2], w[3], w[4], w[5]);
         } else {
@@ -2004,7 +2010,8 @@ static int pointer_return(struct gcall *c, const struct plan *p, id target, Clas
     id exception = nil;
     @try {
         struct objc_super sup = {target, start};
-        pointer = start ? ((void *(*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel)
+        pointer = p->original ? ((void *(*)(id, SEL))p->original)(target, sel)
+                  : start ? ((void *(*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel)
                         : ((void *(*)(id, SEL))objc_msgSend)(target, sel);
         if (pointer && !h_in_guest(pointer)) {
             if (p->special == SP_BITMAP && [target respondsToSelector:@selector(bytesPerPlane)]) {
@@ -2751,6 +2758,75 @@ static uint32_t class_forwarder(Class cls, SEL sel)
     }
     pthread_mutex_unlock(&class_forwarders_lock);
     return (uint32_t)v;
+}
+
+struct original {
+    Class cls;
+    SEL sel;
+    struct plan plan;
+};
+static struct umap original_of_stub;
+
+static int descends_from(Class cls, Class ancestor)
+{
+    while (cls && cls != ancestor) cls = class_getSuperclass(cls);
+    return cls != Nil;
+}
+
+static void call_original(struct gcall *c, int stret)
+{
+    uint64_t v = 0;
+    pthread_mutex_lock(&class_forwarders_lock);
+    umap_get(&original_of_stub, c->id, &v);
+    pthread_mutex_unlock(&class_forwarders_lock);
+    struct original *o = (struct original *)(uintptr_t)v;
+    uint32_t hidden = stret ? A(c, 0) : 0, self = A(c, stret ? 1 : 0), args = c->sp + 4 + 4 * (stret ? 3 : 2);
+    id target = self ? objc_from_guest(self) : nil;
+    if (!o || !target || !descends_from(object_getClass(target), o->cls)) {
+        forward(c, stret, 0);
+        return;
+    }
+    if (stret) {
+        c->eax = hidden;
+        c->pop = 4;
+    }
+    struct plan *p = &o->plan;
+    int kind = p->special;
+    if ((kind == SP_FORMAT || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP) &&
+        handle_special(c, p, target, Nil, o->sel, self, args, hidden, stret)) return;
+    if (p->changes_windows && !pthread_main_np() && is_window(target)) {
+        call_on_main(c, p, target, Nil, o->sel, args, hidden, stret);
+        return;
+    }
+    call_host(c, p, target, Nil, o->sel, args, hidden, stret, nil);
+}
+
+BRIDGE(b_call_original)
+{
+    call_original(c, 0);
+}
+
+BRIDGE(b_call_original_stret)
+{
+    call_original(c, 1);
+}
+
+/* The code a method of the system has now. It stays reachable when the program gives the method other code. */
+uint32_t objc_original_imp(Class cls, Method method)
+{
+    SEL sel = method_getName(method);
+    struct plan *p = plan_for(cls, sel, nil);
+    if (!p) return 0;
+    struct original *o = calloc(1, sizeof(*o));
+    o->cls = cls;
+    o->sel = sel;
+    o->plan = *p;
+    o->plan.original = method_getImplementation(method);
+    uint32_t stub = bridge_callback(p->ret_kind == R_STRUCT_MEM ? b_call_original_stret : b_call_original, "objc original method");
+    pthread_mutex_lock(&class_forwarders_lock);
+    umap_put(&original_of_stub, (stub - STUB_BASE) / STUB_SIZE, (uintptr_t)o);
+    pthread_mutex_unlock(&class_forwarders_lock);
+    return stub;
 }
 
 uint32_t objc_forwarder(int stret)
