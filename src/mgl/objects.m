@@ -1227,6 +1227,7 @@ void mgl_texture_retire(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
     if (--t->refs > 0) return;
     mgl_release_texture(ctx, t);
+    mgl_target_gone(ctx, t);
     free(t);
 }
 

@@ -136,6 +136,20 @@ void mgl_target_renewed(struct mgl_ctx *ctx, struct mgl_texture *t)
     ctx->pass_dirty = 1;
 }
 
+/* The texture is freed, and a clear that waits for something to be drawn into it goes with it. */
+void mgl_target_gone(struct mgl_ctx *ctx, struct mgl_texture *t)
+{
+    struct targets *now = ctx_targets(ctx);
+    for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
+        if (now->color[k].texture != t) continue;
+        memset(&now->color[k], 0, sizeof(now->color[k]));
+        ctx->load.color_mask &= ~(1u << k);
+    }
+    if (now->depth.texture == t) memset(&now->depth, 0, sizeof(now->depth)), ctx->load.has_depth = 0;
+    if (now->stencil.texture == t) memset(&now->stencil, 0, sizeof(now->stencil)), ctx->load.has_stencil = 0;
+    if (!ctx->load.color_mask && !ctx->load.has_depth && !ctx->load.has_stencil) ctx->load.pending = 0;
+}
+
 static int same_targets(const struct targets *a, const struct targets *b)
 {
     return !memcmp(a, b, sizeof(*a));
