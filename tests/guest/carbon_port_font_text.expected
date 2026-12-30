@@ -1,0 +1,13 @@
+size 9: as tall as its font 1, baseline inside 1, as wide as its text 1
+size 11: as tall as its font 1, baseline inside 1, as wide as its text 1
+size 13: as tall as its font 1, baseline inside 1, as wide as its text 1
+size 24: as tall as its font 1, baseline inside 1, as wide as its text 1
+grows 1 1
+drawn as measured 1 1 1 1
+bold is wider 1
+fits in 80: 0 cut 0 still 1
+fits in 50: 0 cut 1 dots at the end, narrow enough 1
+fits in 80: 0 cut 0 still 1
+fits in 50: 0 cut 1 dots inside, narrow enough 1
+fits in 80: 0 cut 1 still 0
+fits in 50: 0 cut 1 dots at the end, narrow enough 1

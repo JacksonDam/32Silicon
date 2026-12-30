@@ -294,6 +294,41 @@ BRIDGE(b_GetThemeTextShadowOutset)
     R32(c, (uint32_t)err);
 }
 
+static CTFontRef theme_font(uint32_t id, uint32_t port);
+
+static Boolean truncate_port_text(CFMutableStringRef s, int width, int where)
+{
+    CTFontRef font = theme_font(kThemeCurrentPortFont, ctl_current_port());
+    if (!font) return false;
+    CFStringRef key = kCTFontAttributeName, dots = CFSTR("\u2026");
+    CFDictionaryRef style = CFDictionaryCreate(NULL, (const void **)&key, (const void **)&font, 1, &kCFTypeDictionaryKeyCallBacks,
+                                               &kCFTypeDictionaryValueCallBacks);
+    CFIndex length = CFStringGetLength(s), keep = length;
+    CFMutableStringRef best = NULL;
+    for (;; --keep) {
+        CFMutableStringRef t = CFStringCreateMutableCopy(NULL, 0, s);
+        if (keep < length) {
+            CFIndex front = where == 0x4000 /* truncMiddle */ ? (keep + 1) / 2 : keep;
+            CFStringReplace(t, CFRangeMake(front, length - keep), dots);
+        }
+        CFAttributedStringRef a = CFAttributedStringCreate(NULL, t, style);
+        CTLineRef line = CTLineCreateWithAttributedString(a);
+        int fits = ceil(CTLineGetTypographicBounds(line, NULL, NULL, NULL)) <= width;
+        CFRelease(line);
+        CFRelease(a);
+        if (fits || !keep) {
+            best = t;
+            break;
+        }
+        CFRelease(t);
+    }
+    if (keep < length) CFStringReplaceAll(s, best);
+    CFRelease(best);
+    CFRelease(style);
+    CFRelease(font);
+    return keep < length;
+}
+
 BRIDGE(b_TruncateThemeText)
 {
     CFTypeRef s = s32_cf_from_guest(A(c, 0));
@@ -302,8 +337,11 @@ BRIDGE(b_TruncateThemeText)
         return;
     }
     Boolean truncated = false;
-    OSStatus err = TruncateThemeText((CFMutableStringRef)s, (ThemeFontID)A(c, 1), A(c, 2), (SInt16)A(c, 3), (SInt16)A(c, 4),
-                                     &truncated);
+    OSStatus err = noErr;
+    if ((uint16_t)A(c, 1) == kThemeCurrentPortFont)
+        truncated = truncate_port_text((CFMutableStringRef)s, (int16_t)A(c, 3), (int16_t)A(c, 4));
+    else
+        err = TruncateThemeText((CFMutableStringRef)s, (ThemeFontID)A(c, 1), A(c, 2), (SInt16)A(c, 3), (SInt16)A(c, 4), &truncated);
     if (A(c, 5)) gw8(A(c, 5), truncated);
     R32(c, (uint32_t)err);
 }
@@ -1792,7 +1830,11 @@ static CTFontRef theme_font(uint32_t id, uint32_t port)
         CFStringRef family = name[0] ? ctl_mac_roman(name + 1, name[0]) : CFSTR("Lucida Grande");
         CTFontRef f = s32_font_named(family, size > 0 ? size : s32_font_default_size(), NULL);
         if (name[0]) CFRelease(family);
-        return f;
+        CTFontSymbolicTraits traits = (face & bold ? kCTFontBoldTrait : 0) | (face & italic ? kCTFontItalicTrait : 0);
+        CTFontRef styled = f && traits ? CTFontCreateCopyWithSymbolicTraits(f, 0, NULL, traits, traits) : NULL;
+        if (!styled) return f;
+        CFRelease(f);
+        return styled;
     }
     return CTFontCreateUIFontForLanguage(HIThemeGetUIFontType((ThemeFontID)id), 0, NULL);
 }
@@ -1881,7 +1923,7 @@ BRIDGE(b_DrawThemeTextBox)
     uint32_t id = (uint16_t)A(c, 1);
     i.version = id == kThemeCurrentPortFont ? 1 : 0;
     i.state = A(c, 2);
-    i.fontID = (ThemeFontID)(id == kThemeCurrentPortFont ? kThemeSystemFont : id);
+    i.fontID = (ThemeFontID)(id == kThemeCurrentPortFont ? kThemeSpecifiedFont : id);
     int16_t just = (int16_t)A(c, 5);
     i.horizontalFlushness = just == teFlushRight || just == teJustRight ? kHIThemeTextHorizontalFlushRight
                           : just == teCenter || just == teJustCenter  ? kHIThemeTextHorizontalFlushCenter
@@ -1925,7 +1967,7 @@ BRIDGE(b_GetThemeTextDimensions)
     CTFontRef font = NULL;
     i.version = id == kThemeCurrentPortFont ? 1 : 0;
     i.state = A(c, 2);
-    i.fontID = (ThemeFontID)(id == kThemeCurrentPortFont ? kThemeSystemFont : id);
+    i.fontID = (ThemeFontID)(id == kThemeCurrentPortFont ? kThemeSpecifiedFont : id);
     if (id == kThemeCurrentPortFont) {
         font = theme_font(id, ctl_current_port());
         i.font = font;
