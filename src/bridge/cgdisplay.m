@@ -723,12 +723,11 @@ static NSWindow *largest_window(void)
     return game;
 }
 
-/* A picture that is not enlarged leaves room around it, where the parts of a game's windows that lie outside its screen
-   would show: often a title bar. */
+/* The room around a picture, where the parts of a game's windows that lie outside its screen would show: often a title bar. */
 static void place_bars(NSWindow *game)
 {
     NSRect all = main_display_frame(), p = picture_frame();
-    int on = shield_on && natural_size && switched && game && !NSContainsRect([game frame], all);
+    int on = shield_on && switched && game && (s32_mode_window_spills(game) || (natural_size && !NSContainsRect([game frame], all)));
     NSRect sides[4] = {
         {{NSMinX(all), NSMaxY(p)}, {NSWidth(all), NSMaxY(all) - NSMaxY(p)}},
         {{NSMinX(all), NSMinY(all)}, {NSWidth(all), NSMinY(p) - NSMinY(all)}},
@@ -816,7 +815,7 @@ void s32_display_check_cover(void)
         for (NSWindow *w in [NSApp windows]) now |= s32_display_covered_by(w) && (switched || hides_menu_bar(w));
     }
     if (strip) follow_menu_bar();
-    if (natural_size && shield_on) place_bars(largest_window());
+    if (shield_on) place_bars(largest_window());
     if (now == covered) return;
     covered = now;
     if (!captured) show_shield(covered);

@@ -81,6 +81,13 @@ static BOOL fills_mode(NSRect r)
            fabs(r.size.height - size.height) <= 1;
 }
 
+/* Also a larger window: a real display shows the part of it that is on the screen. */
+static BOOL covers_mode(NSRect r)
+{
+    NSSize size = mode_size();
+    return NSMinX(r) <= 1 && NSMinY(r) <= 1 && NSMaxX(r) >= size.width - 1 && NSMaxY(r) >= size.height - 1;
+}
+
 static void set_frame(NSWindow *window, NSRect frame)
 {
     ++busy;
@@ -158,14 +165,18 @@ static void place(NSWindow *window, NSRect guest, BOOL full)
 {
     if (state_of(window)) return;
     S32ModeWindow *state = [[[S32ModeWindow alloc] init] autorelease];
-    NSRect to = picture();
+    NSRect to = picture(), content = [window contentRectForFrameRect:guest];
+    double scale = to.size.width / mode_size().width;
+    if (!fills_mode(content))
+        to = NSMakeRect(to.origin.x + content.origin.x * scale, to.origin.y + content.origin.y * scale,
+                        content.size.width * scale, content.size.height * scale);
     state->guest = guest;
-    state->scale = to.size.width / mode_size().width;
+    state->scale = scale;
     state->full = full;
     state->content = [window contentView];
     ++s32_mode_placed;
     objc_setAssociatedObject(window, &placed_key, state, OBJC_ASSOCIATION_RETAIN);
-    move(window, [window frameRectForContentRect:to], [window contentRectForFrameRect:guest].size);
+    move(window, [window frameRectForContentRect:to], content.size);
     s32_debug("display: window %p of %.0fx%.0f is shown at %.0fx%.0f", (void *)window, guest.size.width, guest.size.height,
               to.size.width, to.size.height);
     s32_window_surface_resized(window);
@@ -176,7 +187,13 @@ void s32_mode_window_follow(NSWindow *window)
 {
     if (busy || !pthread_main_np() || !s32_display_mode_switched() || state_of(window) || !is_program_window(window)) return;
     NSRect frame = [window frame];
-    if (fills_mode([window contentRectForFrameRect:frame])) place(window, frame, NO);
+    if (covers_mode([window contentRectForFrameRect:frame])) place(window, frame, NO);
+}
+
+int s32_mode_window_spills(NSWindow *window)
+{
+    S32ModeWindow *state = state_of(window);
+    return state && !fills_mode([window contentRectForFrameRect:state->guest]);
 }
 
 void s32_mode_window_centered(NSWindow *window)
@@ -437,7 +454,7 @@ static NSRect (*original_constrain)(id, SEL, NSRect, NSScreen *);
 
 static NSRect constrain(NSWindow *self, SEL _cmd, NSRect frame, NSScreen *screen)
 {
-    if (state_of(self) || (s32_display_mode_switched() && fills_mode([self contentRectForFrameRect:frame]))) return frame;
+    if (state_of(self) || (s32_display_mode_switched() && covers_mode([self contentRectForFrameRect:frame]))) return frame;
     return original_constrain(self, _cmd, frame, screen);
 }
 

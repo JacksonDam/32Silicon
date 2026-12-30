@@ -20,6 +20,7 @@ NSWindow *s32_display_game_window(void);           /* the one that covers the di
 NSPoint s32_guest_screen_point(NSPoint host); /* on the display of the program's mode */
 NSPoint s32_host_screen_point(NSPoint guest);
 int s32_mode_window_fills(NSWindow *window); /* the screen of the mode the program switched to */
+int s32_mode_window_spills(NSWindow *window); /* over the edges of that screen */
 void s32_make_room_when_left(void);          /* from now on, while another program is in front */
 
 #endif

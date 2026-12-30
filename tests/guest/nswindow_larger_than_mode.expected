@@ -1,0 +1,4 @@
+as large: frame 0,0 800x600, view 800x600, pointer at 20,550, in the window 20,550, 10x5 there 10x5
+larger: frame 0,0 2560x1440, view 2560x1440, pointer at 20,550, in the window 20,550, 10x5 there 10x5
+over all edges: frame -100,-50 1000x700, view 1000x700, pointer at 20,550, in the window 120,600, 10x5 there 10x5
+as large again: frame 0,0 800x600, view 800x600, pointer at 20,550, in the window 20,550, 10x5 there 10x5
