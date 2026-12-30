@@ -2314,7 +2314,7 @@ static int put_cpuid(void *out, size_t *length, uint32_t leaf, const uint32_t em
     uint32_t bits[2] = {emulated[0], emulated[1]};
 #if defined(__x86_64__)
     uint32_t eax, ebx;
-    __cpuid(leaf, eax, ebx, bits[1], bits[0]);
+    if (cpu_current_kind() == CPU_COMPAT32) __cpuid(leaf, eax, ebx, bits[1], bits[0]);
 #else
     (void)leaf;
 #endif
