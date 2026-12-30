@@ -41,7 +41,7 @@ static void draws(const char *name)
     glPointSize(8);
     glDrawArrays(GL_POINTS, 4, 1);
     printf(" point %s,", shown());
-    glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+    glPolygonMode(GL_FRONT_AND_BACK, glIsEnabled(GL_EDGE_FLAG_ARRAY) ? GL_FILL : GL_LINE);
     glLineWidth(6);
     glDrawArrays(GL_LINES, 5, 2);
     printf(" line %s,", shown());
@@ -67,6 +67,23 @@ static GLuint dead(void)
     glBindBuffer(GL_ARRAY_BUFFER, one);
     glBufferData(GL_ARRAY_BUFFER, sizeof(junk), junk, GL_STATIC_DRAW);
     return one;
+}
+
+static GLuint program(const char *vertex, const char *fifth, const char *sixth)
+{
+    const char *fragment = "varying vec4 c;\nvoid main() { gl_FragColor = c; }\n";
+    GLuint p = glCreateProgram(), v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER);
+    glShaderSource(v, 1, &vertex, NULL);
+    glShaderSource(f, 1, &fragment, NULL);
+    glCompileShader(v);
+    glCompileShader(f);
+    glAttachShader(p, v);
+    glAttachShader(p, f);
+    glBindAttribLocation(p, 5, fifth);
+    if (sixth) glBindAttribLocation(p, 6, sixth);
+    glLinkProgram(p);
+    glUseProgram(p);
+    return p;
 }
 
 static void run(int engine)
@@ -122,10 +139,37 @@ static void run(int engine)
     glTexCoordPointer(4, GL_FLOAT, 0, (char *)NULL + 0x40);
     draws("never in a buffer");
 
+    name = dead();
+    glEnableClientState(GL_WEIGHT_ARRAY_ARB);
+    glWeightPointerARB(2, GL_FLOAT, 32, (char *)NULL + 0x18);
+    glEnableClientState(GL_SECONDARY_COLOR_ARRAY);
+    glSecondaryColorPointer(3, GL_FLOAT, 32, (char *)NULL + 0x18);
+    glEnableClientState(GL_EDGE_FLAG_ARRAY);
+    glEdgeFlagPointer(32, (char *)NULL + 0x18);
+    glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+    glDeleteBuffers(1, &name);
+    glGetIntegerv(GL_EDGE_FLAG_ARRAY_BUFFER_BINDING, &left[0]);
+    glGetIntegerv(GL_EDGE_FLAG_ARRAY_STRIDE, &left[1]);
+    printf("edge flags: bound %d, stride %d, enabled %d\n", left[0], left[1], glIsEnabled(GL_EDGE_FLAG_ARRAY));
+    draws("weights, edge flags, secondary colors");
+    glPopClientAttrib();
+    draws("the same after glPopClientAttrib");
+    glDisableClientState(GL_EDGE_FLAG_ARRAY);
+
+    static const GLfloat blue[] = {0, 0, 1, 1}, black[] = {0, 0, 0, 1};
+    name = dead();
+    glEnableClientState(GL_COLOR_ARRAY);
+    glColorPointer(4, GL_FLOAT, 32, (char *)NULL + 0x18);
+    glDeleteBuffers(1, &name);
+    glEnable(GL_LIGHTING);
+    glLightModelfv(GL_LIGHT_MODEL_AMBIENT, black);
+    glMaterialfv(GL_FRONT_AND_BACK, GL_EMISSION, blue);
+    draws("colors, lit");
+    glDisable(GL_LIGHTING);
+
     arb(GL_VERTEX_PROGRAM_ARB, "!!ARBvp1.0\nMOV result.position, vertex.position;\nMOV result.color, {0, 1, 0, 1};\nEND\n");
     arb(GL_FRAGMENT_PROGRAM_ARB, "!!ARBfp1.0\nMOV result.color, fragment.color;\nEND\n");
     name = dead();
-    glEnableClientState(GL_COLOR_ARRAY);
     glColorPointer(4, GL_UNSIGNED_BYTE, 32, (char *)NULL + 0x18);
     glEnableClientState(GL_NORMAL_ARRAY);
     glNormalPointer(GL_FLOAT, 32, (char *)NULL + 0x18);
@@ -134,20 +178,21 @@ static void run(int engine)
     glDeleteBuffers(1, &name);
     draws("a program without colors");
 
-    const char *vertex = "attribute vec4 used, unused;\nvarying vec4 c;\nvoid main() { gl_Position = gl_Vertex; c = used; }\n";
-    const char *fragment = "varying vec4 c;\nvoid main() { gl_FragColor = c; }\n";
-    GLuint p = glCreateProgram(), v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER);
-    glShaderSource(v, 1, &vertex, NULL);
-    glShaderSource(f, 1, &fragment, NULL);
-    glCompileShader(v);
-    glCompileShader(f);
-    glAttachShader(p, v);
-    glAttachShader(p, f);
-    glBindAttribLocation(p, 5, "used");
-    glLinkProgram(p);
-    glUseProgram(p);
+    GLuint p = program("attribute vec4 used, unused;\nvarying vec4 c;\nvec4 never() { return unused; }\n"
+                       "void main() { gl_Position = gl_Vertex; c = used; }\n", "used", "unused");
+    glGetProgramiv(p, GL_ACTIVE_ATTRIBUTES, &left[0]);
+    printf("%d attributes, one at %d, one at %d\n", left[0], glGetAttribLocation(p, "used"), glGetAttribLocation(p, "unused"));
     glVertexAttrib4f(5, 0, 0, 1, 1);
     draws("a shader");
+
+    program("attribute vec4 at;\nvarying vec4 c;\nvoid main() { gl_Position = at; c = vec4(0.0, 1.0, 0.0, 1.0); }\n", "at", NULL);
+    glBindBuffer(GL_ARRAY_BUFFER, vertices);
+    glEnableVertexAttribArray(5);
+    glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, 0, NULL);
+    name = dead();
+    glVertexPointer(2, GL_FLOAT, 32, (char *)NULL + 0x18);
+    glDeleteBuffers(1, &name);
+    draws("a shader without gl_Vertex");
     CGLSetCurrentContext(NULL);
     CGLDestroyContext(context);
     CGLDestroyPixelFormat(format);

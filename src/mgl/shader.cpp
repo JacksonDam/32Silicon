@@ -298,6 +298,15 @@ static std::string block_name(CompilerMSL &c, const spirv_cross::Resource &r)
     return name;
 }
 
+/* Attributes that are only declared are not there for the program: they have no place, and an array in it points anywhere. */
+static void drop_idle_attributes(const CompilerMSL &c, spirv_cross::ShaderResources &res)
+{
+    auto active = c.get_active_interface_variables();
+    auto &inputs = res.stage_inputs;
+    for (size_t k = inputs.size(); k-- > 0;)
+        if (!active.count(inputs[k].id)) inputs.erase(inputs.begin() + (ptrdiff_t)k);
+}
+
 /* A draw needs a buffer for every bindable uniform, so those that the shader never reads have to go. */
 static void drop_idle_bindables(CompilerMSL &c, spirv_cross::ShaderResources &res)
 {
@@ -604,6 +613,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
             if (!comp[s]) continue;
             CompilerMSL &c = *comp[s];
             res[s] = c.get_shader_resources();
+            if (s == MGL_VERTEX) drop_idle_attributes(c, res[s]);
             drop_idle_bindables(c, res[s]);
         }
         for (int pass = 0; pass < 2 * MGL_STAGES; ++pass) {
