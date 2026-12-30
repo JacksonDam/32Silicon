@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "gabi.h"
+#include "../cpu/backend.h"
 #include "../loader/loader.h"
 #include "../record.h"
 #include "../log.h"
@@ -399,6 +400,7 @@ static uint32_t handler_mask(const struct gthread *t, const struct gsig *h, int 
 int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s)
 {
     struct gsig h;
+    if (f->trapno == 14 && gmem_page_prot(s->eip) <= 0) cpu_report_lost(s->eip, s->regs, s->eflags, f->vaddr);
     if (s32_exception_raise(t, f, s)) {
         set_thread_mask(t, t->sig_mask);
         return 1;

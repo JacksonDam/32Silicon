@@ -242,8 +242,8 @@ static void describe(char *out, size_t size, uint32_t address)
 static void print_code(uint32_t address, uint32_t before, uint32_t after)
 {
     struct gimage *image = loader_image_at(address);
-    if (!image) return;
-    uint32_t from = address - image->low < before ? image->low : address - before;
+    uint32_t low = image ? image->low : address & ~0xfffu;
+    uint32_t from = address - low < before ? low : address - before;
     if (!gmem_is_mapped(from, address + after - from)) return;
     const uint8_t *p = g2code(from);
     for (uint32_t k = 0; k < address + after - from; ++k) {
@@ -339,9 +339,28 @@ void cpu_report_crash(const char *what, uint32_t eip, const uint32_t regs[8],
     static int told;
     report_state("guest crash", what, eip, regs, eflags, fault_address);
     if (__atomic_exchange_n(&told, 1, __ATOMIC_SEQ_CST)) return;
-    print_code(eip, 64, 32);
-    if (!loader_image_at(eip) && gmem_is_mapped(regs[4], 4)) print_code(gr32(regs[4]), 64, 32);
+    if (loader_image_at(eip)) print_code(eip, 64, 32);
+    else if (gmem_is_mapped(regs[4], 4)) print_code(gr32(regs[4]), 64, 32);
     report_threads();
+}
+
+/* A program that handles its faults says little about a jump that went wrong: a return left its address below esp, a
+   call left its place on top of the stack. */
+void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint32_t fault_address)
+{
+    enum { BELOW = 8, WORDS = 32 };
+    static int told;
+    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) >= 3) return;
+    int jump = fault_address == eip, returned = jump && gmem_is_mapped(regs[4] - 4, 4) && gr32(regs[4] - 4) == eip;
+    report_state("guest fault", returned ? "a return to an address without code"
+                                : jump   ? "a jump to an address without code"
+                                         : "a page fault at an address without code",
+                 eip, regs, eflags, fault_address);
+    uint32_t from = regs[4] - BELOW * 4;
+    for (unsigned k = 0; k < WORDS && gmem_is_mapped(from + k * 4, 4); ++k)
+        fprintf(stderr, "%s%08x%s", k % 8 ? " " : k ? "\n    " : "  stack from 32 bytes below esp\n    ", gr32(from + k * 4), k == WORDS - 1 ? "\n" : "");
+    if (gmem_is_mapped(regs[4], 4)) print_code(gr32(regs[4]), 96, 32);
+    if (gmem_is_mapped(regs[5], 8)) print_code(gr32(regs[5] + 4), 32, 32);
 }
 
 void cpu_report_sample(const char *what, uint32_t eip, const uint32_t regs[8], uint32_t eflags)

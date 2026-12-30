@@ -1,0 +1,9 @@
+guest fault: a jump to an address without code
+  eip=cdeff4b1 ?
+called from _calls
+guest fault: a jump to an address without code
+  eip=cdeff4b1 ?
+guest fault: a return to an address without code
+  eip=cdeff4b1 ?
+handled, the last one in the code
+ended 0, stack 3, code 1

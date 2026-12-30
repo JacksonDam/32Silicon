@@ -1,0 +1,60 @@
+/* What 32Silicon says when a program that handles its faults goes to an address without code. */
+#include <setjmp.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ucontext.h>
+
+static sigjmp_buf back;
+static volatile unsigned went, address;
+
+static void handler(int sig, siginfo_t *info, void *context)
+{
+    ucontext_t *uc = context;
+    went = uc->uc_mcontext->__ss.__eip;
+    address = (unsigned)info->si_addr;
+    siglongjmp(back, 1);
+}
+
+static void __attribute__((noinline)) calls(unsigned to) { __asm__ volatile("call *%0" : : "r"(to) : "eax", "ecx", "edx", "memory"); }
+static void __attribute__((noinline)) jumps(unsigned to) { __asm__ volatile("movl $0, -4(%%esp); jmp *%0" : : "r"(to) : "memory"); }
+static void __attribute__((noinline)) returns(unsigned to) { __asm__ volatile("pushl %0; ret" : : "r"(to) : "memory"); }
+
+int main(int argc, char **argv)
+{
+    static void (*const ways[])(unsigned) = {calls, jumps, returns};
+    struct sigaction action;
+    memset(&action, 0, sizeof(action));
+    action.sa_sigaction = handler;
+    action.sa_flags = SA_SIGINFO;
+    if (getenv("S32_TEST_LOST")) {
+        sigaction(SIGSEGV, &action, NULL);
+        sigaction(SIGBUS, &action, NULL);
+        for (int k = 0; k < 40; ++k) {
+            if (!sigsetjmp(back, 1)) ways[k % 3](0xcdeff4b1u);
+            if (went != 0xcdeff4b1u || address != went) printf("went to %08x\n", went);
+        }
+        if (!sigsetjmp(back, 1)) *(volatile int *)0xcdeff000u = 1;
+        printf("handled, %s\n", went > 0x1000 && went < 0x100000 ? "the last one in the code" : "wrong");
+        return 0;
+    }
+    char runtime[1024] = "", command[4096], line[1024];
+    FILE *f = popen("ps -o comm= -p $PPID", "r");
+    if (!f || !fgets(runtime, sizeof(runtime), f)) return 1;
+    pclose(f);
+    runtime[strcspn(runtime, "\n")] = 0;
+    snprintf(command, sizeof(command), "S32_TEST_LOST=1 '%s' '%s' 2>&1", runtime, argv[0]);
+    f = popen(command, "r");
+    int stack = 0, code = 0;
+    while (f && fgets(line, sizeof(line), f)) {
+        char *at = strstr(line, "guest fault: ");
+        if (at) printf("%s", at);
+        if ((at = strstr(line, "[esp]=")) && (at = strchr(line, '_'))) printf("called from %.*s\n", (int)strcspn(at, "+"), at);
+        if (strstr(line, "eip=cdeff4b1") || strstr(line, "went to") || strstr(line, "handled")) printf("%s", line);
+        stack += strstr(line, "stack from") != NULL;
+        code += strlen(line) > 40 && !strncmp(line, "    0", 5);
+    }
+    printf("ended %d, stack %d, code %d\n", f ? pclose(f) >> 8 : -1, stack, code >= 3);
+    return 0;
+}
