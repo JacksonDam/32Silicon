@@ -456,6 +456,35 @@ int mgl_transfer_upload(struct mgl_ctx *ctx, GLenum target, GLsizei *w, GLsizei 
 }
 
 /* The unit's texture takes a part of the framebuffer by way of pixel transfer. Returns 0 when there is nothing to transfer. */
+void mgl_copy_by_hand(struct mgl_ctx *ctx, GLenum target, GLint level, GLint xoff, GLint yoff, GLint zoff, GLint x, GLint y, GLsizei w, GLsizei h,
+                      GLenum format)
+{
+    struct mgl_buffer *buffer = ctx->pack_buffer;
+    GLint alignment = ctx->pack_alignment, length = ctx->pack_row_length, rows = ctx->pack_skip_rows, skip = ctx->pack_skip_pixels;
+    GLboolean swap = ctx->pack_swap;
+    int touched = ctx->transfer_touched;
+    struct mgl_store_modes kept;
+    GLenum type = format == GL_RGBA_INTEGER_EXT ? GL_INT : GL_FLOAT;
+    mgl_unpack_plainly(ctx, &kept);
+    void *data = kept.data = calloc((size_t)w * (size_t)h, 16);
+    ctx->pack_buffer = NULL;
+    ctx->pack_alignment = 1;
+    ctx->pack_row_length = ctx->pack_skip_rows = ctx->pack_skip_pixels = 0;
+    ctx->pack_swap = 0;
+    ctx->transfer_touched = 0;
+    mgl_glReadPixels(x, y, w, h, format, type, data);
+    ctx->pack_buffer = buffer;
+    ctx->pack_alignment = alignment;
+    ctx->pack_row_length = length;
+    ctx->pack_skip_rows = rows;
+    ctx->pack_skip_pixels = skip;
+    ctx->pack_swap = swap;
+    if (target == GL_TEXTURE_3D || target == GL_TEXTURE_2D_ARRAY_EXT) mgl_glTexSubImage3D(target, level, xoff, yoff, zoff, w, h, 1, format, type, data);
+    else mgl_glTexSubImage2D(target, level, xoff, yoff, w, h, format, type, data);
+    ctx->transfer_touched = touched;
+    mgl_unpack_restore(ctx, &kept);
+}
+
 int mgl_transfer_copy(struct mgl_ctx *ctx, GLenum target, GLint level, GLenum internal, int whole, GLint xoff, GLint yoff, GLint zoff, GLint x, GLint y,
                       GLsizei w, GLsizei h)
 {

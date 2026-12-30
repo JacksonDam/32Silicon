@@ -1,0 +1,58 @@
+rgba8 to window, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 ca7dee9d 22a56a48 a9626650 0f078090 468ce108 3abd6dc5 1f116dc5
+rgba8 to window, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 bfb5b48d d24cf953 715c93e9 96da28fd f4252c0d ce2aee5c 1f116dc5
+rgba8 to window, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgba8 to window, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgba8 to rgba8, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 ca7dee9d 22a56a48 a9626650 0f078090 468ce108 3abd6dc5 1f116dc5
+rgba8 to rgba8, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 bfb5b48d d24cf953 715c93e9 96da28fd f4252c0d ce2aee5c 1f116dc5
+rgba8 to rgba8, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgba8 to rgba8, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgba8 to larger, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 ca7dee9d 22a56a48 a9626650 0f078090 468ce108 3abd6dc5 1f116dc5
+rgba8 to larger, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 bfb5b48d d24cf953 715c93e9 96da28fd f4252c0d ce2aee5c 1f116dc5
+rgba8 to larger, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgba8 to larger, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgba8 to samples, color: 0 0 0 0 0 502 502 0 0 0 0 502
+rgba8 to samples, cut by the scissor: 0 0 0 0 0 502 502 0 0 0 0 502
+rgba8 to samples, depth: 0 0 0 0 0 502 502 0 0 0 0 502
+rgba8 to samples, stencil: 0 0 0 0 0 502 502 0 0 0 0 502
+rgb8 to window, color: a69b5c4f cfe99b07 fb10ad95 777b78af 74c2c64f 585e830d 8ce311ab 9783d28f cc69c687 581878af f3713dc5 1f116dc5
+rgb8 to window, cut by the scissor: aebdd239 35a234a9 8896ed7b 82aae0fa 6ed9c92d d3c32955 475e75fd 35a234a9 1a4a4cfd 616a5d48 8b7d994a 1f116dc5
+rgb8 to window, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgb8 to window, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgb8 to rgba8, color: a69b5c4f cfe99b07 fb10ad95 777b78af 74c2c64f 585e830d 8ce311ab 9783d28f cc69c687 581878af f3713dc5 1f116dc5
+rgb8 to rgba8, cut by the scissor: aebdd239 35a234a9 8896ed7b 82aae0fa 6ed9c92d d3c32955 475e75fd 35a234a9 1a4a4cfd 616a5d48 8b7d994a 1f116dc5
+rgb8 to rgba8, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgb8 to rgba8, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgb8 to larger, color: a69b5c4f cfe99b07 fb10ad95 777b78af 74c2c64f 585e830d 8ce311ab 9783d28f cc69c687 581878af f3713dc5 1f116dc5
+rgb8 to larger, cut by the scissor: aebdd239 35a234a9 8896ed7b 82aae0fa 6ed9c92d d3c32955 475e75fd 35a234a9 1a4a4cfd 616a5d48 8b7d994a 1f116dc5
+rgb8 to larger, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgb8 to larger, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgba16f to window, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 ca7dee9d 22a56a48 a9626650 0f078090 468ce108 3abd6dc5 1f116dc5
+rgba16f to window, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 bfb5b48d d24cf953 715c93e9 96da28fd f4252c0d ce2aee5c 1f116dc5
+rgba16f to window, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgba16f to window, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgba16f to rgba8, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 ca7dee9d 22a56a48 a9626650 0f078090 468ce108 3abd6dc5 1f116dc5
+rgba16f to rgba8, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 bfb5b48d d24cf953 715c93e9 96da28fd f4252c0d ce2aee5c 1f116dc5
+rgba16f to rgba8, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgba16f to rgba8, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+rgba16f to larger, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 ca7dee9d 22a56a48 a9626650 0f078090 468ce108 3abd6dc5 1f116dc5
+rgba16f to larger, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 bfb5b48d d24cf953 715c93e9 96da28fd f4252c0d ce2aee5c 1f116dc5
+rgba16f to larger, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 1f116dc5 25c70445 3d11b135 4611b0c5 2ca932c5 3cc105c5 1341b1c5
+rgba16f to larger, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 beb4b1c5 28fbad25 884a2e75 c96daec5 815f0c45 b2454845 1f116dc5
+four samples to window, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 502 502 a9626650 0f078090 468ce108 3abd6dc5 502
+four samples to window, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 502 502 715c93e9 96da28fd f4252c0d ce2aee5c 502
+four samples to window, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 502 502 3d11b135 4611b0c5 2ca932c5 3cc105c5 502
+four samples to window, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 502 502 884a2e75 c96daec5 815f0c45 b2454845 502
+four samples to rgba8, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 502 502 a9626650 0f078090 468ce108 3abd6dc5 502
+four samples to rgba8, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 502 502 715c93e9 96da28fd f4252c0d ce2aee5c 502
+four samples to rgba8, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 502 502 3d11b135 4611b0c5 2ca932c5 3cc105c5 502
+four samples to rgba8, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 502 502 884a2e75 c96daec5 815f0c45 b2454845 502
+four samples to larger, color: 6f06fa90 38d38cd0 c39bde1d 1cf62308 89b7be90 502 502 a9626650 0f078090 468ce108 3abd6dc5 502
+four samples to larger, cut by the scissor: 8ed106cf 715c93e9 f4b2a7f8 40fa0706 30a3fea3 502 502 715c93e9 96da28fd f4252c0d ce2aee5c 502
+four samples to larger, depth: 61e9abc5 e355a0c5 7904d6c5 6235abc5 4b2f52c5 502 502 3d11b135 4611b0c5 2ca932c5 3cc105c5 502
+four samples to larger, stencil: dfebbc45 8369bec5 05bca325 71070c45 ec43bc45 502 502 884a2e75 c96daec5 815f0c45 b2454845 502
+four samples to samples, color: 0 0 0 0 0 502 502 0 0 0 0 502
+four samples to samples, cut by the scissor: 0 0 0 0 0 502 502 0 0 0 0 502
+four samples to samples, depth: 0 0 0 0 0 502 502 0 0 0 0 502
+four samples to samples, stencil: 0 0 0 0 0 502 502 0 0 0 0 502
+depths with a linear filter 502
+a mask of nothing known 501

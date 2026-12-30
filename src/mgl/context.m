@@ -277,7 +277,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     mgl_accum_release(ctx);
     [ctx->accum.kernel release];
     [ctx->accum.give release];
-    for (int k = 0; k < 4; ++k) [ctx->value_quads[k] release];
+    for (int k = 0; k < 4; ++k) [ctx->value_quads[k] release], [ctx->blit_quads[k] release];
     if (ctx->depth_program) mgl_program_release(ctx, ctx->depth_program);
     free(ctx->pipeline_memo);
     free(ctx->default_vao.others);
@@ -288,7 +288,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     mgl_drop_other_buffers(ctx);
     if (ctx->presenter) drop_presenter(ctx->presenter);
     [ctx->fine release];
-    [ctx->resolved release];
+    for (int k = 0; k < 2; ++k) [ctx->blit_copy[k] release], [ctx->blit_values[k] release];
     mgl_cache_clear(&ctx->pipe_cache);
     mgl_cache_clear(&ctx->ds_cache);
     mgl_drop_storage(ctx);

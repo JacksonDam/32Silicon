@@ -472,7 +472,7 @@ struct mgl_ctx {
         size_t used[MGL_TRANSFORM_BINDINGS];
     } transform;
     int transfer_touched;
-    id<MTLFunction> value_quads[4];
+    id<MTLFunction> value_quads[4], blit_quads[4];
     struct mgl_program *depth_program;
     unsigned fragment_variant, depth_variant;
     int points_variant, lines_variant, logic_on;
@@ -569,6 +569,8 @@ struct mgl_ctx {
     id<MTLTexture> fb0_other[5]; /* the front buffer of a program with two, and its auxiliary ones, each made when first used */
     id<MTLTexture> fb0_ms, fb0_other_ms[5]; /* what antialiased drawing goes to; each pass ends with its pixels in the ones above */
     id<MTLTexture> fb0_depth_plain;
+    id<MTLTexture> blit_copy[2]; /* a color and a depth picture on their way from one framebuffer to another */
+    id<MTLBuffer> blit_values[2];
     int fb0_ms_stale[6];
     int front_drawn, front_shown, front_idle, aux_buffers;
     int fb0_width, fb0_height;
@@ -586,7 +588,6 @@ struct mgl_ctx {
     struct mgl_presenter *presenter;
     const void *presented_layer; /* only compared */
     id<MTLTexture> fine; /* the picture as it was before a last blit shrank it to the points of a Retina window */
-    id<MTLTexture> resolved;
     int fine_shown, fine_limit[2];
 
     struct mgl_buffer *ring;
@@ -742,6 +743,8 @@ void mgl_texture_allow_views(struct mgl_ctx *ctx, struct mgl_texture *t);
 id<MTLSamplerState> mgl_sampler_state(struct mgl_ctx *ctx, const struct mgl_sampler_params *p);
 void mgl_sampler_defaults(struct mgl_sampler_params *p, GLenum target);
 MTLPixelFormat mgl_pixel_format(GLenum internal);
+void mgl_copy_by_hand(struct mgl_ctx *ctx, GLenum target, GLint level, GLint xoff, GLint yoff, GLint zoff, GLint x, GLint y, GLsizei w, GLsizei h,
+                      GLenum format);
 int mgl_format_is_depth(MTLPixelFormat f);
 int mgl_format_has_stencil(MTLPixelFormat f);
 int mgl_target_slot(GLenum target);

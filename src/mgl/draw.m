@@ -65,6 +65,9 @@ static int fb0_number(struct mgl_ctx *ctx, GLenum buffer)
     return ctx->single_buffered || (buffer != GL_FRONT && buffer != GL_FRONT_LEFT) ? 1 : 2;
 }
 
+/* There is no picture of three channels in Metal: the fourth holds anything, and has to count as full. */
+static int opaque(const struct mgl_texture *t) { return t && mgl_base_format(t->internal) == GL_RGB; }
+
 static int draws_both(struct mgl_ctx *ctx)
 {
     GLenum buffer = ctx->default_fb.draw_buffers[0];
@@ -152,7 +155,8 @@ static void pass_size(struct mgl_ctx *ctx, const struct targets *t, int *w, int 
 static void begin_encoder(struct mgl_ctx *ctx);
 static void mark_all_written(struct mgl_ctx *ctx);
 static void draw_blit(struct mgl_ctx *ctx, id<MTLTexture> src, int src_level, int src_slice, id<MTLTexture> dst, int dst_level, int dst_slice,
-                      GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1, GLenum filter);
+                      GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1, GLenum filter, const MTLTextureSwizzleChannels *channels,
+                      const MTLScissorRect *cut);
 
 static void finish_drawing(struct mgl_ctx *ctx)
 {
@@ -382,7 +386,7 @@ static void refill_samples(struct mgl_ctx *ctx, int k)
     if (!to || (ctx->load.pending && (ctx->load.color_mask & 1))) return;
     int w = ctx->fb0_width, h = ctx->fb0_height, pending = ctx->load.pending;
     ctx->load.pending = 0;
-    draw_blit(ctx, from, 0, 0, to, 0, 0, 0, 0, w, h, 0, 0, w, h, GL_NEAREST);
+    draw_blit(ctx, from, 0, 0, to, 0, 0, 0, 0, w, h, 0, 0, w, h, GL_NEAREST, NULL, NULL);
     ctx->load.pending = pending;
 }
 
@@ -834,6 +838,10 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
             key.blend[k].dst_rgb = (uint16_t)b->dst_rgb;
             key.blend[k].src_alpha = (uint16_t)b->src_alpha;
             key.blend[k].dst_alpha = (uint16_t)b->dst_alpha;
+            if (opaque(t->color[k].texture)) {
+                uint16_t *factors[] = {&key.blend[k].src_rgb, &key.blend[k].dst_rgb, &key.blend[k].src_alpha, &key.blend[k].dst_alpha};
+                for (int f = 0; f < 4; ++f) *factors[f] = *factors[f] == GL_DST_ALPHA ? GL_ONE : *factors[f] == GL_ONE_MINUS_DST_ALPHA || (*factors[f] == GL_SRC_ALPHA_SATURATE && f < 2) ? GL_ZERO : *factors[f];
+            }
         }
     }
     key.depth = depth_format(ctx, t);
@@ -2534,7 +2542,9 @@ void mgl_glClearBufferfi(GLenum buffer, GLint drawbuffer, GLfloat depth, GLint s
 
 /* blits and reads */
 
-static void resolve_depth(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTexture> to, int level, int slice)
+enum { BOTH_VALUES = GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT };
+
+static void resolve_depth(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTexture> to, int level, int slice, GLbitfield parts)
 {
     if (ctx->pass_open) mgl_end_pass(ctx);
     if (ctx->blit) {
@@ -2544,13 +2554,15 @@ static void resolve_depth(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTextur
     }
     @autoreleasepool {
         MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
-        d.depthAttachment.texture = from;
-        d.depthAttachment.resolveTexture = to;
-        d.depthAttachment.resolveLevel = (NSUInteger)level;
-        d.depthAttachment.resolveSlice = (NSUInteger)slice;
-        d.depthAttachment.loadAction = MTLLoadActionLoad;
-        d.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
-        if (mgl_format_has_stencil(from.pixelFormat)) {
+        if (parts & GL_DEPTH_BUFFER_BIT && from.pixelFormat != MTLPixelFormatStencil8) {
+            d.depthAttachment.texture = from;
+            d.depthAttachment.resolveTexture = to;
+            d.depthAttachment.resolveLevel = (NSUInteger)level;
+            d.depthAttachment.resolveSlice = (NSUInteger)slice;
+            d.depthAttachment.loadAction = MTLLoadActionLoad;
+            d.depthAttachment.storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        }
+        if (parts & GL_STENCIL_BUFFER_BIT && mgl_format_has_stencil(from.pixelFormat)) {
             d.stencilAttachment.texture = from;
             d.stencilAttachment.resolveTexture = to;
             d.stencilAttachment.resolveLevel = (NSUInteger)level;
@@ -2567,7 +2579,7 @@ static id<MTLTexture> plain_depth(struct mgl_ctx *ctx)
     if (!ctx->fb0_depth || ctx->fb0_depth.sampleCount < 2) return ctx->fb0_depth;
     finish_drawing(ctx);
     if (!ctx->fb0_depth_plain) ctx->fb0_depth_plain = like_fb0(ctx, ctx->fb0_depth_format, 1);
-    resolve_depth(ctx, ctx->fb0_depth, ctx->fb0_depth_plain, 0, 0);
+    resolve_depth(ctx, ctx->fb0_depth, ctx->fb0_depth_plain, 0, 0, BOTH_VALUES);
     return ctx->fb0_depth_plain;
 }
 
@@ -2642,10 +2654,17 @@ static id<MTLRenderPipelineState> blit_pipeline(struct mgl_ctx *ctx, MTLPixelFor
 
 static void draw_blit(struct mgl_ctx *ctx, id<MTLTexture> src, int src_level, int src_slice, id<MTLTexture> dst,
                       int dst_level, int dst_slice, GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0,
-                      GLint dx1, GLint dy1, GLenum filter)
+                      GLint dx1, GLint dy1, GLenum filter, const MTLTextureSwizzleChannels *channels, const MTLScissorRect *cut)
 {
     id<MTLTexture> view = src;
-    if (src.textureType != MTLTextureType2D || src_slice) {
+    if (channels) {
+        view = [src newTextureViewWithPixelFormat:src.pixelFormat
+                                      textureType:MTLTextureType2D
+                                           levels:NSMakeRange((NSUInteger)src_level, 1)
+                                           slices:NSMakeRange((NSUInteger)src_slice, 1)
+                                          swizzle:*channels];
+        src_level = 0;
+    } else if (src.textureType != MTLTextureType2D || src_slice) {
         view = [src newTextureViewWithPixelFormat:src.pixelFormat
                                       textureType:MTLTextureType2D
                                            levels:NSMakeRange((NSUInteger)src_level, 1)
@@ -2691,6 +2710,7 @@ static void draw_blit(struct mgl_ctx *ctx, id<MTLTexture> src, int src_level, in
         MTLViewport vp = {(double)vx0, (double)vy0, (double)(vx1 - vx0), (double)(vy1 - vy0), 0, 1};
         [e setRenderPipelineState:state];
         [e setViewport:vp];
+        if (cut) [e setScissorRect:*cut];
         struct mgl_sampler_params sp;
         mgl_sampler_defaults(&sp, GL_TEXTURE_2D);
         sp.min_filter = sp.mag_filter = filter == GL_NEAREST ? GL_NEAREST : GL_LINEAR;
@@ -2841,54 +2861,241 @@ static void keep_fine(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int sl
         [ctx->fine release];
         ctx->fine = [ctx->device newTextureWithDescriptor:d];
     }
-    draw_blit(ctx, src, level, slice, ctx->fine, 0, 0, sx0, sy0, sx1, sy1, dx0 ? fw : 0, dy0 ? fh : 0, dx1 ? fw : 0, dy1 ? fh : 0, GL_LINEAR);
+    draw_blit(ctx, src, level, slice, ctx->fine, 0, 0, sx0, sy0, sx1, sy1, dx0 ? fw : 0, dy0 ? fh : 0, dx1 ? fw : 0, dy1 ? fh : 0, GL_LINEAR, NULL, NULL);
     ctx->fine_shown = ctx->fine != nil;
 }
 
-/* The single-sampled picture of a multisampled one, for a blit that takes a part of it, moves it or changes its size. */
-static id<MTLTexture> resolved(struct mgl_ctx *ctx, id<MTLTexture> src, MTLPixelFormat format)
+static void stop_blitting(struct mgl_ctx *ctx)
 {
-    id<MTLTexture> t = ctx->resolved;
-    if (!t || t.width != src.width || t.height != src.height || t.pixelFormat != format) {
-        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format width:src.width height:src.height mipmapped:NO];
-        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead | MTLTextureUsagePixelFormatView;
+    [ctx->blit endEncoding];
+    [ctx->blit release];
+    ctx->blit = nil;
+}
+
+static id<MTLTexture> raw_view(id<MTLTexture> t)
+{
+    MTLPixelFormat raw = linear_of(t.pixelFormat);
+    return raw == MTLPixelFormatInvalid ? t : [[t newTextureViewWithPixelFormat:raw] autorelease];
+}
+
+static void resolve_color(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTexture> to, int level, int slice)
+{
+    MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+    d.colorAttachments[0].texture = from;
+    d.colorAttachments[0].loadAction = MTLLoadActionLoad;
+    d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+    d.colorAttachments[0].resolveTexture = to;
+    d.colorAttachments[0].resolveLevel = (NSUInteger)level;
+    d.colorAttachments[0].resolveSlice = (NSUInteger)slice;
+    stop_blitting(ctx);
+    [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+}
+
+/* A level of a texture as a picture that can be read while the texture is written, with one sample a pixel. */
+static id<MTLTexture> plain_copy(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice)
+{
+    int depth = mgl_format_is_depth(src.pixelFormat);
+    NSUInteger w = src.width >> level ? src.width >> level : 1, h = src.height >> level ? src.height >> level : 1;
+    if (!depth) src = raw_view(src);
+    id<MTLTexture> copy = ctx->blit_copy[depth];
+    if (!copy || copy.pixelFormat != src.pixelFormat || copy.width != w || copy.height != h) {
+        MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:src.pixelFormat width:w height:h mipmapped:NO];
+        d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
         d.storageMode = MTLStorageModePrivate;
-        [t release];
-        ctx->resolved = t = [ctx->device newTextureWithDescriptor:d];
-        if (!t) return nil;
+        [copy release];
+        copy = ctx->blit_copy[depth] = [ctx->device newTextureWithDescriptor:d];
     }
-    if (ctx->blit) {
-        [ctx->blit endEncoding];
-        [ctx->blit release];
-        ctx->blit = nil;
+    if (src.sampleCount > 1 && depth) resolve_depth(ctx, src, copy, 0, 0, BOTH_VALUES);
+    else if (src.sampleCount > 1) resolve_color(ctx, src, copy, 0, 0);
+    else
+        [mgl_blit_encoder(ctx) copyFromTexture:src
+                                   sourceSlice:slice_of(src, slice)
+                                   sourceLevel:(NSUInteger)level
+                                  sourceOrigin:MTLOriginMake(0, 0, z_of(src, slice))
+                                    sourceSize:MTLSizeMake(w, h, 1)
+                                     toTexture:copy
+                              destinationSlice:0
+                              destinationLevel:0
+                             destinationOrigin:MTLOriginMake(0, 0, 0)];
+    return copy;
+}
+
+/* Depths, stencil values or both, by way of buffers: from any place to any other, scaled, turned round and cut off. */
+static void blit_values(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, id<MTLTexture> dst, int dlevel, int dslice, const GLint *s,
+                        const GLint *d, const MTLScissorRect *cut, GLbitfield parts)
+{
+    int w = (int)(src.width >> level), h = (int)(src.height >> level), sixteen = src.pixelFormat == MTLPixelFormatDepth16Unorm;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (src.pixelFormat == MTLPixelFormatStencil8 || dst.pixelFormat == MTLPixelFormatStencil8) parts &= ~(GLbitfield)GL_DEPTH_BUFFER_BIT;
+    if (!mgl_format_has_stencil(src.pixelFormat) || !mgl_format_has_stencil(dst.pixelFormat)) parts &= ~(GLbitfield)GL_STENCIL_BUFFER_BIT;
+    if (!parts) return;
+    int which = (parts & GL_DEPTH_BUFFER_BIT ? 1 : 0) | (parts & GL_STENCIL_BUFFER_BIT ? 2 : 0);
+    if (!ctx->blit_quads[which]) {
+        char text[1400];
+        snprintf(text, sizeof(text), "#include <metal_stdlib>\nusing namespace metal;\n"
+                 "struct C { float4 map; int4 size; };\n"
+                 "struct O { %s %s };\n"
+                 "fragment O main0(float4 at [[position]], constant C &c [[buffer(0)]], const device float *depths [[buffer(1)]],\n"
+                 "  const device uchar *stencils [[buffer(2)]], const device ushort *shorts [[buffer(3)]])\n"
+                 "{ int2 p = clamp(int2(floor(c.map.xy + at.xy * c.map.zw)), int2(0), c.size.xy - 1);\n"
+                 "int k = p.y * c.size.x + p.x; O o; %s %s return o; }\n",
+                 which & 1 ? "float depth [[depth(any)]];" : "", which & 2 ? "uint stencil [[stencil]];" : "",
+                 which & 1 ? "o.depth = c.size.z ? shorts[k] / 65535.0f : depths[k];" : "", which & 2 ? "o.stencil = stencils[k];" : "");
+        ctx->blit_quads[which] = mgl_compile_msl(ctx, text);
+    }
+    struct {
+        int tag, samples;
+        void *fragment;
+        MTLPixelFormat depth, stencil;
+    } key;
+    memset(&key, 0, sizeof(key));
+    key.tag = 0x44424c54;
+    key.samples = (int)dst.sampleCount;
+    key.fragment = ctx->blit_quads[which];
+    key.depth = which & 1 ? dst.pixelFormat : MTLPixelFormatInvalid;
+    key.stencil = which & 2 ? dst.pixelFormat : MTLPixelFormatInvalid;
+    id<MTLRenderPipelineState> state = mgl_cache_get(&ctx->pipe_cache, &key, sizeof(key));
+    if (!state && ctx->blit_quads[which]) {
+        id<MTLFunction> vertex = mgl_compile_msl(ctx, "#include <metal_stdlib>\nusing namespace metal;\n"
+                                                      "struct V { float4 at [[position]]; };\n"
+                                                      "vertex V main0(uint k [[vertex_id]])\n"
+                                                      "{ V v; v.at = float4(float2((k << 1) & 2, k & 2) * 2 - 1, 0, 1); return v; }\n");
+        MTLRenderPipelineDescriptor *p = [MTLRenderPipelineDescriptor new];
+        p.vertexFunction = vertex;
+        p.fragmentFunction = ctx->blit_quads[which];
+        p.depthAttachmentPixelFormat = key.depth;
+        p.stencilAttachmentPixelFormat = key.stencil;
+        p.rasterSampleCount = dst.sampleCount;
+        NSError *error = nil;
+        state = [ctx->device newRenderPipelineStateWithDescriptor:p error:&error];
+        [p release];
+        [vertex release];
+        if (state) {
+            mgl_cache_put(&ctx->pipe_cache, &key, sizeof(key), state);
+            [state release];
+        }
+    }
+    if (!state) return;
+    for (int part = 0; part < 2; ++part) {
+        if (!(which & (1 << part))) continue;
+        NSUInteger row = (NSUInteger)w * (part ? 1 : sixteen ? 2 : 4), size = row * (NSUInteger)h;
+        if (ctx->blit_values[part].length < size) {
+            [ctx->blit_values[part] release];
+            ctx->blit_values[part] = [ctx->device newBufferWithLength:size options:MTLResourceStorageModePrivate];
+        }
+        int both = src.pixelFormat == MTLPixelFormatDepth32Float_Stencil8;
+        [mgl_blit_encoder(ctx) copyFromTexture:src
+                                   sourceSlice:slice_of(src, slice)
+                                   sourceLevel:(NSUInteger)level
+                                  sourceOrigin:MTLOriginMake(0, 0, 0)
+                                    sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                                      toBuffer:ctx->blit_values[part]
+                             destinationOffset:0
+                        destinationBytesPerRow:row
+                      destinationBytesPerImage:size
+                                       options:!both ? MTLBlitOptionNone : part ? MTLBlitOptionStencilFromDepthStencil : MTLBlitOptionDepthFromDepthStencil];
+    }
+    stop_blitting(ctx);
+    struct ds_key ds;
+    memset(&ds, 0, sizeof(ds));
+    ds.depth_func = GL_ALWAYS;
+    ds.depth_test = ds.depth_write = which & 1;
+    ds.stencil_test = which >> 1;
+    for (int f = 0; f < 2; ++f) {
+        ds.face[f].func = GL_ALWAYS;
+        ds.face[f].fail = ds.face[f].zfail = GL_KEEP;
+        ds.face[f].zpass = GL_REPLACE;
+        ds.face[f].mask = ds.face[f].writemask = 0xff;
+    }
+    struct {
+        float map[4];
+        int size[4];
+    } constants = {{0}, {w, h, sixteen, 0}};
+    for (int k = 0; k < 2; ++k) {
+        constants.map[2 + k] = (float)(s[2 + k] - s[k]) / (float)(d[2 + k] - d[k]);
+        constants.map[k] = (float)s[k] - (float)d[k] * constants.map[2 + k];
     }
     @autoreleasepool {
-        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
-        d.colorAttachments[0].texture = src.pixelFormat == format ? src : [[src newTextureViewWithPixelFormat:format] autorelease];
-        d.colorAttachments[0].loadAction = MTLLoadActionLoad;
-        d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
-        d.colorAttachments[0].resolveTexture = t;
-        [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+        MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
+        MTLRenderPassAttachmentDescriptor *at[2] = {pass.depthAttachment, pass.stencilAttachment};
+        for (int part = 0; part < 2; ++part) {
+            if (!(which & (1 << part))) continue;
+            at[part].texture = dst;
+            at[part].level = (NSUInteger)dlevel;
+            at[part].slice = (NSUInteger)dslice;
+            at[part].loadAction = MTLLoadActionLoad;
+            at[part].storeAction = MTLStoreActionStore;
+        }
+        id<MTLRenderCommandEncoder> e = [mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:pass];
+        [e setRenderPipelineState:state];
+        [e setDepthStencilState:depth_state_for(ctx, &ds)];
+        [e setScissorRect:*cut];
+        [e setFragmentBytes:&constants length:sizeof(constants) atIndex:0];
+        [e setFragmentBuffer:ctx->blit_values[0] ? ctx->blit_values[0] : ctx->blit_values[1] offset:0 atIndex:1];
+        [e setFragmentBuffer:ctx->blit_values[1] ? ctx->blit_values[1] : ctx->blit_values[0] offset:0 atIndex:2];
+        [e setFragmentBuffer:ctx->blit_values[0] ? ctx->blit_values[0] : ctx->blit_values[1] offset:0 atIndex:3];
+        [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+        [e endEncoding];
     }
-    return t;
+}
+
+/* the part of the destination a blit reaches: 0 for none of it */
+static int blit_reaches(struct mgl_ctx *ctx, const GLint *s, const GLint *d, const int *ssize, const int *dsize, MTLScissorRect *cut)
+{
+    int low[2], high[2];
+    for (int k = 0; k < 2; ++k) {
+        int a = s[k] < s[k + 2] ? s[k] : s[k + 2], b = s[k] < s[k + 2] ? s[k + 2] : s[k];
+        int turned = (s[k] > s[k + 2]) != (d[k] > d[k + 2]);
+        low[k] = d[k] < d[k + 2] ? d[k] : d[k + 2];
+        high[k] = d[k] < d[k + 2] ? d[k + 2] : d[k];
+        if (a >= b || low[k] >= high[k]) return 0;
+        double scale = (double)(high[k] - low[k]) / (b - a);
+        int before = a < 0 ? (int)ceil(-a * scale - 0.5) : 0, after = b > ssize[k] ? (int)ceil((b - ssize[k]) * scale - 0.5) : 0;
+        low[k] += turned ? after : before;
+        high[k] -= turned ? before : after;
+        if (low[k] < 0) low[k] = 0;
+        if (high[k] > dsize[k]) high[k] = dsize[k];
+        if (ctx->scissor_test && ctx->scissor[k] > low[k]) low[k] = ctx->scissor[k];
+        if (ctx->scissor_test && ctx->scissor[k] + ctx->scissor[k + 2] < high[k]) high[k] = ctx->scissor[k] + ctx->scissor[k + 2];
+        if (low[k] >= high[k]) return 0;
+    }
+    *cut = (MTLScissorRect){(NSUInteger)low[0], (NSUInteger)low[1], (NSUInteger)(high[0] - low[0]), (NSUInteger)(high[1] - low[1])};
+    return 1;
+}
+
+static int scissor_cuts(struct mgl_ctx *ctx, GLint x0, GLint y0, GLint x1, GLint y1)
+{
+    const GLint *s = ctx->scissor;
+    return ctx->scissor_test && (s[0] > (x0 < x1 ? x0 : x1) || s[1] > (y0 < y1 ? y0 : y1) || s[0] + s[2] < (x0 < x1 ? x1 : x0) || s[1] + s[3] < (y0 < y1 ? y1 : y0));
 }
 
 void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1,
                            GLbitfield mask, GLenum filter)
 {
     CTX;
-    if ((mask & GL_COLOR_BUFFER_BIT) && resolve_at_pass_end(ctx, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1)) {
+    if (mask & ~(GLbitfield)(GL_COLOR_BUFFER_BIT | BOTH_VALUES)) {
+        mgl_error(ctx, GL_INVALID_VALUE);
+        return;
+    }
+    if ((mask & BOTH_VALUES) && filter == GL_LINEAR) {
+        mgl_error(ctx, GL_INVALID_OPERATION);
+        return;
+    }
+    int scissored = scissor_cuts(ctx, dx0, dy0, dx1, dy1);
+    if ((mask & GL_COLOR_BUFFER_BIT) && !scissored && resolve_at_pass_end(ctx, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1)) {
         mask &= ~(GLbitfield)GL_COLOR_BUFFER_BIT;
         if (!mask) return;
     }
     settle_targets(ctx);
     if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
-    if (mip_chain(ctx, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter)) return;
-    int same_size = abs(sx1 - sx0) == abs(dx1 - dx0) && abs(sy1 - sy0) == abs(dy1 - dy0) && (sx1 > sx0) == (dx1 > dx0) &&
-                    (sy1 > sy0) == (dy1 > dy0);
+    if (!scissored && mip_chain(ctx, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter)) return;
+    const GLint from[4] = {sx0, sy0, sx1, sy1}, into[4] = {dx0, dy0, dx1, dy1};
+    int same_amount = abs(sx1 - sx0) == abs(dx1 - dx0) && abs(sy1 - sy0) == abs(dy1 - dy0);
+    int same_size = same_amount && (sx1 > sx0) == (dx1 > dx0) && (sy1 > sy0) == (dy1 > dy0);
     for (int pass = 0; pass < 2; ++pass) {
-        GLbitfield bit = pass == 0 ? GL_COLOR_BUFFER_BIT : (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
-        if (!(mask & bit)) continue;
+        GLbitfield parts = mask & (GLbitfield)(pass == 0 ? GL_COLOR_BUFFER_BIT : BOTH_VALUES);
+        if (!parts) continue;
         int level, slice;
         struct mgl_texture *owner;
         id<MTLTexture> src = read_source(ctx, pass == 1, &level, &slice, &owner);
@@ -2897,103 +3104,75 @@ void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0
         int ndst = pass == 0 ? MGL_DRAW_BUFFERS : 1;
         for (int k = 0; k < ndst; ++k) {
             id<MTLTexture> dst;
-            int dlevel, dslice;
+            struct mgl_texture *dt = NULL;
+            int dlevel = 0, dslice = 0;
             if (pass == 0) {
                 if (k == 0 && t->fb0_color) {
                     finish_drawing(ctx);
                     dst = fb0_pixels(ctx, t->fb0_color);
-                    ctx->fb0_ms_stale[t->fb0_color - 1] = 1;
-                    dlevel = dslice = 0;
                 } else {
                     dst = target_texture(ctx, &t->color[k], 0, 1);
                     dlevel = t->color[k].level;
                     dslice = t->color[k].layer;
+                    dt = t->color[k].texture;
                 }
             } else {
                 dst = t->fb0_depth ? ctx->fb0_depth : target_texture(ctx, &t->depth, 0, 1);
-                dlevel = t->depth.level;
-                dslice = t->depth.layer;
+                if (!t->fb0_depth) dlevel = t->depth.level, dslice = t->depth.layer, dt = t->depth.texture;
+                if (!dst && t->stencil.texture) dst = target_texture(ctx, &t->stencil, 0, 1), dlevel = t->stencil.level, dslice = t->stencil.layer, dt = t->stencil.texture;
             }
             if (!dst) continue;
-            if (pass == 0 && t->color[k].texture) mgl_texture_flush_clear(ctx, t->color[k].texture);
-            if (pass == 1 && t->depth.texture) mgl_texture_flush_clear(ctx, t->depth.texture);
-            if (ctx->pass_open) mgl_end_pass(ctx);
-            GLint x0 = sx0 < sx1 ? sx0 : sx1, y0 = sy0 < sy1 ? sy0 : sy1;
-            GLint w = abs(sx1 - sx0), h = abs(sy1 - sy0);
-            GLint ox = dx0 < dx1 ? dx0 : dx1, oy = dy0 < dy1 ? dy0 : dy1;
-            int sw = (int)(src.width >> level), sh = (int)(src.height >> level);
-            int dw = (int)(dst.width >> dlevel), dh = (int)(dst.height >> dlevel);
-            MTLPixelFormat raw_src = linear_of(src.pixelFormat) != MTLPixelFormatInvalid ? linear_of(src.pixelFormat) : src.pixelFormat;
-            MTLPixelFormat raw_dst = linear_of(dst.pixelFormat) != MTLPixelFormatInvalid ? linear_of(dst.pixelFormat) : dst.pixelFormat;
-            if (pass == 0 && dst == ctx->fb0_color) note_extent(ctx, ox, oy, abs(dx1 - dx0), abs(dy1 - dy0));
-            int whole = same_size && x0 == ox && y0 == oy && x0 <= 0 && y0 <= 0 && x0 + w >= sw && y0 + h >= sh && sw == dw && sh == dh;
-            if (src.sampleCount > 1 && dst.sampleCount == 1 && !mgl_format_is_depth(src.pixelFormat) && !integer_format(src.pixelFormat) &&
-                !(whole && raw_src == raw_dst)) {
-                id<MTLTexture> single = resolved(ctx, src, raw_src);
-                if (!single) continue;
-                src = single;
-                level = slice = 0;
+            int scales = filter == GL_SCALED_RESOLVE_FASTEST_EXT || filter == GL_SCALED_RESOLVE_NICEST_EXT;
+            if (!same_amount && ((src.sampleCount > 1 && owner && !scales) || (dst.sampleCount > 1 && dt))) {
+                mgl_error(ctx, GL_INVALID_OPERATION);
+                return;
             }
-            if (src.sampleCount > 1 && dst.sampleCount == 1 && raw_src == raw_dst && !mgl_format_is_depth(src.pixelFormat)) {
-                @autoreleasepool {
-                    id<MTLTexture> ms = src.pixelFormat == raw_src ? src : [[src newTextureViewWithPixelFormat:raw_src] autorelease];
-                    id<MTLTexture> into = dst.pixelFormat == raw_dst ? dst : [[dst newTextureViewWithPixelFormat:raw_dst] autorelease];
-                    MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
-                    d.colorAttachments[0].texture = ms;
-                    d.colorAttachments[0].loadAction = MTLLoadActionLoad;
-                    d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
-                    d.colorAttachments[0].resolveTexture = into;
-                    d.colorAttachments[0].resolveLevel = (NSUInteger)dlevel;
-                    d.colorAttachments[0].resolveSlice = (NSUInteger)dslice;
-                    if (owner && ms == src && into == dst) note_resolve(owner, dst, dlevel, dslice);
-                    if (ctx->blit) {
-                        [ctx->blit endEncoding];
-                        [ctx->blit release];
-                        ctx->blit = nil;
-                    }
-                    [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
-                }
-            } else if (pass == 1 && same_size && src.sampleCount > 1 && dst.sampleCount == 1 && src.pixelFormat == dst.pixelFormat && !x0 && !y0 &&
-                       !ox && !oy && w == sw && h == sh && dw == sw && dh == sh) {
-                resolve_depth(ctx, src, dst, dlevel, dslice);
-            } else if (same_size && src.pixelFormat == dst.pixelFormat && src.sampleCount == dst.sampleCount) {
-                if (x0 < 0) { w += x0; ox -= x0; x0 = 0; }
-                if (y0 < 0) { h += y0; oy -= y0; y0 = 0; }
-                if (ox < 0) { w += ox; x0 -= ox; ox = 0; }
-                if (oy < 0) { h += oy; y0 -= oy; oy = 0; }
-                if (x0 + w > sw) w = sw - x0;
-                if (y0 + h > sh) h = sh - y0;
-                if (ox + w > dw) w = dw - ox;
-                if (oy + h > dh) h = dh - oy;
-                if (w <= 0 || h <= 0) continue;
+            if (dt) mgl_texture_flush_clear(ctx, dt);
+            if (ctx->pass_open) mgl_end_pass(ctx);
+            if (pass == 0 && t->fb0_color && !dt) note_extent(ctx, dx0 < dx1 ? dx0 : dx1, dy0 < dy1 ? dy0 : dy1, abs(dx1 - dx0), abs(dy1 - dy0));
+            int ssize[2] = {(int)(src.width >> level), (int)(src.height >> level)}, dsize[2] = {(int)(dst.width >> dlevel), (int)(dst.height >> dlevel)};
+            for (int a = 0; a < 2; ++a) {
+                if (ssize[a] < 1) ssize[a] = 1;
+                if (dsize[a] < 1) dsize[a] = 1;
+            }
+            MTLScissorRect cut;
+            if (!blit_reaches(ctx, from, into, ssize, dsize, &cut)) continue;
+            int whole = same_size && cut.x == 0 && cut.y == 0 && (sx0 < sx1 ? sx0 : sx1) == (dx0 < dx1 ? dx0 : dx1) &&
+                        (sy0 < sy1 ? sy0 : sy1) == (dy0 < dy1 ? dy0 : dy1) && (int)cut.width == ssize[0] && (int)cut.height == ssize[1];
+            int alone = pass == 0 ? opaque(dt) || !opaque(owner) : parts == BOTH_VALUES || !mgl_format_has_stencil(dst.pixelFormat) || dst.pixelFormat == MTLPixelFormatStencil8;
+            if (pass == 0 && t->fb0_color) ctx->fb0_ms_stale[t->fb0_color - 1] = 1;
+            if (pass == 1 && src.sampleCount > 1 && dst.sampleCount == 1 && src.pixelFormat == dst.pixelFormat && whole) {
+                resolve_depth(ctx, src, dst, dlevel, dslice, parts);
+            } else if (same_size && alone && src.pixelFormat == dst.pixelFormat && src.sampleCount == dst.sampleCount) {
+                GLint x0 = (sx0 < sx1 ? sx0 : sx1) + (GLint)cut.x - (dx0 < dx1 ? dx0 : dx1), y0 = (sy0 < sy1 ? sy0 : sy1) + (GLint)cut.y - (dy0 < dy1 ? dy0 : dy1);
                 [mgl_blit_encoder(ctx) copyFromTexture:src
                                            sourceSlice:slice_of(src, slice)
                                            sourceLevel:(NSUInteger)level
                                           sourceOrigin:MTLOriginMake((NSUInteger)x0, (NSUInteger)y0, z_of(src, slice))
-                                            sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                                            sourceSize:MTLSizeMake(cut.width, cut.height, 1)
                                              toTexture:dst
                                       destinationSlice:slice_of(dst, dslice)
                                       destinationLevel:(NSUInteger)dlevel
-                                     destinationOrigin:MTLOriginMake((NSUInteger)ox, (NSUInteger)oy, z_of(dst, dslice))];
-            } else if (pass == 0 && !mgl_format_is_depth(src.pixelFormat) && src.sampleCount > 1) {
-                static int warned;
-                if (!warned++) mgl_log("scaled or converting multisample blits are not supported");
-            } else if (pass == 0 && !mgl_format_is_depth(src.pixelFormat)) {
-                id<MTLTexture> s_view = src, d_view = dst;
-                struct mgl_texture *dt = pass == 0 && k < MGL_DRAW_BUFFERS ? t->color[k].texture : NULL;
-                if (owner && owner->mtl == src) s_view = render_view(owner, 0);
-                else if (linear_of(src.pixelFormat) != MTLPixelFormatInvalid)
-                    s_view = [[src newTextureViewWithPixelFormat:linear_of(src.pixelFormat)] autorelease];
-                if (dt && dt->mtl == dst) d_view = render_view(dt, 0);
-                else if (linear_of(dst.pixelFormat) != MTLPixelFormatInvalid)
-                    d_view = [[dst newTextureViewWithPixelFormat:linear_of(dst.pixelFormat)] autorelease];
-                draw_blit(ctx, s_view, level, slice, d_view, dlevel, dslice, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, filter);
-                if (dst == ctx->fb0_color) keep_fine(ctx, s_view, level, slice, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1);
-            } else {
-                static int warned;
-                if (!warned++) mgl_log("scaled depth blits are not supported");
+                                     destinationOrigin:MTLOriginMake(cut.x, cut.y, z_of(dst, dslice))];
+            } else if (pass == 1) {
+                id<MTLTexture> plain = src.sampleCount > 1 ? plain_copy(ctx, src, level, slice) : src;
+                blit_values(ctx, plain, plain == src ? level : 0, plain == src ? slice : 0, dst, dlevel, dslice, from, into, &cut, parts);
+            } else @autoreleasepool {
+                id<MTLTexture> to = dt && dt->mtl == dst ? render_view(dt, 0) : raw_view(dst);
+                if (alone && src.sampleCount > 1 && dst.sampleCount == 1 && whole && raw_view(src).pixelFormat == to.pixelFormat) {
+                    id<MTLTexture> ms = raw_view(src);
+                    if (owner && ms == src && to == dst) note_resolve(owner, dst, dlevel, dslice);
+                    resolve_color(ctx, ms, to, dlevel, dslice);
+                } else {
+                    id<MTLTexture> plain = src.sampleCount > 1 || src == dst ? plain_copy(ctx, src, level, slice) : nil;
+                    id<MTLTexture> view = plain ? plain : owner && owner->mtl == src ? render_view(owner, 0) : raw_view(src);
+                    int l = plain ? 0 : level, z = plain ? 0 : slice;
+                    const MTLTextureSwizzleChannels full = {MTLTextureSwizzleRed, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, MTLTextureSwizzleOne};
+                    draw_blit(ctx, view, l, z, to, dlevel, dslice, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, filter, opaque(owner) ? &full : NULL, &cut);
+                    if (dst == ctx->fb0_color && !scissored) keep_fine(ctx, view, l, z, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1);
+                }
             }
-            if (pass == 0 && k < MGL_DRAW_BUFFERS && t->color[k].texture) mgl_texture_written(ctx, t->color[k].texture);
+            if (pass == 0 && dt) mgl_texture_written(ctx, dt);
         }
         if (owner) owner->used_serial = ctx->serial;
     }
@@ -3035,6 +3214,18 @@ uint8_t *mgl_read_texels(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int
     [staging release];
     *row = line;
     return out;
+}
+
+/* What lies outside the picture is left as it is. */
+static void clip_read(id<MTLTexture> src, int level, GLint *x, GLint *y, GLsizei *w, GLsizei *h, GLint *to_x, GLint *to_y)
+{
+    int sw = (int)(src.width >> level), sh = (int)(src.height >> level);
+    if (sw < 1) sw = 1;
+    if (sh < 1) sh = 1;
+    if (*x < 0) *w += *x, *to_x -= *x, *x = 0;
+    if (*y < 0) *h += *y, *to_y -= *y, *y = 0;
+    if (*w > sw - *x) *w = sw - *x;
+    if (*h > sh - *y) *h = sh - *y;
 }
 
 static id<MTLBuffer> read_encode(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w,
@@ -3126,7 +3317,7 @@ static int read_plainly(MTLPixelFormat source, const uint8_t *in, size_t row, GL
     return 1;
 }
 
-static void read_generally(MTLPixelFormat source, const uint8_t *in, size_t row, GLsizei w, GLsizei h, GLenum internal, GLenum format,
+static void read_generally(MTLPixelFormat source, const uint8_t *in, size_t row, GLsizei w, GLsizei h, GLenum internal, int opaque, GLenum format,
                            GLenum type, uint8_t *out, int row_out)
 {
     mgl_pixel *line = malloc(sizeof(*line) * (size_t)w);
@@ -3139,18 +3330,19 @@ static void read_generally(MTLPixelFormat source, const uint8_t *in, size_t row,
         if (internal) mgl_from_channels(internal, line, w);
         else if (format == 0x1909 || format == 0x190A)
             for (int x = 0; x < w; ++x) line[x][0] += line[x][1] + line[x][2];
+        for (int x = 0; opaque && x < w; ++x) line[x][3] = 1;
         mgl_pack_row(format, type, line, w, out + (size_t)r * (size_t)row_out);
     }
     free(line);
 }
 
-static void read_convert(MTLPixelFormat source, int bpp, const uint8_t *in, GLsizei w, GLsizei h, GLenum format,
+static void read_convert(MTLPixelFormat source, int opaque, int bpp, const uint8_t *in, GLsizei w, GLsizei h, GLenum format,
                          GLenum type, uint8_t *out, int row_out)
 {
     NSUInteger row = (NSUInteger)(w * bpp);
-    if (read_plainly(source, in, row, w, h, GL_RGBA, format, type, out, row_out)) return;
+    if (read_plainly(source, in, row, w, h, opaque ? GL_RGB : GL_RGBA, format, type, out, row_out)) return;
     if (!read_simply(source, format, type)) {
-        read_generally(source, in, row, w, h, 0, format, type, out, row_out);
+        read_generally(source, in, row, w, h, 0, opaque, format, type, out, row_out);
         return;
     }
     for (int r = 0; r < h; ++r) {
@@ -3177,6 +3369,7 @@ static void read_convert(MTLPixelFormat source, int bpp, const uint8_t *in, GLsi
                 for (int k = 0; k < 4; ++k) px[k] = p[k] / 255.0f;
                 break;
             }
+            if (opaque) px[3] = 1;
             if (format == GL_DEPTH_COMPONENT || format == GL_STENCIL_INDEX || format == GL_RED || format == 0x1909) {
                 if (type == GL_FLOAT) memcpy(o + 4 * c, &px[0], 4);
                 else if (type == GL_UNSIGNED_INT) { uint32_t v = (uint32_t)(px[0] * 4294967295.0); memcpy(o + 4 * c, &v, 4); }
@@ -3223,18 +3416,18 @@ static int read_direct(struct mgl_ctx *ctx, struct mgl_texture *owner, id<MTLTex
          fromRegion:MTLRegionMake3D((NSUInteger)x, (NSUInteger)y, z_of(src, slice), (NSUInteger)w, (NSUInteger)h, 1)
         mipmapLevel:(NSUInteger)level
               slice:slice_of(src, slice)];
-    read_convert(src.pixelFormat, bpp, texels, w, h, format, type, out, row_out);
+    read_convert(src.pixelFormat, opaque(owner), bpp, texels, w, h, format, type, out, row_out);
     return 1;
 }
 
-static int read_into(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w, GLsizei h,
+static int read_into(struct mgl_ctx *ctx, const struct mgl_texture *owner, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w, GLsizei h,
                      GLenum format, GLenum type, uint8_t *out, int row_out)
 {
     int bpp;
     id<MTLBuffer> staging = read_encode(ctx, src, level, slice, x, y, w, h, format, &bpp);
     if (!staging) return 0;
     mgl_finish(ctx);
-    read_convert(src.pixelFormat, bpp, staging.contents, w, h, format, type, out, row_out);
+    read_convert(src.pixelFormat, opaque(owner), bpp, staging.contents, w, h, format, type, out, row_out);
     [staging release];
     return 1;
 }
@@ -3242,7 +3435,7 @@ static int read_into(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int sli
 struct mgl_readback {
     id<MTLBuffer> staging;
     MTLPixelFormat source;
-    int bpp, row_out;
+    int bpp, row_out, opaque;
     GLsizei w, h;
     GLenum format, type;
     uintptr_t offset;
@@ -3264,7 +3457,7 @@ void mgl_buffer_resolve(struct mgl_ctx *ctx, struct mgl_buffer *b, int keep)
     while (r) {
         struct mgl_readback *next = r->next;
         if (keep && b->data && r->offset < (uintptr_t)b->size)
-            read_convert(r->source, r->bpp, r->staging.contents, r->w, r->h, r->format, r->type, b->data + r->offset, r->row_out);
+            read_convert(r->source, r->opaque, r->bpp, r->staging.contents, r->w, r->h, r->format, r->type, b->data + r->offset, r->row_out);
         [r->staging release];
         free(r);
         r = next;
@@ -3274,13 +3467,17 @@ void mgl_buffer_resolve(struct mgl_ctx *ctx, struct mgl_buffer *b, int keep)
 void mgl_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLenum type, GLvoid *pixels)
 {
     CTX;
+    if (w < 0 || h < 0) {
+        mgl_error(ctx, GL_INVALID_VALUE);
+        return;
+    }
     settle_targets(ctx);
     if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
     int depth = format == GL_DEPTH_COMPONENT || format == GL_STENCIL_INDEX || format == GL_DEPTH_STENCIL;
     int level, slice;
     struct mgl_texture *owner;
     id<MTLTexture> src = read_source(ctx, depth, &level, &slice, &owner);
-    if (!src) {
+    if (!src || src.sampleCount > 1) {
         mgl_error(ctx, GL_INVALID_OPERATION);
         return;
     }
@@ -3294,7 +3491,10 @@ void mgl_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLe
         if (!ctx->pack_buffer->data) return;
         out = ctx->pack_buffer->data + (uintptr_t)pixels;
     }
-    out += (size_t)ctx->pack_skip_rows * (size_t)row + (size_t)ctx->pack_skip_pixels * (size_t)px;
+    GLint left = ctx->pack_skip_pixels, below = ctx->pack_skip_rows;
+    clip_read(src, level, &x, &y, &w, &h, &left, &below);
+    if (w <= 0 || h <= 0) return;
+    out += (size_t)below * (size_t)row + (size_t)left * (size_t)px;
     if (ctx->pack_buffer) {
         int bpp;
         id<MTLBuffer> staging = read_encode(ctx, src, level, slice, x, y, w, h, format, &bpp);
@@ -3306,6 +3506,7 @@ void mgl_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLe
         r->staging = staging;
         r->source = src.pixelFormat;
         r->bpp = bpp;
+        r->opaque = opaque(owner);
         r->row_out = row;
         r->w = w;
         r->h = h;
@@ -3319,7 +3520,7 @@ void mgl_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLe
         return;
     }
     if (read_direct(ctx, owner, src, level, slice, x, y, w, h, format, type, out, row)) return;
-    if (!read_into(ctx, src, level, slice, x, y, w, h, format, type, out, row)) mgl_error(ctx, GL_INVALID_VALUE);
+    if (!read_into(ctx, owner, src, level, slice, x, y, w, h, format, type, out, row)) mgl_error(ctx, GL_INVALID_VALUE);
 }
 
 static int face_of(GLenum target)
@@ -3425,14 +3626,14 @@ void mgl_glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, G
         int bpp = mgl_texel_bytes(t->format);
         size_t line = (size_t)w * (size_t)bpp;
         if (read_plainly(t->format, kept, line, w, h, base, format, type, out, row)) return;
-        if (simple) read_convert(t->format, bpp, kept, w, h, format, type, out, row);
-        else read_generally(t->format, kept, line, w, h, t->internal, format, type, out, row);
+        if (simple) read_convert(t->format, 0, bpp, kept, w, h, format, type, out, row);
+        else read_generally(t->format, kept, line, w, h, t->internal, 0, format, type, out, row);
         return;
     }
     for (int z = 0; z < d; ++z, out += image) {
         int slice = d > 1 ? z : face_of(target);
         if (simple) {
-            read_into(ctx, t->mtl, level, slice, 0, 0, w, h, format, type, out, row);
+            read_into(ctx, NULL, t->mtl, level, slice, 0, 0, w, h, format, type, out, row);
             continue;
         }
         if (!mgl_format_compressed(t->format)) {
@@ -3440,7 +3641,7 @@ void mgl_glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, G
             uint8_t *raw = mgl_read_texels(ctx, t->mtl, level, slice, 0, 0, w, h, &line);
             if (!raw) return;
             if (!read_plainly(t->format, raw, line, w, h, base, format, type, out, row))
-                read_generally(t->format, raw, line, w, h, t->internal, format, type, out, row);
+                read_generally(t->format, raw, line, w, h, t->internal, 0, format, type, out, row);
             free(raw);
             continue;
         }
@@ -3486,18 +3687,49 @@ void mgl_glGetCompressedTexImage(GLenum target, GLint level, GLvoid *data)
     }
 }
 
-static void copy_to_texture(struct mgl_ctx *ctx, struct mgl_texture *t, GLint level, int slice, GLint xoff, GLint yoff, GLint x, GLint y,
-                            GLsizei w, GLsizei h)
+/* Depths of one kind go straight into a texture of another when both are stored as floats. */
+static int copy_depths(struct mgl_ctx *ctx, id<MTLTexture> src, int slevel, int sslice, id<MTLTexture> dst, int level, int slice, GLint x,
+                       GLint y, GLint xoff, GLint yoff, GLsizei w, GLsizei h)
+{
+    int bpp;
+    if (src.pixelFormat != MTLPixelFormatDepth32Float && src.pixelFormat != MTLPixelFormatDepth32Float_Stencil8) return 0;
+    if (dst.pixelFormat != MTLPixelFormatDepth32Float && dst.pixelFormat != MTLPixelFormatDepth32Float_Stencil8) return 0;
+    id<MTLBuffer> between = read_encode(ctx, src, slevel, sslice, x, y, w, h, GL_DEPTH_COMPONENT, &bpp);
+    if (!between) return 0;
+    [mgl_blit_encoder(ctx) copyFromBuffer:between
+                             sourceOffset:0
+                        sourceBytesPerRow:(NSUInteger)w * 4
+                      sourceBytesPerImage:(NSUInteger)w * (NSUInteger)h * 4
+                               sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                                toTexture:dst
+                         destinationSlice:slice_of(dst, slice)
+                         destinationLevel:(NSUInteger)level
+                        destinationOrigin:MTLOriginMake((NSUInteger)xoff, (NSUInteger)yoff, z_of(dst, slice))
+                                  options:dst.pixelFormat == MTLPixelFormatDepth32Float ? MTLBlitOptionNone : MTLBlitOptionDepthFromDepthStencil];
+    [between release];
+    return 1;
+}
+
+static void copy_to_texture(struct mgl_ctx *ctx, struct mgl_texture *t, GLenum target, GLint level, int slice, GLint xoff, GLint yoff, GLint x,
+                            GLint y, GLsizei w, GLsizei h)
 {
     settle_targets(ctx);
     if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
-    int slevel, sslice;
+    int slevel, sslice, depth = mgl_format_is_depth(t->format);
     struct mgl_texture *owner;
-    id<MTLTexture> src = read_source(ctx, mgl_format_is_depth(t->format), &slevel, &sslice, &owner);
+    id<MTLTexture> src = read_source(ctx, depth, &slevel, &sslice, &owner);
+    if (!src || src.sampleCount > 1 || (!depth && integer_format(src.pixelFormat) != integer_format(t->format))) {
+        mgl_error(ctx, GL_INVALID_OPERATION);
+        return;
+    }
+    clip_read(src, slevel, &x, &y, &w, &h, &xoff, &yoff);
+    if (w <= 0 || h <= 0) return;
     mgl_texture_realize(ctx, t);
     mgl_texture_flush_clear(ctx, t);
-    if (!src || !t->mtl) return;
-    if (src.pixelFormat == t->mtl.pixelFormat && src.sampleCount == 1) {
+    if (!t->mtl) return;
+    GLenum base = mgl_base_format(t->internal), from = owner ? mgl_base_format(owner->internal) : GL_RGBA;
+    int moved = !depth && (base == GL_ALPHA || base == 0x190A || (from != GL_RGBA && from != base));
+    if (src.pixelFormat == t->mtl.pixelFormat && !moved) {
         [mgl_blit_encoder(ctx) copyFromTexture:src
                                    sourceSlice:slice_of(src, sslice)
                                    sourceLevel:(NSUInteger)slevel
@@ -3507,10 +3739,30 @@ static void copy_to_texture(struct mgl_ctx *ctx, struct mgl_texture *t, GLint le
                               destinationSlice:slice_of(t->mtl, slice)
                               destinationLevel:(NSUInteger)level
                              destinationOrigin:MTLOriginMake((NSUInteger)xoff, (NSUInteger)yoff, z_of(t->mtl, slice))];
+    } else if (depth && copy_depths(ctx, src, slevel, sslice, t->mtl, level, slice, x, y, xoff, yoff, w, h)) {
+    } else if (depth || mgl_format_compressed(t->format) || integer_format(t->format) || src.textureType == MTLTextureType3D) {
+        mgl_copy_by_hand(ctx, target, level, xoff, yoff, slice, x, y, w, h, depth ? GL_DEPTH_COMPONENT : integer_format(t->format) ? GL_RGBA_INTEGER : GL_RGBA);
+        return;
     } else {
-        draw_blit(ctx, src, slevel, sslice, t->mtl, level, slice, x, y, x + w, y + h, xoff, yoff, xoff + w, yoff + h, GL_NEAREST);
+        MTLTextureSwizzle r = MTLTextureSwizzleRed, a = from == GL_RGBA || from == GL_ALPHA || from == 0x190A ? MTLTextureSwizzleAlpha : MTLTextureSwizzleOne;
+        MTLTextureSwizzleChannels c = {r, MTLTextureSwizzleGreen, MTLTextureSwizzleBlue, a};
+        if (base == GL_ALPHA) c.red = a;
+        if (base == 0x190A) c.green = t->format == MTLPixelFormatRGBA8Unorm_sRGB ? r : a, c.blue = r;
+        @autoreleasepool {
+            draw_blit(ctx, owner && owner->mtl == src ? render_view(owner, 0) : raw_view(src), slevel, sslice, render_view(t, 0), level, slice, x, y, x + w, y + h, xoff,
+                      yoff, xoff + w, yoff + h, GL_NEAREST, &c, NULL);
+        }
     }
     mgl_texture_written(ctx, t);
+}
+
+static int copy_fits(struct mgl_ctx *ctx, struct mgl_texture *t, GLint level, GLint xoff, GLint yoff, GLsizei w, GLsizei h)
+{
+    if (!t || level < 0 || level >= 16 || !t->levels[level].defined) mgl_error(ctx, GL_INVALID_OPERATION);
+    else if (w < 0 || h < 0 || xoff < 0 || yoff < 0 || xoff + w > t->levels[level].width || yoff + h > t->levels[level].height)
+        mgl_error(ctx, GL_INVALID_VALUE);
+    else return w && h;
+    return 0;
 }
 
 void mgl_glCopyTexSubImage2D(GLenum target, GLint level, GLint xoff, GLint yoff, GLint x, GLint y, GLsizei w, GLsizei h)
@@ -3518,12 +3770,9 @@ void mgl_glCopyTexSubImage2D(GLenum target, GLint level, GLint xoff, GLint yoff,
     MGL_LISTS(mgl_glCopyTexSubImage2D(target, level, xoff, yoff, x, y, w, h));
     CTX;
     struct mgl_texture *t = mgl_texture_object(ctx, target);
-    if (!t) {
-        mgl_error(ctx, GL_INVALID_OPERATION);
-        return;
-    }
+    if (!copy_fits(ctx, t, level, xoff, yoff, w, h)) return;
     if (__builtin_expect(ctx->transfer_touched, 0) && mgl_transfer_copy(ctx, target, level, 0, 0, xoff, yoff, 0, x, y, w, h)) return;
-    copy_to_texture(ctx, t, level, face_of(target), xoff, yoff, x, y, w, h);
+    copy_to_texture(ctx, t, target, level, face_of(target), xoff, yoff, x, y, w, h);
 }
 
 void mgl_glCopyTexSubImage3D(GLenum target, GLint level, GLint xoff, GLint yoff, GLint zoff, GLint x, GLint y, GLsizei w, GLsizei h)
@@ -3549,7 +3798,7 @@ void mgl_glCopyTexSubImage3D(GLenum target, GLint level, GLint xoff, GLint yoff,
         return;
     }
     if (__builtin_expect(ctx->transfer_touched, 0) && mgl_transfer_copy(ctx, target, level, 0, 0, xoff, yoff, zoff, x, y, w, h)) return;
-    if (w && h) copy_to_texture(ctx, t, level, zoff, xoff, yoff, x, y, w, h);
+    if (w && h) copy_to_texture(ctx, t, target, level, zoff, xoff, yoff, x, y, w, h);
 }
 
 void mgl_glCopyTexImage2D(GLenum target, GLint level, GLenum internal, GLint x, GLint y, GLsizei w, GLsizei h, GLint border)
@@ -3557,6 +3806,10 @@ void mgl_glCopyTexImage2D(GLenum target, GLint level, GLenum internal, GLint x, 
     MGL_LISTS(mgl_glCopyTexImage2D(target, level, internal, x, y, w, h, border));
     extern void mgl_glTexImage2D(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const GLvoid *);
     CTX;
+    if (internal <= 4 || internal == GL_STENCIL_INDEX || internal == GL_GREEN || internal == GL_BGR || internal == GL_BGRA) {
+        mgl_error(ctx, GL_INVALID_ENUM);
+        return;
+    }
     if (__builtin_expect(ctx->transfer_touched, 0) && mgl_transfer_copy(ctx, target, level, internal, 1, 0, 0, 0, x, y, w, h)) return;
     mgl_glTexImage2D(target, level, (GLint)internal, w, h, border, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     mgl_glCopyTexSubImage2D(target, level, 0, 0, x, y, w, h);
@@ -3812,7 +4065,7 @@ void mgl_present_texture(struct mgl_ctx *ctx, id<MTLTexture> dst)
     id<MTLTexture> shown = ctx->front_shown && ctx->fb0_other[0] ? ctx->fb0_other[0] : ctx->fine_shown ? ctx->fine : ctx->fb0_color;
     int w = (int)shown.width, h = (int)shown.height;
     int dw = (int)dst.width, dh = (int)dst.height;
-    draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, dw == w && dh == h ? GL_NEAREST : GL_LINEAR);
+    draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, dw == w && dh == h ? GL_NEAREST : GL_LINEAR, NULL, NULL);
 }
 
 void mgl_texture_flush_clear(struct mgl_ctx *ctx, struct mgl_texture *t)
