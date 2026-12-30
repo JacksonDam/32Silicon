@@ -80,7 +80,8 @@ No pad was connected when this was written: the layouts come from published desc
 macOS 10.15 and later give the values of mice and keyboards only to programs with the Input Monitoring permission, and IOKit asks the person for it as soon as a program opens one, looks at its elements or asks what it conforms to. 10.6 had none of that. So programs never see the Mac's mice, keyboards and trackpads. `src/bridge/hid_input.m` gives them one mouse and one keyboard instead, with the permission or without it: an "Apple Optical USB Mouse" (`05ac:0304`: 8 buttons, movement, wheel, sideways wheel) and an "Apple Keyboard" (`05ac:0220`: a boot keyboard's report, followed by a bit for each key, and five lights).
 
 - Both report what the program's events say, as the program takes them, so they are silent while another program is in front, and keys the system keeps, such as the Tab of Command-Tab, never arrive.
-- A program that reads the devices and doesn't take its events for 60 ms gets the buttons, keys and pointer as macOS gives them for the login session, which needs no permission. Events that come later for the same press count once.
+- A program that reads the devices and doesn't take its events for 60 ms gets the buttons, keys and pointer as macOS gives them for the login session, which needs no permission. What such a read reports is noted for each key, button and direction, and the events that bring the same later are left out. So a slow picture loses nothing: clicks and steps that no read saw come with their events.
+- A pointer that the program moves itself (`CGWarpMouseCursorPosition`) is no movement of the mouse. Reads without events take the jump off, and the first event after a warp, whose delta includes the jump, counts from where the program put the pointer.
 - Managers, `IOHIDDevice`, queues, transactions, the I/O Registry and the plug-in interfaces all work on them. Values wait in queues as they do for pads.
 - The lights keep what a program sets and change nothing on the real keyboard.
 - `IOHIDManagerOpen` on the host opens every device of the manager. It is called only if the manager looks for nothing but joysticks, game pads and multi-axis controllers. Otherwise the host's manager stays closed, and the devices that programs see are opened one by one.
@@ -92,7 +93,8 @@ macOS 10.15 and later give the values of mice and keyboards only to programs wit
 
 - Each of the runtime's input devices has three: a HID service (`IOUSBHIDDriver`) whose `Elements` are nested as programs of that time read them, its `IOUSBInterface`, and the `IOUSBDevice` with the names and numbers that Apple's HID samples take from there.
 - A matching dictionary for a HID class gives the runtime's devices first, then the host's without mice, keyboards and translated pads. Every other dictionary goes to the host unchanged.
-- `IOServiceAddMatchingNotification` and `IOServiceAddInterestNotification` work for a pad that comes or goes; those callbacks come on the main run loop.
+- `IOServiceAddMatchingNotification` and `IOServiceAddInterestNotification` work for a pad that comes or goes. The runtime sends the messages that the kernel would to the program's notification port. So the calls come where the program listens to it (a run loop, a thread, `IODispatchCalloutFromMessage`), wait while it doesn't, and end when it destroys the port.
+- There are names for about a million iterators and notifications at once. A program that never releases any gets `kIOReturnNoResources` after that.
 - The display has one too, and above it a graphics card of 2011 with 1 GB of memory, for programs that look there for the card's maker and memory. `S32_GPU_VENDOR=none` leaves them out.
 
 ### The plug-in interfaces
@@ -152,7 +154,7 @@ Outputs are left unchanged and the host is not called.
 
 ## Tests
 
-`tests/guest/iokit_hid.c` and its relatives (`iokit_hid_utilities.c` does what Apple's HID samples do), `hid_pad_translated.c`, `hid_pad_closed.c`, `hid_pad_registry.c`, `hid_pad_real.c`, `iokit_ff.c`, `iokit_connect.c` and `iokit_surface.c`. Forwarded results come from the same calls made natively (the non-i386 parts of `iokit_connect.c` and `iokit_surface.c` compile and run natively unchanged). No test opens a device, mounts, or changes a setting: HID managers find only the runtime's devices or open nothing, IOKit connections are `MACH_PORT_NULL`, and FF calls use a NULL device or no service.
+`tests/guest/iokit_hid.c` and its relatives (`iokit_hid_utilities.c` does what Apple's HID samples do, `iokit_hid_late.m` reads before it takes its events), `hid_pad_translated.c`, `hid_pad_closed.c`, `hid_pad_registry.c`, `hid_pad_ports.c`, `hid_pad_real.c`, `iokit_ff.c`, `iokit_connect.c` and `iokit_surface.c`. Forwarded results come from the same calls made natively (the non-i386 parts of `iokit_connect.c` and `iokit_surface.c` compile and run natively unchanged). No test opens a device, mounts, or changes a setting: HID managers find only the runtime's devices or open nothing, IOKit connections are `MACH_PORT_NULL`, and FF calls use a NULL device or no service.
 
 Runtime-private test entry points call the trampolines with host-made arguments, or stand in for a device, since no host call reaches them without one:
 
