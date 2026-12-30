@@ -1,0 +1,7 @@
+BGRA: 0 0, 64x32, format as asked, blue 1
+BGRA of 128x72: 0 0, 128x72, format as asked, blue 1
+ARGB of 32x16: 0 0, 32x16, format as asked, blue 1
+2vuy: 0 0, 64x32, format as asked, blue 1
+2vuy of 128x64: 0 0, 128x64, format as asked, blue 1
+yuvs: 0 0, 64x32, format as asked, blue 1
+y420 of 48x48: 0 0, 48x48, format as asked, blue 1

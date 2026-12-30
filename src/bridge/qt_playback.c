@@ -3,6 +3,7 @@
 #include "audio.h"
 
 #include <CoreVideo/CoreVideo.h>
+#include <VideoToolbox/VideoToolbox.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -25,9 +26,10 @@ struct visual_context {
     uint32_t handle;
     int gl;
     OSType format;
-    int width, height;
+    int width, height, buffer_width, buffer_height;
     CFMutableDictionaryRef attributes;
     CVPixelBufferRef image;
+    VTPixelTransferSessionRef transfer;
     CVOpenGLTextureCacheRef cache;
     CGLContextObj cgl;
     int fresh;
@@ -294,12 +296,35 @@ static CVPixelBufferRef pixel_buffer(const struct qt_image *img, OSType format)
     return pb;
 }
 
+/* the image in the format and size that the program asked for */
+static CVPixelBufferRef context_buffer(struct visual_context *v, const struct qt_image *img)
+{
+    CVPixelBufferRef pb = pixel_buffer(img, v->format), other = NULL;
+    size_t width = v->buffer_width > 0 ? (size_t)v->buffer_width : (size_t)img->width;
+    size_t height = v->buffer_height > 0 ? (size_t)v->buffer_height : (size_t)img->height;
+    if (!pb || (width == (size_t)img->width && height == (size_t)img->height &&
+                (v->gl || CVPixelBufferGetPixelFormatType(pb) == v->format)))
+        return pb;
+    if (!v->transfer) {
+        if (VTPixelTransferSessionCreate(NULL, &v->transfer)) return pb;
+        VTSessionSetProperty(v->transfer, kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4);
+    }
+    if (CVPixelBufferCreate(NULL, width, height, v->gl ? CVPixelBufferGetPixelFormatType(pb) : v->format, NULL, &other) || !other) return pb;
+    if (VTPixelTransferSessionTransferImage(v->transfer, pb, other)) {
+        CVPixelBufferRelease(other);
+        return pb;
+    }
+    CVPixelBufferRelease(pb);
+    return other;
+}
+
 static void deliver(struct visual_context *v, struct qt_movie *m, int64_t at, const int16_t box[4])
 {
-    int width = v->width > 0 ? v->width : box[3] - box[1], height = v->height > 0 ? v->height : box[2] - box[0];
+    int width = v->buffer_width > 0 ? v->buffer_width : v->width > 0 ? v->width : box[3] - box[1];
+    int height = v->buffer_height > 0 ? v->buffer_height : v->height > 0 ? v->height : box[2] - box[0];
     struct qt_image img;
     if (width <= 0 || height <= 0 || qt_movie_frame_ex(m, at, m->scale, width, height, &img, QT_SELECT_DISPLAY)) return;
-    CVPixelBufferRef pb = pixel_buffer(&img, v->format);
+    CVPixelBufferRef pb = context_buffer(v, &img);
     qt_image_free(&img);
     if (!pb) return;
     if (v->image) CVPixelBufferRelease(v->image);
@@ -703,8 +728,11 @@ static void apply_attributes(struct visual_context *v, CFDictionaryRef attribute
     free(values);
     CFDictionaryRef pixels = CFDictionaryGetValue(v->attributes, kQTVisualContextPixelBufferAttributesKey_value());
     int format;
-    if (pixels && CFGetTypeID(pixels) == CFDictionaryGetTypeID() && number(pixels, kCVPixelBufferPixelFormatTypeKey, &format))
-        v->format = (OSType)format;
+    if (pixels && CFGetTypeID(pixels) == CFDictionaryGetTypeID()) {
+        if (number(pixels, kCVPixelBufferPixelFormatTypeKey, &format)) v->format = (OSType)format;
+        number(pixels, kCVPixelBufferWidthKey, &v->buffer_width);
+        number(pixels, kCVPixelBufferHeightKey, &v->buffer_height);
+    }
     CFDictionaryRef dims = CFDictionaryGetValue(v->attributes, kQTVisualContextTargetDimensionsKey_value());
     if (dims && CFGetTypeID(dims) == CFDictionaryGetTypeID()) {
         number(dims, kQTVisualContextTargetDimensions_WidthKey_value(), &v->width);
@@ -775,6 +803,10 @@ BRIDGE(b_QTVisualContextRelease)
     struct visual_context *v = context_of(A(c, 0));
     if (!v || --v->refs > 0) return;
     if (v->image) CVPixelBufferRelease(v->image);
+    if (v->transfer) {
+        VTPixelTransferSessionInvalidate(v->transfer);
+        CFRelease(v->transfer);
+    }
     if (v->cache) CVOpenGLTextureCacheRelease(v->cache);
     CFRelease(v->attributes);
     v->magic = 0;
@@ -788,7 +820,7 @@ int qt_visual_context_put(uint32_t handle, const struct qt_image *img)
 {
     struct visual_context *v = context_of(handle);
     if (!v || !img) return 0;
-    CVPixelBufferRef pb = pixel_buffer(img, v->format);
+    CVPixelBufferRef pb = context_buffer(v, img);
     if (!pb) return 0;
     if (v->image) CVPixelBufferRelease(v->image);
     v->image = pb;
