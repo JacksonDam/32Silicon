@@ -1,0 +1,56 @@
+focused
+  field: keyb 1
+    window: keyb 1
+      application: keyb 1
+        field: text 2
+        field: 0, "1"
+      application: 0, "1"
+    window: 0, "1"
+  field: 0, "1"
+focused: 0, "1"
+field alone
+  field: keyb 1
+  field: -9874, "1"
+field alone: -9874, "1"
+repeat
+  field: keyb 2
+    window: keyb 2
+      application: keyb 2
+        field: text 2
+        field: 0, "13"
+      application: 0, "13"
+    window: 0, "13"
+  field: 0, "13"
+repeat: 0, "13"
+up
+  field: keyb 3
+    window: keyb 3
+      application: keyb 3
+      application: -9874, "13"
+    window: -9874, "13"
+  field: -9874, "13"
+up: -9874, "13"
+window
+  window: keyb 1
+    application: keyb 1
+      field: text 2
+      field: 0, "134"
+    application: 0, "134"
+  window: 0, "134"
+window: 0, "134"
+application
+  application: keyb 1
+    field: text 2
+    field: 0, "1345"
+  application: 0, "1345"
+application: 0, "1345"
+delete
+  field: keyb 1
+    window: keyb 1
+      application: keyb 1
+        field: text 2
+        field: 0, "134"
+      application: 0, "134"
+    window: 0, "134"
+  field: 0, "134"
+delete: 0, "134"

@@ -79,6 +79,7 @@ struct chain {
 struct ccall {
     struct chain *chain;
     int index;
+    int went_on;
 };
 
 struct ctimer {
@@ -762,7 +763,7 @@ static int32_t run_chain(struct chain *ch, int from, uint32_t event)
         struct step s = ch->steps[k];
         struct ctarget *t = target_for(s.target);
         if (!t) return all ? ch->best : eventNotHandledErr;
-        int32_t status;
+        int32_t status, best = ch->best;
         if (!s.h) {
             uint32_t outer = builtin_options;
             builtin_options = ch->options;
@@ -777,7 +778,14 @@ static int32_t run_chain(struct chain *ch, int from, uint32_t event)
             uint32_t args[3] = {call_ref, event, s.h->user};
             status = (int32_t)(uint32_t)cpu_call(s.h->proc, args, 3);
             handle_drop(call_ref);
+            int went_on = call->went_on;
             free(call);
+            if (went_on) {
+                if (!all) return status;
+                ch->best = best;
+                note_result(ch, status);
+                return ch->best;
+            }
         }
         if (all) {
             note_result(ch, status);
@@ -1432,6 +1440,8 @@ static int32_t application_builtin(uint32_t target, uint32_t event, void *data)
     (void)data;
     struct cevent *e = event_for(event);
     if (!e) return eventNotHandledErr;
+    if (e->cls == kEventClassKeyboard && (e->kind == kEventRawKeyDown || e->kind == kEventRawKeyRepeat))
+        return dispatch_text_input(event);
     if (e->cls == kEventClassCommand && e->kind == kEventCommandProcess) {
         uint32_t command[4];
         command_of(e, command);
@@ -1559,9 +1569,6 @@ static int32_t dispatcher_builtin(uint32_t target, uint32_t event, void *data)
         s32_warn("carbon:   routed to target %08x", destination);
     if (!destination) return noErr;
     int32_t status = carbon_send(event, destination, 0);
-    if (status == eventNotHandledErr && e->cls == kEventClassKeyboard &&
-        (e->kind == kEventRawKeyDown || e->kind == kEventRawKeyRepeat))
-        status = dispatch_text_input(event);
     if (status == eventNotHandledErr && e->cls == kEventClassCommand && e->kind == kEventCommandProcess)
         carbon_menu_command_unhandled(event);
     return status;
@@ -2481,6 +2488,7 @@ BRIDGE(b_CallNextEventHandler)
         R32(c, (uint32_t)eventNotHandledErr);
         return;
     }
+    call->went_on = 1;
     R32(c, (uint32_t)run_chain(call->chain, call->index + 1, A(c, 1)));
 }
 
