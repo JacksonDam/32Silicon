@@ -1,0 +1,12 @@
+the port starts at the window's corner 1 1
+and reaches to the end of the content 1 1
+draws 1
+QuickDraw red
+QuickDraw after the origin moved green
+beside the clip nothing
+a context blue
+below the clip nothing
+the port starts at the window's corner 1 1
+and reaches to the end of the content 1 1
+before: update region empty, views wait 0
+after: update region empty, views wait 1

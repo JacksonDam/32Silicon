@@ -21,6 +21,7 @@ void ctl_port_get_clip(uint32_t port, struct qrgn *out);
 void ctl_port_set_clip(uint32_t port, const struct qrgn *local);
 void ctl_port_visible(uint32_t port, struct qrgn *out);
 void ctl_port_bounds(uint32_t port, int16_t out[4]);
+void ctl_port_reach(uint32_t port, int left, int top);
 int ctl_port_valid(uint32_t port);
 void ctl_erase_region(uint32_t port, const struct qrgn *local);
 CGContextRef ctl_cg_begin(struct ctl_cg *s, uint32_t port, const struct qrgn *clip, int port_clip);

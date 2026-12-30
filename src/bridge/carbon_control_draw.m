@@ -326,11 +326,13 @@ struct render {
 
 static void enter_port(struct render *r, CGPoint origin, const struct qrgn *local)
 {
-    if (!r->port) r->port = ctl_pixels_port(r->cg);
+    if (!r->port) {
+        r->port = ctl_pixels_port(r->cg);
+        ctl_port_reach(r->port, (int)lround(r->content_left), (int)lround(r->content_top));
+    }
     if (!r->port) return;
     ctl_set_current_port(r->port);
-    DG("_SetOrigin", (uint32_t)(int32_t)lround(r->content_left - origin.x),
-       (uint32_t)(int32_t)lround(r->content_top - origin.y));
+    DG("_SetOrigin", (uint32_t)(int32_t)lround(-origin.x), (uint32_t)(int32_t)lround(-origin.y));
     ctl_port_set_clip(r->port, local);
 }
 

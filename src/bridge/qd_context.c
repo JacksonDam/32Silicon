@@ -55,6 +55,12 @@ static CGAffineTransform port_origin(uint32_t port)
         qd_read_rect(port + P_RECT, r);
         return CGAffineTransformMakeTranslation(r[1] - p.bounds[1], p.bounds[2] - r[2]);
     }
+    uint32_t rec = qd_rec(port);
+    if (rec) {
+        int16_t whole[4];
+        qd_read_rect(rec + P_RECT, whole);
+        if (whole[0] < r[0] && whole[2] == r[2]) r[0] = whole[0];
+    }
     return CGAffineTransformMakeTranslation(-r[1], r[0]);
 }
 

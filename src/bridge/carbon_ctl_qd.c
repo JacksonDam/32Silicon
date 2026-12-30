@@ -122,6 +122,17 @@ void ctl_port_bounds(uint32_t port, int16_t out[4])
     else memset(out, 0, 8);
 }
 
+void ctl_port_reach(uint32_t port, int left, int top)
+{
+    uint32_t rec = qd_rec(port);
+    int16_t r[4];
+    if (!rec) return;
+    qd_read_rect(rec + P_RECT, r);
+    r[0] = qd_clamp16(r[0] - top);
+    r[1] = qd_clamp16(r[1] - left);
+    qd_write_rect(rec + P_RECT, r);
+}
+
 void ctl_erase_region(uint32_t port, const struct qrgn *local)
 {
     if (!qd_rec(port) || !local || qrgn_empty(local)) return;
