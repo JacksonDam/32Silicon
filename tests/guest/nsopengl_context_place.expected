@@ -1,0 +1,25 @@
+deferred: no number
+prepareOpenGL: 1, a number, a screen
+ordered in: the view
+nothing marked
+  window displayIfNeeded: the other view
+  content displayIfNeeded: the other view
+  displayIfNeeded: the other view
+  displayIfNeededInRect:: the other view
+  displayIfNeededIgnoringOpacity: the other view
+  displayIfNeededInRectIgnoringOpacity:: the other view
+  taken off, window displayIfNeeded: no view
+  ordered out and in: the other view
+  ordered in later: the other view
+  displayRect: beside it: the other view
+  displayRectIgnoringOpacity: beside it: the other view
+displayed
+  marked, window displayIfNeeded: the view
+  a part marked, window displayIfNeeded: the view
+  marked, displayIfNeeded: the view
+  marked, content displayIfNeededInRect:: the view
+  marked, run loop: the view
+  display: the view
+  content displayRect:: the view
+  window display: the view
+prepareOpenGL: 1

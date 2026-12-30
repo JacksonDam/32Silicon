@@ -1893,7 +1893,10 @@ static NSWindow *front_shown(BOOL key)
 
 static void mark_shown(id window, BOOL visible)
 {
-    if (visible) s32_nsopengl_window_appears(window);
+    if (visible) {
+        s32_window_give_device(window); /* on screen it gets one as it is ordered in, and shows nothing without */
+        s32_nsopengl_window_appears(window);
+    }
     if (!headless_shown) {
         headless_shown = [[NSHashTable weakObjectsHashTable] retain];
         headless_order = [[NSPointerArray weakObjectsPointerArray] retain];
@@ -2002,14 +2005,6 @@ static void order_window(id self, SEL _cmd, NSWindowOrderingMode place, NSIntege
     if (place == NSWindowOut && original_order_window) {
         ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))original_order_window)(self, _cmd, place, other);
     }
-}
-
-/* a deferred window gets its device as it is ordered in, which never happens here, and shows nothing without one */
-static IMP original_init_window;
-
-static id init_window(id self, SEL _cmd, NSRect content, NSWindowStyleMask style, NSBackingStoreType backing, BOOL defer)
-{
-    return ((id (*)(id, SEL, NSRect, NSWindowStyleMask, NSBackingStoreType, BOOL))original_init_window)(self, _cmd, content, style, backing, NO);
 }
 
 static void set_visible(id self, SEL _cmd, BOOL visible)
@@ -2963,7 +2958,6 @@ static void install_headless(void)
     replace(window, @selector(deminiaturize:), (IMP)deminiaturize);
     replace(window, @selector(isMiniaturized), (IMP)is_miniaturized);
     original_order_window = replace(window, @selector(orderWindow:relativeTo:), (IMP)order_window);
-    original_init_window = replace(window, @selector(initWithContentRect:styleMask:backing:defer:), (IMP)init_window);
     original_set_visible = replace(window, @selector(setIsVisible:), (IMP)set_visible);
     replace(window, @selector(isVisible), (IMP)headless_is_visible);
     CFRunLoopObserverRef display = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, 0,

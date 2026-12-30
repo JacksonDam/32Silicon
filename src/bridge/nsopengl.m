@@ -653,9 +653,15 @@ static int is_attached(NSOpenGLView *view)
 /* AppKit marks the layer and takes the mark off the view. */
 static int is_marked(NSView *view) { return [view needsDisplay] || [[view layer] needsDisplay]; }
 
+void s32_window_give_device(NSWindow *window)
+{
+    if ([window windowNumber] <= 0) [window windowRef];
+}
+
 static void attach(NSOpenGLView *view)
 {
     if (is_attached(view)) return;
+    s32_window_give_device([view window]);
     int asked = asked_to_display;
     asked_to_display = 0;
     objc_setAssociatedObject(view, &attaching, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
