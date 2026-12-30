@@ -9,19 +9,27 @@ enum Revoked {
         "payloads/AdobeHelp/InstallAdobeHelp": "7526241761f952e1d744c6d0783af6c6cc45eb3eba74bd64bb2271012af2a8ba",
     ]
 
+    /// Flash makes Windows projectors from these. Only Windows could take their signature off.
+    private static let windows = [
+        "Players/FlashPlayer.exe": "367f4eb201408cdd8cdbad7a3cf78423fd5db85ebb7257334c36779fad0c2fa4",
+        "Players/Release/FlashPlayer.exe": "367f4eb201408cdd8cdbad7a3cf78423fd5db85ebb7257334c36779fad0c2fa4",
+        "Players/Debug/FlashPlayerDebugger.exe": "9cdd2f9f880641ced00c2ade8156e1a5476db258d6b5d2a4a411e6aaddd3139d",
+    ]
+
     /// Setups ask for their disc when a program is missing, so an empty script takes its place.
     static func leaveOut(in folder: URL) throws -> [String] {
-        try installer.keys.sorted().filter { path in
+        try (installer.keys.sorted() + windows.keys.sorted()).filter { path in
             let file = folder.appendingPathComponent(path)
-            guard hash(of: file) == installer[path] else { return false }
+            guard let found = hash(of: file), found == installer[path] ?? windows[path] else { return false }
             try FileManager.default.removeItem(at: file)
+            if windows[path] != nil { return true }
             try Data("#!/bin/sh\nexit 0\n".utf8).write(to: file)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
             return true
         }.map { ($0 as NSString).lastPathComponent }
     }
 
-    /// 32Silicon loads these libraries itself, so they work without a signature. codesign would clear a whole framework in
+    /// 32Silicon loads the libraries itself, and macOS needs no signature on programs for Intel, so all work without one. codesign would clear a whole framework in
     /// place, so it gets a copy of the library alone.
     static func removeSignatures(in bundle: URL) throws -> Int {
         let fileManager = FileManager.default
@@ -83,5 +91,8 @@ enum Revoked {
         7ad0543087504f5d1d413b72d2e42785209fa785a3529bbc4cab24ae1d1c670c Contents/Frameworks/PlugPlug.framework/Versions/A/PlugPlug
         eab1329f2a69a3bb96e15d124af89a3e5da17ba4e5a3bb2336c2915fce7deee4 Contents/Frameworks/UpdaterNotifications.framework/Versions/A/UpdaterNotifications
         2ce7ff92936dbbbb7f9bd4c5b8547f947f7901cdb93c9525c8d58d35515c6e54 Contents/Frameworks/WRServices.framework/Versions/A/WRServices
+        e472ffb6fb34a6085ae0d0e16ea82c0da3660738ebc4fec4770521d1e1f7fcc9 ../Players/Flash Player.app/Contents/MacOS/Flash Player
+        e472ffb6fb34a6085ae0d0e16ea82c0da3660738ebc4fec4770521d1e1f7fcc9 ../Players/Release/Flash Player.app/Contents/MacOS/Flash Player
+        cc46c769bb5fe97099a5159f6afa44e35941994171e0d1acc6e765b1579c5e80 ../Players/Debug/Flash Player Debugger.app/Contents/MacOS/Flash Player Debugger
         """
 }
