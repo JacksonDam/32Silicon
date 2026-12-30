@@ -1387,7 +1387,16 @@ BRIDGE(b_proc_pidpath)
     R32(c, (uint32_t)r);
 }
 BRIDGE(b_proc_listpids) { failed(c, proc_listpids(A(c, 0), A(c, 1), AP(c, 2), (int)A(c, 3))); }
-BRIDGE(b_proc_pidinfo) { failed(c, proc_pidinfo((int)A(c, 0), (int)A(c, 1), (uint64_t)AQ(c, 2), AP(c, 4), (int)A(c, 5))); }
+BRIDGE(b_proc_pidinfo)
+{
+    int pid = (int)A(c, 0), flavor = (int)A(c, 1), r = proc_pidinfo(pid, flavor, (uint64_t)AQ(c, 2), AP(c, 4), (int)A(c, 5));
+    if (r >= (int)sizeof(struct proc_bsdinfo) && (flavor == PROC_PIDTBSDINFO || flavor == PROC_PIDTASKALLINFO)) {
+        struct proc_bsdinfo *info = AP(c, 4); /* the first part of either */
+        info->pbi_flags &= PROC_FLAG_PA_SUSP * 2 - 1;
+        if (pid == getpid()) info->pbi_flags &= ~(uint32_t)PROC_FLAG_LP64;
+    }
+    failed(c, r);
+}
 BRIDGE(b_proc_pidfdinfo) { failed(c, proc_pidfdinfo((int)A(c, 0), (int)A(c, 1), (int)A(c, 2), AP(c, 3), (int)A(c, 4))); }
 BRIDGE(b_proc_regionfilename) { R32(c, (uint32_t)proc_regionfilename((int)A(c, 0), (uint64_t)AQ(c, 1), AP(c, 3), A(c, 4))); }
 BRIDGE(b_proc_libversion) { R32(c, (uint32_t)proc_libversion(AP(c, 0), AP(c, 1))); }

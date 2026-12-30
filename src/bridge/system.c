@@ -2538,6 +2538,16 @@ enum { GUEST_KINFO_PROC_SIZE = 492 };
 static void put32(uint8_t *out, size_t at, uint32_t value) { memcpy(out + at, &value, 4); }
 static void put16(uint8_t *out, size_t at, uint16_t value) { memcpy(out + at, &value, 2); }
 
+/* What a program of 10.6 could see of today's flags. Some mean something else now, and many programs that are opened from the
+   Finder or the Dock have P_CONTINUED, which only one that had been stopped had then: a debugger does that. */
+static uint32_t process_flags(const struct extern_proc *p)
+{
+    static const uint32_t unknown = P_CONTINUED | P_DISABLE_ASLR | P_TRANSLATED | P_DELAYIDLESLEEP | P_RESV6 | P_RESV7 | P_RESV9 |
+                                    P_ADOPTPERSONA | P_RESV11;
+    uint32_t flags = (uint32_t)p->p_flag & ~unknown;
+    return p->p_pid == getpid() ? flags & ~(uint32_t)P_LP64 : flags;
+}
+
 static void guest_kinfo_proc(uint8_t *out, const struct kinfo_proc *kp)
 {
     memset(out, 0, GUEST_KINFO_PROC_SIZE);
@@ -2545,7 +2555,7 @@ static void guest_kinfo_proc(uint8_t *out, const struct kinfo_proc *kp)
     const struct eproc *e = &kp->kp_eproc;
     put32(out, 0, (uint32_t)p->p_un.__p_starttime.tv_sec);
     put32(out, 4, (uint32_t)p->p_un.__p_starttime.tv_usec);
-    put32(out, 16, (uint32_t)p->p_flag);
+    put32(out, 16, process_flags(p));
     out[20] = (uint8_t)p->p_stat;
     put32(out, 24, (uint32_t)p->p_pid);
     put32(out, 28, (uint32_t)p->p_oppid);

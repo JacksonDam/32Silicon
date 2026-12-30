@@ -1,0 +1,6 @@
+this program: 0, 64-bit 0, stopped and continued 0, traced 0, exiting 0, called exec 1, translated 0, reserved 0, TBE 0
+  proc_pidinfo: 1, 64-bit 0, traced 0, exiting 0, unknown 0
+its parent: 0, 64-bit 1, stopped and continued 0, traced 0, exiting 0, called exec 1, translated 0, reserved 0, TBE 0
+  proc_pidinfo: 1, 64-bit 1, traced 0, exiting 0, unknown 0
+continued: 0, 64-bit 0, stopped and continued 0, traced 0, exiting 0, called exec 1, translated 0, reserved 0, TBE 0
+  proc_pidinfo: 1, 64-bit 0, traced 0, exiting 0, unknown 0
