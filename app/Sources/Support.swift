@@ -189,7 +189,7 @@ enum Shell {
         guard let slice = MachOFile.i386Slice(of: data) else {
             throw ToolError("\(destination.lastPathComponent) has no 32-bit Intel code.")
         }
-        try slice.write(to: destination)
+        try (MachOFile.holdsMoreThanPrograms(data) ? data : slice).write(to: destination)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: destination.path)
     }
 }

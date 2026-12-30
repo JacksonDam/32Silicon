@@ -73,6 +73,18 @@ enum MachOFile {
         return nil
     }
 
+    /// Whether a program for several processors is followed by more in its file. A projector keeps its film there and finds it by its place.
+    static func holdsMoreThanPrograms(_ data: Data) -> Bool {
+        guard read32(data, 0, bigEndian: true) == fatMagic else { return false }
+        let count = Int(read32(data, 4, bigEndian: true))
+        guard count > 0, count <= 32, 8 + count * 20 <= data.count else { return false }
+        let end = (0..<count).map { index -> Int in
+            let base = 8 + index * 20
+            return Int(read32(data, base + 8, bigEndian: true)) + Int(read32(data, base + 12, bigEndian: true))
+        }.max() ?? 0
+        return end < data.count && data[(data.startIndex + end)...].contains { $0 != 0 }
+    }
+
     static func i386Slice(of data: Data) -> Data? {
         if read32(data, 0, bigEndian: true) == fatMagic {
             let count = Int(read32(data, 4, bigEndian: true))

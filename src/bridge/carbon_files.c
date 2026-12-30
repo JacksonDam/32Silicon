@@ -621,7 +621,7 @@ static void fill_catalog(uint32_t info, uint32_t which, const char *path, const 
         s32_swap_fields(p + 72, finder, directory ? FOLDER_INFO : FILE_INFO);
         s32_swap_fields(p + 88, finder + 16, directory ? FOLDER_XINFO : FILE_XINFO);
     }
-    uint64_t logical = directory ? 0 : (uint64_t)st->st_size;
+    uint64_t logical = directory ? 0 : (uint64_t)s32_file_size(path, st->st_size);
     uint64_t physical = directory ? 0 : (uint64_t)st->st_blocks * 512;
     memcpy(p + 104, &logical, 8);
     memcpy(p + 112, &physical, 8);
@@ -973,7 +973,7 @@ int s32_open_fork_path(const char *path, int resource, int8_t permission, int *f
     if (stat(path, &st) != 0) return errno_to_oserr(errno);
     if (S_ISDIR(st.st_mode)) return fnfErr;
     char fork[PATH_MAX + 32];
-    snprintf(fork, sizeof(fork), resource ? "%s/..namedfork/rsrc" : "%s", path);
+    snprintf(fork, sizeof(fork), resource ? "%s/..namedfork/rsrc" : "%s", s32_program_file(path));
     int access = permission >= fsCurPerm && permission < fsRdWrShPerm ? permission : 3;
     if (access && access != 1 && s32_is_locked(&st)) return permErr;
     int flags = access == 1 ? O_RDONLY : access == 2 ? O_WRONLY : O_RDWR;

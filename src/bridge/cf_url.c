@@ -413,7 +413,7 @@ static CFURLRef copy_mapped(CFURLRef url, const char *(*map)(const char *))
                                                    (CFIndex)strlen(mapped), false);
 }
 
-CFURLRef cf_copy_system_file_url(CFURLRef url) { return copy_mapped(url, s32_system_file); }
+CFURLRef cf_copy_system_file_url(CFURLRef url) { return copy_mapped(url, s32_read_file); }
 CFURLRef cf_copy_new_file_url(CFURLRef url) { return copy_mapped(url, s32_new_file); }
 
 BRIDGE(b_CFURLCreateDataAndPropertiesFromResource)

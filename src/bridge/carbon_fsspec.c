@@ -624,7 +624,7 @@ static void fill_file_lengths(uint32_t pb, const char *path, const struct stat *
 {
     uint64_t rsrc = s32_resource_fork_size(path);
     gw16(pb + 52, 0);
-    gw32(pb + 54, pin32((uint64_t)st->st_size));
+    gw32(pb + 54, pin32((uint64_t)s32_file_size(path, st->st_size)));
     gw32(pb + 58, pin32((uint64_t)st->st_blocks * 512));
     gw16(pb + 62, 0);
     gw32(pb + 64, pin32(rsrc));

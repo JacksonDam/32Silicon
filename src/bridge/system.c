@@ -1583,7 +1583,7 @@ const char *s32_system_file(const char *path)
 
 BRIDGE(b_open)
 {
-    int r = open((A(c, 1) & (O_CREAT | O_TRUNC) ? s32_new_file : s32_system_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
+    int r = open((A(c, 1) & (O_CREAT | O_TRUNC) ? s32_new_file : s32_read_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
@@ -1878,11 +1878,11 @@ void s32_stat_out(uint32_t address, const struct stat *s, int wide)
         fail_errno(c, r);                                \
     }
 
-STAT_BRIDGE(b_stat, stat(s32_system_file(AS(c, 0)), &s), stat_out)
-STAT_BRIDGE(b_lstat, s32_lstat(s32_system_file(AS(c, 0)), &s), stat_out)
+STAT_BRIDGE(b_stat, stat(s32_read_file(AS(c, 0)), &s), stat_out)
+STAT_BRIDGE(b_lstat, s32_lstat(s32_read_file(AS(c, 0)), &s), stat_out)
 STAT_BRIDGE(b_fstat, fstat((int)A(c, 0), &s), stat_out)
-STAT_BRIDGE(b_stat64, stat(s32_system_file(AS(c, 0)), &s), stat64_out)
-STAT_BRIDGE(b_lstat64, s32_lstat(s32_system_file(AS(c, 0)), &s), stat64_out)
+STAT_BRIDGE(b_stat64, stat(s32_read_file(AS(c, 0)), &s), stat64_out)
+STAT_BRIDGE(b_lstat64, s32_lstat(s32_read_file(AS(c, 0)), &s), stat64_out)
 STAT_BRIDGE(b_fstat64, fstat((int)A(c, 0), &s), stat64_out)
 
 static void stat_at(struct gcall *c, void (*out)(uint32_t, const struct stat *))
@@ -1900,15 +1900,15 @@ static int statx_call(struct gcall *c, int kind)
     struct stat s;
     int r;
     if (!A(c, 2)) {
-        r = kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(s32_system_file(AS(c, 0)), &s) : stat(s32_system_file(AS(c, 0)), &s);
+        r = kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(s32_read_file(AS(c, 0)), &s) : stat(s32_read_file(AS(c, 0)), &s);
     } else {
         filesec_t fsec = handle_host(A(c, 2));
         if (!fsec) {
             errno = EINVAL;
             r = -1;
         } else {
-            r = kind == 2 ? fstatx_np((int)A(c, 0), &s, fsec) : kind == 1 ? lstatx_np(s32_system_file(AS(c, 0)), &s, fsec)
-                                                                         : statx_np(s32_system_file(AS(c, 0)), &s, fsec);
+            r = kind == 2 ? fstatx_np((int)A(c, 0), &s, fsec) : kind == 1 ? lstatx_np(s32_read_file(AS(c, 0)), &s, fsec)
+                                                                         : statx_np(s32_read_file(AS(c, 0)), &s, fsec);
         }
     }
     if (!r) stat64_out(A(c, 1), &s);

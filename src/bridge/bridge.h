@@ -260,6 +260,9 @@ void s32_bridge_on_main(struct gcall *c, bridge_fn fn);
 #define ON_MAIN(name) static void name##_main(struct gcall *c) { s32_bridge_on_main(c, name); }
 const char *s32_system_file(const char *path);
 const char *s32_new_file(const char *path);  /* the same for a path where something may be made */
+const char *s32_read_file(const char *path); /* and for one whose content is asked for */
+const char *s32_program_file(const char *path);
+int64_t s32_file_size(const char *path, int64_t size); /* size, or that of the program in whose place the runtime stands */
 const char *s32_old_path(const char *path);
 const char *s32_library_file(const char *path, char *out, size_t size);
 void s32_library_ready(const char *path);

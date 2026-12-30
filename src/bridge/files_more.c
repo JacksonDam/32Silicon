@@ -340,11 +340,11 @@ static void statx(struct gcall *c, int kind)
     filesec_t fs;
     if (!with_filesec(c, 2, &fs)) return;
     struct stat s;
-    int r = !fs ? (kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(s32_system_file(AS(c, 0)), &s)
-                                                                 : stat(s32_system_file(AS(c, 0)), &s))
+    int r = !fs ? (kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(s32_read_file(AS(c, 0)), &s)
+                                                                 : stat(s32_read_file(AS(c, 0)), &s))
             : kind == 2 ? fstatx_np((int)A(c, 0), &s, fs)
-            : kind == 1 ? lstatx_np(s32_system_file(AS(c, 0)), &s, fs)
-                        : statx_np(s32_system_file(AS(c, 0)), &s, fs);
+            : kind == 1 ? lstatx_np(s32_read_file(AS(c, 0)), &s, fs)
+                        : statx_np(s32_read_file(AS(c, 0)), &s, fs);
     if (!r) s32_stat_out(A(c, 1), &s, 0);
     fail(c, r);
 }

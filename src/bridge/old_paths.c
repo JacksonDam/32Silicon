@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "../loader/loader.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -77,6 +78,27 @@ const char *s32_old_path(const char *path)
     ++turn;
     return out;
 }
+
+/* A patched program has the runtime at its path. A program that reads its file, like a projector with its film at the end, is to
+   find itself there. */
+const char *s32_program_file(const char *path)
+{
+    const char *shown = loader_process.executable_path, *image = loader_main ? loader_main->path : NULL;
+    if (!path || !shown || !image || !strcmp(shown, image)) return path;
+    const char *name = strrchr(path, '/'), *known = strrchr(shown, '/');
+    if (strcmp(name ? name + 1 : path, known ? known + 1 : shown)) return path;
+    struct stat a, b;
+    return stat(path, &a) == 0 && stat(shown, &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev ? image : path;
+}
+
+int64_t s32_file_size(const char *path, int64_t size)
+{
+    const char *program = s32_program_file(path);
+    struct stat st;
+    return program != path && stat(program, &st) == 0 ? st.st_size : size;
+}
+
+const char *s32_read_file(const char *path) { return s32_program_file(s32_system_file(path)); }
 
 const char *s32_new_file(const char *path)
 {

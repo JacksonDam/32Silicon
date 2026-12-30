@@ -458,6 +458,95 @@ def check_shell(shop):
         print(f'{name} app with helpers passed')
 
 
+PROJECTOR = r'''// sdk: 10.6
+#include <Carbon/Carbon.h>
+#include <mach-o/dyld.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+/* the last eight bytes are a mark and where the film begins */
+static void film(const char *how, FILE *f, long size)
+{
+    unsigned char end[8];
+    char text[16] = "";
+    if (f && !fseek(f, -8, SEEK_END) && fread(end, 1, 8, f) == 8 && !memcmp(end, "FILM", 4)) {
+        fseek(f, end[4] << 24 | end[5] << 16 | end[6] << 8 | end[7], SEEK_SET);
+        fread(text, 1, 7, f);
+    }
+    if (f && !size) fseek(f, 0, SEEK_END), size = ftell(f);
+    printf("%s: \"%s\" of %ld\n", how, text, size);
+    if (f) fclose(f);
+}
+int main(int argc, char **argv)
+{
+    char path[2048];
+    uint32_t size = sizeof(path);
+    struct stat st;
+    _NSGetExecutablePath(path, &size);
+    film("stdio", fopen(path, "rb"), !stat(path, &st) ? (long)st.st_size : -1);
+    FSRef ref;
+    HFSUniStr255 data;
+    SInt16 fork = 0;
+    FSCatalogInfo info;
+    unsigned char end[8] = "";
+    FSGetDataForkName(&data);
+    int err = FSPathMakeRef((UInt8 *)path, &ref, NULL);
+    if (!err) err = FSGetCatalogInfo(&ref, kFSCatInfoDataSizes, &info, NULL, NULL, NULL);
+    if (!err) err = FSOpenFork(&ref, data.length, data.unicode, fsRdPerm, &fork);
+    if (!err) err = FSReadFork(fork, fsFromLEOF, -8, 8, end, NULL);
+    printf("file manager: %d, the mark %d, of %d\n", err, !memcmp(end, "FILM", 4), (int)info.dataLogicalSize);
+    if (argc > 1) printf("%s\n", argv[1]);
+    return 0;
+}
+'''
+
+
+def check_projector(shop):
+    """a program that reads what follows it in its file finds it there, wherever the program is and however it was built"""
+    thin = shop.build('projector', PROJECTOR).read_bytes()
+    header = struct.pack('>7I', 0xcafebabe, 1, 7, 3, 4096, len(thin), 12)
+    fat = header.ljust(4096, b'\0') + thin
+    script = '#include <stdio.h>\n#include <stdlib.h>\n#include <libgen.h>\n#include <string.h>\n' \
+             'int main(int argc, char **argv) { char s[4096]; snprintf(s, 4096, "cd \'%s\' && ./Second && ../Resources/bin/third ' \
+             '&& ../Resources/Inner.app/Contents/MacOS/Inner", dirname(argv[0])); return system(s); }\n'
+    starter = shop.build('starter', script)
+    for name, program in (('Thin', thin), ('Fat', fat), ('Padded', fat + b'\0' * 500)):
+        whole = program + b'the film' + b'FILM' + struct.pack('>I', len(program))
+        film = shop.root / 'film'
+        film.write_bytes(whole)
+        film.chmod(0o755)
+        expected = f'stdio: "the fil" of {len(whole)}\nfile manager: 0, the mark 1, of {len(whole)}\n'
+        contents, helpers = shop.app('Film' + name, film), shop.app('Films' + name, starter)
+        shutil.copy2(film, helpers / 'MacOS/Second')
+        (helpers / 'Resources/bin').mkdir(parents=True)
+        shutil.copy2(film, helpers / 'Resources/bin/third')
+        inner = helpers / 'Resources/Inner.app/Contents'
+        (inner / 'MacOS').mkdir(parents=True)
+        shutil.copy2(film, inner / 'MacOS/Inner')
+        plist(inner / 'Info.plist', CFBundleIdentifier='example.s32.film', CFBundleExecutable='Inner', CFBundlePackageType='APPL')
+        loose = shop.common / ('Loose' + name)
+        loose.mkdir()
+        shutil.copy2(film, loose / 'film_osx')
+        for what, app, count in (('app', contents, 1), ('app with helpers', helpers, 3)):
+            exported = shop.root / f'{app.parent.stem} exported.app'
+            shop.run(TOOL, '--export', app.parent, exported)
+            shop.run(TOOL, '--patch', app.parent)
+            for how, path in (('patched', app / 'MacOS/Game'), ('exported', exported / f'Contents/MacOS/{exported.stem}')):
+                actual = shop.run(path)
+                if actual != expected * count:
+                    raise SystemExit(f'{name}, {how} {what} printed\n{actual}instead of\n{expected * count}')
+        shop.run(TOOL, '--patch', loose / 'film_osx')
+        if shop.run(loose / 'film_osx') != expected:
+            raise SystemExit(f'{name}, the loose program does not find its film')
+        shop.run(TOOL, '--restore', loose / 'film_osx')
+        shop.run(TOOL, '--restore', contents.parent)
+        shop.run(TOOL, '--restore', helpers.parent)
+        for path in (loose / 'film_osx', contents / 'MacOS/Game', helpers / 'MacOS/Second', helpers / 'Resources/bin/third', inner / 'MacOS/Inner'):
+            if path.read_bytes() != whole:
+                raise SystemExit(f'{name}: {path} is not whole after a restore')
+    print('programs with a film at their end passed')
+
+
 CLOSES = r'''#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -883,7 +972,7 @@ def check_launch_folder(shop):
 
 
 def main():
-    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_settings, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

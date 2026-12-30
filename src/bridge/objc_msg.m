@@ -1769,7 +1769,7 @@ static id system_file_argument(id value)
     }
     if (![value isKindOfClass:[NSString class]]) return nil;
     const char *path = [(NSString *)value fileSystemRepresentation];
-    const char *mapped = s32_system_file(path);
+    const char *mapped = s32_read_file(path);
     return mapped && mapped != path ? [NSString stringWithUTF8String:mapped] : nil;
 }
 

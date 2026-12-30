@@ -208,7 +208,7 @@ BRIDGE(b_FSIterateForks)
     if (S_ISDIR(st.st_mode) && index == 0) index = 1;
     if (index > 1 || (index == 1 && !has_resource)) FAIL(c, errFSNoMoreItems);
     store_fork_name(A(c, 2), index == 1);
-    uint64_t size = index ? rsize : (uint64_t)st.st_size;
+    uint64_t size = index ? rsize : (uint64_t)s32_file_size(path, st.st_size);
     uint64_t physical = index ? (rsize + 4095) & ~(uint64_t)4095 : (uint64_t)st.st_blocks * 512;
     if (A(c, 3)) put64(A(c, 3), size);
     if (A(c, 4)) put64(A(c, 4), physical);
