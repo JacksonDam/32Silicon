@@ -380,6 +380,26 @@ static void evloop_wake(struct evloop *l)
     pthread_mutex_unlock(&events_lock);
 }
 
+/* A movement that takes the place of an earlier one covers the way of both. */
+static void add_mouse_delta(uint32_t event, uint32_t earlier)
+{
+    float sum[2] = {0, 0};
+    for (int k = 0; k < 2; ++k) {
+        float part[2];
+        NSEvent *native = event_for(k ? earlier : event)->native;
+        if (carbon_event_get_param(k ? earlier : event, kEventParamMouseDelta, typeHIPoint, 8, part)) {
+            sum[0] += part[0];
+            sum[1] += part[1];
+        } else if (native) {
+            sum[0] += (float)[native deltaX];
+            sum[1] += (float)[native deltaY];
+        } else {
+            return;
+        }
+    }
+    carbon_event_set_param(event, kEventParamMouseDelta, typeHIPoint, 8, sum);
+}
+
 static void queue_insert(struct evloop *l, uint32_t event)
 {
     struct cevent *e = event_for(event);
@@ -399,6 +419,7 @@ static void queue_insert(struct evloop *l, uint32_t event)
     struct cevent *prev = coalescing && is_coalescable(e) && at > 0 ? event_for(l->events[at - 1]) : NULL;
     if (prev && prev->cls == e->cls && prev->kind == e->kind && prev->priority == e->priority) {
         uint32_t old = l->events[at - 1];
+        add_mouse_delta(event, old);
         prev->queued = 0;
         l->events[at - 1] = event;
         carbon_event_release(old);
