@@ -168,7 +168,6 @@ openal_capture: better ^reading after the stop:
 cf_text_more: version ^style [02] |^date 1 |^own date
 cf_urls_more: version ^(moved|bookmark of missing):
 url_parameters: version ^  absolute http://(h;p|base/one/;p) 
-libc_leftovers: version ^\t0 : (<CFString>|key)
 cf_objects: version ^(localizations|NSCocoaErrorDomain:|malloc zone)
 malloc_large: better ^trouble with it
 malloc_reuse: better ^smaller blocks are empty

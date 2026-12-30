@@ -14,7 +14,7 @@ CFShow: plain
 )}
 <CFBasicHash>{type = immutable dict, count = 1,
 entries =>
-	0 : key = <CFNumber>{value = +7, type = kCFNumberSInt32Type}
+	0 : <CFString>{contents = "key"} = <CFNumber>{value = +7, type = kCFNumberSInt32Type}
 }
 pattern 0123456789abcdef0123456789abcdef01234 ee
 lockf 0, other 0 0, other -1 35, other -1 35, other -1 22, unlock 0
