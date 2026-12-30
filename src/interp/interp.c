@@ -4067,8 +4067,10 @@ void interp_run(struct icpu *c)
 /* Interprets the first instructions of a thread that another one waits for, which is sooner than translating them. */
 __attribute__((noinline)) void interp_run_begin(struct icpu *c)
 {
-    enum { MOST = 4096 };
+    enum { MOST = 4096, CALLS = 64 };
     struct ithread *t = TH(c);
+    uint32_t entered[CALLS] = {c->eip};
+    unsigned calls = 1;
     c->level->placed = 1;
     place_save(c->level->at);
     for (int k = 0; k < MOST && c->eip < STUB_BASE; ++k) {
@@ -4079,9 +4081,14 @@ __attribute__((noinline)) void interp_run_begin(struct icpu *c)
         if (length <= 0) interp_raise(c, EXC_UD, length == -2 ? 0x67 : 0);
         c->eip = in.next;
         exec(c, &in);
+        if (in.op == 0xe8 || (in.op == 0xff && in.reg == 2)) entered[calls++ % CALLS] = c->eip;
     }
     c->level->placed = 0;
     cpu_begun(t->owner);
+#if S32_JIT
+    /* the translator reads a function when it translates its start, which it does not see of these */
+    for (unsigned k = 0; t->jit_on && k < CALLS && k < calls; ++k) pv_function(entered[k]);
+#endif
 }
 
 static void state_get(struct icpu *c, struct cpu_state *s)
