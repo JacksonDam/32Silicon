@@ -1,0 +1,13 @@
+before: visible 0 0 300 200 from the port's corner
+handler starts: visible 20 10 80 50 from the port's corner
+second update: visible 20 10 80 50 from the port's corner
+second update over: visible 20 10 80 50 from the port's corner
+after: visible 0 0 300 200 from the port's corner
+draws 1, inside 1, outside 0
+handler starts: visible 150 100 250 140 from the port's corner
+second update: visible 150 100 250 140 from the port's corner
+second update over: visible 150 100 250 140 from the port's corner
+after another: visible 0 0 300 200 from the port's corner
+draws 2, inside 1, outside 0
+moved during the update: visible 20 10 80 50 from the port's corner
+restored: visible 0 0 300 200 from the port's corner
