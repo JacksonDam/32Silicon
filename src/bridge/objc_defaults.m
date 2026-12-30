@@ -89,7 +89,9 @@ static int old_archive(NSCoder *coder)
     return ![coder allowsKeyedCoding] || ![coder containsValueForKey:@"NSControlSize"];
 }
 
-static id (*table_decode)(id, SEL, id), (*outline_decode)(id, SEL, id), (*header_decode)(id, SEL, id), (*text_decode)(id, SEL, id);
+static id (*table_decode)(id, SEL, id), (*outline_decode)(id, SEL, id), (*header_decode)(id, SEL, id), (*text_decode)(id, SEL, id),
+    (*combo_decode)(id, SEL, id), (*column_decode)(id, SEL, id);
+static __thread int decoding_combo;
 static char header_height;
 
 static id decode_header(id self, SEL _cmd, NSCoder *coder)
@@ -121,6 +123,25 @@ static id decode_outline(id self, SEL _cmd, NSCoder *coder)
     return view;
 }
 
+/* the list of an old nib's combo box has a column with a number as its identifier, which AppKit takes for text */
+static id decode_combo(id self, SEL _cmd, NSCoder *coder)
+{
+    ++decoding_combo;
+    @try {
+        return combo_decode(self, _cmd, coder);
+    } @finally {
+        --decoding_combo;
+    }
+}
+
+static id decode_column(id self, SEL _cmd, NSCoder *coder)
+{
+    NSTableColumn *column = column_decode(self, _cmd, coder);
+    if (decoding_combo && column && ![[column identifier] isKindOfClass:[NSString class]])
+        [column setIdentifier:[[column identifier] description] ?: @""];
+    return column;
+}
+
 static id decode_text(id self, SEL _cmd, NSCoder *coder)
 {
     NSTextView *view = text_decode(self, _cmd, coder);
@@ -150,6 +171,8 @@ void objc_defaults_install(void)
     table_decode = (id(*)(id, SEL, id))hook_decoder("NSTableView", (IMP)decode_table);
     outline_decode = (id(*)(id, SEL, id))hook_decoder("NSOutlineView", (IMP)decode_outline);
     header_decode = (id(*)(id, SEL, id))hook_decoder("NSTableHeaderView", (IMP)decode_header);
+    combo_decode = (id(*)(id, SEL, id))hook_decoder("NSComboBoxCell", (IMP)decode_combo);
+    column_decode = (id(*)(id, SEL, id))hook_decoder("NSTableColumn", (IMP)decode_column);
     text_decode = (id(*)(id, SEL, id))hook_decoder("NSTextView", (IMP)decode_text);
 }
 
