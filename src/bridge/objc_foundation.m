@@ -2699,6 +2699,7 @@ static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictio
         objc_setAssociatedObject(self, &full_screen_state, @1, OBJC_ASSOCIATION_RETAIN);
         if (content) objc_setAssociatedObject(window, &full_screen_content, self, OBJC_ASSOCIATION_RETAIN);
     }
+    s32_display_check_cover();
     return entered;
 }
 
@@ -2715,6 +2716,7 @@ static void exit_full_screen(NSView *self, SEL _cmd, NSDictionary *options)
     restore_full_screen_mode(self);
     if (source && [source contentView] != self) [source setContentView:self];
     forget_full_screen(self, source);
+    s32_display_check_cover();
 }
 
 int objc_full_screen_state(id view)

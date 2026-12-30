@@ -639,12 +639,18 @@ void carbon_script_key_change(int key)
     suspend_active(!key);
 }
 
+static void host_ordered(void)
+{
+    host_syncing = 0;
+    s32_display_check_cover();
+}
+
 static void host_make_key(struct cwindow *w)
 {
     if (s32_headless() || !w || !w->visible || !w->ns) return;
     host_syncing = 1;
     [w->ns makeKeyAndOrderFront:nil];
-    host_syncing = 0;
+    host_ordered();
 }
 
 static void set_active(struct cwindow *w)
@@ -736,7 +742,7 @@ void carbon_window_select(struct cwindow *w)
         host_syncing = 1;
         if (takes_activation(w) && (w->activation_scope != SCOPE_ALL || w->ref == active_window)) [w->ns makeKeyAndOrderFront:nil];
         else [w->ns orderFront:nil];
-        host_syncing = 0;
+        host_ordered();
     }
 }
 
@@ -1370,7 +1376,7 @@ static void host_order_front(struct cwindow *w, int key)
     host_syncing = 1;
     if (key) [w->ns makeKeyAndOrderFront:nil];
     else [w->ns orderFront:nil];
-    host_syncing = 0;
+    host_ordered();
 }
 
 static void host_order_shown(struct cwindow *w, int key)
@@ -1392,7 +1398,7 @@ static void host_order_shown(struct cwindow *w, int key)
     }
     host_syncing = 1;
     [w->ns orderWindow:NSWindowBelow relativeTo:[above->ns windowNumber]];
-    host_syncing = 0;
+    host_ordered();
 }
 
 static void show_window(struct cwindow *w, int activate)
@@ -1447,7 +1453,7 @@ static void send_hiding(struct cwindow *w)
     if (!s32_headless()) {
         host_syncing = 1;
         [w->ns orderOut:nil];
-        host_syncing = 0;
+        host_ordered();
     }
     if (focus_window == w->ref) set_focus(active_window == w->ref ? 0 : carbon_active_window());
     if (carbon_window(w->ref)) carbon_send_window_event(w->ref, kEventWindowHidden);
@@ -1964,6 +1970,7 @@ static void window_teardown(struct hiobject *o)
     [w->ns close];
     [w->ns release];
     w->ns = nil;
+    s32_display_check_cover();
     w->container = w->content = nil;
     if (focus_window == ref) focus_window = 0;
     qt_forget_port(w->port);
