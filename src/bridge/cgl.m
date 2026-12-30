@@ -2771,12 +2771,29 @@ BRIDGE(b_CGLSetOption)
 BRIDGE(b_CGLSetGlobalOption) { R32(c, (uint32_t)s32_cgl_set_option((int)A(c, 0), AP(c, 1))); }
 BRIDGE(b_CGLGetGlobalOption) { R32(c, (uint32_t)s32_cgl_get_option((int)A(c, 0), AP(c, 1))); }
 
+enum { RI_MAGIC = 0x53334c52, RI_SORTED = 16 };
+
 struct renderer_info {
     uint32_t magic;
     CGLRendererInfoObj host;
+    GLint count, order[RI_SORTED];
 };
 
-enum { RI_MAGIC = 0x53334c52 };
+/* The accelerated ones first: Civilization IV counts them all, but uses only those at the even places. */
+static void sort_renderers(struct renderer_info *r, GLint count)
+{
+    const char *imitate = getenv("S32_TEST_RENDERERS");
+    int reversed = imitate && !strcmp(imitate, "reversed");
+    r->count = count < RI_SORTED ? count : RI_SORTED;
+    GLint n = 0;
+    for (int accelerated = 1; accelerated >= 0; --accelerated) {
+        for (GLint k = 0; k < r->count; ++k) {
+            GLint index = reversed ? r->count - 1 - k : k, value = 0;
+            CGLDescribeRenderer(r->host, index, kCGLRPAccelerated, &value);
+            if (!value == !accelerated) r->order[n++] = index;
+        }
+    }
+}
 
 uint32_t s32_cgl_query_renderers(uint32_t display_mask, GLint *count)
 {
@@ -2788,6 +2805,7 @@ uint32_t s32_cgl_query_renderers(uint32_t display_mask, GLint *count)
     struct renderer_info *r = calloc(1, sizeof(*r));
     r->magic = RI_MAGIC;
     r->host = info;
+    sort_renderers(r, *count);
     return handle_for_opaque(r);
 }
 
@@ -2801,6 +2819,7 @@ CGLError s32_cgl_describe_renderer(uint32_t handle, GLint index, int32_t propert
 {
     struct renderer_info *r = renderer_arg(handle);
     if (!r) return kCGLBadRendererInfo;
+    if (index >= 0 && index < r->count) index = r->order[index];
     *value = 0;
     switch (property) {
     case kCGLRPVideoMemory: case kCGLRPTextureMemory:

@@ -1,0 +1,4 @@
+CGL: accelerated at even places as often as anywhere 1
+CGL: the first is accelerated 1, the last is not 1
+CGL: a place after the last one is refused 1
+AGL: the first is accelerated 1
