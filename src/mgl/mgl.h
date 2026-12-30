@@ -164,6 +164,8 @@ struct mgl_texture {
     GLenum storage_hint;
     struct mgl_kept *kept;
     int drawn; /* the GPU may have written to it, other than by an upload */
+    struct mgl_shown *shown; /* another context's surface */
+    struct mgl_picture *picture;
 };
 
 struct mgl_sampler {
@@ -507,6 +509,8 @@ struct mgl_ctx {
     char gpu_label[1024];
     unsigned gpu_label_len, gpu_index;
     int worker_off;
+    int tied; /* by a surface and a texture that shows it, to another context */
+    struct mgl_shown *shown;
     uint32_t sh_array, sh_vao, sh_element;
     int sh_element_known;
     uint64_t sh_client, sh_enabled;
@@ -629,6 +633,7 @@ static inline int mgl_w_on(void)
     return ctx && ctx->worker && !ctx->worker_off;
 }
 void mgl_w_start(struct mgl_ctx *ctx);
+void mgl_w_leave(struct mgl_ctx *ctx, const char *why);
 struct gcall;
 typedef void (*mgl_w_fn)(struct gcall *c, const void *data);
 void mgl_w_put(mgl_w_fn fn, struct gcall *c, int nargs, const void *data, size_t size);
@@ -752,6 +757,15 @@ int mgl_target_slot(GLenum target);
 struct mgl_texture *mgl_new_texture(struct mgl_ctx *ctx, uint32_t name, GLenum target);
 void mgl_release_texture(struct mgl_ctx *ctx, struct mgl_texture *t);
 int mgl_texture_complete(struct mgl_texture *t);
+struct mgl_texture *mgl_define_image(struct mgl_ctx *ctx, GLenum target, GLenum internal, GLsizei w, GLsizei h);
+void mgl_texture_channels(struct mgl_texture *t);
+void mgl_textures_changed(void);
+void mgl_texture_follow(struct mgl_ctx *ctx, struct mgl_texture *t);
+void mgl_texture_unfollow(struct mgl_ctx *ctx, struct mgl_texture *t);
+int mgl_surface_texture(struct mgl_ctx *ctx, GLenum target, GLenum internal, struct mgl_ctx *surface);
+void mgl_shown_draw(struct mgl_ctx *ctx);
+void mgl_shown_ready(struct mgl_ctx *ctx);
+void mgl_shown_release(struct mgl_shown *s);
 void mgl_texture_retire(struct mgl_ctx *ctx, struct mgl_texture *t);
 void mgl_texture_retire_metal(struct mgl_ctx *ctx, struct mgl_texture *t);
 struct mgl_texture *mgl_renderbuffer(struct mgl_ctx *ctx, GLuint name);

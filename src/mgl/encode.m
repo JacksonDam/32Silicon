@@ -977,6 +977,13 @@ static void demote(struct mgl_ctx *ctx, const char *why)
     mgl_log("context leaves the gl worker thread: %s", why);
 }
 
+void mgl_w_leave(struct mgl_ctx *ctx, const char *why)
+{
+    if (!ctx->worker) return;
+    if (!ctx->worker_off) demote(ctx, why);
+    ctx->w_rest = 0;
+}
+
 void mgl_w_note_buffer(uint32_t target, uint32_t name)
 {
     struct mgl_ctx *ctx = mgl_current;

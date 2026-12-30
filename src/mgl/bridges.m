@@ -68,6 +68,7 @@ void *s32_mgl_sync(void)
     CGLContextObj host = CGLGetCurrentContext();
     unsigned generation = s32_cgl_generation();
     if (host != seen.host || generation != seen.generation) {
+        if (mgl_current && mgl_current->tied && mgl_current->imm_pending) mgl_imm_flush(mgl_current);
         seen.host = host;
         seen.generation = generation;
         seen.current = &mgl_current;
@@ -909,7 +910,7 @@ void s32_mgl_threads(void *opaque)
 {
     struct mgl_ctx *ctx = opaque;
     const char *text = getenv("S32_MGL_THREADED");
-    if (ctx->exec || ctx->worker || (text && atoi(text) == 0) || getenv("S32_MGL_PASS_DUMP")) return;
+    if (ctx->tied || ctx->exec || ctx->worker || (text && atoi(text) == 0) || getenv("S32_MGL_PASS_DUMP")) return;
     if (ctx->imm_pending) mgl_imm_flush(ctx);
     mgl_finish(ctx);
     if (text && atoi(text) == 1) ctx->exec = mgl_exec_create(ctx->share->queue);
@@ -1037,6 +1038,30 @@ void s32_mgl_tex_image(void *opaque, GLenum target, int level, GLenum internal, 
     ctx->transfer_touched = transfer;
     ctx->unpack_buffer = unpack;
     mgl_current = previous;
+}
+
+int s32_mgl_surface_texture(void *opaque, GLenum target, GLenum internal, void *surface)
+{
+    struct mgl_ctx *previous = mgl_current, *ctx = opaque;
+    mgl_w_drain(ctx);
+    mgl_current = ctx;
+    mgl_imm_sync();
+    int made = mgl_surface_texture(ctx, target, internal, surface);
+    mgl_current = previous;
+    return made;
+}
+
+/* a single-buffered surface shows what is drawn at the next glFlush */
+void s32_mgl_show(void *opaque)
+{
+    struct mgl_ctx *ctx = opaque;
+    if (!ctx->shown) return;
+    @autoreleasepool {
+        if (ctx->imm_pending) mgl_imm_flush(ctx);
+        mgl_shown_draw(ctx);
+        mgl_flush(ctx);
+        mgl_shown_ready(ctx);
+    }
 }
 
 int mgl_surface_image(struct mgl_ctx *ctx, GLenum target, GLenum internal, GLsizei w, GLsizei h, IOSurfaceRef surface, GLuint plane);

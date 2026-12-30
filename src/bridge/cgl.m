@@ -15,6 +15,7 @@
 #include "glcontext.h"
 #include "../record.h"
 #include "handles.h"
+#include "surface_texture.h"
 #include "window.h"
 #include "window_surface.h"
 #include "../log.h"
@@ -50,6 +51,7 @@ struct cgl_pf {
     GLint screens;
     int fullscreen;
     int offscreen;
+    int alpha; /* whether the program asked for it */
     int refs;
     uint32_t handle;
 };
@@ -237,6 +239,8 @@ struct cgl_ctx {
     int surface_size[2], pixel_size[2], covers_screen;
     int whole[2], whole_on;
     int swap_interval;
+    int opaque; /* its pixel format was asked for without alpha */
+    uint32_t surface_id;
     struct cgl_ctx *next;
 };
 
@@ -261,6 +265,8 @@ void *s32_mgl_device(void *ctx);
 void s32_mgl_single_buffered(void *ctx);
 void s32_mgl_format(void *ctx, int depth, int stencil, int accumulation, int auxiliary);
 void s32_mgl_copy_state(void *source, void *target, unsigned mask);
+int s32_mgl_surface_texture(void *ctx, GLenum target, GLenum internal, void *surface);
+void s32_mgl_show(void *ctx);
 #endif
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
@@ -1327,14 +1333,96 @@ static void copy_out(struct cgl_ctx *ctx)
 
 static void present(struct cgl_ctx *ctx);
 
+/* textures that show another context's surface */
+
+static struct s32_surface_source surface_source(struct cgl_ctx *ctx)
+{
+    if (ctx->vdf_pending) with_current(ctx, ^{ vdf_build(ctx); });
+    if (ctx->kind == DRAWABLE_VDF || ctx->scaled)
+        return (struct s32_surface_source){ctx->vdf.fbo, GL_COLOR_ATTACHMENT0_EXT, ctx->vdf.width, ctx->vdf.height};
+    GLint doubled = 1, enabled = 0, backing[2] = {0, 0};
+    CGLDescribePixelFormat(CGLGetPixelFormat(ctx->host), 0, kCGLPFADoubleBuffer, &doubled);
+    if (CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) || !enabled ||
+        CGLGetParameter(ctx->host, kCGLCPSurfaceBackingSize, backing) || backing[0] <= 0 || backing[1] <= 0) {
+        backing[0] = ctx->view_size[0];
+        backing[1] = ctx->view_size[1];
+    }
+    if (ctx->kind == DRAWABLE_NONE && !ctx->external) backing[0] = backing[1] = 0;
+    return (struct s32_surface_source){0, doubled ? GL_BACK : GL_FRONT, backing[0], backing[1]};
+}
+
+static int single_buffered(struct cgl_ctx *ctx)
+{
+    GLint doubled = 1;
+    CGLDescribePixelFormat(CGLGetPixelFormat(ctx->host), 0, kCGLPFADoubleBuffer, &doubled);
+    return !doubled;
+}
+
+static void show_surface(struct cgl_ctx *ctx)
+{
+    struct s32_surface_source source = surface_source(ctx);
+    s32_surface_texture_show(ctx->host, &source);
+}
+
+static GLenum without_alpha(GLenum internal)
+{
+    switch (internal) {
+    case GL_RGBA: case GL_RGBA8: case GL_RGB10_A2: case GL_RGBA12: case GL_RGBA16: case GL_BGRA: case 4: return GL_RGB8;
+    case GL_RGBA2: case GL_RGBA4: case GL_RGB5_A1: return GL_RGB5;
+    case GL_LUMINANCE_ALPHA: case GL_LUMINANCE8_ALPHA8: case 2: return GL_LUMINANCE8;
+    default: return internal;
+    }
+}
+
+CGLError s32_cgl_surface_texture(struct cgl_ctx *reader, GLenum target, GLenum internal, struct cgl_ctx *surface)
+{
+    if (!reader || !surface) return kCGLBadContext;
+    if (surface->kind == DRAWABLE_NONE && (surface->mgl || !surface->external)) return (CGLError)kCGErrorInvalidConnection;
+    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_RECTANGLE_ARB) return kCGLBadEnumeration;
+    s32_debug("gl: a texture of context %08x shows the surface of context %08x", reader->guest, surface->guest);
+    if (surface->opaque) internal = without_alpha(internal);
+#ifdef S32_MGL
+    if (reader->mgl && surface->mgl) return s32_mgl_surface_texture(reader->mgl, target, internal, surface->mgl) ? kCGLNoError : kCGLBadValue;
+    if (reader->mgl || surface->mgl) return kCGLBadMatch;
+#endif
+    struct s32_surface_source source = surface_source(surface);
+    return s32_surface_texture_tie(reader->host, target, internal, surface->host, &source);
+}
+
+uint32_t s32_cgl_surface_id(struct cgl_ctx *ctx)
+{
+    static uint32_t given;
+    if (!ctx || (ctx->kind == DRAWABLE_NONE && !ctx->external)) return 0;
+    if (!ctx->surface_id) ctx->surface_id = __atomic_add_fetch(&given, 1, __ATOMIC_RELAXED);
+    return ctx->surface_id;
+}
+
+struct cgl_ctx *s32_cgl_from_surface_id(uint32_t id)
+{
+    pthread_mutex_lock(&lock);
+    struct cgl_ctx *ctx = contexts;
+    while (ctx && (!id || ctx->surface_id != id)) ctx = ctx->next;
+    pthread_mutex_unlock(&lock);
+    return ctx;
+}
+
+void s32_cgl_set_opaque(CGLContextObj host)
+{
+    struct cgl_ctx *ctx = s32_cgl_from_host(host);
+    if (ctx) ctx->opaque = 1;
+}
+
 void s32_gl_flushed(void)
 {
     struct cgl_ctx *ctx = current_record();
     if (!ctx) return;
 #ifdef S32_MGL
-    if (ctx->mgl && ctx->mgl_single && ctx->kind == DRAWABLE_VIEW) {
-        present(ctx);
-        return;
+    if (ctx->mgl && ctx->mgl_single) {
+        if (ctx->kind == DRAWABLE_VIEW) {
+            present(ctx);
+            return;
+        }
+        s32_mgl_show(ctx->mgl);
     }
     if (ctx->mgl && ctx->kind == DRAWABLE_VIEW && s32_mgl_front_drawn(ctx->mgl)) {
         int sw, sh, dw, dh;
@@ -1345,6 +1433,7 @@ void s32_gl_flushed(void)
         return;
     }
 #endif
+    if (!ctx->mgl && s32_surface_textures && single_buffered(ctx)) show_surface(ctx);
     copy_out(ctx);
 }
 
@@ -1755,6 +1844,7 @@ static void present(struct cgl_ctx *ctx)
         pthread_mutex_unlock(&lock);
         CGLUnlockContext(ctx->host);
     }
+    if (s32_surface_textures) show_surface(ctx);
     int scaled = ctx->scaled && ctx->kind != DRAWABLE_VDF;
     GLint guest_fb[2] = {0, 0}, *guest = guest_fb;
     if (scaled) {
@@ -1873,6 +1963,7 @@ static void destroy_record(struct cgl_ctx *ctx)
     ++generation;
     pthread_mutex_unlock(&lock);
     s32_gl_context_dying(ctx->host, 1);
+    s32_surface_texture_gone(ctx->host);
     if (CGLGetCurrentContext() == ctx->host) CGLSetCurrentContext(NULL);
 #ifdef S32_MGL
     if (ctx->mgl) {
@@ -1939,6 +2030,7 @@ uint32_t s32_cgl_pf_guest(CGLPixelFormatObj host)
     pthread_mutex_unlock(&lock);
     return pf->handle;
 }
+int s32_cgl_pf_alpha(struct cgl_pf *pf) { return pf && pf->alpha; }
 CGLPixelFormatObj s32_cgl_pf_host(struct cgl_pf *pf) { return pf ? pf->host : NULL; }
 int s32_cgl_pf_fullscreen(struct cgl_pf *pf) { return pf && pf->fullscreen; }
 
@@ -2009,7 +2101,7 @@ static int without(CGLPixelFormatAttribute *list, int n, int32_t attribute)
 struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscreen, int offscreen, CGLError *error)
 {
     CGLPixelFormatAttribute list[130];
-    int n = 0;
+    int n = 0, alpha = 0;
     for (int k = 0; k < count && n < 126; ++k) {
         int32_t a = attributes[k];
         int32_t value = takes_value(a) && k + 1 < count ? attributes[k + 1] : 0;
@@ -2019,6 +2111,9 @@ struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscre
         case kCGLPFAOffScreen: offscreen = 1; continue;
         case kCGLPFAStereo: case kCGLPFARemotePBuffer: case kCGLPFARobust: case kCGLPFADisplayMask:
             continue;
+        case kCGLPFAAlphaSize:
+            alpha = value > 0;
+            break;
         case kCGLPFAOpenGLProfile:
             if (value != kCGLOGLPVersion_Legacy && value != kCGLOGLPVersion_3_2_Core && value != kCGLOGLPVersion_GL4_Core)
                 continue;
@@ -2050,6 +2145,7 @@ struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscre
     pf->screens = screens;
     pf->fullscreen = fullscreen;
     pf->offscreen = offscreen;
+    pf->alpha = alpha;
     pf->refs = 1;
     pf->handle = handle_for_opaque(pf);
     return pf;
@@ -2181,6 +2277,7 @@ struct cgl_ctx *s32_cgl_create(struct cgl_pf *pf, struct cgl_ctx *share, CGLErro
     }
     if (*error || !host) return NULL;
     struct cgl_ctx *ctx = new_record(host, pf, 0);
+    ctx->opaque = !pf->alpha;
     adopt_mgl(ctx, pf->host, share);
     return ctx;
 }
@@ -2417,12 +2514,18 @@ CGLError s32_cgl_is_enabled(struct cgl_ctx *ctx, CGLContextEnable which, GLint *
     return CGLIsEnabled(ctx->host, which, v);
 }
 
+enum { SURFACE_TEXTURE = 228 }; /* kCGLCPSurfaceTexture, which newer headers leave out */
+
 BRIDGE(b_CGLSetParameter)
 {
     WITH_CONTEXT(ctx);
     uint32_t v = A(c, 2);
     s32_debug("gl: guest sets context %08x parameter %u to %d %d", A(c, 0), A(c, 1), v ? (int32_t)gr32(v) : 0,
               v ? (int32_t)gr32(v + 4) : 0);
+    if (A(c, 1) == SURFACE_TEXTURE && v) {
+        R32(c, (uint32_t)s32_cgl_surface_texture(ctx, (GLenum)gr32(v + 4), (GLenum)gr32(v + 8), s32_cgl_from_surface_id(gr32(v))));
+        return;
+    }
     R32(c, (uint32_t)s32_cgl_set_parameter(ctx, (CGLContextParameter)A(c, 1), AP(c, 2)));
 }
 

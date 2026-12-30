@@ -1216,6 +1216,7 @@ void mgl_texture_retire_metal(struct mgl_ctx *ctx, struct mgl_texture *t)
 
 void mgl_release_texture(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
+    mgl_texture_unfollow(ctx, t);
     mgl_texture_retire_metal(ctx, t);
     [t->sampler_state release];
     t->sampler_state = nil;
@@ -1512,6 +1513,7 @@ void mgl_texture_allow_views(struct mgl_ctx *ctx, struct mgl_texture *t)
 void mgl_texture_realize(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
     if (t->target == GL_TEXTURE_BUFFER || t->format == MTLPixelFormatInvalid) return;
+    if (t->shown) mgl_texture_follow(ctx, t);
     int want = 1;
     for (int l = 1; l < 16; ++l)
         if (t->levels[l].defined) want = l + 1;
@@ -1832,8 +1834,8 @@ static void swizzle_for_format(struct mgl_texture *t)
     GLenum f[4] = {GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA}, out[4];
     switch (t->format == MTLPixelFormatRG11B10Float || t->format == MTLPixelFormatRGB9E5Float ? GL_RGBA : mgl_base_format(t->internal)) {
     case 0x1909: f[1] = f[2] = GL_RED, f[3] = GL_ONE; break;
-    case 0x190A: f[1] = f[2] = GL_RED, f[3] = t->format == MTLPixelFormatRGBA8Unorm_sRGB ? GL_ALPHA : GL_GREEN; break;
-    case GL_ALPHA: f[0] = f[1] = f[2] = GL_ZERO, f[3] = GL_RED; break;
+    case 0x190A: f[1] = f[2] = GL_RED, f[3] = t->format == MTLPixelFormatRGBA8Unorm_sRGB || t->shown ? GL_ALPHA : GL_GREEN; break;
+    case GL_ALPHA: f[0] = f[1] = f[2] = GL_ZERO, f[3] = t->shown ? GL_ALPHA : GL_RED; break;
     case 0x8049: f[1] = f[2] = f[3] = GL_RED; break;
     case GL_RGB: f[3] = GL_ONE; break;
     default: break;
@@ -1850,6 +1852,8 @@ static void swizzle_for_format(struct mgl_texture *t)
     t->view = t->undecoded = nil;
     t->sampler_state = nil;
 }
+
+void mgl_texture_channels(struct mgl_texture *t) { swizzle_for_format(t); }
 
 static int unpack_row_bytes(struct mgl_ctx *ctx, int width, GLenum format, GLenum type)
 {
@@ -2140,6 +2144,7 @@ static int define_level(struct mgl_ctx *ctx, GLenum target, GLint level, GLenum 
     *slice = target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
                  ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                  : 0;
+    mgl_texture_unfollow(ctx, t);
     int reset = t->format != format;
     if (level == 0 && (t->levels[0].width != w || t->levels[0].height != h || t->levels[0].depth != d)) reset = 1;
     if (level > 0 && t->levels[0].defined) {
@@ -2198,6 +2203,13 @@ static int define_level(struct mgl_ctx *ctx, GLenum target, GLint level, GLenum 
     *out = t;
     ctx->dirty |= MGL_DIRTY_TEXTURES;
     return 1;
+}
+
+struct mgl_texture *mgl_define_image(struct mgl_ctx *ctx, GLenum target, GLenum internal, GLsizei w, GLsizei h)
+{
+    struct mgl_texture *t;
+    int slice;
+    return define_level(ctx, target, 0, internal, w, h, 1, &t, &slice) ? t : NULL;
 }
 
 /* The texture shares the surface's memory, so later changes to the surface show. */
@@ -2746,6 +2758,7 @@ void mgl_glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname, GLin
         *out = 0;
         return;
     }
+    if (t->shown) mgl_texture_follow(ctx, t);
     struct mgl_level *l = &t->levels[level];
     switch (pname) {
     case GL_TEXTURE_WIDTH: *out = l->defined ? l->width : 0; break;
@@ -2888,6 +2901,7 @@ static void storage(GLenum target, GLsizei levels, GLenum internal, GLsizei w, G
         mgl_error(ctx, format == MTLPixelFormatInvalid ? GL_INVALID_ENUM : GL_INVALID_VALUE);
         return;
     }
+    mgl_texture_unfollow(ctx, t);
     if (t->mtl) mgl_texture_retire_metal(ctx, t);
     memset(t->levels, 0, sizeof(t->levels));
     t->format = format;

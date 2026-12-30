@@ -9,6 +9,7 @@
 #include "fonts.h"
 #include "glcontext.h"
 #include "handles.h"
+#include "surface_texture.h"
 #include "window.h"
 #include "../log.h"
 
@@ -834,7 +835,7 @@ BRIDGE(b_aglGetInteger)
         return;
     }
     if (pname == AGL_CONTEXT_SURFACE_ID) {
-        gw32(params, 0);
+        gw32(params, s32_cgl_surface_id(ctx->cgl));
         R32(c, GL_TRUE);
         return;
     }
@@ -1001,7 +1002,15 @@ BRIDGE(b_aglUseFont)
     R32(c, GL_TRUE);
 }
 
-BRIDGE(b_aglSurfaceTexture) { fail(kCGErrorInvalidConnection); }
+BRIDGE(b_aglSurfaceTexture)
+{
+    struct agl_ctx *reader = agl_arg(A(c, 0));
+    if (!reader) return;
+    struct agl_ctx *surface = A(c, 3) ? agl_arg(A(c, 3)) : NULL;
+    CGLError error = (CGLError)kCGErrorInvalidConnection;
+    if (surface) error = s32_cgl_surface_texture(reader->cgl, (GLenum)A(c, 1), (GLenum)A(c, 2), surface->cgl);
+    if (error) fail((GLenum)error);
+}
 
 static uint32_t renderer_chain(uint32_t info, GLint index, GLint count)
 {

@@ -8,6 +8,7 @@
 #include "cgdisplay.h"
 #include "glcontext.h"
 #include "glut_draw.h"
+#include "surface_texture.h"
 #include "../cpu/cpu.h"
 #include "../gmem.h"
 #include "../log.h"
@@ -1483,6 +1484,12 @@ BRIDGE(b_glutGameModeGet)
     R32(c, value);
 }
 
+BRIDGE(b_glutSurfaceTexture)
+{
+    struct glut_window *w = here("glutSurfaceTexture", 0), *shown = find_window((int)A(c, 2));
+    if (w && shown) s32_cgl_surface_texture(w->context, (GLenum)A(c, 0), (GLenum)A(c, 1), shown->context);
+}
+
 static const struct bridge_def defs[] = {
     BFN("_glutMainLoop", b_glutMainLoop),
     BFN("_glutCheckLoop", b_glutCheckLoop),
@@ -1568,7 +1575,7 @@ static const struct bridge_def defs[] = {
     BFN("_glutStopVideoResizing", b_nothing),
     BFN("_glutVideoResize", b_nothing),
     BFN("_glutVideoPan", b_nothing),
-    BFN("_glutSurfaceTexture", b_nothing),
+    BFN("_glutSurfaceTexture", b_glutSurfaceTexture),
     BFN("_glutForceJoystickFunc", b_nothing),
     BFN("_glutJoystickFunc", b_nothing),
     BFN("_glutSpaceballMotionFunc", b_nothing),

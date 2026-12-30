@@ -289,6 +289,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     [ctx->fb0_depth_plain release];
     mgl_drop_other_buffers(ctx);
     if (ctx->presenter) drop_presenter(ctx->presenter);
+    mgl_shown_release(ctx->shown);
     [ctx->fine release];
     for (int k = 0; k < 2; ++k) [ctx->blit_copy[k] release], [ctx->blit_values[k] release];
     mgl_cache_clear(&ctx->pipe_cache);
@@ -700,7 +701,9 @@ void mgl_present(struct mgl_ctx *ctx)
     mgl_front_follows(ctx);
     mgl_debug_frame_end(ctx);
     mgl_gpu_frame(ctx);
+    if (ctx->shown) mgl_shown_draw(ctx);
     mgl_flush(ctx);
+    if (ctx->shown) mgl_shown_ready(ctx);
     ctx->fb0_drawn = 0;
     ctx->front_drawn = 0;
     settle_extent(ctx);
@@ -930,6 +933,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
         }
         mgl_debug_frame_end(ctx);
         mgl_gpu_frame(ctx);
+        if (ctx->shown) mgl_shown_draw(ctx);
         int show = ctx->fb0_color && width > 0 && height > 0;
         if (show && !sync) {
             present_later(ctx, layer, width, height, changed, every);
@@ -943,6 +947,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
             mgl_flush(ctx);
         }
     }
+    if (ctx->shown) mgl_shown_ready(ctx);
     ctx->showing = ctx->front_drawn = 0;
     if (!ctx->front_shown) ctx->fb0_drawn = 0;
     settle_extent(ctx);

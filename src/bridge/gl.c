@@ -1,6 +1,7 @@
 #define GL_SILENCE_DEPRECATION
 #include "bridge.h"
 #include "glcontext.h"
+#include "surface_texture.h"
 #include "handles.h"
 #include "../log.h"
 
@@ -2659,8 +2660,21 @@ BRIDGE(b_glDeleteTextures)
 {
     mip_chain_break();
     note_deleted(FBP_TEXTURE, c);
+    if (A(c, 1)) s32_surface_texture_deleted((GLsizei)A(c, 0), AP(c, 1));
     g_glDeleteTextures(c);
     __atomic_add_fetch(&texture_deletes, 1, __ATOMIC_RELEASE);
+}
+
+BRIDGE(b_glTexImage2D)
+{
+    if (s32_surface_textures) s32_surface_texture_defined((GLenum)A(c, 0));
+    g_glTexImage2D(c);
+}
+
+BRIDGE(b_glCopyTexImage2D)
+{
+    if (s32_surface_textures) s32_surface_texture_defined((GLenum)A(c, 0));
+    g_glCopyTexImage2D(c);
 }
 
 BRIDGE(b_glDeleteRenderbuffers)
@@ -3235,13 +3249,13 @@ BRIDGE(b_glDrawBuffersARB) { draw_buffers(c, 1); }
 BRIDGE(b_glFlush)
 {
     glFlush();
-    if (__atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED)) s32_gl_flushed();
+    if (__atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED) || s32_surface_textures) s32_gl_flushed();
 }
 
 BRIDGE(b_glFinish)
 {
     glFinish();
-    if (__atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED)) s32_gl_flushed();
+    if (__atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED) || s32_surface_textures) s32_gl_flushed();
 }
 
 static int arb_guards_enabled(void)
@@ -3512,6 +3526,9 @@ static const struct bridge_def gl_defs[] = {
     BFN("_glGenFramebuffersEXT", b_glGenFramebuffersEXT),
     BFN("_glDeleteTextures", b_glDeleteTextures),
     BFN("_glDeleteTexturesEXT", b_glDeleteTextures),
+    BFN("_glTexImage2D", b_glTexImage2D),
+    BFN("_glCopyTexImage2D", b_glCopyTexImage2D),
+    BFN("_glCopyTexImage2DEXT", b_glCopyTexImage2D),
     BFN("_glBegin", b_glBegin),
     BFN("_glEnd", b_glEnd),
     BFN("_glNewList", b_glNewList),

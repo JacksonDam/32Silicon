@@ -1,0 +1,60 @@
+shared contexts
+errors 0 0
+frame 0 left: red green, above blue white
+frame 0 right: white blue, above green red
+frame 1 left: green blue, above white red
+frame 1 right: red white, above blue green
+frame 2 left: blue white, above red green
+frame 2 right: green red, above white blue
+frame 3 left: white red, above green blue
+frame 3 right: blue green, above red white
+frame 4 left: red green, above blue white
+frame 4 right: white blue, above green red
+frame 5 left: green blue, above white red
+frame 5 right: red white, above blue green
+no alpha: red red, above red red
+before the swap: red red, above red red
+drawn before: red red, above red red
+drawn after: yellow yellow, above yellow yellow
+texture 64 x 48, first 00ff00, last ff0000
+after the window grew 80 x 40
+grown: green white, above red blue
+glTexImage2D: blue blue, above blue blue
+deleted 1
+its name again: blue blue, above blue blue
+errors 0 0
+separate contexts
+errors 0 0
+frame 0 left: red green, above blue white
+frame 0 right: white blue, above green red
+frame 1 left: green blue, above white red
+frame 1 right: red white, above blue green
+frame 2 left: blue white, above red green
+frame 2 right: green red, above white blue
+frame 3 left: white red, above green blue
+frame 3 right: blue green, above red white
+frame 4 left: red green, above blue white
+frame 4 right: white blue, above green red
+frame 5 left: green blue, above white red
+frame 5 right: red white, above blue green
+no alpha: red red, above red red
+before the swap: red red, above red red
+drawn before: red red, above red red
+drawn after: yellow yellow, above yellow yellow
+texture 64 x 48, first 00ff00, last ff0000
+after the window grew 80 x 40
+grown: green white, above red blue
+glTexImage2D: blue blue, above blue blue
+deleted 1
+its name again: blue blue, above blue blue
+errors 0 0
+2D: blue red, above green white
+2D again: white green, above red blue
+transparent: blue blue, above blue blue
+flushed: green blue, above white yellow
+flushed: red blue, above white yellow
+number 1 another 1
+CGLSetParameter 0
+by number: green green, above blue blue
+without a context 1002
+with one 0

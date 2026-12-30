@@ -8,9 +8,12 @@
 #include "cfm.h"
 #include "glcontext.h"
 #include "handles.h"
+#include "surface_texture.h"
 #include "window.h"
 #include "window_surface.h"
 #include "../gmem.h"
+
+static char no_alpha;
 
 @implementation NSOpenGLPixelFormat (S32Guest)
 - (id)s32_guestInitWithAttributes:(const NSOpenGLPixelFormatAttribute *)attributes
@@ -22,6 +25,7 @@
         return nil;
     }
     id result = [self initWithCGLPixelFormatObj:s32_cgl_pf_host(pf)];
+    if (!s32_cgl_pf_alpha(pf)) objc_setAssociatedObject(result, &no_alpha, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     s32_cgl_pf_release(pf);
     return result;
 }
@@ -71,6 +75,7 @@ static id replacement_init_format(id self, SEL _cmd, NSOpenGLPixelFormat *format
 {
     id result = original_init_format(self, _cmd, format, share);
     if (result) s32_cgl_adopt_mgl([(NSOpenGLContext *)result CGLContextObj], [format CGLPixelFormatObj], share ? [share CGLContextObj] : NULL);
+    if (result && objc_getAssociatedObject(format, &no_alpha)) s32_cgl_set_opaque([(NSOpenGLContext *)result CGLContextObj]);
     return refresh_handle(result);
 }
 
@@ -282,16 +287,20 @@ int s32_nsopengl_draws_in(NSView *view)
     return 0;
 }
 
+static void note_context(NSOpenGLContext *context, NSView *view)
+{
+    if (!view) return;
+    NSHashTable *contexts = objc_getAssociatedObject(view, &contexts_in_view);
+    if (!contexts) {
+        contexts = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(view, &contexts_in_view, contexts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [contexts addObject:context];
+}
+
 static void note_drawn_view(NSOpenGLContext *context, NSView *before, NSView *view)
 {
-    if (view) {
-        NSHashTable *contexts = objc_getAssociatedObject(view, &contexts_in_view);
-        if (!contexts) {
-            contexts = [NSHashTable weakObjectsHashTable];
-            objc_setAssociatedObject(view, &contexts_in_view, contexts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        [contexts addObject:context];
-    }
+    note_context(context, view);
     NSWindow *old = [before window], *now = [view window];
     if (old && old != now) s32_window_surface_opengl_changed(old);
     if (now && before != view) s32_window_surface_opengl_changed(now);
@@ -366,6 +375,7 @@ static void replacement_set_view(id self, SEL _cmd, NSView *view)
     if (!s32_headless() && is_metal(self)) {
         int another = objc_getAssociatedObject(self, &attached_view) != view;
         objc_setAssociatedObject(self, &attached_view, view, OBJC_ASSOCIATION_ASSIGN);
+        note_context(self, view);
         if (view && !objc_getAssociatedObject(view, &chose_best)) on_main(^{ default_resolution(view); });
         int best = view && objc_getAssociatedObject(view, &chose_best) && [view wantsBestResolutionOpenGLSurface];
         s32_cgl_metal_view([(NSOpenGLContext *)self CGLContextObj], view, best, another);
@@ -390,6 +400,7 @@ static void replacement_set_view(id self, SEL _cmd, NSView *view)
     }
     objc_setAssociatedObject(self, &headless_view, view, OBJC_ASSOCIATION_ASSIGN);
     objc_setAssociatedObject(self, &attached_view, view, OBJC_ASSOCIATION_ASSIGN);
+    note_context(self, view);
     attach_headless(self, view);
     watch_view(self, view);
     tell_view(self, view);
@@ -401,6 +412,13 @@ static void replacement_set_view(id self, SEL _cmd, NSView *view)
 {
     s32_cgl_leave_fullscreen([self CGLContextObj], view);
     [self setView:view];
+}
+- (void)s32_guestCreateTexture:(GLenum)target fromView:(NSView *)view internalFormat:(GLenum)format
+{
+    NSOpenGLContext *shown = [view isKindOfClass:[NSOpenGLView class]] ? [(NSOpenGLView *)view openGLContext] : nil;
+    for (NSOpenGLContext *c in (NSHashTable *)(view ? objc_getAssociatedObject(view, &contexts_in_view) : nil))
+        if (!shown && [c view] == view) shown = c;
+    if (shown) s32_cgl_surface_texture(record_of(self), target, format, record_of(shown));
 }
 @end
 
@@ -592,6 +610,10 @@ static void (*original_set_values)(id, SEL, const GLint *, NSOpenGLContextParame
 
 static void replacement_set_values(id self, SEL _cmd, const GLint *values, NSOpenGLContextParameter param)
 {
+    if (param == 228 /* NSOpenGLCPSurfaceTexture */ && values) {
+        s32_cgl_surface_texture(record_of(self), (GLenum)values[1], (GLenum)values[2], s32_cgl_from_surface_id((uint32_t)values[0]));
+        return;
+    }
 #ifdef S32_MGL
     if (param == NSOpenGLContextParameterSwapInterval && values && is_metal(self))
         s32_cgl_set_swap_interval([(NSOpenGLContext *)self CGLContextObj], values[0]);

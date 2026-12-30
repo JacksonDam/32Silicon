@@ -232,6 +232,7 @@ static const struct special specials[] = {
     {"setView:", SP_REPLACE, 0, -1, "s32_guestSetView:"},
     {"CGLPBufferObj", SP_REPLACE, 0, -1, "s32_guestPBuffer"},
     {"initWithCGLPBufferObj:", SP_REPLACE, 0, -1, "s32_guestInitWithPBuffer:"},
+    {"createTexture:fromView:internalFormat:", SP_REPLACE, 0, -1, "s32_guestCreateTexture:fromView:internalFormat:"},
     {"mouseLocation", SP_REPLACE, 0, -1, "s32_guestMouseLocation"},
     {"mainScreen", SP_MODE, 0, -1, "s32_modeMainScreen"},
     {"frame", SP_MODE, 0, -1, "s32_modeFrame"},

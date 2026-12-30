@@ -66,6 +66,7 @@ uint32_t s32_cgl_pf_handle(struct cgl_pf *pf);
 uint32_t s32_cgl_pf_guest(CGLPixelFormatObj host);
 CGLPixelFormatObj s32_cgl_pf_host(struct cgl_pf *pf);
 int s32_cgl_pf_fullscreen(struct cgl_pf *pf);
+int s32_cgl_pf_alpha(struct cgl_pf *pf);
 void s32_cgl_pf_retain(struct cgl_pf *pf);
 void s32_cgl_pf_release(struct cgl_pf *pf);
 GLint s32_cgl_describe(struct cgl_pf *pf, GLint screen, int32_t attribute, CGLError *error);

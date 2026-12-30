@@ -245,6 +245,8 @@ static unsigned put_off_clears;
 
 static void note_clear_put_off(void) { __atomic_fetch_add(&put_off_clears, 1, __ATOMIC_RELEASE); }
 
+void mgl_textures_changed(void) { note_clear_put_off(); }
+
 static int defer_clears(struct mgl_ctx *ctx, struct targets *t)
 {
     if (t->fb0_color || t->fb0_depth) return 0;
@@ -1093,7 +1095,7 @@ static id<MTLTexture> texture_for_sampling(struct mgl_ctx *ctx, struct mgl_textu
         if (b && t->buffer) t->buffer->used_serial = ctx->serial;
         return b;
     }
-    mgl_texture_realize(ctx, t);
+    if (!t->shown) mgl_texture_realize(ctx, t);
     if (!t->mtl) return nil;
     int swizzled = custom_swizzle(t);
     int levels = (int)t->mtl.mipmapLevelCount;
@@ -1196,6 +1198,7 @@ static void refresh_twins(struct mgl_ctx *ctx, struct mgl_program *p)
         struct mgl_sl_uniform *u = &p->sl.uniforms[p->sampled[k]];
         for (int e = 0; e < u->array; ++e) {
             struct mgl_texture *tex = sampled_texture(ctx, p, u, e);
+            if (tex && tex->shown) mgl_texture_follow(ctx, tex);
             if (tex && is_target(t, tex)) untwinned = 0;
             if (tex && (tex->clear.color || tex->clear.depth || tex->clear.stencil)) mgl_texture_flush_clear(ctx, tex);
             /* what is still to be copied goes before the pass that draws with it */
