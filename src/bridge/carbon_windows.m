@@ -1143,24 +1143,27 @@ static void set_visible_in_window(struct cwindow *w, const struct qrgn *visible)
 static void begin_update(struct cwindow *w)
 {
     if (compositing(w)) return;
-    if (!w->saved_vis) w->saved_vis = wm_rgn_new();
+    struct qrgn **saved = realloc(w->saved_vis, (size_t)(w->in_update + 1) * sizeof(*saved));
+    if (!saved) return;
+    w->saved_vis = saved;
     struct qrgn *vis = wm_rgn_new(), *now = wm_rgn_new();
     visible_in_window(w, now);
-    if (!w->in_update) wm_rgn_copy(w->saved_vis, now);
-    wm_rgn_copy(vis, w->saved_vis);
+    wm_rgn_copy(vis, now);
     wm_rgn_sect(vis, w->update);
-    if (w->in_update) wm_rgn_union(vis, now);
     set_visible_in_window(w, vis);
     wm_rgn_free(vis);
-    wm_rgn_free(now);
     wm_rgn_clear(w->update);
-    ++w->in_update;
+    saved[w->in_update++] = now;
 }
 
 static void end_update(struct cwindow *w)
 {
     if (compositing(w)) return;
-    if (w->in_update && !--w->in_update) set_visible_in_window(w, w->saved_vis);
+    if (w->in_update) {
+        struct qrgn *was = w->saved_vis[--w->in_update];
+        set_visible_in_window(w, was);
+        wm_rgn_free(was);
+    }
     struct cport *port = handle_host(w->port);
     if (port && !screen_updates_disabled) port_flush(port);
 }

@@ -222,7 +222,7 @@ struct cwindow {
     struct qrgn *update;
     int update_armed;
     uint32_t update_serial;
-    struct qrgn *saved_vis;
+    struct qrgn **saved_vis; /* of each BeginUpdate that has not ended */
     int in_update;
     int bg_kind;
     uint16_t content_color[3];

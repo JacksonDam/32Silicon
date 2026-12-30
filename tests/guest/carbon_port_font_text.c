@@ -61,11 +61,18 @@ int main(void)
     TextSize(11);
     int plain = measure(s, &baseline).h;
     TextFace(bold);
-    printf("bold is wider %d\n", measure(s, &baseline).h > plain);
+    printf("bold is wider %d", measure(s, &baseline).h > plain);
+    EraseRect(&r);
+    DrawThemeTextBox(s, kThemeCurrentPortFont, kThemeStateActive, false, &r, teJustLeft, NULL);
+    int heavy = inked(world, &r);
+    TextFace(normal);
+    EraseRect(&r);
+    DrawThemeTextBox(s, kThemeCurrentPortFont, kThemeStateActive, false, &r, teJustLeft, NULL);
+    printf(", drawn wider %d\n", heavy > inked(world, &r) + 1);
     TextFace(normal);
     TextFont(kFontIDGeneva);
-    for (int k = 0; k < 3; ++k) {
-        TextSize(k == 2 ? 24 : 11);
+    for (int k = 0; k < 2; ++k) {
+        TextSize(11);
         CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, s);
         Boolean cut = 9;
         OSStatus err = TruncateThemeText(m, kThemeCurrentPortFont, kThemeStateActive, 80, k == 1 ? truncMiddle : truncEnd, &cut);

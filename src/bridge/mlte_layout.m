@@ -813,6 +813,7 @@ BRIDGE(b_TXNSetFrameBounds)
     if (t->owner) return;
     int32_t top = (int32_t)A(c, 1), left = (int32_t)A(c, 2), bottom = (int32_t)A(c, 3), right = (int32_t)A(c, 4);
     t->view = CGRectMake(left, top, right - left, bottom - top);
+    t->dest.origin = t->view.origin;
     follow_view(t);
     geometry_changed(t, 1);
 }

@@ -1,0 +1,28 @@
+made 0
+at the start: view 0,0 82x24 dest 0,0 text from the view 0,0, wide 1
+frame moved a little: view 5,5 72x13 dest 5,5 text from the view 0,0, wide 1
+frame moved away: view 305,105 72x13 dest 305,105 text from the view 0,0, wide 1
+selection shown: view 305,105 72x13 dest 305,105 text from the view 0,0, wide 1
+frame resized: view 305,105 82x24 dest 305,105 text from the view 0,0, wide 1
+frame set again: view 305,105 72x13 dest 305,105 text from the view 0,0, wide 1
+frame moved back: view 5,5 72x13 dest 5,5 text from the view 0,0, wide 1
+plain
+  made: view 0,0 200x100 dest 0,0 wide 200 text from the view 0,0, wide 1
+  bounds: view 20,10 100x50 dest 20,10 wide 200 text from the view 0,0, wide 1
+  resized: view 20,10 300x150 dest 20,10 wide 300 text from the view 0,0, wide 1
+  bounds again: view 50,30 120x50 dest 50,30 wide 300 text from the view 0,0, wide 1
+wraps
+  made: view 0,0 200x100 dest 0,0 wide 200 text from the view 0,0, wide 1
+  bounds: view 20,10 100x50 dest 20,10 wide 100 text from the view 0,0, wide 1
+  resized: view 20,10 300x150 dest 20,10 wide 300 text from the view 0,0, wide 1
+  bounds again: view 50,30 120x50 dest 50,30 wide 120 text from the view 0,0, wide 1
+vertical bar
+  made: view 0,0 200x100 dest 0,0 wide 186 text from the view 0,0, wide 1
+  bounds: view 20,10 100x50 dest 20,10 wide 186 text from the view 0,0, wide 1
+  resized: view 20,10 300x150 dest 20,10 wide 286 text from the view 0,0, wide 1
+  bounds again: view 50,30 120x50 dest 50,30 wide 286 text from the view 0,0, wide 1
+wraps with bar
+  made: view 0,0 200x100 dest 0,0 wide 186 text from the view 0,0, wide 1
+  bounds: view 20,10 100x50 dest 20,10 wide 86 text from the view 0,0, wide 1
+  resized: view 20,10 300x150 dest 20,10 wide 286 text from the view 0,0, wide 1
+  bounds again: view 50,30 120x50 dest 50,30 wide 106 text from the view 0,0, wide 1

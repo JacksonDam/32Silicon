@@ -1830,11 +1830,7 @@ static CTFontRef theme_font(uint32_t id, uint32_t port)
         CFStringRef family = name[0] ? ctl_mac_roman(name + 1, name[0]) : CFSTR("Lucida Grande");
         CTFontRef f = s32_font_named(family, size > 0 ? size : s32_font_default_size(), NULL);
         if (name[0]) CFRelease(family);
-        CTFontSymbolicTraits traits = (face & bold ? kCTFontBoldTrait : 0) | (face & italic ? kCTFontItalicTrait : 0);
-        CTFontRef styled = f && traits ? CTFontCreateCopyWithSymbolicTraits(f, 0, NULL, traits, traits) : NULL;
-        if (!styled) return f;
-        CFRelease(f);
-        return styled;
+        return f;
     }
     return CTFontCreateUIFontForLanguage(HIThemeGetUIFontType((ThemeFontID)id), 0, NULL);
 }
