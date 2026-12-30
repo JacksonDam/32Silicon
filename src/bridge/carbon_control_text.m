@@ -29,6 +29,12 @@ struct text_data {
     int32_t key_script;
     int spell;
     int spell_auto;
+    double scroll;
+    CFRunLoopTimerRef blink;
+    int caret_off;
+    int clicks;
+    int32_t click_at;
+    CFAbsoluteTime click_time;
 };
 
 struct ctl_etxt_backend {
@@ -40,6 +46,7 @@ struct ctl_etxt_backend {
     void (*created)(struct hiobject *v);
     void (*disposed)(struct hiobject *v);
     int (*classic_keys)(struct hiobject *v);
+    int (*active)(struct hiobject *v, int *caret);
 };
 
 static const struct ctl_etxt_backend *etxt_backend;
@@ -239,6 +246,14 @@ static const struct ctl_kind static_kind = {
     .handle = static_handle,
 };
 
+static void stop_blink(struct text_data *d)
+{
+    if (!d->blink) return;
+    CFRunLoopTimerInvalidate(d->blink);
+    CFRelease(d->blink);
+    d->blink = NULL;
+}
+
 static void text_init(struct hiobject *v)
 {
     struct text_data *d = calloc(1, sizeof(*d));
@@ -250,6 +265,7 @@ static void text_dispose(struct hiobject *v)
 {
     struct cview *cv = v->family;
     struct text_data *d = cv->kd;
+    if (d) stop_blink(d);
     if (d && d->classic && etxt_backend && etxt_backend->disposed) etxt_backend->disposed(v);
     if (d && d->text) CFRelease(d->text);
     free(d);
@@ -396,6 +412,8 @@ static void replace_selection(struct hiobject *v, CFStringRef with)
     int32_t caret = start + (int32_t)(with ? CFStringGetLength(with) : 0);
     model_select(v, caret, caret);
 }
+
+static void show_caret(struct hiobject *v);
 
 static int text_focused(struct hiobject *v)
 {
@@ -574,28 +592,247 @@ static int16_t text_focus(struct hiobject *v, int16_t part, int everything)
         }
         d->sel_pending = 0;
     }
+    if (d) show_caret(v);
     return kControlEditTextPart;
+}
+
+static CGRect ctl_text_box(struct hiobject *v)
+{
+    struct cview *cv = ctl_view(v);
+    return cv->kind->text_box ? cv->kind->text_box(v) : CGRectInset(ctl_bounds(v), 3, 2);
+}
+
+struct text_layout {
+    CGRect box;
+    CTLineRef *lines;
+    CFIndex *starts;
+    int n;
+    int one_line;
+    double height, ascent, top, scroll_x;
+};
+
+static void layout_free(struct text_layout *l)
+{
+    for (int k = 0; k < l->n; ++k) CFRelease(l->lines[k]);
+    free(l->lines);
+    free(l->starts);
+}
+
+static void layout_add(struct text_layout *l, CTLineRef line, CFIndex start)
+{
+    l->lines = realloc(l->lines, (size_t)(l->n + 1) * sizeof(*l->lines));
+    l->starts = realloc(l->starts, (size_t)(l->n + 1) * sizeof(*l->starts));
+    l->lines[l->n] = line;
+    l->starts[l->n++] = start;
+}
+
+static int is_break(UniChar ch) { return ch == '\r' || ch == '\n' || ch == 0x2028 || ch == 0x2029; }
+
+static int layout_line(const struct text_layout *l, int32_t index)
+{
+    int line = 0;
+    while (line + 1 < l->n && l->starts[line + 1] <= index) ++line;
+    return line;
+}
+
+static double layout_x(const struct text_layout *l, int line, int32_t index)
+{
+    CGFloat second = 0;
+    double width = CTLineGetTypographicBounds(l->lines[line], NULL, NULL, NULL);
+    double x = CTLineGetOffsetForStringIndex(l->lines[line], index - l->starts[line], &second);
+    return x > width ? width : x;
+}
+
+static double layout_indent(struct hiobject *v, const struct text_layout *l, int line)
+{
+    double spare = l->box.size.width - CTLineGetTypographicBounds(l->lines[line], NULL, NULL, NULL);
+    if (spare <= 0) return 0;
+    switch (flush_of(v)) {
+    case kHIThemeTextHorizontalFlushCenter: return floor(spare / 2);
+    case kHIThemeTextHorizontalFlushRight: return spare;
+    default: return 0;
+    }
+}
+
+static int text_editing(struct hiobject *v, int *caret)
+{
+    struct text_data *d = text_of(v);
+    if (d->classic && etxt_backend && etxt_backend->active && etxt_backend->active(v, caret)) return 1;
+    *caret = !d->caret_off;
+    return text_focused(v);
+}
+
+static struct text_layout layout_make(struct hiobject *v)
+{
+    struct text_data *d = text_of(v);
+    struct text_layout l;
+    memset(&l, 0, sizeof(l));
+    l.box = ctl_text_box(v);
+    CTFontRef font = CTFontCreateUIFontForLanguage(
+        HIThemeGetUIFontType((ThemeFontID)ctl_text_font_id(v, kThemeApplicationFont)), 0, NULL);
+    if (!font) font = CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, 13, NULL);
+    l.ascent = CTFontGetAscent(font);
+    l.height = ceil(l.ascent + CTFontGetDescent(font) + CTFontGetLeading(font));
+    l.one_line = d->single_line || l.box.size.height < 2 * l.height;
+    CFStringRef text = shown_text(v);
+    int32_t length = (int32_t)CFStringGetLength(text);
+    const void *keys[] = {kCTFontAttributeName, kCTForegroundColorFromContextAttributeName}, *values[] = {font, kCFBooleanTrue};
+    CFDictionaryRef attributes = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
+                                                    &kCFTypeDictionaryValueCallBacks);
+    CFAttributedStringRef styled = CFAttributedStringCreate(NULL, text, attributes);
+    if (l.one_line || !length) {
+        layout_add(&l, CTLineCreateWithAttributedString(styled), 0);
+    } else {
+        CTTypesetterRef setter = CTTypesetterCreateWithAttributedString(styled);
+        for (CFIndex at = 0; at < length;) {
+            CFIndex end = at;
+            while (end < length && !is_break(CFStringGetCharacterAtIndex(text, end))) ++end;
+            CFIndex count = end > at ? CTTypesetterSuggestLineBreak(setter, at, l.box.size.width) : 0;
+            int broken = at + count >= end && end < length;
+            if (at + count > end) count = end - at;
+            CFAttributedStringRef part = CFAttributedStringCreateWithSubstring(NULL, styled, CFRangeMake(at, count));
+            layout_add(&l, CTLineCreateWithAttributedString(part), at);
+            CFRelease(part);
+            at += count + broken;
+            if (broken && at == length) {
+                part = CFAttributedStringCreateWithSubstring(NULL, styled, CFRangeMake(at, 0));
+                layout_add(&l, CTLineCreateWithAttributedString(part), at);
+                CFRelease(part);
+            }
+            if (!count && !broken) break;
+        }
+        CFRelease(setter);
+    }
+    CFRelease(styled);
+    CFRelease(attributes);
+    CFRelease(text);
+    CFRelease(font);
+    int32_t start = 0, end = 0;
+    model_selection(v, &start, &end);
+    int32_t caret = !start && end == length ? 0 : d->anchor == start ? end : start;
+    int line = layout_line(&l, caret), on = 0, editing = text_editing(v, &on);
+    if (l.one_line) {
+        double x = layout_x(&l, 0, caret), view = l.box.size.width - 1;
+        double most = CTLineGetTypographicBounds(l.lines[0], NULL, NULL, NULL) - view;
+        if (!editing) d->scroll = 0;
+        else if (x < d->scroll) d->scroll = x;
+        else if (x > d->scroll + view) d->scroll = x - view;
+        if (d->scroll > most) d->scroll = most;
+        if (d->scroll < 0) d->scroll = 0;
+        l.scroll_x = d->scroll;
+        l.top = l.box.origin.y + floor((l.box.size.height - l.height) / 2);
+    } else {
+        double y = line * l.height, view = l.box.size.height - l.height;
+        double most = l.n * l.height - l.box.size.height;
+        if (!editing) d->scroll = 0;
+        else if (y < d->scroll) d->scroll = y;
+        else if (y > d->scroll + view) d->scroll = y - view;
+        if (d->scroll > most) d->scroll = most;
+        if (d->scroll < 0) d->scroll = 0;
+        l.top = l.box.origin.y - d->scroll;
+    }
+    return l;
+}
+
+static int32_t layout_index(struct hiobject *v, const struct text_layout *l, CGPoint p)
+{
+    int line = l->one_line ? 0 : (int)floor((p.y - l->top) / l->height);
+    if (line < 0) line = 0;
+    if (line >= l->n) line = l->n - 1;
+    double x = p.x - l->box.origin.x + l->scroll_x - layout_indent(v, l, line);
+    CFIndex at = x <= 0 ? 0 : CTLineGetStringIndexForPosition(l->lines[line], CGPointMake(x, 0));
+    CFIndex most = CTLineGetGlyphCount(l->lines[line]) ? CTLineGetStringRange(l->lines[line]).length : 0;
+    if (at == kCFNotFound || at > most) at = most;
+    return (int32_t)(l->starts[line] + at);
+}
+
+int32_t ctl_text_index(struct hiobject *v, CGPoint local)
+{
+    struct text_layout l = layout_make(v);
+    int32_t index = layout_index(v, &l, local);
+    layout_free(&l);
+    return index;
+}
+
+static void blink_tick(CFRunLoopTimerRef t, void *info)
+{
+    (void)t;
+    struct hiobject *v = info;
+    struct cview *cv = v->destroyed ? NULL : v->family;
+    if (!cv || !cv->kd) return;
+    struct text_data *d = cv->kd;
+    int32_t start = 0, end = 0;
+    if (!text_focused(v)) {
+        stop_blink(d);
+        return;
+    }
+    model_selection(v, &start, &end);
+    if (start != end || !ctl_eff_active(v) || !ctl_drawable(v)) return;
+    d->caret_off = !d->caret_off;
+    ctl_changed(v, 0);
+}
+
+static void show_caret(struct hiobject *v)
+{
+    struct text_data *d = text_of(v);
+    d->caret_off = 0;
+    if (d->blink) {
+        CFRunLoopTimerSetNextFireDate(d->blink, CFAbsoluteTimeGetCurrent() + 0.5);
+        return;
+    }
+    CFRunLoopTimerContext context = {0, v, NULL, NULL, NULL};
+    d->blink = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + 0.5, 0.5, 0, 0, blink_tick, &context);
+    CFRunLoopAddTimer(CFRunLoopGetMain(), d->blink, kCFRunLoopCommonModes);
+}
+
+void ctl_text_draw_content(struct hiobject *v, CGContextRef cg)
+{
+    struct text_layout l = layout_make(v);
+    int32_t start = 0, end = 0;
+    int caret = 0, focused = text_editing(v, &caret), active = ctl_eff_active(v);
+    if (focused) model_selection(v, &start, &end);
+    CGContextSaveGState(cg);
+    CGContextClipToRect(cg, CGRectMake(l.box.origin.x - 1, l.box.origin.y - 1, l.box.size.width + 2, l.box.size.height + 2));
+    CGContextSetTextMatrix(cg, CGAffineTransformMakeScale(1, -1));
+    for (int k = 0; k < l.n; ++k) {
+        double x = l.box.origin.x + layout_indent(v, &l, k) - l.scroll_x, y = l.top + k * l.height;
+        CFIndex from = l.starts[k], to = k + 1 < l.n ? l.starts[k + 1] : INT32_MAX;
+        if (start != end && start < to && end > from) {
+            double a = layout_x(&l, k, start > from ? start : (int32_t)from);
+            double b = end < to ? layout_x(&l, k, end) : l.one_line || k + 1 == l.n ? layout_x(&l, k, end) : l.box.size.width;
+            HIThemeSetFill(active ? kThemeBrushPrimaryHighlightColor : kThemeBrushSecondaryHighlightColor, NULL, cg,
+                           kHIThemeOrientationNormal);
+            CGContextFillRect(cg, CGRectMake(x + a, y, b - a, l.height));
+        }
+        CGColorRef color = ctl_text_color(v);
+        CGContextSetFillColorWithColor(cg, color);
+        CGColorRelease(color);
+        CGContextSetTextPosition(cg, x, y + round(l.ascent));
+        CTLineDraw(l.lines[k], cg);
+        if (focused && active && start == end && caret && layout_line(&l, start) == k) {
+            CGContextSetRGBFillColor(cg, 0, 0, 0, 1);
+            CGContextFillRect(cg, CGRectMake(floor(x + layout_x(&l, k, start)), y, 1, l.height));
+        }
+    }
+    CGContextRestoreGState(cg);
+    layout_free(&l);
 }
 
 static void text_draw(struct hiobject *v, CGContextRef cg, int16_t part)
 {
     (void)part;
-    struct cview *cv = ctl_view(v);
     HIRect r = ctl_bounds(v);
     HIThemeFrameDrawInfo frame;
     memset(&frame, 0, sizeof(frame));
     frame.kind = kHIThemeFrameTextFieldSquare;
     frame.state = ctl_eff_active(v) && ctl_eff_enabled(v) ? kThemeStateActive : kThemeStateInactive;
-    frame.isFocused = text_focused(v);
+    int caret = 0;
+    frame.isFocused = text_editing(v, &caret) && ctl_eff_active(v);
     CGContextSetRGBFillColor(cg, 1, 1, 1, 1);
     CGContextFillRect(cg, CGRectInset(r, 1, 1));
     HIRect inner = CGRectInset(r, 1, 1);
     HIThemeDrawFrame(&inner, &frame, cg, kHIThemeOrientationNormal);
-    CFStringRef s = shown_text(v);
-    ctl_draw_text(v, cg, s, CGRectInset(r, 3, 2), kHIThemeTextHorizontalFlushLeft, kHIThemeTextVerticalFlushCenter,
-                  ctl_text_font_id(v, kThemeApplicationFont), 0);
-    CFRelease(s);
-    (void)cv;
+    ctl_text_draw_content(v, cg);
 }
 
 static int16_t text_hit(struct hiobject *v, CGPoint p) { return CGRectContainsPoint(ctl_bounds(v), p) ? kControlEditTextPart : 0; }
@@ -698,6 +935,25 @@ static int32_t word_edge(struct hiobject *v, int32_t from, int back)
     return at;
 }
 
+static int32_t word_start(struct hiobject *v, int32_t at)
+{
+    CFStringRef text = model_copy(v);
+    CFCharacterSetRef word = CFCharacterSetGetPredefined(kCFCharacterSetAlphaNumeric);
+    while (at > 0 && CFCharacterSetIsCharacterMember(word, CFStringGetCharacterAtIndex(text, at - 1))) --at;
+    CFRelease(text);
+    return at;
+}
+
+static int32_t word_end(struct hiobject *v, int32_t at)
+{
+    CFStringRef text = model_copy(v);
+    CFCharacterSetRef word = CFCharacterSetGetPredefined(kCFCharacterSetAlphaNumeric);
+    int32_t length = (int32_t)CFStringGetLength(text);
+    while (at < length && CFCharacterSetIsCharacterMember(word, CFStringGetCharacterAtIndex(text, at))) ++at;
+    CFRelease(text);
+    return at;
+}
+
 static int32_t text_key(struct hiobject *v, UniChar ch, uint16_t code, uint32_t modifiers)
 {
     struct text_data *d = text_of(v);
@@ -713,6 +969,7 @@ static int32_t text_key(struct hiobject *v, UniChar ch, uint16_t code, uint32_t 
         gfree(gmod);
         if (verdict == kControlKeyFilterBlockKey) return noErr;
     }
+    show_caret(v);
     int32_t start, end;
     model_selection(v, &start, &end);
     CFStringRef text = model_copy(v);
@@ -865,6 +1122,48 @@ static int32_t text_command(struct hiobject *v, uint32_t command)
     return status;
 }
 
+static void track_text(struct hiobject *v, CGPoint p, uint32_t event)
+{
+    struct text_data *d = text_of(v);
+    uint32_t modifiers = 0;
+    carbon_event_get_param(event, kEventParamKeyModifiers, typeUInt32, 4, &modifiers);
+    int32_t at = ctl_text_index(v, p);
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    int ok = 0;
+    uint32_t ticks = ctl_guest_call("_GetDblTime", NULL, 0, &ok);
+    int again = !(modifiers & shiftKey) && at == d->click_at && now - d->click_time < (ok ? ticks : 30) / 60.0;
+    d->clicks = again ? d->clicks + 1 : 1;
+    d->click_at = at;
+    d->click_time = now;
+    int32_t from = at, to = at;
+    if (d->clicks == 2) {
+        from = word_start(v, at);
+        to = word_end(v, at);
+    } else if (d->clicks > 2) {
+        from = 0;
+        to = INT32_MAX;
+    }
+    if (modifiers & shiftKey) model_extend(v, at);
+    else model_select(v, from, to);
+    show_caret(v);
+    ctl_changed(v, 0);
+    hiobject_retain(v);
+    for (;;) {
+        struct track_event e;
+        int kind = carbon_track_next(1, -1, 0, 0, &e);
+        if (kind == TRACK_UP || kind == TRACK_RELEASED || !ctl_view(v)) break;
+        if (d->clicks != 1) continue;
+        CGPoint q = ctl_event_to_local(v, ctl_window_to_event(v, ctl_global_to_window(ctl_window(v), e.h, e.v)));
+        int32_t index = ctl_text_index(v, q);
+        if (index == to) continue;
+        to = index;
+        d->click_at = -1;
+        model_extend(v, index);
+        ctl_changed(v, 0);
+    }
+    hiobject_release(v);
+}
+
 static int32_t text_handle(struct hiobject *v, uint32_t event, uint32_t kind)
 {
     uint32_t cls = carbon_event_class(event);
@@ -919,33 +1218,7 @@ static int32_t text_handle(struct hiobject *v, uint32_t event, uint32_t kind)
     if (cls == kEventClassControl && kind == kEventControlTrack) {
         float f[2];
         if (!carbon_event_get_param(event, kEventParamMouseLocation, typeHIPoint, 8, f)) return eventNotHandledErr;
-        CFStringRef s = shown_text(v);
-        CGPoint local = ctl_event_to_local(v, CGPointMake(f[0], f[1]));
-        CFIndex n = CFStringGetLength(s), best = n;
-        double x0 = ctl_bounds(v).origin.x + 3;
-        for (CFIndex k = 0; k <= n; ++k) {
-            CFStringRef prefix = CFStringCreateWithSubstring(NULL, s, CFRangeMake(0, k));
-            double w = 0, h = 0, b = 0;
-            ctl_text_size(prefix, ctl_text_font_id(v, kThemeApplicationFont), 0, &w, &h, &b);
-            CFRelease(prefix);
-            if (x0 + w >= local.x) {
-                best = k;
-                break;
-            }
-        }
-        CFRelease(s);
-        uint32_t modifiers = 0;
-        carbon_event_get_param(event, kEventParamKeyModifiers, typeUInt32, 4, &modifiers);
-        int32_t start, end;
-        model_selection(v, &start, &end);
-        if (modifiers & shiftKey) model_extend(v, (int32_t)best);
-        else model_select(v, (int32_t)best, (int32_t)best);
-        for (;;) {
-            struct track_event e;
-            int k = carbon_track_next(1, -1, 0, 0, &e);
-            if (k == TRACK_UP || k == TRACK_RELEASED || !ctl_view(v)) break;
-        }
-        if (ctl_view(v)) ctl_changed(v, 0);
+        track_text(v, ctl_event_to_local(v, CGPointMake(f[0], f[1])), event);
         int16_t part = kControlEditTextPart;
         carbon_event_set_param(event, kEventParamControlPart, typeControlPartCode, 2, &part);
         return noErr;

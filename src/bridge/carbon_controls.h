@@ -119,6 +119,7 @@ struct ctl_kind {
     int16_t (*focus)(struct hiobject *v, int16_t part, int everything);
     void (*changed)(struct hiobject *v, int what);
     int32_t (*handle)(struct hiobject *v, uint32_t event, uint32_t kind);
+    CGRect (*text_box)(struct hiobject *v);
 };
 
 enum { KIND_UNHANDLED_HIT = 0xFFFF0001u, KIND_HANDLE_KEY = 0xFFFF0002u };
@@ -307,6 +308,8 @@ int ctl_is_text(struct hiobject *v);
 CFStringRef ctl_text_get(struct hiobject *v);
 void ctl_static_set_filter(uint32_t control, CFStringRef (*filter)(CFStringRef text));
 void ctl_text_put(struct hiobject *v, CFStringRef text);
+void ctl_text_draw_content(struct hiobject *v, CGContextRef cg);
+int32_t ctl_text_index(struct hiobject *v, CGPoint local);
 void ctl_image_set(struct hiobject *v, CGImageRef image);
 
 uint32_t carbon_window_view_context(struct cwindow *w, CGPoint content, CGContextRef *out);

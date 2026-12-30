@@ -955,10 +955,17 @@ static CGRect combo_button(struct hiobject *v)
     return CGRectMake(CGRectGetMaxX(b) - w, b.origin.y, w, b.size.height);
 }
 
+static CGRect combo_text_box(struct hiobject *v)
+{
+    CGRect b = CGRectInset(ctl_bounds(v), 6, 2);
+    b.size.width = fmax(0, CGRectGetMinX(combo_button(v)) - 4 - b.origin.x);
+    return b;
+}
+
 static void combo_draw(struct hiobject *v, CGContextRef cg, int16_t part)
 {
-    edit()->draw(v, cg, part);
-    CGRect r = combo_button(v);
+    (void)part;
+    CGRect r = ctl_bounds(v);
     HIThemeButtonDrawInfo info;
     memset(&info, 0, sizeof(info));
     info.state = cvw(v)->hilite == kHIComboBoxDisclosurePart ? kThemeStatePressed : ctl_theme_state(v);
@@ -966,6 +973,7 @@ static void combo_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     info.kind = size == kControlSizeSmall ? kThemeComboBoxSmall : size == kControlSizeMini ? kThemeComboBoxMini : kThemeComboBox;
     CGRect label;
     HIThemeDrawButton(&r, &info, cg, kHIThemeOrientationNormal, &label);
+    ctl_text_draw_content(v, cg);
 }
 
 static int16_t combo_hit(struct hiobject *v, CGPoint p)
@@ -1132,6 +1140,7 @@ static const struct ctl_kind combo_kind = {
     .init = combo_init,
     .dispose = combo_dispose,
     .draw = combo_draw,
+    .text_box = combo_text_box,
     .hit = combo_hit,
     .part_rect = combo_part,
     .data = combo_data_tag,
@@ -1367,20 +1376,69 @@ static int search_part(struct hiobject *v, int16_t part, CGRect *r)
     return 0;
 }
 
+static CGRect search_text_box(struct hiobject *v)
+{
+    struct search_data *d = search_of(v);
+    CGRect b = CGRectInset(ctl_bounds(v), 8, 2);
+    if (search_attributes(d) & kHISearchFieldAttributesSearchIcon) {
+        b.origin.x += 14;
+        b.size.width -= 14;
+    }
+    if (d->attributes & kHISearchFieldAttributesCancel) b.size.width -= 14;
+    if (b.size.width < 0) b.size.width = 0;
+    return b;
+}
+
+static void search_glyphs(struct hiobject *v, CGContextRef cg)
+{
+    struct search_data *d = search_of(v);
+    CGContextSetRGBStrokeColor(cg, 0.45, 0.45, 0.45, 1);
+    CGContextSetLineWidth(cg, 1.5);
+    if (search_attributes(d) & kHISearchFieldAttributesSearchIcon) {
+        CGRect r = search_icon(v);
+        double x = CGRectGetMidX(r) - 1, y = CGRectGetMidY(r) - 1;
+        CGContextStrokeEllipseInRect(cg, CGRectMake(x - 3.5, y - 3.5, 7, 7));
+        CGContextMoveToPoint(cg, x + 2.5, y + 2.5);
+        CGContextAddLineToPoint(cg, x + 6, y + 6);
+        CGContextStrokePath(cg);
+    }
+    if ((d->attributes & kHISearchFieldAttributesCancel) && search_has_text(v)) {
+        CGRect r = search_cancel(v);
+        double x = CGRectGetMidX(r), y = CGRectGetMidY(r);
+        double g = cvw(v)->hilite == kControlSearchFieldCancelPart ? 0.35 : 0.6;
+        CGContextSetRGBFillColor(cg, g, g, g, 1);
+        CGContextFillEllipseInRect(cg, CGRectMake(x - 6, y - 6, 12, 12));
+        CGContextSetRGBStrokeColor(cg, 1, 1, 1, 1);
+        CGContextMoveToPoint(cg, x - 2.5, y - 2.5);
+        CGContextAddLineToPoint(cg, x + 2.5, y + 2.5);
+        CGContextMoveToPoint(cg, x + 2.5, y - 2.5);
+        CGContextAddLineToPoint(cg, x - 2.5, y + 2.5);
+        CGContextStrokePath(cg);
+    }
+}
+
 static void search_draw(struct hiobject *v, CGContextRef cg, int16_t part)
 {
+    (void)part;
     struct cview *cv = cvw(v);
     struct search_data *d = search_of(v);
-    edit()->draw(v, cg, part);
+    int16_t size = ctl_size_of(v);
+    HIThemeFrameDrawInfo frame;
+    memset(&frame, 0, sizeof(frame));
+    frame.kind = size == kControlSizeSmall  ? kHIThemeFrameTextFieldRoundSmall
+                 : size == kControlSizeMini ? kHIThemeFrameTextFieldRoundMini
+                                            : kHIThemeFrameTextFieldRound;
+    frame.state = ctl_theme_state(v) == kThemeStatePressed ? kThemeStateActive : ctl_theme_state(v);
+    frame.isFocused = cv->focus_part != 0 && ctl_eff_active(v);
+    CGRect b = CGRectInset(ctl_bounds(v), 1, 1);
+    HIThemeDrawFrame(&b, &frame, cg, kHIThemeOrientationNormal);
+    search_glyphs(v, cg);
     if (d->descriptive && !search_has_text(v) && !cv->focus_part) {
-        CGRect b = CGRectInset(ctl_bounds(v), 4, 0);
-        if (search_attributes(d) & kHISearchFieldAttributesSearchIcon) {
-            b.origin.x += 18;
-            b.size.width -= 18;
-        }
         CGContextSaveGState(cg);
-        ctl_draw_text(v, cg, d->descriptive, b, kHIThemeTextHorizontalFlushLeft, kHIThemeTextVerticalFlushCenter, kThemeSystemFont, 1);
+        ctl_draw_text(v, cg, d->descriptive, search_text_box(v), kHIThemeTextHorizontalFlushLeft, kHIThemeTextVerticalFlushCenter, kThemeSystemFont, 1);
         CGContextRestoreGState(cg);
+    } else {
+        ctl_text_draw_content(v, cg);
     }
 }
 
@@ -1440,6 +1498,7 @@ static const struct ctl_kind search_kind = {
     .init = search_init,
     .dispose = search_dispose,
     .draw = search_draw,
+    .text_box = search_text_box,
     .hit = search_hit,
     .part_rect = search_part,
     .data = search_data_tag,

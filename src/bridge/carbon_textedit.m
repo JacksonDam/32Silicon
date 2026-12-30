@@ -132,7 +132,13 @@ static int port_drawable(uint32_t port)
     return cw && cw->visible && !cw->disposed;
 }
 
-static int te_drawable(uint32_t te) { return port_drawable(RL(te, TE_INPORT)); }
+static struct hiobject *te_control(uint32_t te)
+{
+    struct te_host *h = host_of(te);
+    return h && h->control ? ctl_live(h->control) : NULL;
+}
+
+static int te_drawable(uint32_t te) { return !te_control(te) && port_drawable(RL(te, TE_INPORT)); }
 
 struct fi_cache {
     int16_t font, face, size;
@@ -777,6 +783,11 @@ static int line_at_v(uint32_t te, int32_t v)
 
 static int32_t offset_at(uint32_t te, int32_t v, int32_t h, int past)
 {
+    struct hiobject *control = te_control(te);
+    if (control) {
+        CGPoint origin = ctl_view(control)->frame.origin;
+        return ctl_text_index(control, CGPointMake(h - origin.x, v - origin.y));
+    }
     int n = line_at_v(te, v);
     if (hook_dotext && hook_dotext != def_dotext) {
         uint32_t out = gcalloc(1, 8);
@@ -944,6 +955,14 @@ static void show(uint32_t te, int on)
 {
     struct te_host *h = host_of(te);
     if (!h) return;
+    struct hiobject *v = te_control(te);
+    if (v) {
+        int was = h->shown;
+        h->shown = on && R16(te, TE_ACTIVE);
+        W16(te, TE_CARETSTATE, h->shown ? 0xFF : 0);
+        if (on || was) ctl_changed(v, 0);
+        return;
+    }
     if (h->outlined && on) {
         if (te_drawable(te)) draw_selection(te, 1);
         h->outlined = 0;
@@ -1633,7 +1652,7 @@ static void blink(uint32_t te)
     if (now - RL(te, TE_CARETTIME) < caret) return;
     WL(te, TE_CARETTIME, now);
     struct te_host *h = host_of(te);
-    if (!h || !te_drawable(te)) return;
+    if (!h || (!te_control(te) && !te_drawable(te))) return;
     if (h->shown) show(te, 0);
     else show(te, 1);
 }
@@ -2901,6 +2920,7 @@ struct ctl_etxt_backend {
     void (*created)(struct hiobject *v);
     void (*disposed)(struct hiobject *v);
     int (*classic_keys)(struct hiobject *v);
+    int (*active)(struct hiobject *v, int *caret);
 };
 void ctl_set_etxt_backend(const struct ctl_etxt_backend *backend);
 
@@ -2910,8 +2930,17 @@ void te_set_classic_keys(int (*fn)(struct hiobject *v)) { classic_keys_fn = fn; 
 
 static int etxt_classic_keys(struct hiobject *v) { return classic_keys_fn ? classic_keys_fn(v) : 0; }
 
+static int etxt_active(struct hiobject *v, int *caret)
+{
+    struct etxt_entry *e = etxt_find(v->ref);
+    struct te_host *h = e && te_valid(e->te) ? host_of(e->te) : NULL;
+    if (!h || !R16(e->te, TE_ACTIVE)) return 0;
+    *caret = h->shown;
+    return 1;
+}
+
 static const struct ctl_etxt_backend etxt_backend = {
-    etxt_copy, etxt_set, etxt_get_sel, etxt_set_sel, etxt_handle, etxt_created, etxt_disposed, etxt_classic_keys,
+    etxt_copy, etxt_set, etxt_get_sel, etxt_set_sel, etxt_handle, etxt_created, etxt_disposed, etxt_classic_keys, etxt_active,
 };
 
 static const struct bridge_def defs[] = {
