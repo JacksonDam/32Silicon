@@ -4305,6 +4305,13 @@ static int access_denied(uint32_t address, uint32_t access, int host, int lenien
 }
 #endif
 
+static void host_stack(void)
+{
+    void *frames[48];
+    fflush(stderr);
+    backtrace_symbols_fd(frames, backtrace(frames, 48), 2);
+}
+
 static void fault_handler(int signal_number, siginfo_t *info, void *context)
 {
     struct ithread *t = current;
@@ -4342,17 +4349,15 @@ static void fault_handler(int signal_number, siginfo_t *info, void *context)
         interp_jump(&t->cpu, LEVEL_FAULT);
     }
     if (running && (uintptr_t)address < 0x10000) {
-        fprintf(stderr, "32silicon: a bridge dereferenced a null guest pointer\n");
+        fprintf(stderr, "32silicon: signal %d at %p in a function of the host\n", signal_number, (void *)address);
+        host_stack();
         t->cpu.exc = EXC_PF;
         t->cpu.exc_addr = (uint32_t)(uintptr_t)address;
         interp_jump(&t->cpu, LEVEL_FAULT);
     }
     (void)context;
     fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, (void *)address);
-    fflush(stderr);
-    void *frames[48];
-    int count = backtrace(frames, 48);
-    backtrace_symbols_fd(frames, count, 2);
+    host_stack();
     signal(signal_number, SIG_DFL);
     raise(signal_number);
 }
