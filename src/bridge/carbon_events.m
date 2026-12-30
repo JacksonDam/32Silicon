@@ -1936,6 +1936,7 @@ static NSEvent *next_event_within(double wait)
 }
 
 static int sleeping;
+static double pumped_at;
 
 /* Timers and sources run inside the wait for an event. Nothing else ends it for the updates they ask for and shows what they draw. */
 static void before_sleep(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
@@ -1964,6 +1965,7 @@ static int pump_one(double wait)
         return 0;
     }
     tell_active();
+    pumped_at = now_seconds();
     if (wait == 0 && s32_event_poll_skip(UINT32_MAX)) return 0;
     carbon_ui_ensure_app();
     if (wait == 0 && s32_event_poll_empty(kCFRunLoopDefaultMode)) return 0;
@@ -1976,6 +1978,7 @@ static int pump_one(double wait)
                                                        inMode:NSDefaultRunLoopMode
                                                       dequeue:YES];
         sleeping -= wait != 0;
+        pumped_at = now_seconds();
         if (ns && peek_checked_at > 0) s32_event_peek_found(ns);
         s32_event_poll_done(ns != nil, UINT32_MAX);
         if (!ns) return 0;
@@ -2116,6 +2119,11 @@ static int32_t wait_for_event(uint32_t count, uint32_t list, double timeout, int
     if (l != &main_events) return receive_here(l, count, list, timeout, pull, out, quit);
     double deadline = timeout < 0 ? INFINITY : now_seconds() + timeout;
     tell_active();
+    if (l->count && now_seconds() - pumped_at > 0.01) { /* a program that posts itself the next event with each one never waits */
+        pump_all(0);
+        carbon_present_dirty();
+        if (carbon_update_waits()) carbon_pending_update();
+    }
     for (;;) {
         run_dispatch_hooks();
         uint32_t event = take_matching(count, list, pull);
