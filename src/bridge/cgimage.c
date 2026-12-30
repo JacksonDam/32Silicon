@@ -288,6 +288,23 @@ static struct image_memory memory_of_image(CGDataProviderRef given, size_t width
     return m;
 }
 
+/* What another provider has too little of stays empty. */
+static int filled_up(struct image_memory *m, CGDataProviderRef given, size_t width, size_t height, size_t pixel, size_t row)
+{
+    uint64_t least = (uint64_t)row * (height - 1) + (width * pixel + 7) / 8;
+    if (!given || m->provider != given || m->data || !width || !height || least > 1u << 30) return 0;
+    CFDataRef data = CGDataProviderCopyData(given);
+    int little = data && (uint64_t)CFDataGetLength(data) < least;
+    CFMutableDataRef filled = little ? CFDataCreateMutableCopy(NULL, 0, data) : NULL;
+    if (data) CFRelease(data);
+    if (!filled) return 0;
+    CFDataSetLength(filled, (CFIndex)least);
+    CGDataProviderRelease(m->provider);
+    m->provider = CGDataProviderCreateWithCFData(filled);
+    CFRelease(filled);
+    return 1;
+}
+
 static void give_image(struct gcall *c, CGImageRef image, struct image_memory *m, CGDataProviderRef given)
 {
     if (image && m->data) s32_image_reads(image, given, m->data, m->copy, m->span);
@@ -341,9 +358,12 @@ BRIDGE(b_CGImageCreate)
     int pairs = (space ? (int)CGColorSpaceGetNumberOfComponents(space) : 1) + has_alpha(info);
     CGDataProviderRef given = (CGDataProviderRef)obj(c, 7);
     struct image_memory m = memory_of_image(given, A(c, 0), A(c, 1), A(c, 3), A(c, 4));
-    CGImageRef image = CGImageCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), space, info,
-                                     m.provider, decode_arg(A(c, 8), pairs, decode),
-                                     (bool)(A(c, 9) & 0xff), (CGColorRenderingIntent)A(c, 10));
+    const CGFloat *range = decode_arg(A(c, 8), pairs, decode);
+    CGImageRef image;
+    do
+        image = CGImageCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), space, info, m.provider, range,
+                              (bool)(A(c, 9) & 0xff), (CGColorRenderingIntent)A(c, 10));
+    while (!image && filled_up(&m, given, A(c, 0), A(c, 1), A(c, 3), A(c, 4)));
     give_image(c, image, &m, given);
 }
 
