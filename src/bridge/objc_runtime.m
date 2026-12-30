@@ -592,19 +592,29 @@ int twin_is_block(uint32_t guest)
     return found;
 }
 
-void twin_release_block(id object)
+uint32_t twin_detach(id object)
 {
     s32_rlock_lock(&objc_lock);
     uint64_t v = 0;
-    if (umap_get(&twin_h2g, (uintptr_t)object, &v)) {
-        umap_del(&twin_h2g, (uintptr_t)object);
-        umap_del(&twin_g2h, v);
-    }
+    if (umap_get(&twin_h2g, (uintptr_t)object, &v)) umap_del(&twin_h2g, (uintptr_t)object);
     s32_rlock_unlock(&objc_lock);
-    if (!v) return;
-    struct gclass *g = gclass_at(gr32((uint32_t)v));
-    if (g && (gr32(g->addr + GC_INFO) & GCLS_HAS_CXX_STRUCTORS)) gclass_destruct(g, (uint32_t)v);
-    gfree((uint32_t)v);
+    return (uint32_t)v;
+}
+
+void twin_free(uint32_t block)
+{
+    s32_rlock_lock(&objc_lock);
+    umap_del(&twin_g2h, block);
+    s32_rlock_unlock(&objc_lock);
+    struct gclass *g = gclass_at(gr32(block));
+    if (g && (gr32(g->addr + GC_INFO) & GCLS_HAS_CXX_STRUCTORS)) gclass_destruct(g, block);
+    gfree(block);
+}
+
+void twin_release_block(id object)
+{
+    const uint32_t block = twin_detach(object);
+    if (block) twin_free(block);
 }
 
 static uint32_t identity_for_host(const void *pointer)

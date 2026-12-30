@@ -136,6 +136,8 @@ uint32_t objc_class_guest(Class cls);
 uint32_t twin_guest(id object);
 id twin_host(uint32_t guest);
 void twin_release_block(id object);
+uint32_t twin_detach(id object);
+void twin_free(uint32_t block);
 int twin_is_block(uint32_t guest);
 int objc_guest_owns(uint32_t value);
 

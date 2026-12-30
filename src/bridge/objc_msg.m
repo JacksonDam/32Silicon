@@ -568,6 +568,70 @@ static uint32_t forwarders[2];
 static uint32_t super_forwarders[2];
 static __thread Class pending_super;
 static __thread id releasing;
+
+/* An object of the program's that is on its way out. Once the last class has freed its memory, another thread may get the
+   same address for a new object, so the address has to stop standing for this one's block before that. */
+struct last_moment {
+    id object;
+    uint32_t block;
+    int detached, over, users;
+};
+
+struct leaving {
+    id object;
+    uint32_t block;
+    int detached;
+    struct last_moment *moment;
+    struct leaving *outer;
+};
+static __thread struct leaving *leaving;
+
+@interface S32LastWatcher : NSObject {
+@public
+    struct last_moment *moment;
+}
+@end
+
+static void let_go(struct last_moment *m)
+{
+    if (!__atomic_sub_fetch(&m->users, 1, __ATOMIC_ACQ_REL)) free(m);
+}
+
+@implementation S32LastWatcher
+- (void)dealloc
+{
+    s32_rlock_lock(&objc_lock);
+    if (!moment->over) {
+        moment->block = twin_detach(moment->object);
+        moment->detached = 1;
+    }
+    s32_rlock_unlock(&objc_lock);
+    let_go(moment);
+    [super dealloc];
+}
+@end
+
+/* before a host class's dealloc */
+static void leave(id object, IMP dealloc)
+{
+    static IMP last;
+    static char key;
+    struct leaving *l = leaving;
+    if (!l || l->object != object || l->detached || l->moment) return;
+    if (!last) last = class_getMethodImplementation([NSObject class], @selector(dealloc));
+    if (dealloc == last) {
+        l->block = twin_detach(object);
+        l->detached = 1;
+        return;
+    }
+    l->moment = calloc(1, sizeof(*l->moment));
+    if (!l->moment) return;
+    *l->moment = (struct last_moment){.object = object, .users = 2};
+    S32LastWatcher *watcher = [[S32LastWatcher alloc] init];
+    watcher->moment = l->moment;
+    objc_setAssociatedObject(object, &key, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [watcher release];
+}
 static __thread id focus_bracket;
 static pthread_mutex_t finished_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct umap finished;
@@ -2607,7 +2671,10 @@ static void forward(struct gcall *c, int stret, int super)
         fprintf(stderr, "32silicon: objc: guest sends %c[%s %s]%s\n", object_isClass(target) ? '+' : '-',
                 object_getClassName(target), sel_getName(sel), start ? " to super" : "");
     }
-    if (start && sel == @selector(dealloc) && finish_explicit_dealloc(target)) return;
+    if (start && sel == @selector(dealloc)) {
+        if (finish_explicit_dealloc(target)) return;
+        leave(target, class_getMethodImplementation(start, sel));
+    }
     if (start && target == focus_bracket && (sel == @selector(lockFocus) || sel == @selector(unlockFocus))) return;
     struct plan *p = plan_for_in(t, cls, sel, target);
     if (!p && !start && send_on(c, target, sel, gsel, base)) return;
@@ -3541,16 +3608,31 @@ static void shadow_dealloc(id self, SEL _cmd)
     if (done) s32_debug("objc: freeing %s %p, which its program had already sent dealloc", object_getClassName(self), self);
     struct gmethod *m = done ? NULL : guest_method_for(self, _cmd, &gself);
     id outer = releasing;
+    struct leaving l = {.object = self, .outer = leaving};
     releasing = self;
+    leaving = &l;
     if (m) {
         const uint32_t args[] = {gself, m->sel};
         cpu_call(m->imp, args, 2);
     } else {
         IMP imp = objc_native_imp(self, _cmd);
-        if (imp) ((void (*)(id, SEL))imp)(self, _cmd);
+        if (imp) {
+            leave(self, imp);
+            ((void (*)(id, SEL))imp)(self, _cmd);
+        }
     }
     releasing = outer;
-    twin_release_block(self);
+    leaving = l.outer;
+    if (l.moment) {
+        s32_rlock_lock(&objc_lock);
+        l.moment->over = 1;
+        l.detached = l.moment->detached;
+        l.block = l.moment->block;
+        s32_rlock_unlock(&objc_lock);
+        let_go(l.moment);
+    }
+    if (!l.detached) l.block = twin_detach(self);
+    if (l.block) twin_free(l.block);
 }
 
 static void shadow_initialize(Class self, SEL _cmd)
