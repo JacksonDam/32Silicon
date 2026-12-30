@@ -314,6 +314,23 @@ void ctl_static_set_filter(uint32_t control, CFStringRef (*filter)(CFStringRef t
 void ctl_text_put(struct hiobject *v, CFStringRef text);
 void ctl_text_draw_content(struct hiobject *v, CGContextRef cg);
 int32_t ctl_text_index(struct hiobject *v, CGPoint local);
+uint32_t ctl_text_object(struct hiobject *v);
+
+struct ctl_txn_backend {
+    uint32_t (*create)(struct hiobject *v, uint32_t frame_options);
+    uint32_t (*create_field)(struct hiobject *v, CFStringRef text);
+    void (*dispose)(struct hiobject *v, uint32_t txn);
+    void (*draw)(struct hiobject *v, uint32_t txn, CGContextRef cg);
+    int32_t (*handle)(struct hiobject *v, uint32_t txn, uint32_t event, uint32_t kind);
+    void (*focus)(struct hiobject *v, uint32_t txn, int focused);
+    CFStringRef (*copy_text)(uint32_t txn, int selected);
+    int32_t (*put_text)(uint32_t txn, CFStringRef text, int selected);
+    int (*selection)(uint32_t txn, int32_t sel[2], int set);
+};
+
+extern const struct ctl_txn_backend *ctl_txn_backend;
+void ctl_set_txn_backend(const struct ctl_txn_backend *backend);
+
 void ctl_image_set(struct hiobject *v, CGImageRef image);
 
 uint32_t carbon_window_view_context(struct cwindow *w, CGPoint content, CGContextRef *out);

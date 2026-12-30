@@ -14,6 +14,7 @@ struct static_data {
 
 struct text_data {
     CFMutableStringRef text;
+    uint32_t txn;
     int32_t sel_start, sel_end;
     int sel_pending;
     int32_t anchor;
@@ -268,6 +269,7 @@ static void text_dispose(struct hiobject *v)
     struct text_data *d = cv->kd;
     if (d) stop_blink(d);
     if (d && d->classic && etxt_backend && etxt_backend->disposed) etxt_backend->disposed(v);
+    if (d && d->txn) ctl_txn_backend->dispose(v, d->txn);
     if (d && d->text) CFRelease(d->text);
     free(d);
     cv->kd = NULL;
@@ -276,6 +278,7 @@ static void text_dispose(struct hiobject *v)
 static CFStringRef model_copy(struct hiobject *v)
 {
     struct text_data *d = text_of(v);
+    if (d->txn) return ctl_txn_backend->copy_text(d->txn, 0);
     if (d->classic && etxt_backend && etxt_backend->copy_text) return etxt_backend->copy_text(v);
     return CFStringCreateCopy(NULL, d->text);
 }
@@ -286,6 +289,12 @@ static void model_selection(struct hiobject *v, int32_t *start, int32_t *end)
     if (d->classic && etxt_backend && etxt_backend->get_selection) {
         etxt_backend->get_selection(v, start, end);
         return;
+    }
+    if (d->txn) {
+        int32_t sel[2] = {0, 0};
+        ctl_txn_backend->selection(d->txn, sel, 0);
+        d->sel_start = sel[0];
+        d->sel_end = sel[1];
     }
     *start = d->sel_start;
     *end = d->sel_end;
@@ -302,6 +311,7 @@ static void model_select(struct hiobject *v, int32_t start, int32_t end)
     if (start > length) start = length;
     if (end > length) end = length;
     if (d->classic && etxt_backend && etxt_backend->set_selection) etxt_backend->set_selection(v, start, end);
+    if (d->txn) ctl_txn_backend->selection(d->txn, (int32_t[2]){start, end}, 1);
     d->sel_start = start;
     d->sel_end = end;
     d->anchor = start;
@@ -315,11 +325,30 @@ static void model_extend(struct hiobject *v, int32_t to)
     d->anchor = anchor;
 }
 
-static void model_set(struct hiobject *v, CFStringRef text)
+static void model_store(struct hiobject *v, CFStringRef text)
 {
     struct text_data *d = text_of(v);
     if (d->classic && etxt_backend && etxt_backend->set_text) etxt_backend->set_text(v, text);
     CFStringReplaceAll(d->text, text ? text : CFSTR(""));
+    if (d->txn) ctl_txn_backend->put_text(d->txn, d->text, 0);
+}
+
+uint32_t ctl_text_object(struct hiobject *v)
+{
+    struct text_data *d = text_of(v);
+    if (!d->txn && !d->classic && ctl_txn_backend) {
+        int32_t start, end;
+        model_selection(v, &start, &end);
+        d->txn = ctl_txn_backend->create_field(v, d->text);
+        model_select(v, start, end);
+    }
+    return d->txn;
+}
+
+static void model_set(struct hiobject *v, CFStringRef text)
+{
+    struct text_data *d = text_of(v);
+    model_store(v, text);
     int32_t end = (int32_t)CFStringGetLength(d->text);
     model_select(v, end, end);
 }
@@ -400,15 +429,13 @@ static int32_t roman_bytes(struct ctl_data_req *r, CFStringRef s)
 
 static void replace_selection(struct hiobject *v, CFStringRef with)
 {
-    struct text_data *d = text_of(v);
     int32_t start, end;
     model_selection(v, &start, &end);
     CFStringRef text = model_copy(v);
     CFMutableStringRef next = CFStringCreateMutableCopy(NULL, 0, text);
     CFRelease(text);
     CFStringReplace(next, CFRangeMake(start, end - start), with ? with : CFSTR(""));
-    if (d->classic && etxt_backend && etxt_backend->set_text) etxt_backend->set_text(v, next);
-    CFStringReplaceAll(d->text, next);
+    model_store(v, next);
     CFRelease(next);
     int32_t caret = start + (int32_t)(with ? CFStringGetLength(with) : 0);
     model_select(v, caret, caret);

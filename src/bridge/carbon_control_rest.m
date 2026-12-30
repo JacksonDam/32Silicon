@@ -607,20 +607,9 @@ BRIDGE(b_CreateScrollingTextBoxControl)
     R32(c, (uint32_t)status);
 }
 
-struct ctl_txn_backend {
-    uint32_t (*create)(struct hiobject *v, uint32_t frame_options);
-    void (*dispose)(struct hiobject *v, uint32_t txn);
-    void (*draw)(struct hiobject *v, uint32_t txn, CGContextRef cg);
-    int32_t (*handle)(struct hiobject *v, uint32_t txn, uint32_t event, uint32_t kind);
-    void (*focus)(struct hiobject *v, uint32_t txn, int focused);
-    CFStringRef (*copy_text)(uint32_t txn, int selected);
-    int32_t (*put_text)(uint32_t txn, CFStringRef text, int selected);
-    int (*selection)(uint32_t txn, int32_t sel[2], int set);
-};
+const struct ctl_txn_backend *ctl_txn_backend;
 
-static const struct ctl_txn_backend *txn_backend;
-
-void ctl_set_txn_backend(const struct ctl_txn_backend *backend) { txn_backend = backend; }
+void ctl_set_txn_backend(const struct ctl_txn_backend *backend) { ctl_txn_backend = backend; }
 
 struct textview_data {
     uint32_t txn;
@@ -644,7 +633,7 @@ static void textview_dispose(struct hiobject *v)
     struct cview *cv = v->family;
     struct textview_data *d = cv->kx;
     if (d) {
-        if (d->txn && txn_backend && txn_backend->dispose) txn_backend->dispose(v, d->txn);
+        if (d->txn && ctl_txn_backend && ctl_txn_backend->dispose) ctl_txn_backend->dispose(v, d->txn);
         if (d->background) CGColorRelease(d->background);
         free(d);
         cv->kx = NULL;
@@ -661,7 +650,7 @@ static void textview_draw(struct hiobject *v, CGContextRef cg, int16_t part)
         CGContextFillRect(cg, ctl_bounds(v));
         CGContextRestoreGState(cg);
     }
-    if (d->txn && txn_backend && txn_backend->draw) txn_backend->draw(v, d->txn, cg);
+    if (d->txn && ctl_txn_backend && ctl_txn_backend->draw) ctl_txn_backend->draw(v, d->txn, cg);
     else edit()->draw(v, cg, part);
 }
 
@@ -671,7 +660,7 @@ static int16_t textview_focus(struct hiobject *v, int16_t part, int everything)
 {
     int16_t now = edit()->focus(v, part, everything);
     struct textview_data *d = textview_of(v);
-    if (d && d->txn && txn_backend && txn_backend->focus) txn_backend->focus(v, d->txn, now != 0);
+    if (d && d->txn && ctl_txn_backend && ctl_txn_backend->focus) ctl_txn_backend->focus(v, d->txn, now != 0);
     return now;
 }
 
@@ -679,7 +668,7 @@ static int32_t textview_data(struct hiobject *v, struct ctl_data_req *r)
 {
     struct textview_data *d = textview_of(v);
     int selected = r->tag == kControlEditTextInsertCFStringRefTag;
-    if (d->txn && txn_backend && txn_backend->copy_text) switch (r->tag) {
+    if (d->txn && ctl_txn_backend && ctl_txn_backend->copy_text) switch (r->tag) {
     case kControlEditTextCharCount:
     case kControlEditTextCFStringTag:
     case kControlEditTextInsertCFStringRefTag: {
@@ -687,12 +676,12 @@ static int32_t textview_data(struct hiobject *v, struct ctl_data_req *r)
         int32_t status;
         if (r->tag == kControlEditTextCharCount && !r->get) return errDataNotSupported;
         if (r->get) {
-            s = txn_backend->copy_text(d->txn, selected);
+            s = ctl_txn_backend->copy_text(d->txn, selected);
             uint32_t count = s ? (uint32_t)CFStringGetLength(s) : 0;
             status = r->tag == kControlEditTextCharCount ? ctl_data_u32(r, &count) : ctl_data_cfstring(r, &s, 0);
         } else {
             status = ctl_data_cfstring(r, &s, 1);
-            if (status == noErr) status = txn_backend->put_text(d->txn, s ? s : CFSTR(""), selected);
+            if (status == noErr) status = ctl_txn_backend->put_text(d->txn, s ? s : CFSTR(""), selected);
         }
         if (s) CFRelease(s);
         return status;
@@ -701,13 +690,13 @@ static int32_t textview_data(struct hiobject *v, struct ctl_data_req *r)
         int32_t now[2] = {0, 0};
         struct cwindow *w = ctl_window(v);
         int focused = w && ctl_focus_of(w) == v;
-        if (focused) txn_backend->selection(d->txn, now, 0);
+        if (focused) ctl_txn_backend->selection(d->txn, now, 0);
         int16_t sel[2] = {(int16_t)now[0], (int16_t)now[1]};
         int32_t status = ctl_data_fixed(r, sel, 4);
         if (!r->get && status == noErr && focused) {
             now[0] = sel[0];
             now[1] = sel[1];
-            txn_backend->selection(d->txn, now, 1);
+            ctl_txn_backend->selection(d->txn, now, 1);
         }
         return status;
     }
@@ -724,8 +713,8 @@ static int32_t textview_data(struct hiobject *v, struct ctl_data_req *r)
 static int32_t textview_handle(struct hiobject *v, uint32_t event, uint32_t kind)
 {
     struct textview_data *d = textview_of(v);
-    if (d && d->txn && txn_backend && txn_backend->handle) {
-        int32_t r = txn_backend->handle(v, d->txn, event, kind);
+    if (d && d->txn && ctl_txn_backend && ctl_txn_backend->handle) {
+        int32_t r = ctl_txn_backend->handle(v, d->txn, event, kind);
         if (r != eventNotHandledErr) return r;
     }
     return edit()->handle(v, event, kind);
@@ -762,7 +751,7 @@ BRIDGE(b_HITextViewCreate)
     }
     struct hiobject *v = ctl_new(&textview_kind, &frame, 0);
     ctl_text_init_model(v, CFSTR(""), 0, 0);
-    if (txn_backend && txn_backend->create) textview_of(v)->txn = txn_backend->create(v, A(c, 2));
+    if (ctl_txn_backend && ctl_txn_backend->create) textview_of(v)->txn = ctl_txn_backend->create(v, A(c, 2));
     gw32(A(c, 3), v->ref);
     R32(c, noErr);
 }
@@ -775,8 +764,9 @@ static struct hiobject *textview_arg(struct gcall *c)
 
 BRIDGE(b_HITextViewGetTXNObject)
 {
-    struct hiobject *v = textview_arg(c);
-    R32(c, v ? textview_of(v)->txn : 0);
+    struct hiobject *v = ctl_live(A(c, 0));
+    if (v && cvw(v)->kind == edit()) R32(c, ctl_text_object(v));
+    else R32(c, v && cvw(v)->kind == &textview_kind ? textview_of(v)->txn : 0);
 }
 
 BRIDGE(b_HITextViewSetBackgroundColor)

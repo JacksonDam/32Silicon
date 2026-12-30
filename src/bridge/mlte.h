@@ -132,6 +132,7 @@ struct txn {
     double scroll_v, scroll_h;
     uint32_t window, gworld;
     struct hiobject *owner;
+    int field; /* the owner is an edit field, which draws and edits this text itself */
     int focused, sb_always;
     uint32_t vbar, hbar;
     uint32_t scroll_proc, scroll_refcon;
