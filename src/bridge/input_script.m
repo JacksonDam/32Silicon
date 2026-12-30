@@ -293,6 +293,12 @@ static NSString *key_characters(uint16_t code)
     return @"";
 }
 
+static NSEventModifierFlags key_flags(uint32_t modifiers)
+{
+    return (modifiers & cmdKey ? NSEventModifierFlagCommand : 0) | (modifiers & shiftKey ? NSEventModifierFlagShift : 0) |
+           (modifiers & optionKey ? NSEventModifierFlagOption : 0) | (modifiers & controlKey ? NSEventModifierFlagControl : 0);
+}
+
 static uint16_t key_code_for(unichar c)
 {
     static const char *layout = "asdfhgzxcv\x01" "bqweryt123465=97-80]ou[ip\x01" "lj'k;\\,/nm.";
@@ -302,6 +308,23 @@ static uint16_t key_code_for(unichar c)
         if ((unichar)layout[k] == c) return k;
     }
     return 0;
+}
+
+/* A key press with Shift, Option or Control has other characters than the key alone. */
+static void press_characters(uint16_t code, int up, uint32_t modifiers, NSString **characters, NSString **plain)
+{
+    *plain = *characters;
+    if (!(modifiers & (shiftKey | optionKey | controlKey))) return;
+    CGEventRef key = CGEventCreateKeyboardEvent(NULL, code, !up);
+    if (!key) return;
+    CGEventSetFlags(key, 0);
+    if ([[[NSEvent eventWithCGEvent:key] characters] isEqualToString:*characters]) {
+        CGEventSetFlags(key, (CGEventFlags)key_flags(modifiers));
+        NSEvent *pressed_key = [NSEvent eventWithCGEvent:key];
+        *characters = [pressed_key characters];
+        *plain = [pressed_key charactersIgnoringModifiers];
+    }
+    CFRelease(key);
 }
 
 static void post_carbon_key(uint16_t code, NSString *characters, int up, uint32_t modifiers)
@@ -316,6 +339,8 @@ static void post_carbon_key(uint16_t code, NSString *characters, int up, uint32_
         if (units[0] >= NSUpArrowFunctionKey && units[0] <= NSRightArrowFunctionKey) units[0] = arrows[units[0] - NSUpArrowFunctionKey];
         if (units[0] == 0x7f) units[0] = 0x08;
         if (units[0] < 0x80) ch = (uint8_t)units[0];
+        else [characters getBytes:&ch maxLength:1 usedLength:NULL encoding:NSMacOSRomanStringEncoding options:0
+                            range:NSMakeRange(0, 1) remainingRange:NULL];
     }
     uint32_t event = carbon_key_event(up ? kEventRawKeyUp : kEventRawKeyDown, ch, code, modifiers, units, count);
     carbon_event_post(event);
@@ -325,20 +350,19 @@ static void post_carbon_key(uint16_t code, NSString *characters, int up, uint32_
 static void post_key_event(uint16_t code, NSString *characters, int up, uint32_t modifiers)
 {
     s32_input_hold_key(code, !up);
+    NSString *plain;
+    press_characters(code, up, modifiers, &characters, &plain);
     NSWindow *window = [NSApp keyWindow] ? [NSApp keyWindow] : window_under_pointer();
     if (!native_events && ((!window && s32_headless()) || carbon_target(window))) {
         post_carbon_key(code, characters, up, modifiers);
         return;
     }
     {
-        NSEventModifierFlags flags = (modifiers & cmdKey ? NSEventModifierFlagCommand : 0) |
-                                     (modifiers & shiftKey ? NSEventModifierFlagShift : 0) |
-                                     (modifiers & optionKey ? NSEventModifierFlagOption : 0) |
-                                     (modifiers & controlKey ? NSEventModifierFlagControl : 0);
         NSEvent *event = [NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown location:pointer
-                                     modifierFlags:flags timestamp:[[NSProcessInfo processInfo] systemUptime]
+                                     modifierFlags:key_flags(modifiers)
+                                         timestamp:[[NSProcessInfo processInfo] systemUptime]
                                       windowNumber:[window windowNumber] context:nil
-                                        characters:characters charactersIgnoringModifiers:characters isARepeat:NO
+                                        characters:characters charactersIgnoringModifiers:plain isARepeat:NO
                                            keyCode:code];
         if (!window || !s32_headless() || native_events || in_mouse_down || (modifiers & cmdKey)) {
             s32_event_poll_reset();

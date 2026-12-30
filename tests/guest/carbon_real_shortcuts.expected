@@ -1,0 +1,17 @@
+RunApplicationEventLoop
+command G   
+command optK
+command ctlF
+command shfS
+command plus
+command osT 
+command next
+WaitNextEvent
+character 67, MenuEvent 00c80001
+character fb, MenuEvent 00c80002
+character 06, MenuEvent 00c80003
+character 73, MenuEvent 00c80004
+character 3d, MenuEvent 00c80005
+character ff, MenuEvent 00c80006
+character c6, MenuEvent 00c80007
+Cmd Opt H is Hide Others: 1
