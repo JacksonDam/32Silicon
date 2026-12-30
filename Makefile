@@ -9,7 +9,7 @@ COMMON := -isysroot $(SDK) -O2 -g -fdebug-compilation-dir=. -std=gnu11 $(WARN)
 
 SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c src/check.c src/log.c src/record.c src/footprint.c src/gmem.c src/selftest.c \
 	src/loader/loader.c \
-	src/cpu/cpu.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S \
+	src/cpu/cpu.c src/cpu/shared_faults.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S \
 	src/interp/decode.c src/interp/interp.c src/interp/low_page.c src/interp/level.m src/interp/x87.c src/interp/sse.c src/interp/forms.c \
 	src/bridge/bridge.c src/bridge/format.c src/bridge/libc.c src/bridge/malloc_zone.c src/bridge/stdio.c \
 	src/bridge/system.c src/bridge/posix.c src/bridge/iokit.c src/bridge/iokit_registry.m src/bridge/iohid.c src/bridge/hid_pads.m src/bridge/hid_input.m src/bridge/iohid_plugin.m src/bridge/forcefeedback.c src/bridge/iokit_more.c src/bridge/iokit_extra.c src/bridge/iokit_mig.c src/bridge/iohidsystem.c src/bridge/iosurface.c src/bridge/accelerate.c src/bridge/lapack.c src/bridge/zlib.c src/bridge/bzip2.c src/bridge/icu.c src/bridge/curl.c src/bridge/pthread.c src/bridge/main_jobs.c src/bridge/sleep.c src/bridge/math.c src/bridge/cxx.c \
@@ -48,7 +48,7 @@ SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c s
 MGL_SOURCES := $(wildcard src/mgl/*.m src/mgl/*.c)
 # arm64: what needs no framework is the runtime itself, the rest is libs32host.dylib, opened when a program needs it
 ENGINE_SOURCES := src/main.c src/host.c src/imports.c src/log.c src/record.c src/footprint.c src/gmem.c src/loader/loader.c \
-	src/cpu/cpu.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S $(filter src/interp/% src/fixes/%,$(SOURCES))
+	src/cpu/cpu.c src/cpu/shared_faults.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S $(filter src/interp/% src/fixes/%,$(SOURCES))
 CORE_SOURCES := $(ENGINE_SOURCES) \
 	$(addprefix src/bridge/,bridge.c format.c handles.c libc.c libc_more.c libc_rest.c libc_newer.c malloc_zone.c stdio.c stdio_more.c \
 	system.c system_rest.c system_log.c posix.c pthread.c main_jobs.c sleep.c math.c longdouble.c cxx.c dispatch.c signals.c exceptions.c process.c mach_more.c \

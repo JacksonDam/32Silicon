@@ -4321,15 +4321,17 @@ static void host_stack(void)
 
 static void fault_handler(int signal_number, siginfo_t *info, void *context)
 {
+    if (s32_fault_came_back(info)) return;
     struct ithread *t = current;
     uint8_t *address = info->si_addr;
     uintptr_t offset = (uintptr_t)address - (uintptr_t)gmem_base;
     uint32_t access = context && host_access_writes(context) ? PF_WRITE : 0;
-    int host = t && in_host_function(t), running = t && (t->cpu.level || t->cpu.fault_jump);
+    int host = t && in_host_function(t), running = t && (t->cpu.level || t->cpu.fault_jump), translated = 0;
 #if S32_JIT
+    translated = t && context && jit_owns(t, context);
     if (signal_number == SIGBUS && jit_split_fault(t, context)) return;
     if (info->si_code != SI_USER && jit_inline_fault(t, context)) return;
-    if (host && context && jit_owns(t, context)) host = 0;
+    if (translated) host = 0;
     int lenient = !running || (host && !faulting_function(t));
     if (gmem_low_state && offset < GMEM_LOW) {
         if (gmem_low_state == GMEM_LOW_CLOSED && context && low_page_access(context, lenient)) return;
@@ -4341,6 +4343,7 @@ static void fault_handler(int signal_number, siginfo_t *info, void *context)
     if (!(gmem_enforced && offset >> 32 == 0 && access_denied((uint32_t)offset, access, host, lenient)) && jit_wp_fault(address)) return;
     if (jit_wrap_fault(t, address, context)) return;
 #endif
+    if (!translated && s32_fault_offered(signal_number, info, context)) return;
     if (host && s32_fault_handlers && t->cpu.level && (offset >> 32 == 0 || (uintptr_t)address < 0x10000)) {
         uint32_t at = offset >> 32 == 0 ? (uint32_t)offset : (uint32_t)(uintptr_t)address;
         if (fault_in_host_function(t, at, access)) return;
@@ -4365,7 +4368,11 @@ static void fault_handler(int signal_number, siginfo_t *info, void *context)
     fault_report(signal_number, address, context);
 }
 
-static void trap_handler(int signal_number, siginfo_t *info, void *context) { fault_report(signal_number, info->si_addr, context); }
+static void trap_handler(int signal_number, siginfo_t *info, void *context)
+{
+    if (s32_fault_came_back(info) || s32_fault_offered(signal_number, info, context)) return;
+    fault_report(signal_number, info->si_addr, context);
+}
 
 static int interp_init(void)
 {

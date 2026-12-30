@@ -391,6 +391,7 @@ static void set_context_mask(ucontext_t *uc)
 
 static void compat32_fault(int signal_number, siginfo_t *info, void *opaque)
 {
+    if (s32_fault_came_back(info)) return;
     ucontext_t *context = opaque;
     _STRUCT_X86_THREAD_STATE64 *ss = &context->uc_mcontext->__ss;
     struct gthread *g = gthread_signal_current();
@@ -427,6 +428,7 @@ static void compat32_fault(int signal_number, siginfo_t *info, void *opaque)
         cpu_report_crash(what, s.eip, s.regs, s.eflags, (uint32_t)(uintptr_t)info->si_addr);
         _exit(128 + signal_number);
     }
+    if (s32_fault_offered(signal_number, info, context)) return;
     if (t && s32_fault_handlers && fault_in_host_function(g, signal_number, info, context)) {
         if ((ss->__cs & 0xffff) == s32_c32_cs32) set_context_mask(context);
         return;

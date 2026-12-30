@@ -1,6 +1,7 @@
 #ifndef S32_CPU_H
 #define S32_CPU_H
 
+#include <signal.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -111,6 +112,11 @@ int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s
 int s32_signal_fault_nested(struct gthread *t, struct cpu_fault *f, struct cpu_state *s);
 extern int s32_fault_handlers;
 void interp_bridge_return(uint32_t eip);
+/* around the start of another runtime that handles faults, and then for each fault that is not the program's */
+void s32_faults_before_sharing(void);
+void s32_faults_shared(int started);
+int s32_fault_offered(int sig, siginfo_t *info, void *context); /* 1 when it has dealt with it */
+int s32_fault_came_back(siginfo_t *info); /* for the start of our handlers: 1 when they have to return at once */
 /* Leaves the innermost host calls and goes on with s in the innermost run of guest code. */
 __attribute__((noreturn)) void cpu_resume(const struct cpu_state *s);
 
