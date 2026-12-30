@@ -125,6 +125,7 @@ uint32_t bridge_guest_file(FILE *host)
     return guest;
 }
 
+/* Before the host file is closed: another thread may be given the same FILE at once. */
 static void forget_file(uint32_t guest)
 {
     pthread_mutex_lock(&files_lock);
@@ -187,16 +188,16 @@ BRIDGE(b_fclose)
         R32(c, (uint32_t)EOF);
         return;
     }
+    if (f != stdin && f != stdout && f != stderr) forget_file(A(c, 0));
     int r = fclose(f);
     set_errno_if(r != 0);
-    if (f != stdin && f != stdout && f != stderr) forget_file(A(c, 0));
     R32(c, (uint32_t)r);
 }
 BRIDGE(b_pclose)
 {
     FILE *f = FP(c, 0);
-    int r = f ? pclose(f) : -1;
     if (f) forget_file(A(c, 0));
+    int r = f ? pclose(f) : -1;
     R32(c, (uint32_t)r);
 }
 BRIDGE(b_fread)
