@@ -173,6 +173,15 @@ static int32_t kind_host_construct(struct hiobject *o)
     return noErr;
 }
 
+static void ask_for_features(struct hiobject *o)
+{
+    uint32_t event = ctl_event(kEventControlInitialize, o), features = 0;
+    ctl_send(event, o);
+    struct cview *cv = ctl_view(o);
+    if (cv && carbon_event_get_param(event, kEventParamControlFeatures, typeUInt32, 4, &features)) cv->features |= features;
+    carbon_event_release(event);
+}
+
 static int32_t view_host_initialize(struct hiobject *o, uint32_t event)
 {
     struct cview *cv = o->family;
@@ -184,6 +193,7 @@ static int32_t view_host_initialize(struct hiobject *o, uint32_t event)
     } else if (carbon_event_get_param(event, kEventParamBounds, typeQDRectangle, 8, q)) {
         cv->frame = ctl_rect_from_qd(q);
     }
+    if (o->cls->construct) ask_for_features(o);
     return noErr;
 }
 

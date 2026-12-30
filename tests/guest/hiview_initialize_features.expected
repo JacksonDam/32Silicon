@@ -1,0 +1,11 @@
+a view that supports embedding
+  about the view 1
+  asked for features before the rest of the initialization 1
+  create 0, initialized 1, asked 1, subview 0, inside 1, allows subviews 1
+a view that does not say
+  about the view 1
+  asked for features before the rest of the initialization 1
+  create 0, initialized 1, asked 1, subview -30590, inside 0, allows subviews 0
+a view without a handler for it
+  asked for features before the rest of the initialization 0
+  create 0, initialized 1, asked 0, subview -30590, inside 0, allows subviews 0
