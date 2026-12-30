@@ -71,5 +71,7 @@ int main(void)
     name = NSNameOfSymbol(symbol);
     printf("global name %s\n", name ? name : "(null)");
     printf("destroy %d\n", NSDestroyObjectFileImage(image));
+    printf("half the size %d\n", NSCreateObjectFileImageFromMemory(bytes, length / 2, &image));
+    printf("module %d\n", NSLinkModule(image, "made here", NSLINKMODULE_OPTION_PRIVATE | NSLINKMODULE_OPTION_RETURN_ON_ERROR) != 0);
     return 0;
 }

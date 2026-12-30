@@ -267,7 +267,9 @@ static int parse_commands(struct gimage *image)
             g->maxprot = s->maxprot;
             g->initprot = s->initprot;
             if (s->filesize && !inside(s->fileoff, s->filesize, image->file_size)) {
-                return fail(image->path, "segment data is outside the file");
+                s32_error("%s: segment %.16s has %u bytes from %u, the file only %zu", image->path, s->segname, s->filesize, s->fileoff,
+                          image->file_size);
+                return -1;
             }
             if (s->filesize > s->vmsize) return fail(image->path, "segment file size exceeds its memory size");
             if ((uint64_t)s->vmaddr + s->vmsize > UINT64_C(0x100000000)) {

@@ -248,15 +248,27 @@ BRIDGE(b_dyld_mod_term_funcs_lookup) { R32(c, 0); }
 
 BRIDGE(b_dyld_func_lookup)
 {
+    static const char prefix[] = "__dyld_";
+    static const char *const others[][2] = {
+        {"install_handlers", "NSInstallLinkEditErrorHandlers"}, {"link_edit_error", "NSLinkEditError"},
+        {"unlink_module", "NSUnLinkModule"},
+    };
     const char *name = AS(c, 0);
     uint32_t address = name ? bridge_lookup(name) : 0;
     if (!address && name) {
         char prefixed[256];
         snprintf(prefixed, sizeof(prefixed), "_%s", name);
         address = bridge_lookup(prefixed);
+        if (!address && !strncmp(name, prefix, sizeof(prefix) - 1)) {
+            const char *function = name + sizeof(prefix) - 1;
+            for (size_t k = 0; k < sizeof(others) / sizeof(others[0]); ++k)
+                if (!strcmp(function, others[k][0])) function = others[k][1];
+            snprintf(prefixed, sizeof(prefixed), "_%s", function);
+            address = bridge_lookup(prefixed);
+        }
     }
     if (A(c, 1)) gw32(A(c, 1), address);
-    if (!address) s32_debug("dyld: no implementation for %s", name ? name : "?");
+    if (!address) s32_note("the program asks the dynamic linker for %s, which is not there", name ? name : "?");
     R32(c, address ? 1 : 0);
 }
 
@@ -517,9 +529,20 @@ static int object_file_ok(const void *bytes, size_t size)
     return filetype == MH_BUNDLE ? 1 : 2;
 }
 
+/* dyld goes by the segments and not by the size it is told, and Quake 4 tells it too little */
+static uint32_t memory_image_size(uint32_t address, uint32_t size)
+{
+    uint32_t at = address + 28, whole = size;
+    if (!gmem_is_mapped(address, 28) || gr32(address) != MH_MAGIC || !gmem_is_mapped(at, gr32(address + 20))) return size;
+    uint32_t end = at + gr32(address + 20);
+    for (uint32_t k = 0; k < gr32(address + 16) && at + 8 <= end && gr32(at + 4) >= 8; ++k, at += gr32(at + 4))
+        if (gr32(at) == LC_SEGMENT && at + 56 <= end && gr32(at + 32) + gr32(at + 36) > whole) whole = gr32(at + 32) + gr32(at + 36);
+    return whole > size && gmem_is_mapped(address, whole) ? whole : size;
+}
+
 BRIDGE(b_ns_create_object_file_image_from_memory)
 {
-    uint32_t address = A(c, 0), size = A(c, 1);
+    uint32_t address = A(c, 0), size = memory_image_size(address, A(c, 1));
     int result = address && size ? object_file_ok(g2h(address), size) : 0;
     if (result == 1) {
         void *copy = malloc(size);
@@ -700,16 +723,73 @@ BRIDGE(b_ns_unlink_module)
     R32(c, image != NULL || s32_bridged_library_name(A(c, 0)));
 }
 
+/* An NSSymbol is an entry of a symbol table. The loader of Aspyr's Quake 4 reads the address out of it. */
+enum { SYMBOL_SIZE = 16, SYMBOLS_IN_BLOCK = 256 };
+static uint32_t *symbol_blocks;
+static uint32_t symbol_count_all, *symbol_places, symbol_place_count;
+static pthread_mutex_t symbols_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint32_t symbol_at(uint32_t n) { return symbol_blocks[n / SYMBOLS_IN_BLOCK] + n % SYMBOLS_IN_BLOCK * SYMBOL_SIZE; }
+
+static uint32_t *symbol_place(uint32_t address)
+{
+    uint32_t k = address * 2654435761u & (symbol_place_count - 1);
+    while (symbol_places[k] && gr32(symbol_at(symbol_places[k] - 1) + 12) != address) k = (k + 1) & (symbol_place_count - 1);
+    return symbol_places + k;
+}
+
+static uint32_t symbol_for(uint32_t address)
+{
+    if (!address) return 0;
+    pthread_mutex_lock(&symbols_lock);
+    if (symbol_count_all * 2 >= symbol_place_count) {
+        symbol_place_count = symbol_place_count ? symbol_place_count * 2 : 512;
+        free(symbol_places);
+        symbol_places = calloc(symbol_place_count, sizeof(*symbol_places));
+        for (uint32_t k = 0; k < symbol_count_all; ++k) *symbol_place(gr32(symbol_at(k) + 12)) = k + 1;
+    }
+    uint32_t *place = symbol_place(address);
+    if (!*place) {
+        if (symbol_count_all % SYMBOLS_IN_BLOCK == 0) {
+            uint32_t blocks = symbol_count_all / SYMBOLS_IN_BLOCK;
+            symbol_blocks = realloc(symbol_blocks, (blocks + 1) * sizeof(*symbol_blocks));
+            symbol_blocks[blocks] = gcalloc(SYMBOLS_IN_BLOCK, SYMBOL_SIZE);
+        }
+        struct gimage *image = loader_image_at(address);
+        uint32_t entry = symbol_at(symbol_count_all);
+        gw8(entry + 4, N_SECT | N_EXT);
+        gw8(entry + 5, 1);
+        gw32(entry + 8, address - (image ? image_slide(image->header) : 0));
+        gw32(entry + 12, address);
+        *place = ++symbol_count_all;
+    }
+    uint32_t symbol = symbol_at(*place - 1);
+    pthread_mutex_unlock(&symbols_lock);
+    return symbol;
+}
+
+static uint32_t symbol_address(uint32_t symbol)
+{
+    pthread_mutex_lock(&symbols_lock);
+    for (uint32_t k = 0; k * SYMBOLS_IN_BLOCK < symbol_count_all; ++k)
+        if (symbol - symbol_blocks[k] < SYMBOLS_IN_BLOCK * SYMBOL_SIZE) {
+            symbol = gr32(symbol + 12);
+            break;
+        }
+    pthread_mutex_unlock(&symbols_lock);
+    return symbol;
+}
+
 BRIDGE(b_ns_lookup_symbol_in_module)
 {
     struct gimage *image = module_image(A(c, 0));
     const char *name = AS(c, 1);
-    R32(c, !name ? 0 : image ? loader_lookup(image, name) : s32_bridged_library_name(A(c, 0)) ? bridge_lookup(name) : 0);
+    R32(c, symbol_for(!name ? 0 : image ? loader_lookup(image, name) : s32_bridged_library_name(A(c, 0)) ? bridge_lookup(name) : 0));
 }
 
-BRIDGE(b_ns_address_of_symbol) { R32(c, A(c, 0)); }
+BRIDGE(b_ns_address_of_symbol) { R32(c, symbol_address(A(c, 0))); }
 BRIDGE(b_ns_is_symbol_name_defined) { R32(c, AS(c, 0) && lookup_any(AS(c, 0), NULL) ? 1 : 0); }
-BRIDGE(b_ns_lookup_and_bind_symbol) { R32(c, AS(c, 0) ? lookup_any(AS(c, 0), NULL) : 0); }
+BRIDGE(b_ns_lookup_and_bind_symbol) { R32(c, AS(c, 0) ? symbol_for(lookup_any(AS(c, 0), NULL)) : 0); }
 
 uint32_t s32_static_string(const char *text)
 {
@@ -879,7 +959,7 @@ BRIDGE(b_getsectdatafromFramework)
 
 BRIDGE(b_ns_name_of_symbol)
 {
-    uint32_t address = A(c, 0), offset = 0;
+    uint32_t address = symbol_address(A(c, 0)), offset = 0;
     const char *name = loader_symbol_for(address, &offset);
     if (!name && address >= STUB_BASE && address < STUB_END) name = bridge_name((address - STUB_BASE) / STUB_SIZE);
     R32(c, name ? s32_static_string(name) : 0);
@@ -1033,7 +1113,7 @@ BRIDGE(b_ns_lookup_symbol_in_image)
     uint32_t address = lookup_in_image(A(c, 0), AS(c, 1));
     if (!address && !(A(c, 2) & NSLOOKUPSYMBOLINIMAGE_OPTION_RETURN_ON_ERROR))
         s32_warn("NSLookupSymbolInImage found no %s", AS(c, 1) ? AS(c, 1) : "?");
-    R32(c, address);
+    R32(c, symbol_for(address));
 }
 
 BRIDGE(b_ns_is_symbol_name_defined_in_image) { R32(c, lookup_in_image(A(c, 0), AS(c, 1)) ? 1 : 0); }
@@ -1046,8 +1126,9 @@ BRIDGE(b_ns_name_of_module)
 
 BRIDGE(b_ns_module_for_symbol)
 {
-    struct gimage *image = loader_image_at(A(c, 0));
-    R32(c, image ? image->header : s32_bridged_library_name(A(c, 0)) ? A(c, 0) : 0);
+    uint32_t address = symbol_address(A(c, 0));
+    struct gimage *image = loader_image_at(address);
+    R32(c, image ? image->header : s32_bridged_library_name(address) ? address : 0);
 }
 
 BRIDGE(b_time)

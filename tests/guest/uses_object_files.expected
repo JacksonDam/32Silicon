@@ -14,3 +14,6 @@ symbol 1 name _demo_name
 calls libdemo
 global name _demo_name
 destroy 1
+half the size 1
+libdemo constructor
+module 1

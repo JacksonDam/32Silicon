@@ -3,4 +3,5 @@ name /usr/lib/dyld
 text at its place 1, commands end 1, lookup 1
 lookup_and_bind 1 1
 getpid 1
+images 3 getpid 1 out of the symbol 1 1, its name _getpid
 missing 0 0
