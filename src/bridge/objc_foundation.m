@@ -38,8 +38,7 @@ const char *s32_guest_bundle_path(void)
     size_t n = strlen(copy);
     if (n >= 15 && !strcmp(copy + n - 15, "/Contents/MacOS")) {
         copy[n - 15] = '\0';
-        size_t m = strlen(copy);
-        if (m > 4 && !strcmp(copy + m - 4, ".app")) path = strdup(copy);
+        path = strdup(copy);
     }
     return path;
 }
@@ -1963,6 +1962,10 @@ static NSString *enclosing_bundle(const char *image_path)
         for (int k = 0; suffixes[k]; ++k) {
             size_t m = strlen(suffixes[k]);
             if (n > m && !strcmp(path + n - m, suffixes[k])) return [NSString stringWithUTF8String:path];
+        }
+        if (n > 15 && !strcmp(path + n - 15, "/Contents/MacOS")) {
+            path[n - 15] = '\0';
+            return [NSString stringWithUTF8String:path];
         }
     }
     return nil;
