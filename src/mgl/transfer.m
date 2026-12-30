@@ -287,6 +287,8 @@ int mgl_metal_integer(MTLPixelFormat format)
     return texel_of(format, &t) && t.integer;
 }
 
+static int block_signed(MTLPixelFormat f);
+
 static GLenum plain_format(const struct texel *t)
 {
     static const GLenum color[] = {GL_RED, GL_RG, GL_RGB, GL_RGBA}, integer[] = {GL_RED_INTEGER, GL_RG_INTEGER, GL_RGB_INTEGER, GL_RGBA_INTEGER};
@@ -297,14 +299,18 @@ static GLenum plain_format(const struct texel *t)
 GLenum mgl_base_format(GLenum internal)
 {
     switch (internal) {
-    case 0x1906: case 0x803B: case 0x803C: case 0x803D: case 0x803E: case 0x84E9: case 0x8816: case 0x881C: return GL_ALPHA;
+    case 0x1906: case 0x803B: case 0x803C: case 0x803D: case 0x803E: case 0x84E9: case 0x8816: case 0x881C:
+    case 0x8D72: case 0x8D78: case 0x8D7E: case 0x8D84: case 0x8D8A: case 0x8D90:
+        return GL_ALPHA;
     case 1: case 0x1909: case 0x803F: case 0x8040: case 0x8041: case 0x8042: case 0x84EA: case 0x8C46: case 0x8C47: case 0x8C4A:
-    case 0x8818: case 0x881E:
+    case 0x8818: case 0x881E: case 0x8D74: case 0x8D7A: case 0x8D80: case 0x8D86: case 0x8D8C: case 0x8D92:
         return 0x1909;
     case 2: case 0x190A: case 0x8043: case 0x8044: case 0x8045: case 0x8046: case 0x8047: case 0x8048: case 0x84EB: case 0x8C44: case 0x8C45:
-    case 0x8C4B: case 0x8819: case 0x881F:
+    case 0x8C4B: case 0x8819: case 0x881F: case 0x8837: case 0x8D75: case 0x8D7B: case 0x8D81: case 0x8D87: case 0x8D8D: case 0x8D93:
         return 0x190A;
-    case 0x8049: case 0x804A: case 0x804B: case 0x804C: case 0x804D: case 0x84EC: case 0x8817: case 0x881D: return 0x8049;
+    case 0x8049: case 0x804A: case 0x804B: case 0x804C: case 0x804D: case 0x84EC: case 0x8817: case 0x881D:
+    case 0x8D73: case 0x8D79: case 0x8D7F: case 0x8D85: case 0x8D8B: case 0x8D91:
+        return 0x8049;
     case GL_RED: case GL_R8: case GL_R16: case GL_R16F: case GL_R32F: case GL_R8I: case GL_R8UI: case GL_R16I: case GL_R16UI: case GL_R32I:
     case GL_R32UI: case GL_R8_SNORM: case GL_COMPRESSED_RED: case GL_COMPRESSED_RED_RGTC1: case GL_COMPRESSED_SIGNED_RED_RGTC1:
         return GL_RED;
@@ -321,6 +327,91 @@ GLenum mgl_base_format(GLenum internal)
     case GL_DEPTH_STENCIL: case GL_DEPTH24_STENCIL8: case GL_DEPTH32F_STENCIL8: return GL_DEPTH_STENCIL;
     default: return GL_RGBA;
     }
+}
+
+int mgl_same_pixels(MTLPixelFormat dst, GLenum format, GLenum type)
+{
+    struct texel t;
+    struct layout l;
+    if (!texel_of(dst, &t) || t.type != type || !layout_of(format, &l) || t.n != l.n || t.integer != l.integer) return 0;
+    if (t.swapped) return format == GL_BGRA;
+    return l.n == 1 ? l.at[0] == 0 || l.at[0] == 3 : l.n == 2 || (l.at[0] == 0 && l.at[2] == 2);
+}
+
+GLenum mgl_sized_format(GLenum internal)
+{
+    switch (internal) {
+    case 1: case 0x1909: case 0x84EA: return 0x8040;
+    case 2: case 0x190A: case 0x84EB: return 0x8045;
+    case 3: case GL_RGB: case GL_BGR: case GL_COMPRESSED_RGB: return GL_RGB8;
+    case 4: case GL_RGBA: case GL_BGRA: case GL_COMPRESSED_RGBA: return GL_RGBA8;
+    case 0x1906: case 0x84E9: return 0x803C;
+    case 0x8049: case 0x84EC: return 0x804B;
+    case GL_RED: return GL_R8;
+    case GL_RG: return GL_RG8;
+    case GL_COMPRESSED_RED: return GL_COMPRESSED_RED_RGTC1;
+    case GL_COMPRESSED_RG: return GL_COMPRESSED_RG_RGTC2;
+    case GL_SRGB: case GL_COMPRESSED_SRGB: return GL_SRGB8;
+    case GL_SRGB_ALPHA: case GL_COMPRESSED_SRGB_ALPHA: return GL_SRGB8_ALPHA8;
+    case 0x8C44: case 0x8C4B: return 0x8C45;
+    case 0x8C46: case 0x8C4A: return 0x8C47;
+    case GL_DEPTH_COMPONENT: return GL_DEPTH_COMPONENT32;
+    case GL_DEPTH_STENCIL: return GL_DEPTH24_STENCIL8;
+    default: return internal;
+    }
+}
+
+int mgl_channel_bits(GLenum internal, GLenum pname)
+{
+    static const struct {
+        GLenum format;
+        unsigned char bits[4];
+    } odd[] = {
+        {GL_R3_G3_B2, {5, 6, 5, 0}}, {GL_RGB4, {5, 6, 5, 0}}, {GL_RGB5, {5, 6, 5, 0}}, {0x8D62, {5, 6, 5, 0}}, {GL_RGB10, {10, 10, 10, 0}},
+        {GL_RGB12, {12, 12, 12, 0}}, {GL_RGBA4, {4, 4, 4, 4}}, {GL_RGB5_A1, {5, 5, 5, 1}}, {GL_RGB10_A2, {10, 10, 10, 2}},
+        {GL_RGB10_A2UI, {10, 10, 10, 2}}, {GL_RGBA12, {12, 12, 12, 12}}, {GL_R11F_G11F_B10F, {11, 11, 10, 0}}, {GL_RGB9_E5, {9, 9, 9, 0}},
+        {GL_COMPRESSED_RGB_S3TC_DXT1_EXT, {5, 6, 5, 0}}, {GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, {5, 6, 5, 1}},
+        {GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, {5, 6, 5, 4}}, {GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, {5, 6, 5, 8}}, {0x8C4C, {5, 6, 5, 0}},
+        {0x8C4D, {5, 6, 5, 1}}, {0x8C4E, {5, 6, 5, 4}}, {0x8C4F, {5, 6, 5, 8}},
+    };
+    GLenum base = mgl_base_format(internal), has[4] = {GL_TEXTURE_RED_SIZE, GL_TEXTURE_GREEN_SIZE, GL_TEXTURE_BLUE_SIZE, GL_TEXTURE_ALPHA_SIZE};
+    MTLPixelFormat f = mgl_pixel_format(internal);
+    if (f == MTLPixelFormatInvalid) return 0;
+    if (mgl_format_is_depth(f)) {
+        if (pname == GL_TEXTURE_STENCIL_SIZE) return mgl_format_has_stencil(f) ? 8 : 0;
+        if (pname != GL_TEXTURE_DEPTH_SIZE || f == MTLPixelFormatStencil8) return 0;
+        return f == MTLPixelFormatDepth16Unorm ? 16 : internal == GL_DEPTH24_STENCIL8 || internal == GL_DEPTH_STENCIL ? 24 : 32;
+    }
+    for (size_t k = 0; k < sizeof(odd) / sizeof(odd[0]); ++k)
+        if (odd[k].format == internal) {
+            for (int c = 0; c < 4; ++c)
+                if (pname == has[c]) return odd[k].bits[c];
+            return 0;
+        }
+    struct texel t;
+    int bits = !texel_of(f, &t) ? 8 : mgl_texel_bytes(f) * 8 / t.n;
+    switch (pname) {
+    case GL_TEXTURE_RED_SIZE: return base == GL_RED || base == GL_RG || base == GL_RGB || base == GL_RGBA ? bits : 0;
+    case GL_TEXTURE_GREEN_SIZE: return base == GL_RG || base == GL_RGB || base == GL_RGBA ? bits : 0;
+    case GL_TEXTURE_BLUE_SIZE: return base == GL_RGB || base == GL_RGBA ? bits : 0;
+    case GL_TEXTURE_ALPHA_SIZE: return base == GL_ALPHA || base == 0x190A || base == GL_RGBA ? bits : 0;
+    case 0x8060: return base == 0x1909 || base == 0x190A ? bits : 0;
+    case 0x8061: return base == 0x8049 ? bits : 0;
+    default: return 0;
+    }
+}
+
+int mgl_channel_type(GLenum internal, GLenum pname)
+{
+    static const GLenum sizes[7] = {GL_TEXTURE_RED_SIZE, GL_TEXTURE_GREEN_SIZE, GL_TEXTURE_BLUE_SIZE, GL_TEXTURE_ALPHA_SIZE, 0x8060, 0x8061, GL_TEXTURE_DEPTH_SIZE};
+    struct texel t;
+    MTLPixelFormat f = mgl_pixel_format(internal);
+    if (!mgl_channel_bits(internal, sizes[pname - GL_TEXTURE_RED_TYPE])) return GL_NONE;
+    if (mgl_format_is_depth(f)) return internal == GL_DEPTH_COMPONENT32F || internal == GL_DEPTH32F_STENCIL8 ? GL_FLOAT : GL_UNSIGNED_NORMALIZED;
+    if (!texel_of(f, &t)) return block_signed(f) ? GL_SIGNED_NORMALIZED : GL_UNSIGNED_NORMALIZED;
+    if (t.integer) return mgl_format_signed(f) ? GL_INT : GL_UNSIGNED_INT;
+    if (t.signed_norm) return GL_SIGNED_NORMALIZED;
+    return t.type == GL_FLOAT || t.type == GL_HALF_FLOAT || t.type == GL_UNSIGNED_INT_10F_11F_11F_REV || t.type == GL_UNSIGNED_INT_5_9_9_9_REV ? GL_FLOAT : GL_UNSIGNED_NORMALIZED;
 }
 
 int mgl_load_row(MTLPixelFormat format, const uint8_t *in, int w, mgl_pixel *out)

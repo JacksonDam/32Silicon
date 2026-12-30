@@ -1038,11 +1038,27 @@ MTLPixelFormat mgl_pixel_format(GLenum f)
     case 0x8E8D: return MTLPixelFormatBC7_RGBAUnorm_sRGB;
     case 0x8E8E: return MTLPixelFormatBC6H_RGBFloat;
     case 0x8E8F: return MTLPixelFormatBC6H_RGBUfloat;
-    case 0x8040: case 0x1909: case 0x803F: case 0x8041: case 0x8042: case 0x84EA: return MTLPixelFormatR8Unorm;
-    case 0x8045: case 0x190A: case 0x8043: case 0x8044: case 0x8046: case 0x8047: case 0x8048: case 0x84EB:
+    case 0x8040: case 0x1909: case 0x803F: case 0x84EA: return MTLPixelFormatR8Unorm;
+    case 0x8045: case 0x190A: case 0x8043: case 0x8044: case 0x84EB:
         return MTLPixelFormatRG8Unorm;
-    case 0x803C: case 0x1906: case 0x803B: case 0x803D: case 0x803E: case 0x84E9: return MTLPixelFormatR8Unorm;
-    case 0x804B: case 0x8049: case 0x804A: case 0x804C: case 0x804D: case 0x84EC: return MTLPixelFormatR8Unorm;
+    case 0x803C: case 0x1906: case 0x803B: case 0x84E9: return MTLPixelFormatR8Unorm;
+    case 0x804B: case 0x8049: case 0x804A: case 0x84EC: return MTLPixelFormatR8Unorm;
+    case 0x8041: case 0x8042: case 0x803D: case 0x803E: case 0x804C: case 0x804D: return MTLPixelFormatR16Unorm;
+    case 0x8046: case 0x8047: case 0x8048: return MTLPixelFormatRG16Unorm;
+    case GL_COMPRESSED_RED: return MTLPixelFormatBC4_RUnorm;
+    case GL_COMPRESSED_RG: case 0x8837 /* GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI */: return MTLPixelFormatBC5_RGUnorm;
+    case 0x8D72: case 0x8D73: case 0x8D74: return MTLPixelFormatR32Uint;
+    case 0x8D78: case 0x8D79: case 0x8D7A: return MTLPixelFormatR16Uint;
+    case 0x8D7E: case 0x8D7F: case 0x8D80: return MTLPixelFormatR8Uint;
+    case 0x8D84: case 0x8D85: case 0x8D86: return MTLPixelFormatR32Sint;
+    case 0x8D8A: case 0x8D8B: case 0x8D8C: return MTLPixelFormatR16Sint;
+    case 0x8D90: case 0x8D91: case 0x8D92: return MTLPixelFormatR8Sint;
+    case 0x8D75: return MTLPixelFormatRG32Uint;
+    case 0x8D7B: return MTLPixelFormatRG16Uint;
+    case 0x8D81: return MTLPixelFormatRG8Uint;
+    case 0x8D87: return MTLPixelFormatRG32Sint;
+    case 0x8D8D: return MTLPixelFormatRG16Sint;
+    case 0x8D93: return MTLPixelFormatRG8Sint;
     case GL_RGB10: return MTLPixelFormatRGB10A2Unorm;
     case GL_RGB12: case GL_RGBA12: return MTLPixelFormatRGBA16Unorm;
     case 0x8816: case 0x8817: case 0x8818: return MTLPixelFormatR32Float;
@@ -1701,6 +1717,7 @@ static int convert_row(MTLPixelFormat dst, uint8_t *out, const uint8_t *in, int 
         return 1;
     }
     if (dst == MTLPixelFormatRGBA16Float || dst == MTLPixelFormatRGBA32Float) {
+        if (format != GL_RGBA && format != GL_BGRA && format != GL_RGB && format != GL_BGR && format != GL_RG && format != GL_RED) return 0;
         int half = dst == MTLPixelFormatRGBA16Float;
         for (int x = 0; x < width; ++x) {
             const uint8_t *p = in + x * sz;
@@ -1734,11 +1751,16 @@ static int convert_row(MTLPixelFormat dst, uint8_t *out, const uint8_t *in, int 
         }
         return 1;
     }
-    if (tb && ch * tb == tex) {
+    if (dst == MTLPixelFormatDepth16Unorm && type == GL_UNSIGNED_INT_24_8) {
+        for (int x = 0; x < width; ++x) memcpy(out + 2 * x, in + 4 * x + 2, 2);
+        return 1;
+    }
+    if (tb && ch * tb == tex && mgl_same_pixels(dst, format, type)) {
         memcpy(out, in, (size_t)(width * tex));
         return 1;
     }
-    if ((dst == MTLPixelFormatR16Float || dst == MTLPixelFormatRG16Float) && type == GL_FLOAT) {
+    if ((dst == MTLPixelFormatR16Float || dst == MTLPixelFormatRG16Float) && type == GL_FLOAT &&
+        (format == GL_RED || format == GL_RG || format == GL_RGB || format == GL_RGBA || format == 0x190A || (format == 0x1909 && dst == MTLPixelFormatR16Float))) {
         int n = dst == MTLPixelFormatR16Float ? 1 : 2;
         for (int x = 0; x < width; ++x)
             for (int k = 0; k < n; ++k) {
@@ -1748,8 +1770,7 @@ static int convert_row(MTLPixelFormat dst, uint8_t *out, const uint8_t *in, int 
             }
         return 1;
     }
-    if (packed_bytes(type) == tex && (type == GL_UNSIGNED_INT_2_10_10_10_REV || type == GL_UNSIGNED_INT_10F_11F_11F_REV ||
-                                      type == GL_UNSIGNED_INT_5_9_9_9_REV)) {
+    if (packed_bytes(type) == tex && mgl_same_pixels(dst, format, type)) {
         memcpy(out, in, (size_t)(width * tex));
         return 1;
     }
@@ -1775,6 +1796,7 @@ static float channel(const uint8_t *p, GLenum type, int k)
 static int convert_small(GLenum internal, MTLPixelFormat dst, uint8_t *out, const uint8_t *in, int width, GLenum format, GLenum type)
 {
     if ((dst != MTLPixelFormatR8Unorm && dst != MTLPixelFormatRG8Unorm) || !type_bytes(type)) return 0;
+    if (format == GL_GREEN || format == GL_BLUE || format == 0x8000 /* GL_ABGR_EXT */) return 0;
     int ch = format_channels(format), sz = mgl_pixel_size(format, type);
     int alpha_only = internal == 0x1906 || (internal >= 0x803B && internal <= 0x803E) || internal == 0x84E9;
     for (int x = 0; x < width; ++x) {
@@ -1795,7 +1817,7 @@ static int convert_small(GLenum internal, MTLPixelFormat dst, uint8_t *out, cons
             c[3] = c[1];
             c[1] = c[2] = c[0];
         }
-        float first = alpha_only ? c[3] : c[0], second = dst == MTLPixelFormatRG8Unorm && (format == GL_RG || format == GL_RG_INTEGER) ? c[1] : c[3];
+        float first = alpha_only ? c[3] : c[0], second = mgl_base_format(internal) == GL_RG ? c[1] : c[3];
         out[x * (dst == MTLPixelFormatRG8Unorm ? 2 : 1)] = (uint8_t)(first < 0 ? 0 : first > 1 ? 255 : first * 255 + 0.5f);
         if (dst == MTLPixelFormatRG8Unorm) out[x * 2 + 1] = (uint8_t)(second < 0 ? 0 : second > 1 ? 255 : second * 255 + 0.5f);
     }
@@ -1853,7 +1875,7 @@ static int swapped_unit(GLenum type)
     case GL_UNSIGNED_SHORT_4_4_4_4: case GL_UNSIGNED_SHORT_4_4_4_4_REV: case GL_UNSIGNED_SHORT_5_5_5_1:
     case GL_UNSIGNED_SHORT_1_5_5_5_REV: case 0x85BA: case 0x85BB:
         return 2;
-    case GL_INT: case GL_UNSIGNED_INT: case GL_FLOAT: case GL_UNSIGNED_INT_8_8_8_8: case GL_UNSIGNED_INT_8_8_8_8_REV:
+    case GL_INT: case GL_UNSIGNED_INT: case GL_FLOAT: case GL_UNSIGNED_INT_24_8: case GL_UNSIGNED_INT_8_8_8_8: case GL_UNSIGNED_INT_8_8_8_8_REV:
     case GL_UNSIGNED_INT_10_10_10_2: case GL_UNSIGNED_INT_2_10_10_10_REV:
         return 4;
     default: return 1;
@@ -1873,7 +1895,8 @@ static int keeps_channels(const struct mgl_texture *t, GLenum format)
     if (base == GL_ALPHA) return format == GL_ALPHA;
     if (base == 0x1909 || base == 0x8049) return format == 0x1909 || format == GL_RED;
     if (base == 0x190A) return format == 0x190A;
-    return (base != GL_RED && base != GL_RG) || format != GL_ALPHA;
+    if (base == GL_RG) return format != GL_ALPHA && format != 0x190A;
+    return base != GL_RED || format != GL_ALPHA;
 }
 
 static int convert_generally(struct mgl_texture *t, uint8_t *out, const uint8_t *in, int w, GLenum format, GLenum type)
@@ -1937,6 +1960,63 @@ static void compress(struct mgl_ctx *ctx, struct mgl_texture *t, int level, int 
     if (t->generate_mipmap && level == 0) mipmaps(ctx, t);
 }
 
+static int depth_stencil_row(float *depth, uint8_t *stencil, const uint8_t *in, int w, GLenum format, GLenum type)
+{
+    if (format != GL_DEPTH_STENCIL) {
+        memset(stencil, 0, (size_t)w);
+        return convert_row(MTLPixelFormatDepth32Float, (uint8_t *)depth, in, w, format, type);
+    }
+    for (int x = 0; x < w; ++x) {
+        uint32_t v;
+        if (type == GL_FLOAT_32_UNSIGNED_INT_24_8_REV) {
+            memcpy(depth + x, in + 8 * x, 4);
+            memcpy(&v, in + 8 * x + 4, 4);
+        } else {
+            memcpy(&v, in + 4 * x, 4);
+            depth[x] = (float)((v >> 8) / 16777215.0);
+        }
+        stencil[x] = (uint8_t)v;
+    }
+    return type == GL_FLOAT_32_UNSIGNED_INT_24_8_REV || type == GL_UNSIGNED_INT_24_8;
+}
+
+static void upload_depth_stencil(struct mgl_ctx *ctx, struct mgl_texture *t, int level, int slice, int x, int y, int w, int h, GLenum format,
+                                 GLenum type, const uint8_t *src)
+{
+    NSUInteger offset, texels = (NSUInteger)w * (NSUInteger)h, stencil_at = texels * 4;
+    size_t row = (size_t)unpack_row_bytes(ctx, w, format, type), px = (size_t)mgl_pixel_size(format, type);
+    id<MTLBuffer> staging = mgl_transient(ctx, NULL, texels * 5, &offset);
+    uint8_t *out = (uint8_t *)staging.contents + offset, *swapped = ctx->unpack_swap ? malloc((size_t)w * px) : NULL;
+    src += (size_t)ctx->unpack_skip_rows * row + (size_t)ctx->unpack_skip_pixels * px;
+    int ok = 1;
+    for (int r = 0; r < h && ok; ++r) {
+        const uint8_t *in = src + (size_t)r * row;
+        if (swapped) {
+            swap_row(swapped, in, (size_t)w * px, px == 2 ? 2 : 4);
+            in = swapped;
+        }
+        ok = depth_stencil_row((float *)out + (size_t)r * (size_t)w, out + stencil_at + (size_t)r * (size_t)w, in, w, format, type);
+    }
+    free(swapped);
+    if (!ok) {
+        mgl_error(ctx, GL_INVALID_OPERATION);
+        return;
+    }
+    id<MTLBlitCommandEncoder> blit = mgl_blit_encoder(ctx);
+    for (int part = 0; part < (format == GL_DEPTH_STENCIL ? 2 : 1); ++part)
+        [blit copyFromBuffer:staging
+                   sourceOffset:offset + (part ? stencil_at : 0)
+              sourceBytesPerRow:(NSUInteger)w * (part ? 1 : 4)
+            sourceBytesPerImage:texels * (part ? 1 : 4)
+                     sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                      toTexture:t->mtl
+               destinationSlice:(NSUInteger)slice
+               destinationLevel:(NSUInteger)level
+              destinationOrigin:MTLOriginMake((NSUInteger)x, (NSUInteger)y, 0)
+                        options:part ? MTLBlitOptionStencilFromDepthStencil : MTLBlitOptionDepthFromDepthStencil];
+    mgl_texture_written(ctx, t);
+}
+
 static void upload(struct mgl_ctx *ctx, struct mgl_texture *t, int level, int slice, int x, int y, int z, int w, int h,
                    int d, GLenum format, GLenum type, const GLvoid *pixels, int image_size)
 {
@@ -1955,6 +2035,10 @@ static void upload(struct mgl_ctx *ctx, struct mgl_texture *t, int level, int sl
     }
     if (format && compressed(t->format)) {
         compress(ctx, t, level, slice, x, y, w, h, format, type, src);
+        return;
+    }
+    if (t->format == MTLPixelFormatDepth32Float_Stencil8 && format) {
+        upload_depth_stencil(ctx, t, level, slice, x, y, w, h, format, type, src);
         return;
     }
     NSUInteger row_out, image_out;
@@ -1976,8 +2060,6 @@ static void upload(struct mgl_ctx *ctx, struct mgl_texture *t, int level, int sl
     uint8_t *out = (uint8_t *)staging.contents + staging_offset;
     if (is_compressed) {
         memcpy(out, src, total);
-    } else if (t->format == MTLPixelFormatDepth32Float_Stencil8) {
-        memset(out, 0, total);
     } else {
         int row_in = unpack_row_bytes(ctx, w, format, type);
         int rows = ctx->unpack_image_height > 0 ? ctx->unpack_image_height : h;
@@ -2636,18 +2718,24 @@ void mgl_glGetTexLevelParameteriv(GLenum target, GLint level, GLenum pname, GLin
     case GL_TEXTURE_WIDTH: *out = l->defined ? l->width : 0; break;
     case GL_TEXTURE_HEIGHT: *out = l->defined ? l->height : 0; break;
     case GL_TEXTURE_DEPTH: *out = l->defined ? l->depth : 0; break;
-    case GL_TEXTURE_INTERNAL_FORMAT: *out = l->defined ? (GLint)t->internal : 0; break;
+    case GL_TEXTURE_INTERNAL_FORMAT: *out = l->defined ? (GLint)mgl_sized_format(t->internal) : 0; break;
     case GL_TEXTURE_COMPRESSED: *out = compressed(t->format); break;
     case GL_TEXTURE_COMPRESSED_IMAGE_SIZE:
         *out = compressed(t->format) ? ((l->width + 3) / 4) * ((l->height + 3) / 4) * block_bytes(t->format) : 0;
         break;
     case GL_TEXTURE_SAMPLES: *out = t->samples; break;
     case GL_TEXTURE_RED_SIZE: case GL_TEXTURE_GREEN_SIZE: case GL_TEXTURE_BLUE_SIZE: case GL_TEXTURE_ALPHA_SIZE:
-        *out = l->defined ? (texel_bytes(t->format) >= 8 ? 16 : 8) : 0;
+    case 0x8060 /* GL_TEXTURE_LUMINANCE_SIZE */: case 0x8061 /* GL_TEXTURE_INTENSITY_SIZE */: case GL_TEXTURE_DEPTH_SIZE:
+    case GL_TEXTURE_STENCIL_SIZE:
+        *out = l->defined ? mgl_channel_bits(t->internal, pname) : 0;
         break;
-    case GL_TEXTURE_DEPTH_SIZE: *out = mgl_format_is_depth(t->format) ? 24 : 0; break;
-    case GL_TEXTURE_STENCIL_SIZE: *out = mgl_format_has_stencil(t->format) ? 8 : 0; break;
-    default: *out = 0; break;
+    case GL_TEXTURE_SHARED_SIZE: *out = l->defined && t->internal == GL_RGB9_E5 ? 5 : 0; break;
+    case GL_TEXTURE_RED_TYPE: case GL_TEXTURE_GREEN_TYPE: case GL_TEXTURE_BLUE_TYPE: case GL_TEXTURE_ALPHA_TYPE:
+    case 0x8C14 /* GL_TEXTURE_LUMINANCE_TYPE_ARB */: case 0x8C15 /* GL_TEXTURE_INTENSITY_TYPE_ARB */: case GL_TEXTURE_DEPTH_TYPE:
+        *out = l->defined ? mgl_channel_type(t->internal, pname) : 0;
+        break;
+    case 0x1005 /* GL_TEXTURE_BORDER */: *out = 0; break;
+    default: mgl_error(ctx, GL_INVALID_ENUM); break;
     }
 }
 
@@ -3061,7 +3149,13 @@ void mgl_glGetRenderbufferParameteriv(GLenum target, GLenum pname, GLint *out)
     case GL_RENDERBUFFER_HEIGHT: *out = t->levels[0].height; break;
     case GL_RENDERBUFFER_INTERNAL_FORMAT: *out = (GLint)t->internal; break;
     case GL_RENDERBUFFER_SAMPLES: *out = t->samples > 1 ? t->samples : 0; break;
-    default: *out = 8; break;
+    case GL_RENDERBUFFER_RED_SIZE: *out = mgl_channel_bits(t->internal, GL_TEXTURE_RED_SIZE); break;
+    case GL_RENDERBUFFER_GREEN_SIZE: *out = mgl_channel_bits(t->internal, GL_TEXTURE_GREEN_SIZE); break;
+    case GL_RENDERBUFFER_BLUE_SIZE: *out = mgl_channel_bits(t->internal, GL_TEXTURE_BLUE_SIZE); break;
+    case GL_RENDERBUFFER_ALPHA_SIZE: *out = mgl_channel_bits(t->internal, GL_TEXTURE_ALPHA_SIZE); break;
+    case GL_RENDERBUFFER_DEPTH_SIZE: *out = mgl_channel_bits(t->internal, GL_TEXTURE_DEPTH_SIZE); break;
+    case GL_RENDERBUFFER_STENCIL_SIZE: *out = mgl_channel_bits(t->internal, GL_TEXTURE_STENCIL_SIZE); break;
+    default: mgl_error(ctx, GL_INVALID_ENUM); break;
     }
 }
 

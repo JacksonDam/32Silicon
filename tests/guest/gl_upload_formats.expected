@@ -1,0 +1,38 @@
+rgb10 from rgba bytes: error 0x0, drawn 2 6 a 8, format 0x8052, r10 g10 b10
+rgb10_a2 from rgba bytes: error 0x0, drawn 2 6 a f, format 0x8059, r10 g10 b10 a2
+rgb10_a2 from bgra 2_10_10_10: error 0x0, drawn f 6 a f, format 0x8059, r10 g10 b10 a2
+rgba16 from bgra shorts: error 0x0, drawn a 6 2 e, format 0x805b, r16 g16 b16 a16
+rgba16 from abgr shorts: error 0x0, drawn e a 6 2, format 0x805b, r16 g16 b16 a16
+rg8 from rgba bytes: error 0x0, drawn 2 6 0 8, format 0x822b, r8 g8
+rg8 from luminance bytes: error 0x0, drawn 2 2 0 8, format 0x822b, r8 g8
+rg8 from luminance alpha bytes: error 0x0, drawn 2 2 0 8, format 0x822b, r8 g8
+rg16 from rgba bytes: error 0x0, drawn 2 6 0 8, format 0x822c, r16 g16
+r8 from green bytes: error 0x0, drawn 0 0 0 8, format 0x8229, r8
+r32f from rgba bytes: error 0x0, drawn 2 0 0 8, format 0x822e, r32
+rg16f from rgba bytes: error 0x0, drawn 2 6 0 8, format 0x822f, r16 g16
+rg16f from bgra floats: error 0x0, drawn a 6 0 8, format 0x822f, r16 g16
+r11f_g11f_b10f from rgba bytes: error 0x0, drawn 2 6 a 8, format 0x8c3a, r11 g11 b10
+rgb9_e5 from rgba bytes: error 0x0, drawn 2 6 a 8, format 0x8c3d, r9 g9 b9
+rgba16f from luminance bytes: error 0x0, drawn 2 2 2 f, format 0x881a, r16 g16 b16 a16
+rgba16f from luminance alpha bytes: error 0x0, drawn 2 2 2 6, format 0x881a, r16 g16 b16 a16
+rgba16f from alpha bytes: error 0x0, drawn 0 0 0 2, format 0x881a, r16 g16 b16 a16
+rgb32f from luminance floats: error 0x0, drawn 2 2 2 8, format 0x8815, r32 g32 b32
+compressed red from rgba bytes: error 0x0, drawn 2 0 0 8, format 0x8dbb, r8
+compressed rg from rgba bytes: error 0x0, drawn 2 6 0 8, format 0x8dbd, r8 g8
+3dc from luminance alpha bytes: error 0x0, drawn 2 2 2 6, format 0x8837, a8 l8
+rgba from rgba bytes: error 0x0, drawn 2 6 a e, format 0x8058, r8 g8 b8 a8
+rgb from bgra bytes: error 0x0, drawn a 6 2 8, format 0x8051, r8 g8 b8
+alpha from alpha bytes: error 0x0, drawn f 0 f 2, format 0x803c, a8
+alpha16 from alpha shorts: error 0x0, drawn f 0 f 2, format 0x803e, a16
+luminance from luminance bytes: error 0x0, drawn 2 2 2 8, format 0x8040, l8
+luminance16 from luminance shorts: error 0x0, drawn 2 2 2 8, format 0x8042, l16
+luminance alpha from bytes: error 0x0, drawn 2 2 2 6, format 0x8045, a8 l8
+luminance16_alpha16 from shorts: error 0x0, drawn 2 2 2 6, format 0x8048, a16 l16
+intensity from luminance bytes: error 0x0, drawn 2 2 2 2, format 0x804b, i8
+intensity16 from rgba shorts: error 0x0, drawn 2 2 2 2, format 0x804d, i16
+dxt1 from rgb bytes: error 0x0, drawn 2 6 a 8, format 0x83f0, r5 g6 b5
+dxt5 from rgba bytes: error 0x0, drawn 2 6 a e, format 0x83f3, r5 g6 b5 a8
+depth16 from depth floats: error 0x0, drawn 2 2 2 8, format 0x81a5, d16
+depth24 stencil8 from 24_8: error 0x0, drawn 6 6 6 8, format 0x88f0, d24 s8
+depth24 stencil8 from depth floats: error 0x0, drawn 2 2 2 8, format 0x88f0, d24 s8
+sixteen bits kept: 256 of 256
