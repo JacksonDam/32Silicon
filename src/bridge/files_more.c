@@ -327,7 +327,7 @@ BRIDGE(b_mkfifox_np)
 BRIDGE(b_openx_np)
 {
     filesec_t fs;
-    if (with_filesec(c, 2, &fs)) fail(c, openx_np(AS(c, 0), (int)A(c, 1), fs));
+    if (with_filesec(c, 2, &fs)) fail(c, openx_np(s32_system_file(AS(c, 0)), (int)A(c, 1), fs));
 }
 BRIDGE(b_umaskx_np)
 {
@@ -340,10 +340,11 @@ static void statx(struct gcall *c, int kind)
     filesec_t fs;
     if (!with_filesec(c, 2, &fs)) return;
     struct stat s;
-    int r = !fs ? (kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(AS(c, 0), &s) : stat(AS(c, 0), &s))
+    int r = !fs ? (kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(s32_system_file(AS(c, 0)), &s)
+                                                                 : stat(s32_system_file(AS(c, 0)), &s))
             : kind == 2 ? fstatx_np((int)A(c, 0), &s, fs)
-            : kind == 1 ? lstatx_np(AS(c, 0), &s, fs)
-                        : statx_np(AS(c, 0), &s, fs);
+            : kind == 1 ? lstatx_np(s32_system_file(AS(c, 0)), &s, fs)
+                        : statx_np(s32_system_file(AS(c, 0)), &s, fs);
     if (!r) s32_stat_out(A(c, 1), &s, 0);
     fail(c, r);
 }
@@ -352,7 +353,7 @@ BRIDGE(b_statx_np) { statx(c, 0); }
 BRIDGE(b_lstatx_np) { statx(c, 1); }
 BRIDGE(b_fstatx_np) { statx(c, 2); }
 
-BRIDGE(b_statfs64) { fail(c, statfs(AS(c, 0), AP(c, 1))); }
+BRIDGE(b_statfs64) { fail(c, statfs(s32_system_file(AS(c, 0)), AP(c, 1))); }
 BRIDGE(b_fstatfs64) { fail(c, fstatfs((int)A(c, 0), AP(c, 1))); }
 BRIDGE(b_getfsstat64) { fail(c, getfsstat(AP(c, 0), (int)A(c, 1), (int)A(c, 2))); }
 
@@ -386,7 +387,7 @@ static void old_statfs(uint8_t *out, const struct statfs *s)
 BRIDGE(b_statfs)
 {
     struct statfs fs;
-    int r = fail(c, statfs(AS(c, 0), &fs));
+    int r = fail(c, statfs(s32_system_file(AS(c, 0)), &fs));
     if (!r) old_statfs(AP(c, 1), &fs);
 }
 
@@ -424,7 +425,7 @@ static void guest_statvfs(uint32_t out, const struct statvfs *v)
 BRIDGE(b_statvfs)
 {
     struct statvfs v;
-    int r = fail(c, statvfs(AS(c, 0), &v));
+    int r = fail(c, statvfs(s32_system_file(AS(c, 0)), &v));
     if (!r) guest_statvfs(A(c, 1), &v);
 }
 
@@ -535,7 +536,7 @@ BRIDGE(b_copyfile_state_set)
 BRIDGE(b_copyfile)
 {
     struct work *w = work_at(A(c, 2));
-    fail(c, copyfile(AS(c, 0), AS(c, 1), w ? w->host : NULL, (copyfile_flags_t)A(c, 3)));
+    fail(c, copyfile(s32_system_file(AS(c, 0)), s32_new_file(AS(c, 1)), w ? w->host : NULL, (copyfile_flags_t)A(c, 3)));
 }
 BRIDGE(b_fcopyfile)
 {
@@ -650,7 +651,7 @@ static struct timeval *times_in(uint32_t address, struct timeval t[2])
 BRIDGE(b_utimes)
 {
     struct timeval t[2];
-    fail(c, utimes(AS(c, 0), times_in(A(c, 1), t)));
+    fail(c, utimes(s32_system_file(AS(c, 0)), times_in(A(c, 1), t)));
 }
 static const struct timespec *moments_in(uint32_t address, struct timespec t[2])
 {
@@ -677,7 +678,7 @@ BRIDGE(b_futimens)
 BRIDGE(b_lutimes)
 {
     struct timeval t[2];
-    fail(c, lutimes(AS(c, 0), times_in(A(c, 1), t)));
+    fail(c, lutimes(s32_system_file(AS(c, 0)), times_in(A(c, 1), t)));
 }
 BRIDGE(b_futimes)
 {
@@ -817,7 +818,7 @@ BRIDGE(b_seekdir)
 
 BRIDGE(b_opendir2)
 {
-    struct s32_dir *dir = AS(c, 0) ? s32_opendir(AS(c, 0)) : NULL;
+    struct s32_dir *dir = AS(c, 0) ? s32_opendir(s32_system_file(AS(c, 0))) : NULL;
     if (!dir) {
         guest_set_errno(errno ? errno : ENOENT);
         R32(c, 0);
@@ -854,7 +855,7 @@ static int call_select(const struct sorter *s, uint32_t entry)
 
 static void scan(struct gcall *c, int wide, int blocks)
 {
-    struct s32_dir *dir = AS(c, 0) ? s32_opendir(AS(c, 0)) : NULL;
+    struct s32_dir *dir = AS(c, 0) ? s32_opendir(s32_system_file(AS(c, 0))) : NULL;
     if (!dir) {
         guest_set_errno(errno ? errno : ENOENT);
         R32(c, (uint32_t)-1);
@@ -921,7 +922,7 @@ BRIDGE(b_mount)
 
 BRIDGE(b_privileged) { guest_set_errno(EPERM); R32(c, (uint32_t)-1); }
 
-BRIDGE(b_exchangedata) { fail(c, exchangedata(AS(c, 0), AS(c, 1), A(c, 2))); }
+BRIDGE(b_exchangedata) { fail(c, exchangedata(s32_system_file(AS(c, 0)), s32_system_file(AS(c, 1)), A(c, 2))); }
 BRIDGE(b_fsctl) { fail(c, fsctl(AS(c, 0), A(c, 1), AP(c, 2), A(c, 3))); }
 BRIDGE(b_ffsctl) { fail(c, ffsctl((int)A(c, 0), A(c, 1), AP(c, 2), A(c, 3))); }
 

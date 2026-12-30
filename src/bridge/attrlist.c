@@ -245,7 +245,7 @@ static void get_common(struct gcall *c, int fd, const char *path, uint32_t list_
     R32(c, 0);
 }
 
-BRIDGE(b_getattrlist) { get_common(c, -1, AS(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4)); }
+BRIDGE(b_getattrlist) { get_common(c, -1, s32_system_file(AS(c, 0)), A(c, 1), A(c, 2), A(c, 3), A(c, 4)); }
 BRIDGE(b_fgetattrlist) { get_common(c, (int)A(c, 0), NULL, A(c, 1), A(c, 2), A(c, 3), A(c, 4)); }
 
 static uint8_t *to_host_values(uint32_t list_guest, struct attrlist *list, uint32_t buffer, uint32_t size,
@@ -283,7 +283,7 @@ static void set_common(struct gcall *c, int fd, const char *path, uint32_t list_
     R32(c, (uint32_t)r);
 }
 
-BRIDGE(b_setattrlist) { set_common(c, -1, AS(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4)); }
+BRIDGE(b_setattrlist) { set_common(c, -1, s32_system_file(AS(c, 0)), A(c, 1), A(c, 2), A(c, 3), A(c, 4)); }
 BRIDGE(b_fsetattrlist) { set_common(c, (int)A(c, 0), NULL, A(c, 1), A(c, 2), A(c, 3), A(c, 4)); }
 
 static uint32_t convert_entries(const uint8_t *host, uint32_t host_length, uint32_t count, uint32_t buffer, uint32_t size,

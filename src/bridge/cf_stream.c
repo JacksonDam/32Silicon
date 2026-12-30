@@ -119,7 +119,9 @@ BRIDGE(b_CFReadStreamCreateWithFile)
 BRIDGE(b_CFWriteStreamCreateWithFile)
 {
     CFURLRef u = obj(c, 1);
-    RGIVE(c, u ? CFWriteStreamCreateWithFile(ALLOC(0), u) : NULL);
+    CFURLRef file = cf_copy_new_file_url(u);
+    RGIVE(c, u ? CFWriteStreamCreateWithFile(ALLOC(0), file ? file : u) : NULL);
+    if (file) CFRelease(file);
 }
 
 BRIDGE(b_CFReadStreamCreateWithBytesNoCopy)

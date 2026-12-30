@@ -150,7 +150,7 @@ static void set_errno_if(int failed)
 
 BRIDGE(b_fopen)
 {
-    FILE *f = fopen(s32_system_file(AS(c, 0)), AS(c, 1));
+    FILE *f = fopen((strpbrk(AS(c, 1), "wa") ? s32_new_file : s32_system_file)(AS(c, 0)), AS(c, 1));
     if (!f && strpbrk(AS(c, 1), "wa+")) s32_note_refused(AS(c, 0));
     set_errno_if(!f);
     R32(c, bridge_guest_file(f));
@@ -336,8 +336,8 @@ BRIDGE(b_perror)
     if (s && *s) fprintf(stderr, "%s: %s\n", s, strerror(e));
     else fprintf(stderr, "%s\n", strerror(e));
 }
-BRIDGE(b_remove) { int r = remove(AS(c, 0)); set_errno_if(r != 0); R32(c, (uint32_t)r); }
-BRIDGE(b_rename) { int r = rename(AS(c, 0), AS(c, 1)); set_errno_if(r != 0); R32(c, (uint32_t)r); }
+BRIDGE(b_remove) { int r = remove(s32_system_file(AS(c, 0))); set_errno_if(r != 0); R32(c, (uint32_t)r); }
+BRIDGE(b_rename) { int r = rename(s32_system_file(AS(c, 0)), s32_new_file(AS(c, 1))); set_errno_if(r != 0); R32(c, (uint32_t)r); }
 BRIDGE(b_mkstemp) { int r = mkstemp(AP(c, 0)); set_errno_if(r < 0); R32(c, (uint32_t)r); }
 BRIDGE(b_mkdtemp) { char *r = mkdtemp(AP(c, 0)); set_errno_if(!r); R32(c, r ? A(c, 0) : 0); }
 

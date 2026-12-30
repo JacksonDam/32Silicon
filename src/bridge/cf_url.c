@@ -403,15 +403,18 @@ BRIDGE(b_CFURLCreateStringByAddingPercentEscapes)
     RGIVE(c, s ? CFURLCreateStringByAddingPercentEscapes(ALLOC(0), s, CFA(c, 2), CFA(c, 3), A(c, 4)) : NULL);
 }
 
-CFURLRef cf_copy_system_file_url(CFURLRef url)
+static CFURLRef copy_mapped(CFURLRef url, const char *(*map)(const char *))
 {
     char path[PATH_MAX];
     if (!url || !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path))) return NULL;
-    const char *mapped = s32_system_file(path);
+    const char *mapped = map(path);
     if (mapped == path) return NULL;
     return CFURLCreateFromFileSystemRepresentation(kCFAllocatorSystemDefault, (const UInt8 *)mapped,
                                                    (CFIndex)strlen(mapped), false);
 }
+
+CFURLRef cf_copy_system_file_url(CFURLRef url) { return copy_mapped(url, s32_system_file); }
+CFURLRef cf_copy_new_file_url(CFURLRef url) { return copy_mapped(url, s32_new_file); }
 
 BRIDGE(b_CFURLCreateDataAndPropertiesFromResource)
 {
@@ -434,7 +437,9 @@ BRIDGE(b_CFURLWriteDataAndPropertiesToResource)
 {
     CFURLRef u = obj(c, 0);
     SInt32 error = 0;
-    Boolean ok = u && CFURLWriteDataAndPropertiesToResource(u, CFA(c, 1), CFA(c, 2), &error);
+    CFURLRef file = cf_copy_new_file_url(u);
+    Boolean ok = u && CFURLWriteDataAndPropertiesToResource(file ? file : u, CFA(c, 1), CFA(c, 2), &error);
+    if (file) CFRelease(file);
     if (A(c, 3)) gw32(A(c, 3), (uint32_t)error);
     RBOOL(c, ok);
 }
@@ -443,7 +448,9 @@ BRIDGE(b_CFURLDestroyResource)
 {
     CFURLRef u = obj(c, 0);
     SInt32 error = 0;
-    Boolean ok = u && CFURLDestroyResource(u, &error);
+    CFURLRef file = cf_copy_system_file_url(u);
+    Boolean ok = u && CFURLDestroyResource(file ? file : u, &error);
+    if (file) CFRelease(file);
     if (A(c, 1)) gw32(A(c, 1), (uint32_t)error);
     RBOOL(c, ok);
 }
@@ -453,7 +460,9 @@ BRIDGE(b_CFURLCreatePropertyFromResource)
     CFURLRef u = obj(c, 1);
     CFStringRef p = obj(c, 2);
     SInt32 error = 0;
-    CFTypeRef v = u && p ? CFURLCreatePropertyFromResource(ALLOC(0), u, p, &error) : NULL;
+    CFURLRef file = cf_copy_system_file_url(u);
+    CFTypeRef v = u && p ? CFURLCreatePropertyFromResource(ALLOC(0), file ? file : u, p, &error) : NULL;
+    if (file) CFRelease(file);
     if (v && CFEqual(p, kCFURLFileDirectoryContents) && CFGetTypeID(v) == CFArrayGetTypeID())
         v = s32_folder_order(v);
     if (A(c, 3)) gw32(A(c, 3), (uint32_t)error);

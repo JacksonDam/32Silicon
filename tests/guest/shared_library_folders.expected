@@ -1,0 +1,13 @@
+before: folder 0, child -43, path -43, spec -43, stat -1
+may write 0
+made 0
+after: folder 0, child 0, path 0, spec 0, stat 0
+  the same folder 1
+again -48
+renamed 0
+read 0 "shared"
+stream 1
+2 files
+removed: folder 0, child -43, path -43, spec -43, stat -1
+in a missing folder 1
+an installed one 0 /Library/Application Support/CrashReporter, stat 0

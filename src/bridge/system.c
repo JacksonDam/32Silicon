@@ -1574,14 +1574,16 @@ void s32_note_unwritable(const char *path)
 
 const char *s32_system_file(const char *path)
 {
-    if (!path || path[0] != '/' || path[1] != 'S' || strcmp(path, system_version_path)) return path;
-    pthread_once(&system_version_once, write_system_version);
-    return system_version_copy[0] ? system_version_copy : path;
+    if (path && !strcmp(path, system_version_path)) {
+        pthread_once(&system_version_once, write_system_version);
+        return system_version_copy[0] ? system_version_copy : path;
+    }
+    return s32_old_path(path);
 }
 
 BRIDGE(b_open)
 {
-    int r = open(s32_system_file(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
+    int r = open((A(c, 1) & (O_CREAT | O_TRUNC) ? s32_new_file : s32_system_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
@@ -1618,7 +1620,7 @@ BRIDGE(b_lseek)
     R64(c, (uint64_t)r);
 }
 BRIDGE(b_ftruncate) { fail_errno(c, ftruncate((int)A(c, 0), (off_t)AQ(c, 1))); }
-BRIDGE(b_truncate) { fail_errno(c, truncate(AS(c, 0), (off_t)AQ(c, 1))); }
+BRIDGE(b_truncate) { fail_errno(c, truncate(s32_system_file(AS(c, 0)), (off_t)AQ(c, 1))); }
 BRIDGE(b_fsync) { fail_errno(c, fsync((int)A(c, 0))); }
 BRIDGE(b_dup) { fail_errno(c, dup((int)A(c, 0))); }
 BRIDGE(b_dup2) { fail_errno(c, dup2((int)A(c, 0), (int)A(c, 1))); }
@@ -1640,30 +1642,30 @@ BRIDGE(b_isatty)
 }
 BRIDGE(b_access)
 {
-    int r = access(s32_system_file(AS(c, 0)), (int)A(c, 1));
+    int r = access(s32_system_file(AS(c, 0)), (int)A(c, 1) & (s32_is_shared_library(AS(c, 0)) ? ~W_OK : ~0));
     if (r < 0 && (A(c, 1) & W_OK)) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
-BRIDGE(b_unlink) { fail_errno(c, unlink(AS(c, 0))); }
-BRIDGE(b_rmdir) { fail_errno(c, rmdir(AS(c, 0))); }
+BRIDGE(b_unlink) { fail_errno(c, unlink(s32_system_file(AS(c, 0)))); }
+BRIDGE(b_rmdir) { fail_errno(c, rmdir(s32_system_file(AS(c, 0)))); }
 BRIDGE(b_mkdir)
 {
-    int r = mkdir(AS(c, 0), (mode_t)A(c, 1));
+    int r = mkdir(s32_new_file(AS(c, 0)), (mode_t)A(c, 1));
     if (r < 0) s32_note_refused(AS(c, 0));
     fail_errno(c, r);
 }
-BRIDGE(b_chdir) { fail_errno(c, chdir(AS(c, 0))); }
+BRIDGE(b_chdir) { fail_errno(c, chdir(s32_system_file(AS(c, 0)))); }
 BRIDGE(b_fchdir) { fail_errno(c, fchdir((int)A(c, 0))); }
-BRIDGE(b_chmod) { fail_errno(c, chmod(AS(c, 0), (mode_t)A(c, 1))); }
+BRIDGE(b_chmod) { fail_errno(c, chmod(s32_system_file(AS(c, 0)), (mode_t)A(c, 1))); }
 BRIDGE(b_fchmod) { fail_errno(c, fchmod((int)A(c, 0), (mode_t)A(c, 1))); }
 BRIDGE(b_umask) { R32(c, umask((mode_t)A(c, 0))); }
-BRIDGE(b_symlink) { fail_errno(c, symlink(AS(c, 0), AS(c, 1))); }
-BRIDGE(b_link) { fail_errno(c, link(AS(c, 0), AS(c, 1))); }
+BRIDGE(b_symlink) { fail_errno(c, symlink(AS(c, 0), s32_new_file(AS(c, 1)))); }
+BRIDGE(b_link) { fail_errno(c, link(s32_system_file(AS(c, 0)), s32_new_file(AS(c, 1)))); }
 BRIDGE(b_readlink)
 {
     ssize_t r = -1;
     if (s32_is_shown_folder(AS(c, 0))) errno = EINVAL;
-    else r = readlink(AS(c, 0), AP(c, 1), A(c, 2));
+    else r = readlink(s32_system_file(AS(c, 0)), AP(c, 1), A(c, 2));
     if (r < 0) guest_set_errno(errno);
     R32(c, (uint32_t)r);
 }
@@ -1692,7 +1694,7 @@ BRIDGE(b_getcwd)
 BRIDGE(b_realpath)
 {
     char buffer[PATH_MAX];
-    if (!realpath(AS(c, 0), buffer)) {
+    if (!realpath(s32_system_file(AS(c, 0)), buffer)) {
         guest_set_errno(errno);
         if (A(c, 1)) strlcpy(AP(c, 1), buffer, PATH_MAX);
         R32(c, 0);
@@ -1898,15 +1900,15 @@ static int statx_call(struct gcall *c, int kind)
     struct stat s;
     int r;
     if (!A(c, 2)) {
-        r = kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(AS(c, 0), &s) : stat(AS(c, 0), &s);
+        r = kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(s32_system_file(AS(c, 0)), &s) : stat(s32_system_file(AS(c, 0)), &s);
     } else {
         filesec_t fsec = handle_host(A(c, 2));
         if (!fsec) {
             errno = EINVAL;
             r = -1;
         } else {
-            r = kind == 2 ? fstatx_np((int)A(c, 0), &s, fsec) : kind == 1 ? lstatx_np(AS(c, 0), &s, fsec)
-                                                                         : statx_np(AS(c, 0), &s, fsec);
+            r = kind == 2 ? fstatx_np((int)A(c, 0), &s, fsec) : kind == 1 ? lstatx_np(s32_system_file(AS(c, 0)), &s, fsec)
+                                                                         : statx_np(s32_system_file(AS(c, 0)), &s, fsec);
         }
     }
     if (!r) stat64_out(A(c, 1), &s);
@@ -2045,7 +2047,7 @@ static void give_directory(struct gcall *c, struct s32_dir *host)
     if (!guest) guest_set_errno(errno);
     R32(c, guest);
 }
-BRIDGE(b_opendir) { give_directory(c, s32_opendir(AS(c, 0))); }
+BRIDGE(b_opendir) { give_directory(c, s32_opendir(s32_system_file(AS(c, 0)))); }
 BRIDGE(b_fdopendir) { give_directory(c, s32_fdopendir((int)A(c, 0))); }
 
 static void read_dir(struct gcall *c, int wide)

@@ -207,7 +207,9 @@ const char *s32_base_name(const char *path)
 void s32_join(char *out, size_t size, const char *directory, const char *name)
 {
     size_t n = strlen(directory);
+    char file[PATH_MAX];
     snprintf(out, size, "%s%s%s", directory, n && directory[n - 1] == '/' ? "" : "/", name);
+    if (s32_library_file(out, file, sizeof(file)) == file) strlcpy(out, file, size);
 }
 
 uint32_t s32_path_node(const char *path)
@@ -363,7 +365,7 @@ BRIDGE(b_FSRefMakePath)
 
 BRIDGE(b_FSPathMakeRef)
 {
-    const char *path = AS(c, 0);
+    const char *path = s32_system_file(AS(c, 0));
     struct stat st;
     if (!path || stat(path, &st) != 0) {
         R32(c, (uint32_t)(!path ? pathNotFound : errno == EACCES ? dirNFErr : fnfErr));
@@ -414,6 +416,7 @@ BRIDGE(b_FSCreateFileUnicode)
         R32(c, (uint32_t)err);
         return;
     }
+    s32_library_ready(path);
     int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
     if (fd < 0) {
         s32_note_refused(path);
@@ -435,6 +438,7 @@ BRIDGE(b_FSCreateDirectoryUnicode)
         R32(c, (uint32_t)err);
         return;
     }
+    s32_library_ready(path);
     if (mkdir(path, 0755) != 0) {
         s32_note_refused(path);
         R32(c, (uint32_t)errno_to_oserr(errno));
@@ -1166,6 +1170,7 @@ int s32_rename(const char *from, const char *to)
         errno = EEXIST;
         return -1;
     }
+    s32_library_ready(to);
     if (rename(from, to) != 0) return -1;
     char moved[PATH_MAX];
     s32_canonical(to, moved, sizeof(moved));
@@ -1309,11 +1314,11 @@ BRIDGE(b_CFURLGetFSRef)
     char path[PATH_MAX];
     struct stat st;
     if (!url || CFGetTypeID(url) != CFURLGetTypeID() ||
-        !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)) || stat(path, &st) != 0) {
+        !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)) || stat(s32_system_file(path), &st) != 0) {
         R32(c, 0);
         return;
     }
-    store_ref(A(c, 1), path);
+    store_ref(A(c, 1), s32_system_file(path));
     R32(c, 1);
 }
 

@@ -644,7 +644,7 @@ BRIDGE(b_utime)
         t.actime = (int32_t)gr32(A(c, 1));
         t.modtime = (int32_t)gr32(A(c, 1) + 4);
     }
-    failed(c, utime(AS(c, 0), A(c, 1) ? &t : NULL));
+    failed(c, utime(s32_system_file(AS(c, 0)), A(c, 1) ? &t : NULL));
 }
 BRIDGE(b_ftime)
 {

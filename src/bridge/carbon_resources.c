@@ -1686,6 +1686,7 @@ static int16_t create_resource_file(int16_t err, const char *path, uint32_t crea
 {
     if (err != noErr && err != fnfErr) return err;
     if (err == fnfErr) {
+        s32_library_ready(path);
         int fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0644);
         if (fd < 0) return s32_errno_oserr(errno);
         close(fd);

@@ -304,7 +304,7 @@ BRIDGE(b_FSCreateFileAndOpenForkUnicode)
 
 BRIDGE(b_FSPathMakeRefWithOptions)
 {
-    const char *path = AS(c, 0);
+    const char *path = s32_system_file(AS(c, 0));
     struct stat st;
     if (!path || !A(c, 2)) FAIL(c, paramErr);
     int follow = !(A(c, 1) & kFSPathMakeRefDoNotFollowLeafSymlink);
