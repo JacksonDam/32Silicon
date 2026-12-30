@@ -18,6 +18,7 @@ static _Thread_local struct gthread *self;
 static pthread_key_t thread_key;
 static int thread_key_ready;
 static uint32_t main_stack_size = 8u << 20;
+static uint32_t main_stack_high = GMEM_STACK_TOP;
 
 static void thread_destructor(void *opaque)
 {
@@ -123,9 +124,12 @@ static struct gthread *attach_with_stack(uint32_t stack_size)
     pthread_setspecific(thread_key, t);
     t->host_thread = (uintptr_t)pthread_self();
     t->main = pthread_main_np();
+    if (t->main) main_stack_high = t->stack_high;
     s32_signals_thread_added(t);
     return t;
 }
+
+uint32_t gthread_main_stack_high(void) { return main_stack_high; }
 
 struct gthread *gthread_attach(void)
 {

@@ -550,7 +550,7 @@ BRIDGE(b_cgetustr) { cget_string(c, 1); }
 BRIDGE(b_sysctlnametomib)
 {
     size_t size = A(c, 2) ? gr32(A(c, 2)) : 0;
-    int r = AS(c, 0) ? sysctlnametomib(AS(c, 0), AP(c, 1), &size) : -1;
+    int r = AS(c, 0) ? s32_sysctlnametomib(AS(c, 0), AP(c, 1), &size) : -1;
     if (r) guest_set_errno(errno ? errno : EINVAL);
     else if (A(c, 2)) gw32(A(c, 2), (uint32_t)size);
     R32(c, (uint32_t)r);

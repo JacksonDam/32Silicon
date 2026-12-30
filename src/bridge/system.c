@@ -2180,7 +2180,13 @@ static const struct {
     {"hw.cpufamily", S32_CPU_FAMILY},
     {"machdep.cpu.brand", 0},         {"machdep.cpu.max_basic", 1}, {"machdep.cpu.max_ext", (int32_t)0x80000004},
     {"machdep.cpu.cache.linesize", 64}, {"machdep.cpu.cache.L2_associativity", 8}, {"machdep.cpu.cache.size", 4096},
+    {"machdep.cpu.microcode_version", 186}, {"machdep.cpu.address_bits.physical", 36},
+    {"machdep.cpu.address_bits.virtual", 48}, {"hw.pagesize32", GMEM_PAGE}, {"vm.pagesize", GMEM_PAGE},
+    {"sysctl.proc_native", 1},        {"sysctl.proc_cputype", CPU_TYPE_X86},
 };
+
+/* what CPUID answers in EDX and ECX */
+static const uint32_t x86_feature_bits[2] = {0x1f8bfbfd, 0x201}, x86_extended_bits[2] = {0x00100000, 1};
 
 static const char x86_features[] = "FPU DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH MMX "
                                    "FXSR SSE SSE2 SS HTT SSE3 SSSE3";
@@ -2192,6 +2198,7 @@ static const struct {
     {"hw.cpufrequency", 1000000000}, {"hw.cpufrequency_max", 1000000000}, {"hw.cpufrequency_min", 1000000000},
     {"hw.tbfrequency", 1000000000},  {"hw.busfrequency", 1066000000},     {"hw.busfrequency_max", 1066000000},
     {"hw.busfrequency_min", 1066000000}, {"hw.pagesize", GMEM_PAGE},      {"hw.cachelinesize", 64},
+    {"machdep.tsc.frequency", 1000000000},
 };
 
 static int put_text(void *out, size_t *length, const char *text)
@@ -2224,6 +2231,13 @@ static int sysctl_override(const char *name, void *out, size_t *length)
     }
     if (!strcmp(name, "machdep.cpu.vendor")) return put_override(out, length, "GenuineIntel", 13);
     if (!strcmp(name, "machdep.cpu.features")) return put_override(out, length, x86_features, sizeof(x86_features));
+    if (!strcmp(name, "machdep.cpu.extfeatures")) return put_text(out, length, "XD LAHF");
+    if (!strcmp(name, "machdep.cpu.feature_bits")) return put_override(out, length, x86_feature_bits, 8);
+    if (!strcmp(name, "machdep.cpu.extfeature_bits")) return put_override(out, length, x86_extended_bits, 8);
+    if (!strcmp(name, "kern.usrstack")) {
+        const uint32_t top = gthread_main_stack_high();
+        return put_override(out, length, &top, 4);
+    }
     if (!strcmp(name, "hw.machine")) {
         static const char machine[] = "i386";
         if (out && *length >= sizeof(machine)) memcpy(out, machine, sizeof(machine));
@@ -2237,11 +2251,125 @@ static int sysctl_override(const char *name, void *out, size_t *length)
     }
     if (!strcmp(name, "kern.osrelease")) return put_text(out, length, reported_release()->darwin);
     if (!strcmp(name, "kern.osversion")) return put_text(out, length, reported_release()->build);
+    if (!strcmp(name, "kern.osproductversion")) {
+        char text[32];
+        snprintf(text, sizeof(text), "10.%d.%d", reported_release()->minor, reported_release()->bugfix);
+        return put_text(out, length, text);
+    }
     if (!strcmp(name, "kern.version")) {
         char text[256];
         kernel_version(text, sizeof(text));
         return put_text(out, length, text);
     }
+    return 0;
+}
+
+/* structures with members as wide as a pointer, and counts of the host's pages */
+static size_t narrow_sysctl(const char *name, uint8_t *value, size_t length)
+{
+    if ((!strcmp(name, "kern.boottime") || !strcmp(name, "kern.sleeptime") || !strcmp(name, "kern.waketime")) &&
+        length == sizeof(struct timeval)) {
+        struct timeval tv;
+        memcpy(&tv, value, sizeof(tv));
+        struct g_timeval g = {(int32_t)tv.tv_sec, (int32_t)tv.tv_usec};
+        memcpy(value, &g, sizeof(g));
+        return sizeof(g);
+    }
+    if (!strcmp(name, "vm.loadavg") && length == sizeof(struct loadavg)) {
+        struct loadavg load;
+        memcpy(&load, value, sizeof(load));
+        const uint32_t g[4] = {load.ldavg[0], load.ldavg[1], load.ldavg[2], (uint32_t)load.fscale};
+        memcpy(value, g, sizeof(g));
+        return sizeof(g);
+    }
+    if (!strcmp(name, "vm.swapusage") && length == sizeof(struct xsw_usage)) {
+        const uint32_t page = GMEM_PAGE;
+        memcpy(value + offsetof(struct xsw_usage, xsu_pagesize), &page, sizeof(page));
+    }
+    if (!strncmp(name, "vm.page_", 8) && !strcmp(name + strlen(name) - 6, "_count") && length == 4) {
+        uint32_t pages;
+        memcpy(&pages, value, sizeof(pages));
+        pages *= (uint32_t)(vm_kernel_page_size / GMEM_PAGE);
+        memcpy(value, &pages, sizeof(pages));
+    }
+    return length;
+}
+
+/* names only this processor has get a number that the system does not use */
+enum { MADE_UP_MIB = 0x5332 };
+static const char *made_up_names[64];
+static pthread_mutex_t made_up_lock = PTHREAD_MUTEX_INITIALIZER;
+
+int s32_sysctlnametomib(const char *name, int *mib, size_t *size)
+{
+    size_t length = 0;
+    if (!sysctlnametomib(name, mib, size)) return 0;
+    if (errno != ENOENT || *size < 2 || !sysctl_override(name, NULL, &length)) return -1;
+    int r = -1;
+    pthread_mutex_lock(&made_up_lock);
+    for (int k = 0; k < 64 && r; ++k) {
+        if (made_up_names[k] && strcmp(made_up_names[k], name)) continue;
+        if (!made_up_names[k]) made_up_names[k] = strdup(name);
+        mib[0] = MADE_UP_MIB;
+        mib[1] = k;
+        *size = 2;
+        r = 0;
+    }
+    pthread_mutex_unlock(&made_up_lock);
+    if (r) errno = ENOENT;
+    return r;
+}
+
+static const char *mib_name(const int *mib, unsigned length, char *name, size_t size)
+{
+    if (length == 2 && mib[0] == MADE_UP_MIB) return mib[1] >= 0 && mib[1] < 64 ? made_up_names[mib[1]] : NULL;
+    int query[CTL_MAXNAME + 2] = {0, 1};
+    if (!length || length > CTL_MAXNAME - 2) return NULL;
+    memcpy(query + 2, mib, length * sizeof(*mib));
+    if (sysctl(query, length + 2, name, &size, NULL, 0) != 0) return NULL;
+    char *old = strstr(name, "_compat");
+    if (old && !old[7] && mib[0] == CTL_HW) *old = 0;
+    return name;
+}
+
+static size_t append_strings(uint8_t **at, uint32_t list)
+{
+    size_t total = 0;
+    for (uint32_t s; list && (s = gr32(list)); list += 4) {
+        const size_t n = strlen(g2h(s)) + 1;
+        if (*at) {
+            memcpy(*at, g2h(s), n);
+            *at += n;
+        }
+        total += n;
+    }
+    return total;
+}
+
+/* the kernel would show how the runtime was started */
+static int program_arguments(int counted, uint32_t old_guest, uint32_t old_length_guest)
+{
+    const char *path = loader_process.executable_path ? loader_process.executable_path : "";
+    const size_t head = counted ? 4 : 0, name = (strlen(path) + 1 + 3) & ~(size_t)3;
+    uint8_t *none = NULL;
+    size_t total = head + name + append_strings(&none, loader_process.argv) + append_strings(&none, loader_process.envp) +
+                   append_strings(&none, loader_process.apple);
+    if (!old_length_guest) {
+        errno = EFAULT;
+        return -1;
+    }
+    if (old_guest) {
+        uint8_t *all = calloc(1, total), *at = all + head + name;
+        if (counted) memcpy(all, &loader_process.argc, 4);
+        strcpy((char *)all + head, path);
+        append_strings(&at, loader_process.argv);
+        append_strings(&at, loader_process.envp);
+        append_strings(&at, loader_process.apple);
+        if (total > gr32(old_length_guest)) total = gr32(old_length_guest);
+        memcpy(g2h(old_guest), all, total);
+        free(all);
+    }
+    gw32(old_length_guest, (uint32_t)total);
     return 0;
 }
 
@@ -2264,13 +2392,7 @@ static int guest_sysctl_value(const char *name, int *mib, unsigned mib_length, u
     r = name ? sysctlbyname(name, out ? buffer : NULL, &host_length, new_value, new_length) :
                sysctl(mib, mib_length, out ? buffer : NULL, &host_length, new_value, new_length);
     if (r == 0) {
-        if (name && !strcmp(name, "kern.boottime") && host_length == sizeof(struct timeval)) {
-            struct timeval tv;
-            memcpy(&tv, buffer, sizeof(tv));
-            struct g_timeval g = {(int32_t)tv.tv_sec, (int32_t)tv.tv_usec};
-            memcpy(buffer, &g, sizeof(g));
-            host_length = sizeof(g);
-        }
+        if (name) host_length = narrow_sysctl(name, buffer, host_length);
         if (out && guest_length == 4 && host_length == 8) {
             uint64_t wide;
             memcpy(&wide, buffer, 8);
@@ -2381,22 +2503,13 @@ BRIDGE(b_sysctl)
         fail_errno(c, guest_kern_proc(mib, length, A(c, 2), A(c, 3)));
         return;
     }
-    static const struct {
-        int group, item;
-        const char *name;
-    } aliases[] = {
-        {CTL_HW, HW_MACHINE, "hw.machine"},         {CTL_HW, HW_CPU_FREQ, "hw.cpufrequency"},
-        {CTL_HW, HW_PHYSMEM, "hw.physmem"},         {CTL_HW, HW_USERMEM, "hw.usermem"},
-        {CTL_HW, HW_TB_FREQ, "hw.tbfrequency"},     {CTL_HW, HW_BUS_FREQ, "hw.busfrequency"},
-        {CTL_HW, HW_PAGESIZE, "hw.pagesize"},       {CTL_HW, HW_CACHELINE, "hw.cachelinesize"},
-        {CTL_HW, HW_VECTORUNIT, "hw.vectorunit"},   {CTL_KERN, KERN_OSRELEASE, "kern.osrelease"},
-        {CTL_KERN, KERN_VERSION, "kern.version"},   {CTL_KERN, KERN_OSVERSION, "kern.osversion"},
-        {CTL_KERN, KERN_BOOTTIME, "kern.boottime"},
-    };
-    const char *alias = NULL;
-    for (size_t k = 0; length == 2 && k < sizeof(aliases) / sizeof(aliases[0]); ++k)
-        if (aliases[k].group == mib[0] && aliases[k].item == mib[1]) alias = aliases[k].name;
-    int r = guest_sysctl_value(alias, mib, length, A(c, 2), A(c, 3), AP(c, 4), A(c, 5));
+    if (length == 3 && mib[0] == CTL_KERN && (mib[1] == KERN_PROCARGS2 || mib[1] == KERN_PROCARGS) && mib[2] == getpid()) {
+        fail_errno(c, program_arguments(mib[1] == KERN_PROCARGS2, A(c, 2), A(c, 3)));
+        return;
+    }
+    char room[256];
+    const char *name = mib_name(mib, length, room, sizeof(room));
+    int r = guest_sysctl_value(name, mib, length, A(c, 2), A(c, 3), AP(c, 4), A(c, 5));
     fail_errno(c, r);
 }
 

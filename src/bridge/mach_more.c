@@ -10,6 +10,7 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -105,6 +106,10 @@ BRIDGE(b_host_info)
         if (A(c, 1) == HOST_BASIC_INFO && count >= 5) {
             buffer[3] = CPU_TYPE_X86;
             buffer[4] = CPU_SUBTYPE_486;
+            /* like hw.physmem, for programs that cannot count higher; max_mem has all of it */
+            uint64_t all = 0;
+            size_t size = sizeof(all);
+            if (!sysctlbyname("hw.memsize", &all, &size, NULL, 0)) buffer[2] = (integer_t)(all > 0x80000000u ? 0x80000000u : all);
         }
         if (A(c, 2)) memcpy(AP(c, 2), buffer, count * sizeof(integer_t));
     }

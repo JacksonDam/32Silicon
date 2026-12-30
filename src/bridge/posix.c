@@ -1433,9 +1433,14 @@ BRIDGE(b_host_page_size)
 BRIDGE(b_host_statistics)
 {
     mach_msg_type_number_t count = A(c, 3) ? gr32(A(c, 3)) : 0;
-    kern_return_t r = host_statistics(mach_host_self(), (host_flavor_t)A(c, 1), (host_info_t)AP(c, 2), &count);
+    host_t host = mach_host_self();
+    kern_return_t r = host_statistics(host, (host_flavor_t)A(c, 1), (host_info_t)AP(c, 2), &count);
+    mach_port_deallocate(mach_task_self(), host);
     if (r == KERN_SUCCESS && A(c, 1) == HOST_VM_INFO) {
-        for (uint32_t k = 0; k < 4 && k < count; ++k) {
+        for (uint32_t k = 0; k < count; ++k) {
+            if (k >= 4 && k != offsetof(struct vm_statistics, purgeable_count) / 4 &&
+                k != offsetof(struct vm_statistics, speculative_count) / 4)
+                continue;
             uint64_t pages = (uint64_t)gr32(A(c, 2) + 4 * k) * (vm_kernel_page_size / GMEM_PAGE);
             gw32(A(c, 2) + 4 * k, pages > UINT32_MAX ? UINT32_MAX : (uint32_t)pages);
         }

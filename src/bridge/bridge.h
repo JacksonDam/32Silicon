@@ -122,6 +122,7 @@ void bridge_upp_invoke5(struct gcall *c);
 void bridge_upp_invoke6(struct gcall *c);
 void bridge_upp_invoke7(struct gcall *c);
 uint32_t s32_dyld_all_image_infos(void);
+int s32_sysctlnametomib(const char *name, int *mib, size_t *size);
 uint32_t s32_tsd_key_create(uint32_t destructor);
 void s32_tlv_exit(void);
 uint32_t s32_tsd_offset(void);

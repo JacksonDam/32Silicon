@@ -75,6 +75,7 @@ void cpu_stubs_changed(uint32_t address, uint32_t size);
 
 struct gthread *gthread_current(void);
 struct gthread *gthread_attach(void);
+uint32_t gthread_main_stack_high(void);
 struct gthread *gthread_attach_sized(uint32_t stack_size);
 void gthread_detach(void);
 struct gthread *gthread_signal_current(void);
