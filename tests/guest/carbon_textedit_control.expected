@@ -1,0 +1,16 @@
+without the keyboard focus
+TEDelete: 0 characters, text shows 0, as drawn by the control 1
+TEInsert: 4 characters, text shows 1, as drawn by the control 1
+TEKey: 6 characters, text shows 1, as drawn by the control 1
+TEKey, backspace: 0 characters, text shows 0, as drawn by the control 1
+TECut: 0 characters, text shows 0, as drawn by the control 1
+TEPaste: 6 characters, text shows 1, as drawn by the control 1
+TEUpdate: 6 characters, text shows 1, as drawn by the control 1
+with the keyboard focus
+TEDelete: 0 characters, text shows 0, as drawn by the control 1
+TEInsert: 4 characters, text shows 1, as drawn by the control 1
+TEKey: 6 characters, text shows 1, as drawn by the control 1
+TEKey, backspace: 0 characters, text shows 0, as drawn by the control 1
+TECut: 0 characters, text shows 0, as drawn by the control 1
+TEPaste: 6 characters, text shows 1, as drawn by the control 1
+TEUpdate: 6 characters, text shows 1, as drawn by the control 1

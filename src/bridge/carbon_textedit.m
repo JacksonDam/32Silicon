@@ -978,6 +978,12 @@ static void show(uint32_t te, int on)
     W16(te, TE_CARETSTATE, on ? 0xFF : 0);
 }
 
+static void before_change(uint32_t te)
+{
+    if (te_control(te)) host_of(te)->shown = 0;
+    else show(te, 0);
+}
+
 static void draw_lines(uint32_t te, const int16_t area[4])
 {
     int n = nlines(te);
@@ -1071,7 +1077,9 @@ static void update_area(uint32_t te, const int16_t r[4], int erase)
 static void redraw_from(uint32_t te, int line)
 {
     (void)line;
-    if (!R16(te, TE_ACTIVE) || !te_drawable(te)) return;
+    if (!R16(te, TE_ACTIVE)) return;
+    if (te_control(te)) show(te, 1);
+    if (!te_drawable(te)) return;
     int16_t view[4];
     rrect(te, TE_VIEW, view);
     show(te, 0);
@@ -1402,7 +1410,7 @@ void te_set_select(uint32_t te, int32_t a, int32_t b)
         a = b;
         b = t;
     }
-    show(te, 0);
+    before_change(te);
     set_sel(te, a, b);
     update_sel_rect(te);
     if (R16(te, TE_ACTIVE)) show(te, 1);
@@ -1412,7 +1420,7 @@ static void replace_selection(uint32_t te, const uint8_t *bytes, int32_t n, cons
 {
     int32_t a = R16(te, TE_SELSTART), b = R16(te, TE_SELEND);
     if (tlen(te) - (b - a) + n > MAX_TEXT) return;
-    show(te, 0);
+    before_change(te);
     insert_plain(te, a, b, bytes, n, st);
     null_clear(te);
     set_sel(te, a + n, a + n);
@@ -1426,7 +1434,7 @@ void te_replace_range(uint32_t te, int32_t start, int32_t end, const uint8_t *by
     if (end > len) end = len;
     if (end < start) end = start;
     if (len - (end - start) + n > MAX_TEXT) n = MAX_TEXT - (len - (end - start));
-    show(te, 0);
+    before_change(te);
     struct tstyle s;
     style_at(te, start, &s);
     insert_plain(te, start, end, bytes, n, styled(te) ? &s : NULL);
@@ -1439,7 +1447,7 @@ void te_key(uint32_t te, uint8_t ch)
     switch (ch) {
     case 0x08:
         if (a == b && a == 0) return;
-        show(te, 0);
+        before_change(te);
         if (a == b) delete_range(te, a - 1, a, 1), a -= 1;
         else delete_range(te, a, b, 1);
         set_sel(te, a, a);
@@ -1447,7 +1455,7 @@ void te_key(uint32_t te, uint8_t ch)
         return;
     case 0x7F:
         if (a == b && b >= len) return;
-        show(te, 0);
+        before_change(te);
         if (a == b) delete_range(te, a, a + 1, 1);
         else delete_range(te, a, b, 1);
         set_sel(te, a, a);
@@ -1663,7 +1671,12 @@ void te_idle(uint32_t te)
     blink(te);
 }
 
-void te_update(uint32_t te, const int16_t r[4]) { update_area(te, r, 0); }
+void te_update(uint32_t te, const int16_t r[4])
+{
+    struct hiobject *v = te_control(te);
+    if (v) ctl_changed(v, 0);
+    else update_area(te, r, 0);
+}
 
 void te_redraw_selection(uint32_t te)
 {
@@ -1722,7 +1735,7 @@ void te_delete(uint32_t te)
 {
     int32_t a = R16(te, TE_SELSTART), b = R16(te, TE_SELEND);
     if (a >= b) return;
-    show(te, 0);
+    before_change(te);
     delete_range(te, a, b, 1);
     set_sel(te, a, a);
     changed(te, a, -(b - a));
@@ -2278,7 +2291,7 @@ BRIDGE(b_TEInsert)
     int32_t a = R16(te, TE_SELSTART), b = R16(te, TE_SELEND);
     uint8_t *tmp = malloc((size_t)n);
     memcpy(tmp, AP(c, 0), (size_t)n);
-    show(te, 0);
+    before_change(te);
     insert_plain(te, a, a, tmp, n, NULL);
     free(tmp);
     null_clear(te);
@@ -2489,7 +2502,7 @@ BRIDGE(b_TEStylePaste)
     if (tlen(te) - (b - a) + n <= MAX_TEXT) {
         uint8_t *tmp = malloc((size_t)(n ? n : 1));
         memcpy(tmp, g2h(gr32(text)), (size_t)n);
-        show(te, 0);
+        before_change(te);
         if (st && styled(te)) {
             style_insert(te, a, b, tmp, n, st);
         } else {
@@ -2558,7 +2571,7 @@ BRIDGE(b_TEStyleInsert)
     int32_t a = R16(te, TE_SELSTART), b = R16(te, TE_SELEND);
     uint8_t *tmp = malloc((size_t)n);
     memcpy(tmp, AP(c, 0), (size_t)n);
-    show(te, 0);
+    before_change(te);
     if (A(c, 2) && styled(te)) style_insert(te, a, a, tmp, n, A(c, 2));
     else insert_plain(te, a, a, tmp, n, NULL);
     free(tmp);
