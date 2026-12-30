@@ -186,6 +186,8 @@ BRIDGE(b_retain)
 BRIDGE(b_release) { release_handle(A(c, 0)); }
 
 struct provider_data {
+    struct provider_data *next;
+    CGDataProviderRef provider;
     void *copy;
     uint32_t info;
     uint32_t data;
@@ -193,11 +195,19 @@ struct provider_data {
     uint32_t release;
 };
 
+static pthread_mutex_t providers_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct provider_data *providers;
+
 static void provider_released(void *info, const void *data, size_t size)
 {
     (void)data;
     (void)size;
     struct provider_data *p = info;
+    pthread_mutex_lock(&providers_lock);
+    struct provider_data **at = &providers;
+    while (*at && *at != p) at = &(*at)->next;
+    if (*at) *at = p->next;
+    pthread_mutex_unlock(&providers_lock);
     if (p->release) {
         uint32_t args[3] = {p->info, p->data, p->size};
         cpu_call(p->release, args, 3);
@@ -220,7 +230,45 @@ BRIDGE(b_CGDataProviderCreateWithData)
     p->data = data;
     p->size = size;
     p->release = A(c, 3);
-    R32(c, created(CGDataProviderCreateWithData(p, p->copy, size, provider_released)));
+    p->provider = CGDataProviderCreateWithData(p, p->copy, size, provider_released);
+    pthread_mutex_lock(&providers_lock);
+    p->next = providers;
+    providers = p;
+    pthread_mutex_unlock(&providers_lock);
+    R32(c, created(p->provider));
+}
+
+static void whole_released(void *info, const void *data, size_t size)
+{
+    (void)size;
+    free((void *)data);
+    CGDataProviderRelease(info);
+}
+
+/* A program may give a size that is too small for its image. Old systems read on past it; current macOS makes no image.
+   Returns a provider with the rest from the program's memory, or NULL when the given one will do. */
+static CGDataProviderRef whole_provider(CGDataProviderRef given, size_t width, size_t height, size_t pixel, size_t row)
+{
+    uint64_t whole = (uint64_t)row * height, least = whole - row + (width * pixel + 7) / 8;
+    if (!given || !width || !height || least > whole || whole > 1u << 30) return NULL;
+    uint32_t data = 0, size = 0;
+    pthread_mutex_lock(&providers_lock);
+    for (struct provider_data *p = providers; p; p = p->next) {
+        if (p->provider != given || p->size >= least) continue;
+        data = p->data;
+        size = p->size;
+        break;
+    }
+    pthread_mutex_unlock(&providers_lock);
+    char *copy = data && size ? calloc(1, whole) : NULL;
+    if (!copy) return NULL;
+    for (uint64_t at = 0, part; at < whole; at += part) {
+        part = GMEM_PAGE - ((data + at) & (GMEM_PAGE - 1));
+        if (part > whole - at) part = whole - at;
+        if (data + at + part > UINT32_MAX || !gmem_is_mapped((uint32_t)(data + at), (uint32_t)part)) break;
+        memcpy(copy + at, g2h((uint32_t)(data + at)), part);
+    }
+    return CGDataProviderCreateWithData((void *)CGDataProviderRetain(given), copy, whole, whole_released);
 }
 
 BRIDGE(b_CGDataProviderCreateWithCFData) { R32(c, created(CGDataProviderCreateWithCFData((CFDataRef)obj(c, 0)))); }
@@ -264,17 +312,21 @@ BRIDGE(b_CGImageCreate)
     CGBitmapInfo info = with_spare_byte((CGBitmapInfo)A(c, 6), A(c, 2), A(c, 3), space);
     CGFloat decode[16];
     int pairs = (space ? (int)CGColorSpaceGetNumberOfComponents(space) : 1) + has_alpha(info);
+    CGDataProviderRef given = (CGDataProviderRef)obj(c, 7), whole = whole_provider(given, A(c, 0), A(c, 1), A(c, 3), A(c, 4));
     CGImageRef image = CGImageCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), space, info,
-                                     (CGDataProviderRef)obj(c, 7), decode_arg(A(c, 8), pairs, decode),
+                                     whole ? whole : given, decode_arg(A(c, 8), pairs, decode),
                                      (bool)(A(c, 9) & 0xff), (CGColorRenderingIntent)A(c, 10));
+    CGDataProviderRelease(whole);
     R32(c, created(image));
 }
 
 BRIDGE(b_CGImageMaskCreate)
 {
     CGFloat decode[2];
-    CGImageRef image = CGImageMaskCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), (CGDataProviderRef)obj(c, 5),
+    CGDataProviderRef given = (CGDataProviderRef)obj(c, 5), whole = whole_provider(given, A(c, 0), A(c, 1), A(c, 3), A(c, 4));
+    CGImageRef image = CGImageMaskCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), whole ? whole : given,
                                          decode_arg(A(c, 6), 1, decode), (bool)(A(c, 7) & 0xff));
+    CGDataProviderRelease(whole);
     R32(c, created(image));
 }
 
