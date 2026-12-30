@@ -908,14 +908,18 @@ static uint32_t current_device(void)
     return main_device();
 }
 
+/* Programs write to the record, so it counts. Only a row too long for its 14 bits is known from elsewhere. */
+static int32_t recorded_row_bytes(uint32_t pm, const struct pixmap_info *info, const struct qd_port *g)
+{
+    int32_t recorded = gr16(pm + 4) & 0x3fff;
+    if (recorded && recorded != 0x3fff) return recorded;
+    if (info && info->row_bytes) return info->row_bytes;
+    return g && g->row_bytes ? g->row_bytes : recorded;
+}
+
 static int32_t row_bytes_of(uint32_t pmh)
 {
-    if (!pmh || !gr32(pmh)) return 0;
-    struct pixmap_info *info = pixmap_info(pmh, 0);
-    if (info && info->row_bytes) return info->row_bytes;
-    struct qd_port *g = port_of_pixmap(pmh);
-    if (g && g->row_bytes) return g->row_bytes;
-    return gr16(gr32(pmh) + 4) & 0x3fff;
+    return pmh && gr32(pmh) ? recorded_row_bytes(gr32(pmh), pixmap_info(pmh, 0), port_of_pixmap(pmh)) : 0;
 }
 
 static uint32_t pixmap_format(uint32_t pm)
@@ -2893,8 +2897,7 @@ BRIDGE(b_QTGetPixelSize)
 
 BRIDGE(b_QTGetPixMapPtrRowBytes)
 {
-    struct pixmap_info *p = A(c, 0) ? pixmap_info(A(c, 0), 0) : NULL;
-    R32(c, !A(c, 0) ? 0 : p && p->row_bytes ? (uint32_t)p->row_bytes : (uint32_t)(gr16(A(c, 0) + 4) & 0x3fff));
+    R32(c, A(c, 0) ? (uint32_t)recorded_row_bytes(A(c, 0), pixmap_info(A(c, 0), 0), NULL) : 0);
 }
 
 BRIDGE(b_QTSetPixMapPtrRowBytes)
