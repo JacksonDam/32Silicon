@@ -254,6 +254,7 @@ struct held {
     int prepare, reshape;
 };
 static struct held held;
+static Class backing_layer;
 
 int s32_nsopengl_hold(id view, SEL sel)
 {
@@ -274,6 +275,9 @@ static struct held set_view_quietly(id self, SEL _cmd, NSView *view)
         now = held;
         held = outer;
     }
+    /* A view that gets its context before it is displayed gets a layer that doesn't know it. */
+    CALayer *layer = [view layer];
+    if (prepares(view) && [layer isKindOfClass:backing_layer] && ![layer delegate]) [layer setDelegate:(id<CALayerDelegate>)view];
     return now;
 }
 
@@ -803,8 +807,8 @@ __attribute__((constructor)) static void install_nsopengl_hooks(void)
                     &original_pixel_buffer);
     swap_method(objc_getClass("NSOpenGLView"), @selector(openGLContext), (IMP)replacement_view_context,
                 &original_view_context);
-    Class backing = objc_getClass("_NSOpenGLViewBackingLayer");
-    if (backing) swap_method(backing, @selector(display), (IMP)replacement_layer_display, &original_layer_display);
+    backing_layer = objc_getClass("_NSOpenGLViewBackingLayer");
+    if (backing_layer) swap_method(backing_layer, @selector(display), (IMP)replacement_layer_display, &original_layer_display);
     swap_method(objc_getClass("NSView"), @selector(setWantsBestResolutionOpenGLSurface:), (IMP)replacement_set_best,
                 &original_set_best);
 }
