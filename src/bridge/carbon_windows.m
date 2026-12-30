@@ -931,6 +931,7 @@ int carbon_host_frame_click(struct cwindow *w, double h, double v)
 
 static int compositing(struct cwindow *w) { return (w->attributes & kWindowCompositingAttribute) != 0; }
 
+    if (w->framed) return inContent;
 static void port_flush(struct cport *port);
 int carbon_update_picture(struct cwindow *w);
 void carbon_screen_updates(int disable);
@@ -989,6 +990,8 @@ static void erase_local(struct cwindow *w, struct qrgn *local)
         cpu_call(w->paint_proc, args, 6);
         qt_set_current_port(old);
         uint32_t dispose = bridge_lookup("_DisposeRgn");
+static int see_through(struct cwindow *w) { return w->see_through || w->window_class == kOverlayWindowClass; }
+
         if (dispose && rgn) cpu_call(dispose, &rgn, 1);
         break;
     }
@@ -1002,7 +1005,8 @@ static void erase_local(struct cwindow *w, struct qrgn *local)
         fill_brush(w->port, local, w->theme_brush);
         break;
     default:
-        fill_brush(w->port, local, class_brush(w));
+        if (see_through(w) && compositing(w)) wm_clear(w->port, local);
+        else fill_brush(w->port, local, class_brush(w));
         break;
     }
     w->dirty = 1;
@@ -1011,7 +1015,7 @@ static void erase_local(struct cwindow *w, struct qrgn *local)
 static void invalidate_local(struct cwindow *w, struct qrgn *local)
 {
     if (compositing(w)) {
-        if (w->content_view) ctl_mark_region(w->content_view, local, 1);
+        if (ctl_canvas(w)) ctl_mark_region(ctl_canvas(w), local, 1);
         return;
     }
     int16_t r[4];
@@ -1033,7 +1037,7 @@ static void mark_view_all(struct hiobject *v) { ctl_mark_subtree(v, NULL, 1); }
 static void expose(struct cwindow *w, struct qrgn *local)
 {
     if (compositing(w)) {
-        if (w->content_view) mark_view_all(w->content_view);
+        if (ctl_canvas(w)) mark_view_all(ctl_canvas(w));
         return;
     }
     erase_local(w, local);
@@ -1272,7 +1276,7 @@ static CGImageRef window_image(struct cwindow *w)
                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
     CGColorSpaceRelease(space);
     if (!cg) return content;
-    if (w->window_class != kOverlayWindowClass) {
+    if (!see_through(w)) {
         CGContextSetRGBFillColor(cg, 0, 0, 0, 1);
         CGContextFillRect(cg, CGRectMake(0, 0, width, height));
     }
@@ -1811,6 +1815,8 @@ static NSWindowStyleMask style_for(uint32_t window_class, uint64_t attributes)
     case kDocumentWindowClass:
     case kAlertWindowClass:
     case kMovableAlertWindowClass:
+    carbon_event_set_param(modality, kEventParamKeyModifiers, typeUInt32, 4, &modifiers);
+    carbon_event_set_param(modality, kEventParamWindowPartCode, typeWindowPartCode, 2, &part);
     case kModalWindowClass:
     case kMovableModalWindowClass:
     case kFloatingWindowClass:
@@ -2057,7 +2063,7 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
         wm_rgn_rect(keep, kept);
         wm_rgn_diff(exposed, keep);
         if (compositing(w)) {
-            if (w->content_view) mark_view_all(w->content_view);
+            if (ctl_canvas(w)) mark_view_all(ctl_canvas(w));
         } else {
             erase_local(w, exposed);
             invalidate_local(w, exposed);
@@ -2547,6 +2553,17 @@ BRIDGE(b_SetWindowBounds)
     set_content_bounds(w, r, 0);
     R32(c, noErr);
 }
+static void framed_content(struct cwindow *w, int16_t out[4])
+{
+    memcpy(out, w->guest, 8);
+    if (!w->framed || !w->content_view || w->content_view == w->root_view) return;
+    CGRect r = ctl_window_rect(w->content_view);
+    out[0] = (int16_t)(w->guest[0] + lround(CGRectGetMinY(r)));
+    out[1] = (int16_t)(w->guest[1] + lround(CGRectGetMinX(r)));
+    out[2] = (int16_t)(w->guest[0] + lround(CGRectGetMaxY(r)));
+    out[3] = (int16_t)(w->guest[1] + lround(CGRectGetMaxX(r)));
+}
+
 
 BRIDGE(b_GetWindowPortBounds)
 {
@@ -2559,6 +2576,8 @@ BRIDGE(b_GetWindowPortBounds)
     write_rect(A(c, 1), r);
     R32(c, A(c, 1));
 }
+        framed_content(w, out);
+        return noErr;
 
 BRIDGE(b_SizeWindow)
 {
@@ -2669,6 +2688,10 @@ static void set_title(struct cwindow *w, CFStringRef title)
 
 BRIDGE(b_SetWindowTitleWithCFString)
 {
+    } else {
+        int16_t now[4];
+        framed_content(w, now);
+        for (int k = 0; k < 4; ++k) r[k] = (int16_t)(r[k] + w->guest[k] - now[k]);
     struct cwindow *w = carbon_window(A(c, 0));
     CFStringRef title = (CFStringRef)s32_cf_from_guest(A(c, 1));
     if (w && title && CFGetTypeID(title) == CFStringGetTypeID()) set_title(w, title);
@@ -3523,7 +3546,7 @@ int s32_window_port_opaque(uint32_t port_ref)
     if (cocoa_window_for_port(port_ref)) return 1;
     struct cport *port = port_for(port_ref);
     struct cwindow *w = port ? carbon_window(port->window) : NULL;
-    return w && w->window_class != kOverlayWindowClass;
+    return w && !see_through(w);
 }
 
 uint8_t *s32_window_port_pixels(uint32_t port_ref, int32_t *row_bytes, int *width, int *height)
@@ -5411,7 +5434,7 @@ BRIDGE(b_NMRemove)
 - (BOOL)isOpaque
 {
     struct cwindow *w = carbon_window(self.windowRef);
-    return !w || w->window_class != kOverlayWindowClass;
+    return !w || !see_through(w);
 }
 - (void)drawRect:(NSRect)dirty
 {
@@ -5804,7 +5827,7 @@ static uint32_t features_for(struct cwindow *w)
 
 static void restyle(struct cwindow *w)
 {
-    if (!w->ns || w->custom_def) return;
+    if (!w->ns || w->custom_def || w->framed) return;
     NSWindowStyleMask style = style_for(w->frame_class, w->attributes);
     int frameless = style == NSWindowStyleMaskBorderless;
     int16_t widths[4];
@@ -6064,6 +6087,13 @@ BRIDGE(b_GetPreviousWindow)
 {
     struct cwindow **order;
     int n = window_order(&order);
+    int clears = (clear & kWindowIsOpaque) != 0;
+    if (w->ns && compositing(w) && clears != w->see_through && ((set | clear) & kWindowIsOpaque)) {
+        w->see_through = clears;
+        [w->ns setOpaque:!clears];
+        [w->ns setBackgroundColor:clears ? [NSColor clearColor] : [NSColor windowBackgroundColor]];
+        if (ctl_canvas(w)) mark_view_all(ctl_canvas(w));
+    }
     struct cwindow *prev = window_at_index(order, n, carbon_window(A(c, 0)), -1);
     R32(c, prev ? prev->ref : 0);
     free(order);
@@ -7085,7 +7115,7 @@ BRIDGE(b_HIWindowCreate)
         }
         struct cwindow *w = carbon_window(ref);
         if (w) w->proc_id = proc;
-    } else if (spec && gr32(spec) != kWindowDefHIView) {
+    } else if (spec) {
         extern int32_t carbon_create_custom_window(uint32_t spec, uint32_t window_class, uint64_t attributes,
                                                    const int16_t bounds[4], uint32_t *out);
         status = carbon_create_custom_window(spec, window_class, attributes, r, &ref);
@@ -9325,7 +9355,7 @@ int32_t carbon_create_custom_window(uint32_t spec, uint32_t window_class, uint64
         return *out ? noErr : errUnrecognizedWindowClass;
     }
     case kWindowDefHIView:
-        return carbon_create_window(window_class, attributes, bounds, out);
+        return make_framed_window(value, window_class, attributes, bounds, out);
     default:
         return paramErr;
     }
@@ -9434,6 +9464,33 @@ static void apply_color_table(struct cwindow *w, int16_t id)
         w->bg_kind = BG_COLOR;
     }
 }
+/* The program's view is the whole window: macOS draws no frame. The view says how much of it surrounds the content. */
+static int32_t make_framed_window(uint32_t view, uint32_t window_class, uint64_t attributes, const int16_t bounds[4], uint32_t *out)
+{
+    struct hiobject *frame = ctl_live(view);
+    if (!frame) return paramErr;
+    float metrics[4] = {0};
+    uint32_t event = carbon_event_create(kEventClassControl, kEventControlGetFrameMetrics, nil);
+    carbon_event_set_param(event, kEventParamDirectObject, typeControlRef, 4, &view);
+    if (carbon_send(event, frame->target, kEventTargetDontPropagate) == noErr)
+        carbon_event_get_param(event, kEventParamControlFrameMetrics, typeControlFrameMetrics, 16, metrics);
+    carbon_event_release(event);
+    const int16_t whole[4] = {(int16_t)(bounds[0] - lroundf(metrics[0])), (int16_t)(bounds[1] - lroundf(metrics[1])),
+                              (int16_t)(bounds[2] + lroundf(metrics[2])), (int16_t)(bounds[3] + lroundf(metrics[3]))};
+    creating_custom = 1;
+    struct cwindow *w = create_window(valid_class(window_class) ? window_class : kDocumentWindowClass,
+                                      automatic_attributes(window_class, attributes | kWindowCompositingAttribute), whole);
+    creating_custom = 0;
+    memset(w->frame_widths, 0, sizeof(w->frame_widths));
+    if (!carbon_views_adopt(w, frame)) {
+        hiobject_release(w->obj);
+        return paramErr;
+    }
+    apply_geometry(w);
+    *out = w->ref;
+    return noErr;
+}
+
 
 static uint32_t get_new_window(int16_t id, uint32_t behind)
 {

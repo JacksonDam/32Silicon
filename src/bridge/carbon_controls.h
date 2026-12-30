@@ -17,7 +17,7 @@ enum {
 
 void carbon_window_structure_origin(struct cwindow *w, double *left, double *top);
 
-enum { ROLE_VIEW, ROLE_ROOT_VIEW, ROLE_CONTENT_VIEW, ROLE_ROOT_CONTROL, ROLE_WINDOW_PART };
+enum { ROLE_VIEW, ROLE_ROOT_VIEW, ROLE_CONTENT_VIEW, ROLE_ROOT_CONTROL, ROLE_WINDOW_PART, ROLE_FRAME_VIEW };
 
 enum {
     MSG_DRAW = 0,
@@ -169,6 +169,8 @@ void ctl_remove_from_superview(struct hiobject *v, int events);
 int ctl_contains(struct hiobject *ancestor, struct hiobject *v);
 int ctl_index_of(struct hiobject *v);
 void carbon_views_create(struct cwindow *w);
+int carbon_views_adopt(struct cwindow *w, struct hiobject *frame);
+struct hiobject *ctl_canvas(struct cwindow *w); /* the view that the window's pixels belong to */
 void carbon_views_destroy(struct cwindow *w);
 void carbon_views_geometry(struct cwindow *w);
 

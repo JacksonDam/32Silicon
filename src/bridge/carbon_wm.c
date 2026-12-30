@@ -139,11 +139,12 @@ void wm_fill_pattern(uint32_t port, const struct qrgn *local, uint32_t pixpat)
     qrgn_free(&wide);
 }
 
-void wm_fill_cg(uint32_t port, const struct qrgn *local, CGColorRef color)
+/* Without a color the area becomes transparent. */
+static void fill_area(uint32_t port, const struct qrgn *local, CGColorRef color)
 {
     struct qt_pixels px;
     struct qrgn area;
-    if (!color || !port_area(port, local, &px, &area)) return;
+    if (!port_area(port, local, &px, &area)) return;
     if (qd_px_bits(&px) != 32) {
         qrgn_free(&area);
         return;
@@ -154,19 +155,27 @@ void wm_fill_cg(uint32_t port, const struct qrgn *local, CGColorRef color)
                                             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(space);
     if (cg) {
-        CGContextSetFillColorWithColor(cg, color);
+        if (color) CGContextSetFillColorWithColor(cg, color);
         int n = 0;
         int16_t (*rects)[4] = qrgn_rects(&area, &n);
         for (int k = 0; k < n; ++k) {
             CGRect r = CGRectMake(rects[k][1] - px.bounds[1], height - (rects[k][2] - px.bounds[0]),
                                   rects[k][3] - rects[k][1], rects[k][2] - rects[k][0]);
-            CGContextFillRect(cg, r);
+            if (color) CGContextFillRect(cg, r);
+            else CGContextClearRect(cg, r);
         }
         free(rects);
         CGContextRelease(cg);
     }
     qrgn_free(&area);
 }
+
+void wm_fill_cg(uint32_t port, const struct qrgn *local, CGColorRef color)
+{
+    if (color) fill_area(port, local, color);
+}
+
+void wm_clear(uint32_t port, const struct qrgn *local) { fill_area(port, local, NULL); }
 
 void wm_scroll(uint32_t port, const int16_t r[4], int dh, int dv, struct qrgn *exposed)
 {

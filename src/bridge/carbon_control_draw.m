@@ -96,7 +96,7 @@ void ctl_draw_window(struct cwindow *w)
 {
     if (!w || !(w->visible || w->showing)) return;
     if (carbon_window_is_compositing(w)) {
-        if (w->content_view) ctl_mark_subtree(w->content_view, NULL, 1);
+        if (ctl_canvas(w)) ctl_mark_subtree(ctl_canvas(w), NULL, 1);
         ctl_render(w, NULL);
         return;
     }
@@ -254,7 +254,7 @@ void ctl_mark_window_rect(struct cwindow *w, CGRect window)
         wm_rgn_free(area);
         return;
     }
-    struct hiobject *content = w->content_view;
+    struct hiobject *content = ctl_canvas(w);
     struct cview *cv = ctl_view(content);
     if (!cv) return;
     CGPoint o = ctl_window_to_local(content, window.origin);
@@ -350,7 +350,7 @@ static void render_view(struct render *r, struct hiobject *v)
         wm_rgn_free(area);
         return;
     }
-    if ((cv->role == ROLE_VIEW || cv->role == ROLE_CONTENT_VIEW) && !(cv->features & F_DOES_NOT_DRAW)) {
+    if ((cv->role == ROLE_VIEW || cv->role == ROLE_CONTENT_VIEW || cv->role == ROLE_FRAME_VIEW) && !(cv->features & F_DOES_NOT_DRAW)) {
         CGPoint origin = ctl_local_to_window(v, CGPointZero);
         CGContextSaveGState(r->cg);
         CGContextTranslateCTM(r->cg, origin.x, origin.y);
@@ -425,7 +425,7 @@ void ctl_render(struct cwindow *w, struct hiobject *limit)
         wm_rgn_free(dirty);
         return;
     }
-    CGRect content = ctl_window_rect(w->content_view);
+    CGRect content = ctl_window_rect(ctl_canvas(w));
     CGContextRef cg = NULL;
     if (carbon_window_view_context(w, content.origin, &cg) || !cg) {
         wm_rgn_free(dirty);

@@ -1689,7 +1689,11 @@ static int32_t default_definition(struct hiobject *v, uint32_t event, uint32_t k
 {
     struct cview *cv = ctl_view(v);
     switch (kind) {
-    case kEventControlInitialize:
+    case kEventControlInitialize: {
+        uint32_t features = cv->features | kControlSupportsDataAccess | kControlSupportsGetRegion;
+        carbon_event_set_param(event, kEventParamControlFeatures, typeUInt32, 4, &features);
+        return noErr;
+    }
     case kEventControlDispose:
         return noErr;
     case kEventControlDraw:

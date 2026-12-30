@@ -235,6 +235,9 @@ struct cwindow {
     int standard;
     struct hiobject *root_view;
     struct hiobject *content_view;
+    int framed; /* the root view is one of the program and covers the whole window */
+    int see_through; /* the program took away kWindowIsOpaque: what it does not draw stays transparent */
+    int owed[2]; /* down and right, see move_others() */
     struct hiobject *root_control;
     struct hiobject *focus_view;
     int16_t focus_part;
@@ -465,6 +468,7 @@ void wm_fill_pattern(uint32_t port, const struct qrgn *local, uint32_t pixpat);
 void wm_fill_cg(uint32_t port, const struct qrgn *local, CGColorRef color);
 void wm_scroll(uint32_t port, const int16_t r[4], int dh, int dv, struct qrgn *exposed);
 void wm_draw_picture(uint32_t port, uint32_t picture, const int16_t dst[4], const struct qrgn *clip);
+void wm_clear(uint32_t port, const struct qrgn *local);
 void wm_port_fg_rgb(uint32_t port, const uint16_t rgb[3]);
 uint32_t wm_copy_pixpat(uint32_t pixpat);
 void wm_dispose_pixpat(uint32_t pixpat);

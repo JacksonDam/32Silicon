@@ -221,6 +221,8 @@ static void window_forgets(struct cwindow *w, struct hiobject *v)
         w->focus_part = 0;
     }
     if (w->root_control == v) w->root_control = NULL;
+    if (w->framed && w->content_view == v) w->content_view = w->root_view;
+    if (w->framed && w->root_view == v) w->root_view = w->content_view = NULL;
     if (w->default_button == v->ref) w->default_button = 0;
     if (w->cancel_button == v->ref) w->cancel_button = 0;
 }
@@ -495,6 +497,37 @@ void carbon_views_create(struct cwindow *w)
     carbon_target_set_parent(content->target, root->target);
     w->root_view = root;
     w->content_view = content;
+}
+
+struct hiobject *ctl_canvas(struct cwindow *w) { return w->framed ? w->root_view : w->content_view; }
+
+static struct hiobject *find_content(struct hiobject *v)
+{
+    struct cview *cv = ctl_view(v);
+    if (!cv) return NULL;
+    if (cv->signature == kHIViewWindowContentID.signature && cv->id == kHIViewWindowContentID.id) return v;
+    for (int k = 0; k < cv->nsubviews; ++k) {
+        struct hiobject *hit = find_content(cv->subviews[k]);
+        if (hit) return hit;
+    }
+    return NULL;
+}
+
+int carbon_views_adopt(struct cwindow *w, struct hiobject *frame)
+{
+    struct cview *cv = ctl_view(frame);
+    if (!cv || cv->role != ROLE_VIEW || cv->superview || cv->window) return 0;
+    carbon_views_destroy(w);
+    w->framed = 1;
+    w->root_view = frame;
+    w->content_view = find_content(frame);
+    if (!w->content_view) w->content_view = frame;
+    cv->role = ROLE_FRAME_VIEW;
+    cv->visible = 1;
+    carbon_target_set_parent(frame->target, w->target);
+    set_window(frame, w->ref);
+    notify_window(frame, 0, w->ref);
+    return 1;
 }
 
 struct hiobject *ctl_window_part(struct cwindow *w, int32_t id, CGRect frame, int enabled)
@@ -889,7 +922,7 @@ static void set_frame(struct hiobject *v, CGRect frame, int toggles)
     }
     struct cwindow *w = carbon_window(cv->window);
     int comp = !w || carbon_window_is_compositing(w);
-    int shown = w && w->visible && ctl_eff_visible(v) && cv->role == ROLE_VIEW;
+    int shown = w && w->visible && ctl_eff_visible(v) && (cv->role == ROLE_VIEW || cv->role == ROLE_FRAME_VIEW);
     if (shown && comp) ctl_mark_window_rect(w, ctl_visible_window_rect(v));
     if (shown && !comp) erase_and_invalidate(v);
     cv->frame = frame;
@@ -919,6 +952,10 @@ void carbon_views_geometry(struct cwindow *w)
     if (!root || !content) return;
     int16_t s[4];
     carbon_window_structure(w, s);
+    if (w->framed) {
+        ctl_set_frame(w->root_view, CGRectMake(0, 0, s[3] - s[1], s[2] - s[0]));
+        return;
+    }
     root->frame = NSMakeRect(0, 0, s[3] - s[1], s[2] - s[0]);
     CGRect now = CGRectMake(w->guest[1] - s[1], w->guest[0] - s[0], w->guest[3] - w->guest[1], w->guest[2] - w->guest[0]);
     if (CGRectEqualToRect(content->frame, now)) return;

@@ -1001,7 +1001,7 @@ BRIDGE(b_UpdateControls)
     if (A(c, 1)) wm_rgn_read(A(c, 1), area);
     else wm_vis_get(w->port, area);
     if (carbon_window_is_compositing(w)) {
-        if (w->content_view) ctl_mark_region(w->content_view, area, 1);
+        if (ctl_canvas(w)) ctl_mark_region(ctl_canvas(w), area, 1);
         ctl_render(w, NULL);
     } else {
         ctl_update(w, area);
@@ -1057,7 +1057,7 @@ BRIDGE(b_TestControl)
 static CGPoint event_point_to_window(struct cwindow *w, CGPoint p)
 {
     if (!carbon_window_is_compositing(w)) return ctl_port_to_window(w, p);
-    return w->content_view ? ctl_local_to_window(w->content_view, p) : p;
+    return ctl_canvas(w) ? ctl_local_to_window(ctl_canvas(w), p) : p;
 }
 
 BRIDGE(b_FindControl)
