@@ -1721,6 +1721,10 @@ static const struct number_constant {
     {"_NSEdgeInsetsZero", 'g', 4},       {"_NSURLSessionTaskPriorityDefault", 'f', 1}, {"_NSURLSessionTaskPriorityLow", 'f', 1},
     {"_NSURLSessionTaskPriorityHigh", 'f', 1}, {"_NSURLSessionTransferSizeUnknown", 'q', 1}, {"_AVCoreAnimationBeginTimeAtZero", 'd', 1},
     {"_kCLLocationCoordinate2DInvalid", 'd', 2}, {"_kCMTimingInfoInvalid", 'f', 18}, {"_kCMTimeMappingInvalid", 'f', 24},
+    {"_GLKQuaternionIdentity", 'f', 4},  {"_GLKMatrix3Identity", 'f', 9},   {"_GLKMatrix4Identity", 'f', 16},
+    {"_SCNVector3Zero", 'g', 3},         {"_SCNVector4Zero", 'g', 4},       {"_SCNMatrix4Identity", 'g', 16},
+    {"_GKTurnTimeoutDefault", 'd', 1},   {"_GKTurnTimeoutNone", 'd', 1},    {"_GKExchangeTimeoutDefault", 'd', 1},
+    {"_GKExchangeTimeoutNone", 'd', 1},
 };
 
 static uint32_t number_constant(const char *name, int only_ask)

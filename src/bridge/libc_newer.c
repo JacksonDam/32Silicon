@@ -232,7 +232,7 @@ static const struct bridge_def defs[] = {
 #define D(name) BFN("_" #name, b_##name)
     D(os_unfair_lock_lock), D(os_unfair_lock_trylock), D(os_unfair_lock_unlock), D(os_unfair_lock_assert_owner), D(os_unfair_lock_assert_not_owner),
     D(os_retain), D(os_release),
-    BDATA("__os_log_default", 32, init_default_log), D(os_log_create), BFN("__os_log_create", b_os_log_create),
+    BDATA("__os_log_default", 32, init_default_log), BDATA("__os_log_disabled", 32, NULL), D(os_log_create), BFN("__os_log_create", b_os_log_create),
     BFN("_os_log_type_enabled", b_no), BFN("_os_log_is_enabled", b_no), BFN("_os_log_is_debug_enabled", b_no),
     BFN("__os_log_impl", b_nothing), BFN("__os_log_debug_impl", b_nothing), BFN("__os_log_error_impl", b_nothing), BFN("__os_log_fault_impl", b_nothing),
     BFN("__os_activity_create", b_activity_create), BFN("__os_activity_initiate", b_activity_block), BFN("__os_activity_initiate_f", b_activity_function),
