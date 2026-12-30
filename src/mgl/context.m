@@ -873,6 +873,13 @@ static void present_later(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, i
     if (start) dispatch_async_f(p->queue, p, presenter_run);
 }
 
+/* upside down against the buffers of the context */
+id<MTLTexture> mgl_last_shown(struct mgl_ctx *ctx)
+{
+    struct mgl_presenter *p = ctx->presenter;
+    return p && ctx->presented_later ? p->frames[p->newest].picture : nil;
+}
+
 static void drop_presenter(struct mgl_presenter *p)
 {
     dispatch_queue_t queue = p->queue;
@@ -935,6 +942,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
         mgl_gpu_frame(ctx);
         if (ctx->shown) mgl_shown_draw(ctx);
         int show = ctx->fb0_color && width > 0 && height > 0;
+        ctx->presented_later = show && !sync;
         if (show && !sync) {
             present_later(ctx, layer, width, height, changed, every);
         } else {

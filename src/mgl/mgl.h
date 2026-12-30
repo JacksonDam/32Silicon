@@ -592,6 +592,7 @@ struct mgl_ctx {
     uint64_t frame_serial[8];
     struct mgl_presenter *presenter;
     const void *presented_layer; /* only compared */
+    int presented_later; /* the last picture handed over went by way of the presenter, which still has it */
     id<MTLTexture> fine; /* the picture as it was before a last blit shrank it to the points of a Retina window */
     int fine_shown, fine_limit[2];
 
@@ -890,6 +891,7 @@ void mgl_swap_rows(struct mgl_ctx *ctx, GLsizei w, GLsizei h, GLenum format, GLe
 id<MTLCommandBuffer> mgl_between_passes(struct mgl_ctx *ctx);
 int mgl_sample_count_for(struct mgl_ctx *ctx, GLsizei asked);
 void mgl_front_follows(struct mgl_ctx *ctx);
+id<MTLTexture> mgl_last_shown(struct mgl_ctx *ctx);
 void mgl_end_blit(struct mgl_ctx *ctx);
 void mgl_drop_other_buffers(struct mgl_ctx *ctx);
 int mgl_draw_sample_buffers(struct mgl_ctx *ctx);

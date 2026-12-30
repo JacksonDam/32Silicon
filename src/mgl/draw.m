@@ -194,8 +194,19 @@ static void copy_to_front(struct mgl_ctx *ctx)
     ctx->fb0_ms_stale[1] = 1;
 }
 
-/* What is on the screen is the last picture handed over, which nothing has kept until now: it is still in the back buffer,
-   unless the program has started on the next one. */
+/* What is on the screen is the last picture handed over. It is still in the back buffer, unless the program has started on
+   the next one: then it is the one that waits for the display. */
+static void fill_front(struct mgl_ctx *ctx)
+{
+    id<MTLTexture> last = ctx->fb0_drawn ? mgl_last_shown(ctx) : nil, front = ctx->fb0_other[0];
+    if (!last) {
+        copy_to_front(ctx);
+        return;
+    }
+    int w = (int)last.width, h = (int)last.height, fw = (int)front.width, fh = (int)front.height;
+    draw_blit(ctx, last, 0, 0, front, 0, 0, 0, 0, w, h, 0, fh, fw, 0, w == fw && h == fh ? GL_NEAREST : GL_LINEAR, NULL, NULL);
+}
+
 static void need_buffer(struct mgl_ctx *ctx, int k)
 {
     if (k == 2) ctx->front_idle = 0;
@@ -204,7 +215,7 @@ static void need_buffer(struct mgl_ctx *ctx, int k)
     ctx->fb0_other[k - 2] = like_fb0(ctx, ctx->fb0_color.pixelFormat, 1);
     if (ctx->fb0_ms) ctx->fb0_other_ms[k - 2] = like_fb0(ctx, ctx->fb0_color.pixelFormat, ctx->fb0_samples);
     ctx->fb0_ms_stale[k - 1] = 1;
-    if (k == 2) copy_to_front(ctx);
+    if (k == 2) fill_front(ctx);
     else clear_picture(ctx, ctx->fb0_other[k - 2]);
     ctx->pass_dirty = 1;
 }
