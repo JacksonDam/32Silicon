@@ -1,0 +1,15 @@
+small: 0 wrong
+a row: 0 wrong
+one texel: 0 wrong
+rows of 3 bytes a texel, 4 aligned: 0 wrong
+rows of 1 byte a texel, 8 aligned: 0 wrong
+long rows: 0 wrong
+skipped rows and texels: 0 wrong
+swapped bytes: 0 wrong
+256 KB: 0 wrong
+a little more: 0 wrong
+large: 0 wrong
+after glPopClientAttrib: 0 wrong
+from a buffer, then from memory: 0, 0 wrong
+in a display list: 0 wrong
+error 0, nothing to update 0, no such level refused

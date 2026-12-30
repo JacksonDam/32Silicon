@@ -77,8 +77,9 @@ Fences are numbered on the game's thread, so setting, testing and deleting one w
 nobody either; waiting for one waits until the worker and then the GPU have reached it.
 Names for new buffers and textures are found on the game's thread as well, and buffers are
 deleted by the worker when it comes to that call. Until then a program that uses the name again waits.
-A call waits for the worker only if it returns something, or takes data of unknown
-size. A game that waits too often for the worker to be worth it (more than a few
+`glTexSubImage2D` from the program's memory takes up to 256 KB of pixels along in the queue.
+A call waits for the worker only if it returns something, or takes more data or data of
+unknown size. A game that waits too often for the worker to be worth it (more than a few
 times a frame, for example while it loads) gets its calls run directly for 32 frames,
 then for twice as long each time, up to 4,096. `S32_MGL_WAITS=5` prints every five
 seconds which calls waited and how often. `S32_MGL_THREADED=0` keeps everything on

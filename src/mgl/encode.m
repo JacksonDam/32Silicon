@@ -857,6 +857,23 @@ static int wait_unless(int ok)
 int mgl_w_pack_ok(void) { return wait_unless(mgl_current->sh_pack != 0); }
 int mgl_w_unpack_ok(uint32_t pointer) { return wait_unless(mgl_current->sh_unpack != 0 || !pointer); }
 
+/* How much of the program's memory a texture update reads from its pointer on, if the queue is to take that along: the
+   program may change its pixels as soon as the call returns, and would have to wait for the worker otherwise. 0 where
+   waiting is better or there is nothing to take. */
+size_t mgl_w_texels(struct mgl_ctx *ctx, uint32_t w, uint32_t h, uint32_t format, uint32_t type, uint32_t pointer)
+{
+    enum { SIDE_MOST = 16384, BYTES_MOST = 256 << 10 };
+    if (ctx->sh_unpack || ctx->sh_skip_images || type == 0x1A00 /* GL_BITMAP */ || !pointer || !w || !h || w > SIDE_MOST || h > SIDE_MOST) return 0;
+    int32_t row = ctx->sh_row_length > 0 ? ctx->sh_row_length : (int32_t)w, align = ctx->sh_alignment > 0 ? ctx->sh_alignment : 1;
+    int texel = mgl_pixel_size(format, type);
+    if (texel <= 0 || row > SIDE_MOST || align > 8 || ctx->sh_skip_rows < 0 || ctx->sh_skip_rows > SIDE_MOST || ctx->sh_skip_pixels < 0 ||
+        ctx->sh_skip_pixels > SIDE_MOST)
+        return 0;
+    size_t bytes = ((size_t)row * (size_t)texel + (size_t)align - 1) / (size_t)align * (size_t)align;
+    size_t size = ((size_t)ctx->sh_skip_rows + h - 1) * bytes + ((size_t)ctx->sh_skip_pixels + w) * (size_t)texel;
+    return size <= BYTES_MOST ? size : 0;
+}
+
 /* the worker starts on what is there, however little */
 void mgl_w_kick(struct mgl_ctx *ctx)
 {
@@ -904,6 +921,11 @@ void mgl_w_refresh(struct mgl_ctx *ctx)
     ctx->sh_copy_read = ctx->copy_read ? ctx->copy_read->name : 0;
     ctx->sh_copy_write = ctx->copy_write ? ctx->copy_write->name : 0;
     ctx->sh_texture = ctx->texture_buffer ? ctx->texture_buffer->name : 0;
+    ctx->sh_alignment = ctx->unpack_alignment;
+    ctx->sh_row_length = ctx->unpack_row_length;
+    ctx->sh_skip_rows = ctx->unpack_skip_rows;
+    ctx->sh_skip_pixels = ctx->unpack_skip_pixels;
+    ctx->sh_skip_images = ctx->unpack_skip_images;
     ctx->w_buffer_name = 0;
     shadow_store(ctx);
 }
@@ -1002,6 +1024,19 @@ void mgl_w_note_buffer(uint32_t target, uint32_t name)
 void mgl_w_note_indexed(uint32_t target, uint32_t index, uint32_t name)
 {
     if (target == GL_UNIFORM_BUFFER && index < MGL_UNIFORM_BINDINGS) mgl_current->sh_uniform = name;
+}
+
+void mgl_w_note_store(uint32_t pname, int32_t value)
+{
+    struct mgl_ctx *ctx = mgl_current;
+    switch (pname) {
+    case GL_UNPACK_ALIGNMENT: ctx->sh_alignment = value; break;
+    case GL_UNPACK_ROW_LENGTH: ctx->sh_row_length = value; break;
+    case GL_UNPACK_SKIP_ROWS: ctx->sh_skip_rows = value; break;
+    case GL_UNPACK_SKIP_PIXELS: ctx->sh_skip_pixels = value; break;
+    case GL_UNPACK_SKIP_IMAGES: ctx->sh_skip_images = value; break;
+    default: break;
+    }
 }
 
 void mgl_w_note_serial(uint32_t target, uint32_t pname, uint32_t value)
