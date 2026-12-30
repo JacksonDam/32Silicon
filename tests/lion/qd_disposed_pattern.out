@@ -18,5 +18,11 @@ port pen blue: 0000ff
 the pattern changed: 0000ff
 the pattern disposed: 0000ff
 pen normal: 000000
+another port: 000000
+with the first one's state: ffffff
+the first one changed: ffffff
+the first one disposed: ffffff
+state 0
+pen normal: ff0000
 the first pattern still there: ff0000
 the second too: 0000ff

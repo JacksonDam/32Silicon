@@ -13,6 +13,7 @@ void wm_pixpat_to(uint32_t from, uint32_t to);
 static const uint32_t pattern_fields[3] = {P_PNPAT, P_BKPAT, P_FILLPAT};
 
 struct ctl_port_state {
+    uint32_t rec;
     uint8_t pen[10];
     uint16_t pnvis;
     uint32_t pats[3];
@@ -34,6 +35,7 @@ struct ctl_port_state *ctl_port_save(uint32_t port)
     uint32_t rec = qd_rec(port);
     if (!rec) return NULL;
     struct ctl_port_state *s = calloc(1, sizeof(*s));
+    s->rec = rec;
     memcpy(s->pen, g2h(rec + P_PNLOC), 10);
     s->pnvis = gr16(rec + P_PNVIS);
     for (int k = 0; k < 3; ++k) {
@@ -71,6 +73,10 @@ void ctl_port_restore(struct ctl_port_state *s, uint32_t port)
     gw16(rec + P_PNVIS, s->pnvis);
     for (int k = 0; k < 3; ++k) {
         if (!s->pats[k]) continue;
+        if (rec != s->rec) {
+            qd_port_copy_pixpat(rec, k, s->copies[k]);
+            continue;
+        }
         if (s->copies[k]) wm_pixpat_to(s->copies[k], s->pats[k]);
         gw32(rec + pattern_fields[k], s->pats[k]);
     }

@@ -98,6 +98,33 @@ int main(void)
     PaintRect(&all);
     pixel("pen normal");
 
+    GWorldPtr first = world, second;
+    NewGWorld(&second, 32, &all, NULL, NULL, 0);
+    PenPat(&(Pattern){{0, 0, 0, 0, 0, 0, 0, 0}});
+    RGBForeColor(&red);
+    GetThemeDrawingState(&state);
+    world = second;
+    SetGWorld(world, NULL);
+    PaintRect(&all);
+    pixel("another port");
+    SetThemeDrawingState(state, true);
+    PaintRect(&all);
+    pixel("with the first one's state");
+    SetGWorld(first, NULL);
+    PenNormal();
+    SetGWorld(second, NULL);
+    PaintRect(&all);
+    pixel("the first one changed");
+    DisposeGWorld(first);
+    churn();
+    PaintRect(&all);
+    pixel("the first one disposed");
+    printf("state %d\n", (int)GetThemeDrawingState(&state));
+    SetThemeDrawingState(state, true);
+    PenNormal();
+    PaintRect(&all);
+    pixel("pen normal");
+
     p = NewPixPat();
     MakeRGBPat(p, &red);
     PenPixPat(p);
