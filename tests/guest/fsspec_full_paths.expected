@@ -1,0 +1,18 @@
+volume 0
+  FSMakeFSSpec 0 spec.txt
+  PBHGetFInfo 0, 4 bytes
+  PBGetCatInfo 0, 4 bytes
+  HOpen 0
+volume -77
+  FSMakeFSSpec 0 spec.txt
+  PBHGetFInfo 0, 4 bytes
+  PBGetCatInfo 0, 4 bytes
+  HOpen 0
+  a partial name -35
+volume -32000
+  FSMakeFSSpec 0 spec.txt
+  PBHGetFInfo 0, 4 bytes
+  PBGetCatInfo 0, 4 bytes
+  HOpen 0
+  a partial name -35
+another volume -35

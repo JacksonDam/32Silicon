@@ -195,12 +195,13 @@ static int volume_or_drive(int16_t vref) { return vref > 0 || s32_volume_ok(vref
 int16_t s32_resolve(int16_t vref, int32_t dir, const uint8_t *name, char *out, size_t size)
 {
     out[0] = '\0';
-    if (!volume_or_drive(vref)) return nsvErr;
     size_t length = name ? name[0] : 0;
     const uint8_t *text = name ? name + 1 : NULL;
     const uint8_t *colon = length ? memchr(text, ':', length) : NULL;
+    int full = colon && colon != text; /* it names its volume itself */
+    if (!full && !volume_or_drive(vref)) return nsvErr;
     char current[PATH_MAX];
-    if (length && text[0] != ':' && (colon || dir == S32_ROOT_PARENT_ID)) {
+    if (full || (length && !colon && dir == S32_ROOT_PARENT_ID)) {
         size_t n = colon ? (size_t)(colon - text) : length;
         if (!volume_matches(text, n)) return nsvErr;
         strlcpy(current, "/", sizeof(current));
