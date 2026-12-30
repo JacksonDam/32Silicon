@@ -10,6 +10,11 @@
 void s32_not_loaded_alert(const char *why)
 {
     if (s32_headless() || !s32_log_in_file()) return;
+    const char *end = strstr(why, " has only ") ?: strstr(why, ": ");
+    if (*why == '/' && end) { /* the name is enough here, the log has the whole path */
+        for (const char *at = why; at < end; ++at)
+            if (*at == '/') why = at + 1;
+    }
     @autoreleasepool {
         NSString *name = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"] ?: [[NSProcessInfo processInfo] processName];
         [NSApplication sharedApplication];
@@ -17,7 +22,7 @@ void s32_not_loaded_alert(const char *why)
         [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert = [[[NSAlert alloc] init] autorelease];
         alert.messageText = [NSString stringWithFormat:@"“%@” can’t be opened.", name];
-        alert.informativeText = [NSString stringWithFormat:@"%s\n\nThis message is also in the log in ~/Library/Logs/32Silicon.", why];
+        alert.informativeText = [NSString stringWithFormat:@"%s.\n\nThis message is also in the log in ~/Library/Logs/32Silicon.", why];
         [alert runModal];
     }
 }
