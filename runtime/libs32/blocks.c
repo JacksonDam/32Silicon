@@ -201,3 +201,10 @@ void *s32_block_self(void *block)
 {
     return block;
 }
+
+void *s32_block_retain(void *block)
+{
+    struct block *b = block;
+    if (b->flags & NEEDS_FREE) increment(&b->flags);
+    return block;
+}

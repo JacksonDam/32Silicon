@@ -1251,14 +1251,14 @@ static NSString *format_guest(uint32_t format, uint32_t va_address, id locale)
     return [(NSString *)s autorelease];
 }
 
-static uint32_t block_symbols[6];
+static uint32_t block_symbols[7];
 
 static void resolve_block_symbols(void)
 {
     if (block_symbols[0]) return;
     static const char *names[] = {"__NSConcreteStackBlock", "__NSConcreteMallocBlock", "__NSConcreteGlobalBlock",
-                                  "__Block_copy", "__Block_release", "_s32_block_self"};
-    for (int k = 5; k >= 0; --k) block_symbols[k] = loader_lookup_global(names[k]);
+                                  "__Block_copy", "__Block_release", "_s32_block_self", "_s32_block_retain"};
+    for (int k = 6; k >= 0; --k) block_symbols[k] = loader_lookup_global(names[k]);
 }
 
 static int guest_block(uint32_t value)
@@ -2693,13 +2693,25 @@ uint32_t objc_forwarder(int stret)
 
 int objc_is_forwarder(uint32_t imp) { return imp && (imp == forwarders[0] || imp == forwarders[1]); }
 
+BRIDGE(b_block_autorelease)
+{
+    S32GuestBlock *holder = [[S32GuestBlock alloc] init];
+    holder->block = A(c, 0);
+    [holder autorelease];
+    R32(c, A(c, 0));
+}
+
 static uint32_t block_method(uint32_t gsel)
 {
+    static uint32_t later;
     const char *name = g2h(gsel);
-    if (!strcmp(name, "copy") || !strcmp(name, "retain") || !strcmp(name, "copyWithZone:")) return block_symbols[3];
+    if (!strcmp(name, "copy") || !strcmp(name, "copyWithZone:")) return block_symbols[3];
     if (!strcmp(name, "release")) return block_symbols[4];
-    if (!strcmp(name, "autorelease") || !strcmp(name, "self")) return block_symbols[5];
-    return 0;
+    if (!strcmp(name, "self")) return block_symbols[5];
+    if (!strcmp(name, "retain")) return block_symbols[6];
+    if (strcmp(name, "autorelease")) return 0;
+    if (!later) later = bridge_callback(b_block_autorelease, "block autorelease");
+    return later;
 }
 
 static unsigned kvo_observed;

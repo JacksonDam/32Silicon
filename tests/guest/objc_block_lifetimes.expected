@@ -1,0 +1,15 @@
+groups                   touched 601, ended 401, left 0
+queues                   touched 540, ended 360, left 0
+a source                 touched 2, ended 3, left 0
+operations               touched 585, ended 480, left 0
+notifications            touched 20, ended 2, left 0
+  same block back 1, class 1
+collections              touched 60, ended 40, left 0
+associated               touched 4, ended 3, left 0
+given back               touched 3, ended 4, left 0
+  sorted banana fig kiwi pear
+  banana pear kiwi fig, 1
+  banana
+collections with blocks  touched 0, ended 1, left 0
+run loops                touched 12, ended 8, left 0
+loading                  touched 6, ended 6, left 0
