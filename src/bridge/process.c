@@ -400,6 +400,95 @@ char **s32_tool_arguments(const char *path, char **args)
     return out;
 }
 
+/* One word of a shell command; what only the shell can know the value of gives an empty one. */
+static const char *shell_word(const char *at, char out[PATH_MAX])
+{
+    size_t n = 0;
+    int unknown = 0;
+    char quote = 0;
+    for (; *at && (quote || !strchr(" \t\n;&|()<>", *at)); ++at) {
+        char c = *at;
+        if (quote ? c == quote : c == '\'' || c == '"') {
+            quote = quote ? 0 : c;
+            continue;
+        }
+        if (quote != '\'' && (c == '$' || c == '`')) unknown = 1;
+        if (!quote && (strchr("*?[{", c) || (c == '~' && !n))) unknown = 1;
+        if (c == '\\' && quote != '\'' && at[1] && (!quote || strchr("$`\"\\\n", at[1]))) c = *++at;
+        if (n + 1 < PATH_MAX) out[n++] = c;
+    }
+    out[unknown ? 0 : n] = 0;
+    return at;
+}
+
+static void put_quoted(FILE *f, const char *text)
+{
+    fputc('\'', f);
+    for (; *text; ++text) *text == '\'' ? fputs("'\\''", f) : fputc(*text, f);
+    fputs("' ", f);
+}
+
+static int unprepared(const char *folder, const char *word, char path[PATH_MAX])
+{
+    char image[PATH_MAX];
+    if (!strchr(word, '/') || (!folder && word[0] != '/')) return 0;
+    int length = word[0] == '/' ? snprintf(path, PATH_MAX, "%s", word) : snprintf(path, PATH_MAX, "%s/%s", folder, word);
+    return length < PATH_MAX && !launch_wrapped_image(path, image) && run_i386(path, NULL);
+}
+
+/* A shell can't start an i386 program that was not there when the app was prepared, such as one that another has just unpacked.
+   The command with the runtime before each of those, or NULL when it has none. */
+char *s32_shell_command(const char *command)
+{
+    static char *none[] = {NULL};
+    char *out = NULL, folder[PATH_MAX], word[PATH_MAX], path[PATH_MAX];
+    size_t size;
+    int starts = 1, enters = 0, known = getcwd(folder, sizeof(folder)) != NULL, changed = 0;
+    FILE *f = command ? open_memstream(&out, &size) : NULL;
+    if (!f) return NULL;
+    for (const char *at = command; *at;) {
+        if (strchr(" \t\n;&|()<>", *at)) {
+            if (strchr("\n;&|(", *at)) starts = 1;
+            fputc(*at++, f);
+            continue;
+        }
+        const char *begin = at;
+        at = shell_word(begin, word);
+        if (enters) {
+            enters = starts = 0;
+            if (!word[0]) known = 0;
+            else if (word[0] == '/') snprintf(folder, sizeof(folder), "%s", word);
+            else if (known) known = strlcat(folder, "/", sizeof(folder)) < sizeof(folder) && strlcat(folder, word, sizeof(folder)) < sizeof(folder);
+        } else if (starts && !strcmp(word, "cd")) {
+            enters = 1;
+        } else if (starts && unprepared(known ? folder : NULL, word, path)) {
+            char **before = s32_tool_arguments(path, none);
+            fputs("/usr/bin/env ", f);
+            for (char **item = before; item && *item; ++item) {
+                if (!strncmp(*item, "S32_CHILD_NAME=", 15)) {
+                    char name[PATH_MAX + 16];
+                    snprintf(name, sizeof(name), "S32_CHILD_NAME=%s", word);
+                    put_quoted(f, name);
+                } else if (strcmp(*item, "S32_NO_LOG_FILE=1") || getenv("S32_NO_LOG_FILE")) {
+                    put_quoted(f, *item);
+                }
+                free(*item);
+            }
+            if (before) changed = 1;
+            free(before);
+            starts = 0;
+            continue;
+        } else if (starts && !strchr(word, '=') && strcmp(word, "exec") && strcmp(word, "nohup") && strcmp(word, "then") && strcmp(word, "do") && strcmp(word, "else")) {
+            starts = 0;
+        }
+        fwrite(begin, 1, (size_t)(at - begin), f);
+    }
+    fclose(f);
+    if (changed) return out;
+    free(out);
+    return NULL;
+}
+
 int s32_start_program(const char *path, char **argv, char **envp, pid_t *pid)
 {
     posix_spawn_file_actions_t actions;

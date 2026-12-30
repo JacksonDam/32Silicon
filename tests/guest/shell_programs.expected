@@ -1,0 +1,36 @@
+the game, 32 bits in it's unpacked
+['bin/the game'] 11
+  read: the game, 32 bits in it's unpacked
+  11
+the game, 32 bits <two words> <1> <three> in it's unpacked
+[./bin/the\ game 'two words' "$UNPACKED" three] 14
+  read: the game, 32 bits <two words> <1> <three> in it's unpacked
+  14
+game, 32 bits <one> in bin
+the game, 32 bits in it's unpacked
+[cd bin && ./game one; cd .. && "bin/the game"] 11
+  read: game, 32 bits <one> in bin
+  read: the game, 32 bits in it's unpacked
+  11
+game, 32 bits <a> in bin
+[cd bin; exec ./game a 2>/dev/null] 12
+  read: game, 32 bits <a> in bin
+  12
+game, 32 bits <b> in it's unpacked
+bin/game; bin/game
+[(NAME=x bin/game b | cat) && echo 'bin/game;' bin/game] 0
+  read: game, 32 bits <b> in it's unpacked
+  read: bin/game; bin/game
+  0
+game, 32 bits in it's unpacked
+[NAME=bin; $NAME/none 2>/dev/null || bin/game] 11
+  read: game, 32 bits in it's unpacked
+  11
+[bin/game >/dev/null & wait] 0
+  0
+nothing
+[echo nothing] 0
+  read: nothing
+  0
+the game, 32 bits <whole> <path> in it's unpacked
+13

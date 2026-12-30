@@ -279,6 +279,7 @@ const char *s32_library_rest(const char *path, char *out, size_t size);
 int s32_access(const char *path, int mode); /* a folder where s32_new_file can make something counts as writable */
 int s32_chdir(int result);                  /* after the working folder changed */
 void s32_note_missing(const char *path);
+char *s32_shell_command(const char *command);
 /* from: an address in the program, or this */
 #define S32_MAIN_RETURNED 1
 void bridge_guest_exit_from(int status, uint32_t from) __attribute__((noreturn));

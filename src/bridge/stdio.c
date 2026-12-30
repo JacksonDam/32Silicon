@@ -174,8 +174,10 @@ BRIDGE(b_freopen)
 BRIDGE(b_tmpfile) { R32(c, bridge_guest_file(tmpfile())); }
 BRIDGE(b_popen)
 {
-    FILE *f = popen(AS(c, 0), AS(c, 1));
+    char *prepared = s32_shell_command(AS(c, 0));
+    FILE *f = popen(prepared ? prepared : AS(c, 0), AS(c, 1));
     set_errno_if(!f);
+    free(prepared);
     R32(c, bridge_guest_file(f));
 }
 BRIDGE(b_fclose)

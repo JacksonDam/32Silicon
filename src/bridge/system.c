@@ -2778,7 +2778,9 @@ BRIDGE(b_system)
         R32(c, 0);
         return;
     }
-    int status = system(command);
+    char *prepared = s32_shell_command(command);
+    int status = system(prepared ? prepared : command);
+    free(prepared);
     if (command && WIFEXITED(status) && (WEXITSTATUS(status) == 126 || WEXITSTATUS(status) == 127))
         s32_warn("the shell could not run %s", command);
     else if (command && status)
