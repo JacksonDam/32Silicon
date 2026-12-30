@@ -107,7 +107,9 @@ CGFloat is a 4-byte float on i386 and a double on the host; arrays are converted
 
 ### Images in a program's memory
 
-An image made with `CGDataProviderCreateWithData` shows what its memory holds whenever it is drawn, so a game can make one image of its picture and draw it after each change. AppKit may draw later, or after the program freed that memory. `image_data.m` therefore gives the host a copy, compares the rows to be drawn with the program's memory at each draw, and makes a new copy when they differ. Large pixels in the format and colour space of a bitmap context are drawn from the program's memory directly.
+An image made with `CGDataProviderCreateWithData` shows what its memory holds whenever it is drawn, so a game can make one image of its picture and draw it after each change. AppKit may draw later, or after the program freed that memory. `image_data.m` therefore gives the host a copy, compares the rows to be drawn with the program's memory at each draw (all rows once the context casts shadows), and makes a new copy when they differ. Large pixels in the format and colour space of a bitmap context are drawn from the program's memory directly. Carbon views, segments and the Dock tile draw through the same function, `s32_draw_image`.
+
+A copy has the provider of its image. A part has one that covers the image's rows from the part's first pixel to its last, and reading it gives what the memory holds then.
 
 Current macOS makes no image from a provider that is smaller than its image. Scrabble gives a size that counts pixels instead of bytes, so 32Silicon looks at the memory itself: what is there is shown, the rest stays empty.
 
