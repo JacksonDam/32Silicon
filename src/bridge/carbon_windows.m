@@ -5224,7 +5224,92 @@ BRIDGE(b_CFUserNotificationDisplayAlert)
     R32(c, 0);
 }
 
-BRIDGE(b_NMInstall) { R32(c, A(c, 0) && gr16(A(c, 0) + 4) == 8 ? noErr : (uint32_t)paramErr); }
+struct notice {
+    struct notice *next;
+    uint32_t rec;
+    NSInteger attention;
+};
+static struct notice *notices;
+static pthread_mutex_t notice_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static struct notice *notice_take(uint32_t rec)
+{
+    pthread_mutex_lock(&notice_lock);
+    struct notice **at = &notices;
+    while (*at && (*at)->rec != rec) at = &(*at)->next;
+    struct notice *n = *at;
+    if (n) *at = n->next;
+    pthread_mutex_unlock(&notice_lock);
+    return n;
+}
+
+static void notice_end(struct notice *n)
+{
+    NSInteger attention = n->attention;
+    free(n);
+    if (attention) dispatch_async(dispatch_get_main_queue(), ^{ [NSApp cancelUserAttentionRequest:attention]; });
+}
+
+static void notice_show(uint32_t rec)
+{
+    pthread_mutex_lock(&notice_lock);
+    struct notice *n = notices;
+    while (n && n->rec != rec) n = n->next;
+    pthread_mutex_unlock(&notice_lock);
+    if (!n) return;
+    uint32_t sound = gr32(rec + 20), text = gr32(rec + 24), response = gr32(rec + 28);
+    if (gr16(rec + 14) && !s32_headless()) {
+        carbon_ui_ensure_app();
+        n->attention = [NSApp requestUserAttention:NSCriticalRequest];
+    }
+    int ok = 0;
+    if (sound == 0xffffffffu) ctl_guest_call("_SysBeep", (uint32_t[]){30}, 1, &ok);
+    else if (sound) ctl_guest_call("_SndPlay", (uint32_t[]){0, sound, 0}, 3, &ok);
+    if (text && gr8(text) && !s32_headless()) {
+        CFStringRef message = CFStringCreateWithPascalString(NULL, g2h(text), kCFStringEncodingMacRoman);
+        if (message) {
+            NSString *name = [[NSProcessInfo processInfo] processName];
+            CFUserNotificationDisplayNotice(0, kCFUserNotificationNoteAlertLevel, NULL, NULL, NULL, (CFStringRef)name, message, NULL);
+            CFRelease(message);
+        }
+    }
+    if (response == 0xffffffffu) {
+        struct notice *done = notice_take(rec);
+        if (done) free(done);
+    } else if (response) {
+        cpu_call(response, &rec, 1);
+    }
+}
+
+BRIDGE(b_NMInstall)
+{
+    uint32_t rec = A(c, 0);
+    if (!rec || gr16(rec + 4) != 8) {
+        R32(c, (uint32_t)nmTypErr);
+        return;
+    }
+    struct notice *n = calloc(1, sizeof(*n));
+    n->rec = rec;
+    pthread_mutex_lock(&notice_lock);
+    n->next = notices;
+    notices = n;
+    pthread_mutex_unlock(&notice_lock);
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ notice_show(rec); });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+    R32(c, noErr);
+}
+
+BRIDGE(b_NMRemove)
+{
+    uint32_t rec = A(c, 0);
+    if (!rec || gr16(rec + 4) != 8) {
+        R32(c, (uint32_t)nmTypErr);
+        return;
+    }
+    struct notice *n = notice_take(rec);
+    if (n) notice_end(n);
+    R32(c, n ? noErr : (uint32_t)qErr);
+}
 
 @implementation S32CarbonView
 - (BOOL)isFlipped { return YES; }
@@ -10015,7 +10100,7 @@ static const struct bridge_def defs[] = {
     BFN("_GetStandardAlertDefaultParams", b_GetStandardAlertDefaultParams),
     BFN("_CFUserNotificationDisplayAlert", b_CFUserNotificationDisplayAlert),
     BFN("_NMInstall", b_NMInstall),
-    BFN("_NMRemove", b_NMInstall),
+    BFN("_NMRemove", b_NMRemove),
 };
 
 void bridge_carbon_windows_register(void)
