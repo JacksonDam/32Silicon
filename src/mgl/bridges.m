@@ -966,6 +966,7 @@ void s32_mgl_fill_offscreen(void *opaque, int depth, const void *pixels)
 
 void s32_mgl_present(void *ctx)
 {
+    mgl_tied_swap(ctx);
     mgl_w_drain(ctx);
     mgl_w_frame(ctx);
     @autoreleasepool {
@@ -1136,6 +1137,7 @@ static void present_queued(struct gcall *c, const void *data)
 void s32_mgl_present_layer(void *opaque, void *layer, int width, int height, int sync)
 {
     struct mgl_ctx *ctx = opaque;
+    mgl_tied_swap(ctx);
     mgl_w_frame(ctx);
     int size[3] = {width, height, sync};
     if (mgl_current == ctx && mgl_w_on() && ctx->w_layer == layer && !memcmp(size, ctx->w_size, sizeof(size))) {

@@ -788,6 +788,7 @@ void *s32_mgl_sync(void);
 void mgl_texture_follow(struct mgl_ctx *ctx, struct mgl_texture *t);
 void mgl_texture_unfollow(struct mgl_ctx *ctx, struct mgl_texture *t);
 int mgl_surface_texture(struct mgl_ctx *ctx, GLenum target, GLenum internal, struct mgl_ctx *surface);
+void mgl_tied_swap(struct mgl_ctx *ctx);
 void mgl_shown_draw(struct mgl_ctx *ctx);
 void mgl_shown_ready(struct mgl_ctx *ctx);
 void mgl_shown_release(struct mgl_shown *s);
