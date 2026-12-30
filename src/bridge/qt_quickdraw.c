@@ -1536,6 +1536,349 @@ static uint8_t *overlap_copy(const struct qd_blit *b, struct qt_pixels *moved)
     return copy;
 }
 
+static int row_format(uint32_t format)
+{
+    return qd_format_bits(format) && format != k2vuyPixelFormat && format != kYUVSPixelFormat;
+}
+
+static void row_load(const struct qt_pixels *p, int x, int y, int n, uint32_t *out)
+{
+    const uint8_t *row = p->base + (size_t)y * (size_t)p->row_bytes, *s;
+    switch (p->format) {
+    case k32ARGBPixelFormat:
+        for (s = row + 4 * x; n > 0; --n, s += 4) {
+            uint32_t v;
+            memcpy(&v, s, 4);
+            *out++ = __builtin_bswap32(v);
+        }
+        return;
+    case k32BGRAPixelFormat: memcpy(out, row + 4 * x, (size_t)n * 4); return;
+    case k24BGRPixelFormat:
+        for (s = row + 3 * x; n > 0; --n, s += 3) *out++ = 0xff000000u | (uint32_t)s[2] << 16 | (uint32_t)s[1] << 8 | s[0];
+        return;
+    case k24RGBPixelFormat:
+        for (s = row + 3 * x; n > 0; --n, s += 3) *out++ = 0xff000000u | (uint32_t)s[0] << 16 | (uint32_t)s[1] << 8 | s[2];
+        return;
+    case k16BE555PixelFormat:
+        for (s = row + 2 * x; n > 0; --n, s += 2) *out++ = (uint32_t)(s[0] << 8 | s[1]) & 0x7fff;
+        return;
+    case QD_K16_LE555:
+        for (s = row + 2 * x; n > 0; --n, s += 2) *out++ = (uint32_t)(s[0] | s[1] << 8) & 0x7fff;
+        return;
+    case k8IndexedPixelFormat:
+    case k8IndexedGrayPixelFormat:
+        for (s = row + x; n > 0; --n) *out++ = *s++;
+        return;
+    case QD_K4_INDEXED:
+    case QD_K4_GRAY:
+        for (int i = x; i < x + n; ++i) *out++ = (uint32_t)(row[i / 2] >> (4 - 4 * (i & 1))) & 15;
+        return;
+    case QD_K1_MONO:
+    case QD_K1_GRAY:
+        for (int i = x; i < x + n; ++i) *out++ = (uint32_t)(row[i / 8] >> (7 - (i & 7))) & 1;
+        return;
+    default:
+        for (int i = 0; i < n; ++i) out[i] = qd_px_get(p, x + i, y);
+    }
+}
+
+static void row_store(const struct qt_pixels *p, int x, int y, int n, const uint32_t *in)
+{
+    uint8_t *row = p->base + (size_t)y * (size_t)p->row_bytes, *d;
+    switch (p->format) {
+    case k32ARGBPixelFormat:
+        for (d = row + 4 * x; n > 0; --n, d += 4) {
+            uint32_t v = __builtin_bswap32(*in++);
+            memcpy(d, &v, 4);
+        }
+        return;
+    case k32BGRAPixelFormat: memcpy(row + 4 * x, in, (size_t)n * 4); return;
+    case k16BE555PixelFormat:
+        for (d = row + 2 * x; n > 0; --n, d += 2, ++in) {
+            d[0] = (uint8_t)((*in >> 8) & 0x7f);
+            d[1] = (uint8_t)*in;
+        }
+        return;
+    case QD_K16_LE555:
+        for (d = row + 2 * x; n > 0; --n, d += 2, ++in) {
+            d[0] = (uint8_t)*in;
+            d[1] = (uint8_t)((*in >> 8) & 0x7f);
+        }
+        return;
+    case k8IndexedPixelFormat:
+    case k8IndexedGrayPixelFormat:
+        for (d = row + x; n > 0; --n) *d++ = (uint8_t)*in++;
+        return;
+    default:
+        for (int i = 0; i < n; ++i) qd_px_put(p, x + i, y, in[i]);
+    }
+}
+
+/* Source pixels as pixels of the destination, opaque where it has 8 bits a component. */
+static void row_convert(const struct qt_pixels *src, const struct qt_pixels *dst, const uint32_t *lut, const uint32_t *s, int n,
+                        uint32_t *out)
+{
+    int from = qd_format_bits(src->format), to = qd_format_bits(dst->format);
+    if (lut) {
+        for (int i = 0; i < n; ++i) out[i] = lut[s[i]];
+    } else if (from == 16 && to >= 24) {
+        for (int i = 0; i < n; ++i) {
+            uint32_t v = s[i], r = v >> 10 & 31, g = v >> 5 & 31, b = v & 31;
+            out[i] = 0xff000000u | (r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (b << 3 | b >> 2);
+        }
+    } else if (from >= 24 && to >= 24) {
+        for (int i = 0; i < n; ++i) out[i] = s[i] | 0xff000000u;
+    } else if (from >= 24 && to == 16) {
+        for (int i = 0; i < n; ++i) out[i] = (s[i] >> 9 & 0x7c00) | (s[i] >> 6 & 0x3e0) | (s[i] >> 3 & 31);
+    } else if (from == 16 && to == 16) {
+        memcpy(out, s, (size_t)n * 4);
+    } else {
+        for (int i = 0; i < n; ++i) {
+            if (i && s[i] == s[i - 1]) {
+                out[i] = out[i - 1];
+                continue;
+            }
+            uint16_t rgb[3];
+            qd_px_rgb(src, s[i], rgb);
+            out[i] = qd_px_from_rgb(dst, rgb);
+        }
+    }
+}
+
+struct rows {
+    const struct qd_blit *b;
+    const struct qt_pixels *src;
+    const struct xfer *x;
+    const uint32_t *lut;
+    int raw, soft, mix;
+    uint32_t opaque, back;
+    uint8_t same[256];
+    uint32_t cover[256];
+    uint32_t *line, *from, *to, *under, *mask;
+    int *sx, *mx;
+};
+
+static int rows_begin(struct rows *w, const struct qd_blit *b, const struct qt_pixels *src, const struct xfer *x, const uint32_t *lut,
+                      int raw, uint32_t opaque, const uint16_t back[3])
+{
+    const struct qt_pixels *dst = b->dst;
+    int sw = b->sr[3] - b->sr[1], sh = b->sr[2] - b->sr[0], dw = b->dr[3] - b->dr[1], dh = b->dr[2] - b->dr[0];
+    int mix = x->mode < 16 ? (x->mode & 7) != QD_SRC_COPY : x->mode >= QD_BLEND && x->mode <= QD_AD_MIN && x->mode != QD_TRANSPARENT;
+    if (mix && (x->cbits == 16 || qd_format_bits(src->format) == 1)) return 0;
+    if (x->mode < 16 && (!x->plain || ((x->mode & 7) == QD_SRC_XOR && !(qd_hilite_mode() & 0x80)))) return 0;
+    if (x->mode >= 16 && !mix && x->mode != QD_TRANSPARENT) return 0;
+    if (!row_format(src->format) || !row_format(dst->format) || (b->mask && (b->mask->base == dst->base || !row_format(b->mask->format)))) return 0;
+    if (qd_px_direct(dst) && (sw > dw || sh > dh)) return 0;
+    if (x->mode == QD_TRANSPARENT && qd_format_bits(dst->format) == 1) return 0;
+    memset(w, 0, sizeof(*w));
+    w->b = b;
+    w->src = src;
+    w->x = x;
+    w->lut = lut;
+    w->raw = raw;
+    w->opaque = opaque;
+    w->mix = mix;
+    int src_bits = qd_format_bits(src->format);
+    if (x->mode == QD_TRANSPARENT) {
+        w->back = src_bits > 8 ? qd_px_from_rgb(src, back) & 0x00ffffff : 0;
+        for (uint32_t k = 0; src_bits <= 8 && k < 1u << src_bits; ++k) {
+            uint16_t rgb[3];
+            qd_px_rgb(src, k, rgb);
+            w->same[k] = (uint8_t)same_rgb(rgb, back[0], back[1], back[2]);
+        }
+    }
+    if (b->mask) {
+        int bits = qd_format_bits(b->mask->format);
+        w->soft = b->deep && bits != 1;
+        for (uint32_t k = 0; bits <= 8 && k < 1u << bits; ++k) {
+            uint16_t rgb[3];
+            qd_px_rgb(b->mask, k, rgb);
+            w->cover[k] = (uint32_t)(rgb[0] >> 8) << 16 | (uint32_t)(rgb[1] >> 8) << 8 | (uint32_t)(rgb[2] >> 8);
+        }
+    }
+    int width = dst->bounds[3] - dst->bounds[1], spans = src->bounds[3] - src->bounds[1];
+    if (b->mask && b->mask->bounds[3] - b->mask->bounds[1] > spans) spans = b->mask->bounds[3] - b->mask->bounds[1];
+    size_t n = (size_t)(width > 0 ? width : 0), m = (size_t)(spans > 0 ? spans : 0);
+    w->line = malloc(sizeof(uint32_t) * (4 * n + m + 1));
+    w->from = w->line + m;
+    w->to = w->from + n;
+    w->under = w->to + n;
+    w->mask = w->under + n;
+    w->sx = malloc(sizeof(int) * (2 * n + 1));
+    w->mx = w->sx + n;
+    return 1;
+}
+
+static void rows_end(struct rows *w)
+{
+    free(w->line);
+    free(w->sx);
+}
+
+static void row_pick(const struct rows *w, const struct qt_pixels *p, const int *at, int n, int y, uint32_t *out)
+{
+    int first = at[0], span = at[n - 1] - first + 1;
+    if (span == n) {
+        row_load(p, first - p->bounds[1], y - p->bounds[0], n, out);
+        return;
+    }
+    row_load(p, first - p->bounds[1], y - p->bounds[0], span, w->line);
+    for (int i = 0; i < n; ++i) out[i] = w->line[at[i] - first];
+}
+
+static uint32_t soften(const struct qt_pixels *dst, int cbits, uint32_t result, uint32_t d, uint32_t m)
+{
+    if (cbits == 8) {
+        uint32_t out = d & 0xff000000u;
+        for (int shift = 0; shift < 24; shift += 8) {
+            int from = d >> shift & 255, to = result >> shift & 255, amount = 255 - (int)(m >> shift & 255);
+            out |= (uint32_t)((amount == 255 ? to : from + ((to - from) * amount >> 8)) & 255) << shift;
+        }
+        return out;
+    }
+    uint16_t r16[3], d16[3];
+    qd_px_rgb(dst, result, r16);
+    qd_px_rgb(dst, d, d16);
+    for (int c = 0; c < 3; ++c) r16[c] = toward(d16[c], r16[c], 255 - (int)(m >> (16 - 8 * c) & 255));
+    return qd_px_from_rgb(dst, r16);
+}
+
+static uint32_t mix_pixel(const struct xfer *x, int bits, uint32_t s, uint32_t d)
+{
+    int mode = x->mode;
+    uint32_t top = (1u << bits) - 1, out = 0;
+    for (int k = 0; k < 3; ++k) {
+        int shift = bits * (2 - k);
+        uint32_t a = s >> shift & top, b = d >> shift & top, v;
+        switch (mode) {
+        case QD_BLEND: v = mix(a, x->op[k], b); break;
+        case QD_ADD_PIN: v = a + b > x->op_c[k] ? x->op_c[k] : a + b; break;
+        case QD_ADD_OVER: v = (a + b) & top; break;
+        case QD_SUB_PIN: v = (int64_t)b - a < (int64_t)x->op_c[k] ? x->op_c[k] : b - a; break;
+        case QD_ADD_MAX: v = a > b ? a : b; break;
+        case QD_SUB_OVER: v = (b - a) & top; break;
+        default: v = a < b ? a : b; break;
+        }
+        out |= (v & top) << shift;
+    }
+    return out;
+}
+
+static void rows_mix(const struct rows *w, int n)
+{
+    const struct xfer *x = w->x;
+    uint32_t *to = w->to;
+    const uint32_t *d = w->under;
+    int mode = x->mode, bits = x->cbits;
+    if (mode < 16) {
+        switch (mode & 7) {
+        case QD_SRC_OR: for (int i = 0; i < n; ++i) to[i] = d[i] & to[i]; break;
+        case QD_SRC_XOR: for (int i = 0; i < n; ++i) to[i] = d[i] ^ ~to[i]; break;
+        case QD_SRC_BIC: for (int i = 0; i < n; ++i) to[i] = d[i] | ~to[i]; break;
+        case QD_NOT_SRC_COPY: for (int i = 0; i < n; ++i) to[i] = ~to[i]; break;
+        case QD_NOT_SRC_OR: for (int i = 0; i < n; ++i) to[i] = d[i] & ~to[i]; break;
+        case QD_NOT_SRC_XOR: for (int i = 0; i < n; ++i) to[i] = d[i] ^ to[i]; break;
+        default: for (int i = 0; i < n; ++i) to[i] = d[i] | to[i]; break;
+        }
+    } else {
+        for (int i = 0; i < n; ++i) to[i] = mix_pixel(x, bits, to[i], d[i]);
+    }
+    if (bits != 8) {
+        for (int i = 0; i < n; ++i) to[i] &= 0x7fff;
+        return;
+    }
+    for (int i = 0; i < n; ++i) to[i] = result_alpha(x, w->from[i] & 0xff000000u, d[i]) | (to[i] & 0x00ffffff);
+}
+
+static void rows_draw(struct rows *w, int top, int bottom, int left, int right)
+{
+    const struct qd_blit *b = w->b;
+    const struct qt_pixels *src = w->src, *dst = b->dst, *mask = b->mask;
+    int sw = b->sr[3] - b->sr[1], sh = b->sr[2] - b->sr[0], dw = b->dr[3] - b->dr[1], dh = b->dr[2] - b->dr[0];
+    int n = 0, first = left, end;
+    for (int x = left; x < right; ++x) {
+        int at, mat = 0;
+        axis_range(x, b->dr[1], dw, b->sr[1], sw, 0, &at, &end);
+        if (mask) axis_range(x, b->dr[1], dw, b->mr[1], b->mr[3] - b->mr[1], 0, &mat, &end);
+        int in = at >= src->bounds[1] && at < src->bounds[3] && (!mask || (mat >= mask->bounds[1] && mat < mask->bounds[3]));
+        if (!in) {
+            if (n) break;
+            continue;
+        }
+        if (!n) first = x;
+        w->sx[n] = at;
+        w->mx[n++] = mat;
+    }
+    if (!n) return;
+    int cbits = w->x->cbits, transparent = w->x->mode == QD_TRANSPARENT, src_bits = qd_format_bits(src->format);
+    int mask_bits = mask ? qd_format_bits(mask->format) : 0, held = -1;
+    uint32_t fixed = cbits != 8                                           ? 0
+                     : w->opaque || qd_opaque_blits || dst->opaque        ? 0xff000000u
+                     : src_bits <= 8 || (!transparent && src_bits == 16)  ? 0xff000000u
+                                                                          : 0;
+    for (int y = top; y < bottom; ++y) {
+        int sy, my = 0;
+        axis_range(y, b->dr[0], dh, b->sr[0], sh, 0, &sy, &end);
+        if (sy < src->bounds[0] || sy >= src->bounds[2]) continue;
+        if (mask) {
+            axis_range(y, b->dr[0], dh, b->mr[0], b->mr[2] - b->mr[0], 0, &my, &end);
+            if (my < mask->bounds[0] || my >= mask->bounds[2]) continue;
+        }
+        if (sy != held) {
+            row_pick(w, src, w->sx, n, sy, w->from);
+            if (w->raw) {
+                for (int i = 0; i < n; ++i) w->to[i] = w->from[i] | w->opaque;
+            } else {
+                row_convert(src, dst, w->lut, w->from, n, w->to);
+                if (cbits == 8 && !fixed && src_bits != 16)
+                    for (int i = 0; i < n; ++i) w->to[i] = (w->to[i] & 0x00ffffff) | (w->from[i] & 0xff000000u);
+                else if (cbits == 8 && !fixed)
+                    for (int i = 0; i < n; ++i) w->to[i] &= 0x00ffffff;
+            }
+            held = w->mix || (mask && w->soft) ? -1 : sy;
+        }
+        int dx = first - dst->bounds[1], dy = y - dst->bounds[0];
+        if (w->mix || w->soft) row_load(dst, dx, dy, n, w->under);
+        if (w->mix) rows_mix(w, n);
+        if (!mask && !transparent) {
+            row_store(dst, dx, dy, n, w->to);
+            continue;
+        }
+        if (mask) {
+            row_pick(w, mask, w->mx, n, my, w->mask);
+            if (mask_bits <= 8) {
+                for (int i = 0; i < n; ++i) w->mask[i] = w->cover[w->mask[i]];
+            } else if (mask_bits == 16) {
+                for (int i = 0; i < n; ++i) {
+                    uint32_t v = w->mask[i], r = v >> 10 & 31, g = v >> 5 & 31, c = v & 31;
+                    w->mask[i] = (r << 3 | r >> 2) << 16 | (g << 3 | g >> 2) << 8 | (c << 3 | c >> 2);
+                }
+            } else {
+                for (int i = 0; i < n; ++i) w->mask[i] &= 0x00ffffff;
+            }
+        }
+        for (int i = 0; i < n;) {
+            int start = i;
+            for (; i < n; ++i) {
+                if (transparent && (src_bits <= 8 ? w->same[w->from[i]] : (w->from[i] & 0x00ffffff) == w->back)) break;
+                if (!mask) continue;
+                uint32_t m = w->mask[i];
+                if (!w->soft) {
+                    if (m) break;
+                } else if (m == 0x00ffffff) {
+                    break;
+                } else if (m) {
+                    w->to[i] = soften(dst, cbits, w->to[i], w->under[i], m);
+                } else if (cbits == 8) {
+                    w->to[i] = (w->under[i] & 0xff000000u) | (w->to[i] & 0x00ffffff);
+                }
+            }
+            if (i > start) row_store(dst, dx + start, dy, i - start, w->to + start);
+            ++i;
+        }
+    }
+}
+
 void qd_run_blit(const struct qd_blit *b)
 {
     const struct qt_pixels *src = b->src, *dst = b->dst;
@@ -1583,6 +1926,8 @@ void qd_run_blit(const struct qd_blit *b)
         else qd_px_rgb(&probe, qd_px_from_rgb(&probe, x.bg), bg_src);
     }
     int *xlo = NULL, *xhi = NULL, cap = 0;
+    struct rows rows;
+    int by_rows = !fast && !custom && rows_begin(&rows, b, src, &x, use_lut ? lut : NULL, raw, opaque, bg_src);
     for (int at = 0; at < area.len; at += 3 + 2 * area.data[at + 2]) {
         int top = area.data[at], bottom = area.data[at + 1], n = area.data[at + 2];
         for (int k = 0; k < n; ++k) {
@@ -1606,11 +1951,20 @@ void qd_run_blit(const struct qd_blit *b)
                             src->base + (size_t)(sy - src->bounds[0]) * (size_t)src->row_bytes +
                                 (size_t)(sx - src->bounds[1]) * (size_t)bytes,
                             (size_t)(end - start) * (size_t)bytes);
-                    if (opaque)
-                        for (int i = dst->format == k32ARGBPixelFormat || dst->format == k32ABGRPixelFormat ? 0 : 3;
-                             i < 4 * (end - start); i += 4)
-                            to[i] = 0xff;
+                    if (opaque) {
+                        uint32_t bits = dst->format == k32ARGBPixelFormat || dst->format == k32ABGRPixelFormat ? 0xffu : 0xff000000u;
+                        for (int i = 0; i < end - start; ++i) {
+                            uint32_t v;
+                            memcpy(&v, to + 4 * i, 4);
+                            v |= bits;
+                            memcpy(to + 4 * i, &v, 4);
+                        }
+                    }
                 }
+                continue;
+            }
+            if (by_rows) {
+                rows_draw(&rows, top, bottom, left, right);
                 continue;
             }
             if (width > cap) {
@@ -1704,6 +2058,7 @@ void qd_run_blit(const struct qd_blit *b)
     }
     free(xlo);
     free(xhi);
+    if (by_rows) rows_end(&rows);
     if (custom) xrun_end(&xr);
     qrgn_free(&area);
     free(copy);
