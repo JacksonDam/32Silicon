@@ -72,7 +72,7 @@ int cpu_init(enum cpu_kind kind)
         s32_log_errno("protect runtime code");
         return -1;
     }
-    s32_debug("cpu: %s backend", backend->name);
+    s32_debug("cpu: %s", cpu_name());
     gheap_name_hook = describe;
     gheap_damage_hook = cpu_report_current;
     return 0;
@@ -85,7 +85,7 @@ enum cpu_kind cpu_current_kind(void)
 
 const char *cpu_name(void)
 {
-    return backend ? backend->name : "none";
+    return !backend ? "none" : backend->title ? backend->title() : backend->name;
 }
 
 void cpu_write_stub(uint32_t address, uint32_t id)

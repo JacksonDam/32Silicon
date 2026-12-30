@@ -4701,8 +4701,15 @@ static int interp_thread_state(struct gthread *g, uint32_t regs[16], uint8_t fx[
     return 0;
 }
 
+#if S32_JIT
+static const char *interp_title(void) { return jit_enabled ? "translator (arm64)" : "interpreter"; }
+#endif
+
 const struct cpu_backend interp_backend = {
     .name = "interpreter",
+#if S32_JIT
+    .title = interp_title,
+#endif
     .init = interp_init,
     .write_stub = interp_write_stub,
     .thread_init = interp_thread_init,

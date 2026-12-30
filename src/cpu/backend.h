@@ -6,6 +6,7 @@
 
 struct cpu_backend {
     const char *name;
+    const char *(*title)(void);
     int (*init)(void);
     void (*write_stub)(uint32_t address, uint32_t id);
     int (*thread_init)(struct gthread *t);

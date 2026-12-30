@@ -503,7 +503,7 @@ int main(int argc, char **argv)
     guest_argv[guest_argc] = NULL;
     loader_setup_process(guest_argc, guest_argv, environ);
     gthread_attach();
-    s32_debug("running %s on the %s backend", loader_main->path, cpu_name());
+    s32_debug("running %s with: %s", loader_main->path, cpu_name());
     fflush(stdout);
 
     loader_run_inserted_initializers();
