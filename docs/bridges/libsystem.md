@@ -42,7 +42,12 @@ Work runs on host libdispatch threads, and each one becomes a guest thread the f
 
 ### Added beyond the list
 
-`dispatch_barrier_async`, `dispatch_barrier_async_f`, `dispatch_barrier_sync` and `dispatch_barrier_sync_f` (10.7) are bridged too, since they cost nothing and the concurrent-queue attribute already maps.
+What came after 10.6 is there too:
+
+- the barrier calls (10.7), queue-specific data, and `dispatch_async_and_wait`;
+- data objects, whose bytes are copied into guest memory when a program maps or applies them and they are not there already, and `dispatch_read`, `dispatch_write` and `dispatch_io` channels;
+- work items (`dispatch_block_create` and its family), which are blocks of the program with a host work item behind them;
+- quality-of-service, inactive and autorelease attributes, workloops, `dispatch_activate` and the queue assertions.
 
 ### Tests
 
@@ -54,6 +59,8 @@ Work runs on host libdispatch threads, and each one becomes a guest thread the f
 - contexts and finalizers, suspend and resume;
 - timer, data-add, data-or (with the `_f` handler and the context) and read sources;
 - wall time, and the main queue under `dispatch_main`.
+
+`tests/guest/gcd_newer.c` covers what came later.
 
 ## `long double` and the floating-point environment (`src/bridge/longdouble.c`)
 
@@ -109,6 +116,8 @@ The guest's zlib is 1.2.3, the version 10.6 shipped: `uLong`, `uInt`, pointers a
 - **`zlibCompileFlags`** keeps the host's flags but reports the guest's type sizes in the low byte: 32-bit `uInt`, `uLong`, `voidpf` and `z_off_t`, that is 0x55, per `zlib.h`'s description of those bits. That is the one line of `tests/guest/zlib_more.expected` that differs from the native host run.
 - **`adler32_combine` and `crc32_combine`** widen the 32-bit length.
 
+- **Later functions** (`inflateReset2`, `deflateGetDictionary`, `gzbuffer`, `gzfread` and others) are in `tests/guest/zlib_newer.c`.
+
 ## Signals (`src/bridge/signals.c`)
 
 Before this work the runtime recorded guest handlers but never installed host handlers. A guest handler therefore ran only for `raise` and `kill` on the process itself, and an `alarm`, a `SIGPIPE` the guest wanted to catch, or a signal from another process got the host's default action. Signals are now delivered to guest handlers on the guest CPU.
@@ -141,7 +150,7 @@ Each guest thread's mask is its host thread's mask, as before (`sigprocmask` and
 - **`sigwait`** registers the thread as a waiter and installs `host_catch` for each signal in the set while it waits, even if the guest has no handler. A signal arriving on any other host thread is then forwarded to the waiter instead of taking its default action.
 - **`sigpending`** reports the host's pending set plus the thread's undelivered and the process-pending signals.
 - **BSD and XSI wrappers.** `signal` and `bsd_signal` (BSD semantics: `SA_RESTART` unless `siginterrupt` turned it off), `sigvec` (`SV_INTERRUPT` is the inverse of `SA_RESTART`), `sigblock`, `sigsetmask`, `sighold`, `sigrelse`, `sigignore` and `sigset` (with `SIG_HOLD`, 5) are built on the same table and masks.
-- **`sigaltstack`** records and returns the guest's alternate stack per thread, and checks `MINSIGSTKSZ` (32 KB). Handlers never run on it: they run on the thread's guest stack, or on the signal thread.
+- **`sigaltstack`** records and returns the guest's alternate stack per thread, and checks `MINSIGSTKSZ` (32 KB). A handler with `SA_ONSTACK` runs on it, for a fault and for a signal sent to the thread; the signal thread has a stack separate from it.
 - **`psignal` and `strsignal`** forward. `strsignal` returns a per-thread guest copy; the host's text is "Interrupt: 2", where 10.6 said "Interrupt".
 - **`fork`.** `pthread_atfork` resets the child: a new pipe, a new signal thread if any host handler is installed, and a registry holding only the forking thread.
 
@@ -174,6 +183,7 @@ Each guest thread's mask is its host thread's mask, as before (`sigprocmask` and
   - `pthread_create` still allocates its own guest stack of the requested size. A caller-supplied stack address is recorded but not used.
 - **Other attribute objects.** Mutex attributes store protocol, process-shared and priority ceiling; condition and read-write lock attributes store process-shared.
 - **Forwarded or answered here.** `pthread_mutex_getprioceiling` and `setprioceiling` forward on the host mutex. `pthread_getname_np`, `pthread_cond_signal_thread_np` and `pthread_from_mach_thread_np` find the host thread through the signal registry, which knows every guest thread, including the main thread and attached threads. `pthread_is_threaded_np` and `pthread_yield_np` forward. `pthread_getconcurrency` and `setconcurrency` keep the hint.
+- **Quality of service** and the mutex policy functions of later systems forward; a class set in the attributes is applied when the thread is created.
 - **`pthread_atfork`** keeps up to 64 guest handler triples. One host `pthread_atfork` runs them on the forking thread: the prepare handlers in reverse order, then the parent or child handlers in order.
 - **Per-thread credentials.** `pthread_setugid_np` is a **documented failure** (per-thread credentials need privileges): it returns -1 with `EPERM`. `pthread_getugid_np` answers as the host does for a thread without assumed credentials, -1 with `ESRCH`, since no guest thread can have them. The modern SDK no longer declares the call, so it is not forwarded.
 
@@ -398,11 +408,22 @@ Service, protocol, network and RPC lookups read `/etc` files and are always allo
 
 `getpass`, `gets`, `getchar_unlocked`, `getwchar`, `wscanf`, `vscanf` and `panic` need a terminal or end the process, so they are not run.
 
+## What libSystem gained later (`src/bridge/libc_newer.c`)
+
+- **Unfair locks** use the program's 32-bit word, which the kernel waits on.
+- **The log** (`os_log`, `os_activity`) answers as one that is switched off: no message is written, and activity functions run what they are given.
+- **Streams in memory** (`fmemopen`, `open_memstream`) are host streams. The text of `open_memstream` grows in a guest block; its address and size are stored whenever the stream writes its buffer out, which `fflush` and `fclose` do.
+- **`getifmaddrs`** builds its list in one guest block, freed by `freeifmaddrs`.
+- `getentropy`, `clonefile`, `mkdtempat_np`, `sysdir_start_search_path_enumeration`, `wcpncpy`, `fgetwln`, `stravis`, the counted and wide `regcomp` forms and the UUID lookups of users and groups forward with their structures converted.
+- **The unwinder.** Programs built for 10.7 and later take `_Unwind_RaiseException` and its family from libSystem instead of libgcc_s. The loader binds those names to the program's 32-bit unwinder, which it loads when nothing else has.
+
+`tests/guest/libc_newer.c` and `tests/guest/unwind_from_libsystem.c` cover them.
+
 ## The emulated system and process data
 
 - **System version.** By default Gestalt reports Mac OS X 10.6.8, or the last release of the SDK that the program names in its file or its Info.plist, or of the system its Info.plist asks for (`S32_OS_VERSION` in [running.md](../running.md)). With 10.6.8, a guest that opens `/System/Library/CoreServices/SystemVersion.plist` gets a 10.6.8 plist (`ProductVersion` 10.6.8, build 10K549) written once to `$TMPDIR/32Silicon/`. The path is swapped where the guest names it: `open`, `fopen`, `freopen`, `stat`, `lstat`, `access`, the Foundation readers that take a path or file URL (`dictionaryWithContentsOfFile:` and the other `...ContentsOfFile:`/`...ContentsOfURL:` selectors, `contentsAtPath:`, file handles and input streams) and `CFURLCreateDataAndPropertiesFromResource`/`CFReadStreamCreateWithFile`. Host frameworks keep reading the real file. Big Sur's answer for old binaries, `SystemVersionCompat.plist`, is gone from the current host.
 - **Data symbols.** `vm_page_size` (4096), `vm_page_mask`, `vm_page_shift`, `timezone$UNIX2003` and `daylight` (refreshed by `tzset`), the five `in6addr_*` addresses, `h_errno`, `malloc_logger` (NULL) and `kCFCoreFoundationVersionNumber` (550.43, 10.6.8's) are guest data. An unbridged data import points at bridge stub bytes, which read as `0xcccccccc`.
-- **`dlsym`** on a host library handle or `RTLD_DEFAULT` also finds the host's CF string constants and the scalar constants its BridgeSupport files describe, as `NSLookupSymbolInImage` already did.
+- **`dlsym`** on a host library handle or `RTLD_DEFAULT` also finds the host's CF string constants and the scalar constants its BridgeSupport files describe, as `NSLookupSymbolInImage` already did. What `libs32.dylib` holds of the system's libraries (`objc_msgSend`, `setjmp`, the blocks runtime) is found through their handles too, by `dlsym`, `NSLookupSymbolInImage` and `CFBundleGetFunctionPointerForName` alike.
 - **Thread IDs.** A guest `pthread_t` is the thread's TSD block. A joinable thread keeps it after it exits, until it is joined or detached, so a new thread cannot take the ID of one still waiting to be joined.
 - **Heap.** `malloc_size` reports a block's whole capacity, and the guest may use all of it: `realloc` keeps every usable byte, and a recycled block is zeroed to its capacity. The link of a freed small block is in its first word and once more in front of it, so a program that writes into a block it has freed is told of in the log and goes on. `malloc_zone_check` returns 0 when the program wrote over the heap, and `S32_HEAP_CHECK` in [running.md](../running.md) finds where.
 - **Legacy dyld.** `NSCreateObjectFileImageFromFile` and `...FromMemory` accept only i386 `MH_BUNDLE` images, as the 10.6 header says: other Mach-O files are `NSObjectFileImageInappropriateFile` and a file without an i386 slice `NSObjectFileImageArch`. `NSLinkEditError` describes the last image `NSAddImage` could not load on the calling thread. `NSUnLinkModule` unloads a module: its terminators run, the callbacks for removed images are told, and the next `NSLinkModule` starts it with fresh data. The same object file can be linked several times. The addresses of an unloaded library are not used again, and a crash report still names what lay there.
@@ -411,7 +432,7 @@ Service, protocol, network and RPC lookups read `/etc` files and are always allo
 
 | Function | Result | Reason |
 |---|---|---|
-| `settimeofday`, `adjtime` with a delta | -1, `EPERM` | set the system clock |
+| `settimeofday`, `clock_settime`, `adjtime` with a delta | -1, `EPERM` | set the system clock |
 | `clock_set_time` | `KERN_NO_ACCESS` | sets the system clock |
 | `mount`, `nfssvc`, `auditon` | -1, `EPERM` | change disks or machine-wide state; need privileges |
 | `kext_request`, `kmod_create`, `kmod_control`, `kmod_get_info` | `KERN_NOT_SUPPORTED` | load or control kernel code |

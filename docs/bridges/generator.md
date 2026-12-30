@@ -8,6 +8,18 @@ CoreFoundation, CoreGraphics, CoreText, ImageIO, CoreVideo, OpenAL, CommonCrypto
 
 The C library's output is unchanged: the new rules apply only to the other frameworks, and in the frameworks scanned before, a function the old rules already handled keeps its old signature.
 
+## Functions newer than Mac OS X 10.6
+
+`src/bridge/newer_functions.h` is a second table for the same engine, written by hand: Core Media, Video Toolbox, Audio Toolbox, Core Graphics, Core Text, ImageIO, Security and others from Mac OS X 10.7 on, and older ones the generator's rules leave out. Its callback signatures are written out in parentheses, and it has more letters:
+
+- `V(signature)`: a block of the program. The host gets a block that calls it with the converted arguments and keeps a copy of it.
+- `D`: a dispatch object, the one `dispatch.c` knows by that handle.
+- `E{n}`: a structure of n 8-byte words by value, such as `CMTime` (3) and `CMTimeRange` (6).
+- `X(signature)`: a pointer to a structure of a callback and its context.
+- `x` as a result: a pointer the program gave earlier.
+
+`tests/guest/newer_media.c` covers them.
+
 ## Conversions
 
 - **32-bit longs.** On i386, `SInt32`, `UInt32`, `OSStatus`, `Fixed` and friends are `long`; on the host they are `int`. Both are four bytes, so they pass as `i`/`I`, and a pointer to one is identical data. A pointer to a `long` that is also `long` on the host is widened (`w`/`W`) only when its name is a count, size, length or index (`numberOfEncodings`, `actualLength`), never when it reads as an array (`outDocumentIDsArray`, `numErrsArray`).
