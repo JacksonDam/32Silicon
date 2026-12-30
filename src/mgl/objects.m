@@ -2265,6 +2265,7 @@ static void list_image(struct mgl_ctx *ctx, GLsizei w, GLsizei h, GLenum format,
 void mgl_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLsizei h, GLint border, GLenum format,
                       GLenum type, const GLvoid *pixels)
 {
+    mgl_lost("glTexImage2D");
     CTX;
     if (ctx->listing && !mgl_is_proxy(target)) {
         list_image(ctx, w, h, format, type, pixels, ^(GLenum kind, const void *kept) { mgl_glTexImage2D(target, level, internal, w, h, border, format, kind, kept); });
@@ -2400,6 +2401,7 @@ void mgl_glTexSubImage3D(GLenum target, GLint level, GLint x, GLint y, GLint z, 
 void mgl_glCompressedTexImage2D(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLint border,
                                 GLsizei size, const GLvoid *data)
 {
+    mgl_lost("glCompressedTexImage2D");
     CTX;
     if (data && size > 0) MGL_LISTS_COPY(mgl_unpack_source(ctx, data), size, mgl_glCompressedTexImage2D(target, level, internal, w, h, border, size, kept));
     (void)border;

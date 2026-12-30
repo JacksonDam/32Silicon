@@ -26,6 +26,12 @@ void mgl_log(const char *format, ...)
     s32_warn("mgl: %s", text);
 }
 
+void mgl_lost(const char *name)
+{
+    static int noted;
+    if (!mgl_current && !noted++) mgl_log("%s without a current context does nothing", name);
+}
+
 static uint32_t slot_for(const struct mgl_names *t, uint32_t name)
 {
     uint32_t mask = t->capacity - 1;

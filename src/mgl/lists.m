@@ -171,6 +171,7 @@ GLuint mgl_glGenLists(GLsizei range)
 
 void mgl_glNewList(GLuint list, GLenum mode)
 {
+    mgl_lost("glNewList");
     CTX;
     struct mgl_ffp *f = ctx->ffp;
     if (!list) {

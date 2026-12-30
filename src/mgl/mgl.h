@@ -962,6 +962,7 @@ struct mgl_program *mgl_arb_stage_program(struct mgl_ctx *ctx, int stage);
 
 void mgl_watch_memory(struct mgl_share *share, int leaves);
 void mgl_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
+void mgl_lost(const char *name); /* notes the first call that has no context */
 void mgl_dump_failed(const char *text, const char *kind, const char *error);
 void mgl_dump_source(const char *kind, GLuint name, const char *extension, const char *text, size_t size);
 
