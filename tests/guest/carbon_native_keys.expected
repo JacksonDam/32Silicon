@@ -1,0 +1,8 @@
+content click 1, shift 1
+content click 2, shift 1
+command yes 
+command no  
+command look
+command quit
+quit, 0 of the keys were not commands
+done

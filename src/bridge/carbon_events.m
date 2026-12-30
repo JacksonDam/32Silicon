@@ -249,18 +249,23 @@ static size_t coerced_param(uint32_t from, uint32_t size, const uint8_t *bytes, 
     return (size_t)length;
 }
 
+static int synthesized_param(struct cevent *e, uint32_t name, uint32_t desired, uint8_t *out, size_t *length,
+                             uint32_t *type);
+
 int carbon_event_get_param(uint32_t event, uint32_t name, uint32_t type, uint32_t size, void *out)
 {
     struct cevent *e = event_for(event);
     struct cparam *p = e ? find_param(e, name) : NULL;
-    if (!p) return 0;
-    uint8_t other[16];
-    const uint8_t *bytes = p->bytes;
-    size_t length = p->size, changed = coerced_param(p->type, p->size, p->bytes, type, other);
+    uint8_t made[64], other[16];
+    const uint8_t *bytes = p ? p->bytes : made;
+    size_t length = p ? p->size : 0;
+    uint32_t from = p ? p->type : type;
+    if (!e || (!p && !synthesized_param(e, name, type, made, &length, &from))) return 0;
+    size_t changed = coerced_param(from, (uint32_t)length, bytes, type, other);
     if (changed) {
         bytes = other;
         length = changed;
-    } else if (type != typeWildCard && p->type != type && p->size != size) {
+    } else if (type != typeWildCard && from != type && length != size) {
         return 0;
     }
     memcpy(out, bytes, length < size ? length : size);
