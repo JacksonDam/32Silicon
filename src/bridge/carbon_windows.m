@@ -656,8 +656,48 @@ void carbon_script_key_change(int key)
     suspend_active(!key);
 }
 
+static int host_inactive;
+
+static int in_class_group(struct cwindow *w, int which)
+{
+    for (struct cgroup *g = w->group; g; g = g->parent) {
+        if (g == class_groups[which]) return 1;
+        if (g->has_level) return 0;
+    }
+    return 0;
+}
+
+/* Dialogs and help tags belong over floating panels. They get a level above the panels only while there are some and
+   the program is active, because such a window also covers those of other programs. */
+static void host_raise_dialogs(void)
+{
+    if (s32_headless()) return;
+    struct cwindow **order;
+    int n = window_order(&order), raise = 0, was_syncing = host_syncing;
+    NSWindow *top = nil;
+    for (int k = 0; k < n; ++k) {
+        struct cwindow *o = order[k];
+        if (!o->visible || !o->ns || ![o->ns isVisible]) continue;
+        if ([o->ns level] == NSFloatingWindowLevel) raise = !host_inactive;
+        else if (!top && !in_class_group(o, GROUP_MODAL) && !in_class_group(o, GROUP_HELP)) top = o->ns;
+    }
+    host_syncing = 1;
+    for (int k = n - 1; k >= 0; --k) {
+        struct cwindow *o = order[k];
+        int modal = in_class_group(o, GROUP_MODAL);
+        if (!o->visible || !o->ns || ![o->ns isVisible] || (!modal && !in_class_group(o, GROUP_HELP))) continue;
+        NSInteger level = !raise ? NSNormalWindowLevel : modal ? NSModalPanelWindowLevel : CGWindowLevelForKey(kCGHelpWindowLevelKey);
+        if ([o->ns level] == level) continue;
+        [o->ns setLevel:level];
+        if (!raise && top) [o->ns orderWindow:NSWindowAbove relativeTo:[top windowNumber]];
+    }
+    host_syncing = was_syncing;
+    free(order);
+}
+
 static void host_ordered(void)
 {
+    host_raise_dialogs();
     host_syncing = 0;
     s32_display_check_cover();
 }
@@ -5851,13 +5891,17 @@ static void full_screen_step(NSWindow *window, uint32_t kind)
 - (void)applicationDidBecomeActive:(NSNotification *)note
 {
     (void)note;
+    host_inactive = 0;
     suspend_floaters(0);
+    host_raise_dialogs();
     post_front_switched(1);
     carbon_app_activated();
 }
 - (void)applicationDidResignActive:(NSNotification *)note
 {
     (void)note;
+    host_inactive = 1;
+    host_raise_dialogs();
     suspend_floaters(1);
     carbon_post_application_event(kEventAppDeactivated);
     post_front_switched(0);
