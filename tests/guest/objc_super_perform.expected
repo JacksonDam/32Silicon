@@ -3,6 +3,7 @@ setSecond: two
 nothing given
 a and b
 forwarded setFourth: four
+600 seven
 NSInvalidArgumentException
 forwarded setFifth: five
 forwarded setFifth: direct

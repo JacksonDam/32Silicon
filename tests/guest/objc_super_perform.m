@@ -30,14 +30,22 @@
 - (id)performSelector:(SEL)sel withObject:(id)value withObject:(id)more { return [super performSelector:sel withObject:value withObject:more]; }
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)sel
 {
+    if (sel == @selector(sixth)) return [NSMethodSignature signatureWithObjCTypes:"i@:"];
+    if (sel == @selector(seventh)) return [NSMethodSignature signatureWithObjCTypes:"@@:"];
     if (sel == @selector(setFourth:) || sel == @selector(setFifth:)) return [NSMethodSignature signatureWithObjCTypes:"v@:@"];
     return [super methodSignatureForSelector:sel];
 }
 - (void)forwardInvocation:(NSInvocation *)invocation
 {
     id value = nil;
+    int six = 600;
+    if ([invocation selector] == @selector(sixth) || [invocation selector] == @selector(seventh)) {
+        value = @"seven";
+        [invocation setReturnValue:[invocation selector] == @selector(sixth) ? (void *)&six : (void *)&value];
+        return;
+    }
     [invocation getArgument:&value atIndex:2];
-    printf("forwarded %s %s\n", [NSStringFromSelector([invocation selector]) UTF8String], [value UTF8String]);
+    if ([value length]) printf("forwarded %s %s\n", [NSStringFromSelector([invocation selector]) UTF8String], [value UTF8String]);
 }
 @end
 
@@ -61,7 +69,14 @@ int main(void)
     [k performSelector:@selector(setSecond:) withObject:@"two"];
     printf("%s\n", [[k performSelector:@selector(none)] UTF8String]);
     printf("%s\n", [[k performSelector:@selector(two:more:) withObject:@"a" withObject:@"b"] UTF8String]);
-    [k performSelector:@selector(setFourth:) withObject:@"four"];
+    for (int i = 0; i < 200; ++i) [k performSelector:@selector(setFourth:) withObject:i ? @"" : @"four"];
+    printf("%d %s\n", (int)(long)[k performSelector:@selector(sixth)], [[k performSelector:@selector(seventh)] UTF8String]);
+    NSView *view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 10, 10)];
+    for (int i = 0; i < 200; ++i) {
+        [view performSelector:@selector(display)];
+        [view performSelector:@selector(setNeedsDisplay:) withObject:nil];
+        [view performSelector:@selector(removeFromSuperview)];
+    }
     @try {
         [k performSelector:@selector(setThird:) withObject:@"three"];
     } @catch (NSException *e) {

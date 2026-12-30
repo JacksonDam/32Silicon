@@ -2374,6 +2374,26 @@ static int send_past_outlet_setter(struct gcall *c, id target, Class cls, SEL se
     return 1;
 }
 
+/* the result is what the called method declares: a method without one leaves anything in the register */
+static int perform_by_host(struct gcall *c, const struct plan *p, const struct plan *other, id target, Class start, SEL sel, uint32_t args)
+{
+    if (!other || *otype_skip_qualifiers(other->ret.htype) == '@') return 0;
+    struct plan like = *p;
+    like.ret = other->ret;
+    like.ret_kind = other->ret_kind == R_INT ? R_INT : R_VOID;
+    like.ret_hleaf = other->ret_hleaf;
+    like.ret_gleaf = other->ret_gleaf;
+    like.ret_alignment = other->ret_alignment;
+    like.ret_cgl = other->ret_cgl;
+    like.ret_cf = other->ret_cf;
+    like.simple = p->simple && (like.ret_kind == R_VOID || other->simple);
+    like.fresh = NULL;
+    like.adopt = NULL;
+    c->eax = 0;
+    call_host(c, &like, target, start, sel, args, 0, 0, nil);
+    return 1;
+}
+
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
 {
@@ -2661,9 +2681,10 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         if (inner && send_past_outlet_setter(c, target, object_getClass(target), inner, args + 4)) return 1;
         struct plan *other = inner ? plan_for(object_getClass(target), inner, target) : NULL;
         int places = other && (other->special == SP_PLACE || other->special == SP_PLACE_ORDER);
-        if (!other || (other->special && !places) || other->nargs != p->special_arg) return 0;
+        if (!other || (other->special && !places) || other->nargs != p->special_arg)
+            return perform_by_host(c, p, other, target, start, sel, args);
         for (int i = 0; i < other->nargs; ++i)
-            if (other->args[i].gsize != 4) return 0;
+            if (other->args[i].gsize != 4) return perform_by_host(c, p, other, target, start, sel, args);
         if (!pthread_main_np() && changes_windows(inner) && is_window(target)) {
             call_on_main(c, other, target, Nil, inner, args + 4, hidden, 0);
         } else {
