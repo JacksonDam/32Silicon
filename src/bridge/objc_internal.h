@@ -68,6 +68,7 @@ struct gmethod {
     char *host_types;
     void *plan;
     struct gclass *owner;
+    int replaces; /* the system's class answered the message already */
 };
 
 struct gprops {
@@ -162,6 +163,7 @@ void objc_implementation_changed(struct gmethod *m, uint32_t old);
 void objc_register_protocol(uint32_t protocol);
 uint32_t objc_lookup_imp(uint32_t self, uint32_t gsel, int stret);
 struct gmethod *objc_host_category_find(id object, uint32_t gsel, int class_method);
+struct gmethod *objc_host_method(Class cls, uint32_t gsel);
 struct gclass *objc_host_category_record(Class cls, int create);
 void objc_install_method(Class target, struct gmethod *method, Class parent, int replace);
 void objc_throw_to_guest(struct gcall *c, id exception);

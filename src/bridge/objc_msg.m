@@ -2276,7 +2276,9 @@ static void surface_redraw(id target, const NSRect *rect)
     if ([target isKindOfClass:[NSView class]] && s32_window_has_surface([target window])) {
         uint32_t unused = 0;
         SEL draw = @selector(drawRect:);
-        if (!guest_method_for(target, draw, &unused) && objc_native_imp(target, draw) != [NSView instanceMethodForSelector:draw]) {
+        struct gmethod *m = guest_method_for(target, draw, &unused);
+        if (m && m->replaces) m = objc_host_method(object_getClass(target), m->sel);
+        if (!m && objc_native_imp(target, draw) != [NSView instanceMethodForSelector:draw]) {
             s32_window_surface_uncover(target, rect);
             return;
         }
@@ -2466,10 +2468,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         struct gclass *g = gclass_at(self);
         struct gmethod *m = g && !g->meta ? gclass_find(g, gsel) : NULL;
         if (!m && object_isClass(target)) {
-            for (Class k = (Class)target; k && !m; k = class_getSuperclass(k)) {
-                struct gclass *cat = objc_host_category_record(k, 0);
-                m = cat ? gclass_find_own(cat, gsel) : NULL;
-            }
+            m = objc_host_method((Class)target, gsel);
         }
         if (m) R32(c, m->imp);
         else R32(c, object_isClass(target) ? class_forwarder((Class)target, sel_host(gsel)) : forwarders[0]);
@@ -2849,6 +2848,29 @@ struct original {
 };
 static struct umap original_of_stub;
 
+static struct original *original_at(uint32_t stub)
+{
+    uint64_t v = 0;
+    pthread_mutex_lock(&class_forwarders_lock);
+    umap_get(&original_of_stub, stub, &v);
+    pthread_mutex_unlock(&class_forwarders_lock);
+    return (struct original *)(uintptr_t)v;
+}
+
+/* the system's code when a method has it again, or that of another method of the system */
+static IMP original_code(uint32_t imp)
+{
+    struct original *o = imp >= STUB_BASE && imp < STUB_END ? original_at((imp - STUB_BASE) / STUB_SIZE) : NULL;
+    return o ? o->plan.original : NULL;
+}
+
+static int variadic(const struct plan *p)
+{
+    int kind = p->special;
+    return kind == SP_FORMAT || kind == SP_LIST || kind == SP_PAIRS || kind == SP_KEYED || kind == SP_GRADIENT || kind == SP_CODE_VALUES ||
+           (kind == SP_PREDICATE && p->special_arg2 < 0);
+}
+
 static int descends_from(Class cls, Class ancestor)
 {
     while (cls && cls != ancestor) cls = class_getSuperclass(cls);
@@ -2857,11 +2879,7 @@ static int descends_from(Class cls, Class ancestor)
 
 static void call_original(struct gcall *c, int stret)
 {
-    uint64_t v = 0;
-    pthread_mutex_lock(&class_forwarders_lock);
-    umap_get(&original_of_stub, c->id, &v);
-    pthread_mutex_unlock(&class_forwarders_lock);
-    struct original *o = (struct original *)(uintptr_t)v;
+    struct original *o = original_at(c->id);
     uint32_t hidden = stret ? A(c, 0) : 0, self = A(c, stret ? 1 : 0), args = c->sp + 4 + 4 * (stret ? 3 : 2);
     id target = self ? objc_from_guest(self) : nil;
     if (!o || !target || !descends_from(object_getClass(target), o->cls)) {
@@ -2874,7 +2892,7 @@ static void call_original(struct gcall *c, int stret)
     }
     struct plan *p = &o->plan;
     int kind = p->special;
-    if ((kind == SP_FORMAT || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP) &&
+    if ((variadic(p) || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP) &&
         handle_special(c, p, target, Nil, o->sel, self, args, hidden, stret)) return;
     if (p->changes_windows && !pthread_main_np() && is_window(target)) {
         call_on_main(c, p, target, Nil, o->sel, args, hidden, stret);
@@ -2965,6 +2983,24 @@ static struct gmethod *inherited_category_method(struct gclass *g, uint32_t gsel
     return NULL;
 }
 
+/* The method of the program that a message to a class of the system reaches. One that stands in for the system's code is
+   not reached past a class that has other code for the message. */
+struct gmethod *objc_host_method(Class cls, uint32_t gsel)
+{
+    if (!objc_host_categories_exist()) return NULL;
+    for (Class k = cls; k; k = class_getSuperclass(k)) {
+        struct gclass *category = objc_host_category_record(k, 0);
+        struct gmethod *m = category ? gclass_find_own(category, gsel) : NULL;
+        if (!m) continue;
+        for (Class below = cls; m->replaces && below != k; below = class_getSuperclass(below)) {
+            IMP imp = own_imp(below, sel_host(gsel));
+            if (imp && !our_imp(imp)) return NULL;
+        }
+        return m;
+    }
+    return NULL;
+}
+
 uint32_t objc_lookup_imp(uint32_t self, uint32_t gsel, int stret)
 {
     uint32_t raw = gsel, isa = 0;
@@ -3011,7 +3047,7 @@ uint32_t objc_lookup_imp(uint32_t self, uint32_t gsel, int stret)
         Class cls = object_getClass(object);
         struct host_entry *e = t && stable ? &t->hosts[send_slot((uint32_t)((uintptr_t)cls >> 3), raw, HOST_SLOTS)] : NULL;
         if (e && e->cls == cls && e->sel == raw) return e->method ? e->method->imp : forwarders[stret ? 1 : 0];
-        struct gmethod *m = objc_host_category_find(object, gsel, 0);
+        struct gmethod *m = objc_host_method(cls, gsel);
         if (e && t->generation == generation && __atomic_load_n(&objc_cache_generation, __ATOMIC_ACQUIRE) == generation) {
             e->cls = cls;
             e->sel = raw;
@@ -3053,11 +3089,8 @@ static uint32_t lookup_super(uint32_t super_struct, uint32_t gsel, int stret)
         host = g->native;
     } else {
         host = objc_class_host(start);
-        for (Class k = host; k && objc_host_categories_exist(); k = class_getSuperclass(k)) {
-            struct gclass *cat = objc_host_category_record(k, 0);
-            struct gmethod *m = cat ? gclass_find_own(cat, gsel) : NULL;
-            if (m) return m->imp;
-        }
+        struct gmethod *m = objc_host_method(host, gsel);
+        if (m) return m->imp;
     }
     pending_super = host;
     return super_forwarders[stret ? 1 : 0];
@@ -3663,7 +3696,7 @@ static NSUInteger shadow_enumerate(id self, SEL _cmd, NSFastEnumerationState *st
 {
     uint32_t gself = 0;
     struct gmethod *m = guest_method_for(self, _cmd, &gself);
-    if (!m) {
+    if (!m || original_code(m->imp)) {
         IMP imp = objc_native_imp(self, _cmd);
         return imp ? ((NSUInteger(*)(id, SEL, NSFastEnumerationState *, id __unsafe_unretained *, NSUInteger))imp)(self, _cmd, state, buffer, length) : 0;
     }
@@ -3682,6 +3715,46 @@ static NSUInteger shadow_enumerate(id self, SEL _cmd, NSFastEnumerationState *st
     state->itemsPtr = out;
     gfree(gstate);
     return n;
+}
+
+static void call_drawing(struct hplan *p, struct gmethod *m, uint32_t gself, id self, SEL sel, void **args, void *hret)
+{
+    if (sel != @selector(drawRect:) || ![self isKindOfClass:[NSView class]]) {
+        call_guest_method(p, m, gself, args, hret);
+        return;
+    }
+    uint32_t unused = 0;
+    struct s32_drawing draws = {0};
+    if (p->nargs == 1) {
+        s32_window_surface_view_draws(self, *(NSRect *)args[0]);
+        s32_drawing_begin(&draws, self);
+    }
+    int bracket = focus_bracket != self && guest_method_for(self, @selector(lockFocus), &unused);
+    id outer = focus_bracket;
+    if (bracket) {
+        static Class logged;
+        if (logged != object_getClass(self)) {
+            logged = object_getClass(self);
+            s32_debug("appkit: %s overrides lockFocus; it gets lockFocus and unlockFocus around drawRect:, as on 10.6",
+                      object_getClassName(self));
+        }
+        focus_bracket = self;
+        ((void (*)(id, SEL))objc_msgSend)(self, @selector(lockFocus));
+    }
+    if (draws.view) {
+        @try {
+            call_guest_method(p, m, gself, args, hret);
+        } @finally {
+            s32_drawing_end(&draws);
+        }
+    } else {
+        call_guest_method(p, m, gself, args, hret);
+    }
+    if (bracket) {
+        if (guest_method_for(self, @selector(unlockFocus), &unused))
+            ((void (*)(id, SEL))objc_msgSend)(self, @selector(unlockFocus));
+        focus_bracket = outer;
+    }
 }
 
 static void shadow_forward_invocation(id self, SEL _cmd, NSInvocation *invocation)
@@ -3724,39 +3797,7 @@ static void shadow_forward_invocation(id self, SEL _cmd, NSInvocation *invocatio
     }
     NSUInteger length = [signature methodReturnLength];
     void *hret = calloc(1, length + 16);
-    uint32_t unused = 0;
-    struct s32_drawing draws = {0};
-    if (sel == @selector(drawRect:) && p->nargs == 1 && [self isKindOfClass:[NSView class]]) {
-        s32_window_surface_view_draws(self, *(NSRect *)args[0]);
-        s32_drawing_begin(&draws, self);
-    }
-    int bracket = sel == @selector(drawRect:) && focus_bracket != self && [self isKindOfClass:[NSView class]] &&
-                  guest_method_for(self, @selector(lockFocus), &unused);
-    id outer = focus_bracket;
-    if (bracket) {
-        static Class logged;
-        if (logged != object_getClass(self)) {
-            logged = object_getClass(self);
-            s32_debug("appkit: %s overrides lockFocus; it gets lockFocus and unlockFocus around drawRect:, as on 10.6",
-                      object_getClassName(self));
-        }
-        focus_bracket = self;
-        ((void (*)(id, SEL))objc_msgSend)(self, @selector(lockFocus));
-    }
-    if (draws.view) {
-        @try {
-            call_guest_method(p, m, gself, args, hret);
-        } @finally {
-            s32_drawing_end(&draws);
-        }
-    } else {
-        call_guest_method(p, m, gself, args, hret);
-    }
-    if (bracket) {
-        if (guest_method_for(self, @selector(unlockFocus), &unused))
-            ((void (*)(id, SEL))objc_msgSend)(self, @selector(unlockFocus));
-        focus_bracket = outer;
-    }
+    call_drawing(p, m, gself, self, sel, args, hret);
     if (length) [invocation setReturnValue:hret];
     free(hret);
     free(storage);
@@ -4113,6 +4154,76 @@ static IMP setter_imp(SEL sel, const char *types)
     return (IMP)code;
 }
 
+struct replacement {
+    struct gmethod *method;
+    Class cls;
+    SEL sel;
+};
+
+/* the code of a system method that the program has replaced, as the system calls it: in this class, whatever the classes
+   below it have for the message */
+static void replaced_call(ffi_cif *cif, void *ret, void **args, void *data)
+{
+    const struct replacement *r = data;
+    struct gmethod *m = r->method;
+    id self = *(id *)args[0];
+    struct hplan *p = hplan_for(m);
+    IMP code = original_code(m->imp);
+    if (!code && (objc_is_forwarder(m->imp) || (s32_mode_placed && s32_mode_hides(self, r->sel, p->nargs == 1 && p->hleaf[0] == '@' ? *(id *)args[2] : nil)))) {
+        code = original_for(r->cls, r->sel);
+        if (!code) code = class_getMethodImplementation(class_getSuperclass(r->cls), r->sel);
+    }
+    if (code) {
+        ffi_call(cif, FFI_FN(code), ret, args);
+        return;
+    }
+    if (objc_trace) fprintf(stderr, "32silicon: objc: host calls guest -[%s %s]\n", object_getClassName(self), sel_getName(r->sel));
+    uint32_t gself = object_isClass(self) ? objc_mirror((Class)self) : twin_guest(self);
+    if (!gself) gself = objc_to_guest(self);
+    const unsigned short kind = cif->rtype->type;
+    uint64_t room[8] = {0}, *out = cif->rtype->size > sizeof(room) ? calloc(1, cif->rtype->size) : room;
+    call_drawing(p, m, gself, self, r->sel, args + 2, out);
+    if (kind == FFI_TYPE_STRUCT || kind == FFI_TYPE_FLOAT || kind == FFI_TYPE_DOUBLE || kind == FFI_TYPE_LONGDOUBLE)
+        memcpy(ret, out, cif->rtype->size);
+    else if (kind != FFI_TYPE_VOID) *(ffi_arg *)ret = (ffi_arg)host_code_word(p->hret_code, out);
+    if (out != room) free(out);
+}
+
+/* NULL for a method with a union, or one that the program forwards */
+static IMP replaced_imp(Class cls, struct gmethod *m, SEL sel)
+{
+    const char *parts[48];
+    int count = objc_is_forwarder(m->imp) ? 0 : otype_method_args(m->host_types, parts, 48);
+    if (count < 3) return NULL;
+    ffi_cif *cif = calloc(1, sizeof(*cif));
+    ffi_type **list = calloc((size_t)count, sizeof(*list));
+    for (int k = 0; k < count; ++k) {
+        char type[1024];
+        const char *t = type;
+        otype_copy(parts[k], type, sizeof(type));
+        pack_bit_fields(type);
+        list[k] = k && *otype_skip_qualifiers(t) == '[' ? &ffi_type_pointer : ffi_for(&t);
+        if (!list[k]) count = 0;
+    }
+    void *code = NULL;
+    ffi_closure *closure = NULL;
+    struct replacement *r = calloc(1, sizeof(*r));
+    *r = (struct replacement){m, cls, sel};
+    if (count && ffi_prep_cif(cif, FFI_DEFAULT_ABI, (unsigned)count - 1, list[0], list + 1) == FFI_OK)
+        closure = ffi_closure_alloc(sizeof(*closure), &code);
+    if (closure && ffi_prep_closure_loc(closure, cif, replaced_call, r, code) == FFI_OK) {
+        s32_rlock_lock(&objc_lock);
+        umap_put(&setter_imp_set, (uintptr_t)code, 1);
+        s32_rlock_unlock(&objc_lock);
+        return (IMP)code;
+    }
+    if (closure) ffi_closure_free(closure);
+    free(list);
+    free(cif);
+    free(r);
+    return NULL;
+}
+
 static int is_setter_imp(IMP imp)
 {
     s32_rlock_lock(&objc_lock);
@@ -4267,6 +4378,16 @@ void objc_install_method(Class target, struct gmethod *m, Class parent, int repl
     if (setter) {
         imp = setter;
         simple = 1;
+    }
+    if (m->replaces) {
+        /* the system's callers would lose the arguments that follow the named ones */
+        struct plan *p = plan_for(target, sel, nil);
+        if (p && variadic(p)) return;
+        IMP code = imp == (IMP)shadow_enumerate ? NULL : replaced_imp(target, m, sel);
+        if (code) {
+            imp = code;
+            simple = 1;
+        }
     }
     if (!shadow) {
         IMP own = own_imp(target, sel);

@@ -898,12 +898,14 @@ struct gmethod *objc_host_category_find(id object, uint32_t gsel, int class_meth
 {
     if (!object || !objc_host_categories_exist()) return NULL;
     (void)class_method;
+    struct gmethod *replacing = NULL;
     for (Class c = object_getClass(object); c; c = class_getSuperclass(c)) {
         struct gclass *g = objc_host_category_record(c, 0);
         struct gmethod *m = g ? gclass_find_own(g, gsel) : NULL;
-        if (m) return m;
+        if (m && !m->replaces) return m;
+        if (!replacing) replacing = m;
     }
-    return NULL;
+    return replacing;
 }
 
 static struct gmethod *add_method(struct gclass *cls, uint32_t entry)
@@ -1300,11 +1302,8 @@ static uint32_t method_for(uint32_t cls, uint32_t gsel)
     Class host = objc_class_host(cls);
     if (!host && g) host = g->native;
     if (!host) return 0;
-    for (Class c = host; c; c = class_getSuperclass(c)) {
-        struct gclass *cat = objc_host_category_record(c, 0);
-        struct gmethod *m = cat ? gclass_find_own(cat, gsel) : NULL;
-        if (m) return m->entry;
-    }
+    struct gmethod *m = objc_host_method(host, gsel);
+    if (m) return m->entry;
     return host_method_mirror(host, class_getInstanceMethod(host, sel_host(gsel)), gsel);
 }
 
@@ -1707,10 +1706,12 @@ int objc_add_method(uint32_t cls, uint32_t gsel, uint32_t imp, uint32_t types, i
         return replace;
     }
     Method replaced = NULL;
+    int replaces = 0;
     if (host) {
         SEL sel = sel_host(gsel);
         Class parent = class_getSuperclass(host);
         replaced = class_getInstanceMethod(host, sel);
+        replaces = replaced != NULL;
         if (parent && replaced == class_getInstanceMethod(parent, sel)) replaced = NULL;
     }
     if (replaced && !replace) {
@@ -1732,6 +1733,7 @@ int objc_add_method(uint32_t cls, uint32_t gsel, uint32_t imp, uint32_t types, i
     m->imp = imp;
     m->entry = entry;
     m->owner = g;
+    m->replaces = replaces;
     umap_put(&g->methods, gsel, (uintptr_t)m);
     s32_rlock_unlock(&objc_lock);
     Class target = host ? host : g->shadow;

@@ -1,0 +1,17 @@
+array 1, number 5, string 12 apples: hits 0
+object 1, from the system 1, panel panel: <: hits 3
+different code 1, 1
+the lamp's is the replacement 1
+equal strings 1, numbers 1: hits 0
+found 0, lamp 1: hits 1
+length 9: hits 0
+cell size the same 1: hits 1
+button 1 1, 60, from the system 2 2, 70
+slider 0 1, 70
+panel, 0 1, 70
+put back 0 1, 80
+float 2.50, enabled 0, then 1, short -7: hits 3
+raised Refused, no 5
+3 and 1.5!, old 3 and 1.5: hits 1
+1 1
+list a+b+c
