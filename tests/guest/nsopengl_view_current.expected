@@ -18,4 +18,6 @@ hidden view
   window shown: none
 view freed while its context is current
   window shown: the view's
-  another window shown: the view's
+  freed: 1
+  window shown: the view's
+  freed: 1

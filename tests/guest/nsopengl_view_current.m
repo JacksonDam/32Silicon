@@ -10,9 +10,16 @@
 
 /* On Mac OS X an OpenGL view's context is current once the view was drawn, and stays so: its lockFocus makes it current. Many
    games load their textures right after they have shown their window, and never make the context current. */
+static int freed;
+
 @interface Plain : NSOpenGLView
 @end
 @implementation Plain
+- (void)dealloc
+{
+    ++freed;
+    [super dealloc];
+}
 - (void)drawRect:(NSRect)rect
 {
 }
@@ -110,21 +117,23 @@ int main(void)
     finish(w);
 
     printf("view freed while its context is current\n");
-    w = window([Plain class]);
-    [w makeKeyAndOrderFront:nil];
-    spin();
-    say("window shown");
-    [view removeFromSuperview];
-    view = nil;
-    [w orderOut:nil];
-    [w release];
-    spin();
-    glFinish();
-    w = window([Plain class]);
-    [w makeKeyAndOrderFront:nil];
-    spin();
-    say("another window shown");
-    finish(w);
+    for (int k = 0; k < 2; ++k) {
+        NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
+        freed = 0;
+        w = window([Plain class]);
+        [w makeKeyAndOrderFront:nil];
+        spin();
+        say("window shown");
+        [view removeFromSuperview];
+        [[view openGLContext] setView:nil];
+        view = nil;
+        [w orderOut:nil];
+        [w release];
+        [inner drain];
+        spin();
+        printf("  freed: %d\n", freed);
+        glFinish();
+    }
 
     [other release];
     [format release];
