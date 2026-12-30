@@ -1,0 +1,5 @@
+set 0
+kill: 1 call, on it 1, flags 1
+raise: 2 calls, on it 1
+one in another: 4 calls, on it 1
+a timer: 6 calls, on it 1, now 0

@@ -235,13 +235,38 @@ static int take_handler(int sig, struct gsig *out)
     return 1;
 }
 
+static __thread uint32_t alt_sp, alt_size, alt_flags = G_SS_DISABLE;
+
+static int on_alternate_stack(uint32_t esp)
+{
+    return !(alt_flags & G_SS_DISABLE) && esp > alt_sp && esp - alt_sp <= alt_size;
+}
+
+static int stack_room(uint32_t low, uint32_t high)
+{
+    if (low < GMEM_PAGE || low > high) return 0;
+    for (uint32_t page = low & ~(uint32_t)(GMEM_PAGE - 1); page < high; page += GMEM_PAGE) {
+        int prot = gmem_page_prot(page);
+        if (prot < 0 || !(prot & GPROT_W)) return 0;
+    }
+    return 1;
+}
+
+/* where a handler's frame goes for a thread that is at esp */
+static uint32_t stack_for(const struct gsig *h, uint32_t esp)
+{
+    if (!(h->flags & G_SA_ONSTACK) || (alt_flags & G_SS_DISABLE) || on_alternate_stack(esp) || !stack_room(alt_sp, alt_sp + alt_size)) return esp;
+    return alt_sp + alt_size;
+}
+
 static void run_handler(struct gthread *t, int sig)
 {
     struct gsig h;
     if (!take_handler(sig, &h)) return;
     __atomic_store_n(&reroutes[sig], 0, __ATOMIC_RELAXED);
-    uint32_t old = t->sig_mask;
+    const uint32_t old = t->sig_mask, sp = t->sp;
     set_thread_mask(t, old | h.mask | ((h.flags & G_SA_NODEFER) ? 0 : bit(sig)));
+    t->sp = stack_for(&h, sp);
     if (h.flags & G_SA_SIGINFO) {
         uint32_t block = gcalloc(1, INFO_SIZE + UC_SIZE + MC_SIZE);
         write_info(block, sig);
@@ -253,6 +278,7 @@ static void run_handler(struct gthread *t, int sig)
         uint32_t arg = (uint32_t)sig;
         cpu_call(h.handler, &arg, 1);
     }
+    t->sp = sp;
     set_thread_mask(t, old);
 }
 
@@ -297,7 +323,7 @@ void s32_signal_inject(struct gthread *t, uint32_t regs[8], uint32_t *eip, uint3
     if (!take_handler(sig, &h)) return;
     __atomic_store_n(&reroutes[sig], 0, __ATOMIC_RELAXED);
     uint32_t esp = regs[4];
-    uint32_t area = (esp - AREA_SIZE - 64) & ~15u;
+    uint32_t area = (stack_for(&h, esp) - AREA_SIZE - 64) & ~15u;
     uint32_t frame = area - 20;
     uint32_t old = t->sig_mask;
     gw32(area, *eip);
@@ -318,23 +344,6 @@ void s32_signal_inject(struct gthread *t, uint32_t regs[8], uint32_t *eip, uint3
     set_thread_mask(t, old | h.mask | ((h.flags & G_SA_NODEFER) ? 0 : bit(sig)));
     regs[4] = frame;
     *eip = h.handler;
-}
-
-static __thread uint32_t alt_sp, alt_size, alt_flags = G_SS_DISABLE;
-
-static int on_alternate_stack(uint32_t esp)
-{
-    return !(alt_flags & G_SS_DISABLE) && esp > alt_sp && esp - alt_sp <= alt_size;
-}
-
-static int stack_room(uint32_t low, uint32_t high)
-{
-    if (low < GMEM_PAGE || low > high) return 0;
-    for (uint32_t page = low & ~(uint32_t)(GMEM_PAGE - 1); page < high; page += GMEM_PAGE) {
-        int prot = gmem_page_prot(page);
-        if (prot < 0 || !(prot & GPROT_W)) return 0;
-    }
-    return 1;
 }
 
 /* The siginfo, ucontext and mcontext a fault's handler sees, on the stack it runs on. 0 when nothing handles it. */
