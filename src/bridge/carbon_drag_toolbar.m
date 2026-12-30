@@ -761,7 +761,12 @@ static struct window_extra *extra_of(struct cwindow *w)
 {
     struct ctoolbar *t = toolbar_of(self.toolbarRef);
     NSMutableArray *ids = [NSMutableArray array];
-    for (int k = 0; t && k < t->nitems; ++k) [ids addObject:[NSString stringWithFormat:@"%d", k]];
+    for (int k = 0; t && k < t->nitems; ++k) {
+        int standard = standard_identifier(((struct citem *)t->items[k]->family)->id);
+        if (standard == 1 || standard == 2) [ids addObject:NSToolbarSpaceItemIdentifier];
+        else if (standard == 3) [ids addObject:NSToolbarFlexibleSpaceItemIdentifier];
+        else [ids addObject:[NSString stringWithFormat:@"%d", k]];
+    }
     return ids;
 }
 - (NSArray *)toolbarDefaultItemIdentifiers:(NSToolbar *)toolbar { (void)toolbar; return [self identifiers]; }
@@ -809,6 +814,23 @@ static struct window_extra *extra_of(struct cwindow *w)
 }
 @end
 
+/* AppKit gives the room a toolbar takes or leaves to the content; Carbon keeps the content's size and moves it down or up. */
+static void change_host_toolbar(struct cwindow *w, NSToolbar *toolbar, int visible)
+{
+    NSRect sample = NSMakeRect(0, 0, 200, 200);
+    double before = NSHeight([w->ns frameRectForContentRect:sample]);
+    w->applying = 1;
+    if (toolbar != [w->ns toolbar]) [w->ns setToolbar:toolbar];
+    [toolbar setVisible:visible];
+    w->applying = 0;
+    int dy = (int)lround(NSHeight([w->ns frameRectForContentRect:sample]) - before);
+    int16_t r[4];
+    memcpy(r, w->guest, 8);
+    r[0] = (int16_t)(r[0] + dy);
+    r[2] = (int16_t)(r[2] + dy);
+    if (!carbon_window_set_bounds(w, r, 0)) carbon_window_apply_geometry(w);
+}
+
 static void attach_host_toolbar(struct cwindow *w)
 {
     struct window_extra *x = extra_of(w);
@@ -818,8 +840,7 @@ static void attach_host_toolbar(struct cwindow *w)
     bridge.windowRef = w->ref;
     NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:(NSString *)((struct ctoolbar *)x->toolbar->family)->id];
     [toolbar setDelegate:bridge];
-    [toolbar setVisible:x->toolbar_visible];
-    [w->ns setToolbar:toolbar];
+    change_host_toolbar(w, toolbar, x->toolbar_visible);
     [toolbar release];
 }
 
@@ -902,11 +923,15 @@ BRIDGE(b_ShowHideWindowToolbar)
     }
     if (show) ask_default_items(x->toolbar);
     x->toolbar_visible = show;
+    if (!s32_headless() && [w->ns toolbar]) {
+        change_host_toolbar(w, [w->ns toolbar], show);
+        R32(c, noErr);
+        return;
+    }
     int16_t r[4];
     memcpy(r, w->guest, 8);
     int dy = show ? TOOLBAR_HEIGHT : -TOOLBAR_HEIGHT;
-    if (s32_headless() || ![w->ns toolbar]) w->toolbar_height = show ? TOOLBAR_HEIGHT : 0;
-    else [[w->ns toolbar] setVisible:show];
+    w->toolbar_height = show ? TOOLBAR_HEIGHT : 0;
     r[0] = (int16_t)(r[0] + dy);
     r[2] = (int16_t)(r[2] + dy);
     carbon_window_set_bounds(w, r, 0);
