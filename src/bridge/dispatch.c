@@ -781,10 +781,11 @@ struct work_item {
 
 static struct work_item *items;
 static pthread_mutex_t items_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t item_invoke;
 
 static dispatch_block_t item_host(uint32_t guest)
 {
-    if (!guest || !__atomic_load_n(&items, __ATOMIC_ACQUIRE)) return NULL;
+    if (!guest || !__atomic_load_n(&items, __ATOMIC_ACQUIRE) || gr32(guest + 12) != item_invoke) return NULL;
     pthread_mutex_lock(&items_lock);
     struct work_item *i = items;
     while (i && i->guest != guest) i = i->next;
@@ -816,18 +817,18 @@ BRIDGE(b_item_dispose)
 /* consumes the host block */
 static uint32_t item_guest(dispatch_block_t host)
 {
-    static uint32_t descriptor, invoke, isa;
+    static uint32_t descriptor, isa;
     if (!host) return 0;
     pthread_mutex_lock(&items_lock);
     if (!descriptor) {
         isa = loader_lookup_global("__NSConcreteStackBlock");
-        invoke = bridge_callback(b_item_invoke, "dispatch_block invoke");
+        item_invoke = bridge_callback(b_item_invoke, "dispatch_block invoke");
         const uint32_t layout[4] = {0, 20, bridge_callback(b_item_copy, "dispatch_block copy"),
                                     bridge_callback(b_item_dispose, "dispatch_block dispose")};
         descriptor = gmemdup(layout, sizeof(layout));
     }
     pthread_mutex_unlock(&items_lock);
-    const uint32_t block[5] = {isa, 1u << 25, 0, invoke, descriptor};
+    const uint32_t block[5] = {isa, 1u << 25, 0, item_invoke, descriptor};
     const uint32_t made = gmemdup(block, sizeof(block));
     struct work_item *i = calloc(1, sizeof(*i));
     i->host = host;

@@ -1,0 +1,10 @@
+async: windows 2, other work 0
+after: windows 2, other work 0
+barrier async: windows 2, other work 0
+group async: windows 2, other work 0
+group notify: windows 2, other work 0
+after another item: windows 2, other work 0
+item in an item: windows 2, other work 0
+sync of a thread: windows 2, other work 0
+barrier sync of a thread: windows 2, other work 0
+other work in the end 1
