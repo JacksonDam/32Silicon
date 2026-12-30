@@ -53,8 +53,7 @@ static double screen_strip(NSScreen *screen)
     static int pretend = -1;
     if (pretend < 0) pretend = getenv("S32_CAMERA_STRIP") ? atoi(getenv("S32_CAMERA_STRIP")) : 0;
     if (pretend > 0) return [screen isEqual:[[NSScreen screens] firstObject]] ? pretend : 0;
-    if (s32_headless()) return 0;
-    if (@available(macOS 12.0, *)) return [screen safeAreaInsets].top;
+    if (@available(macOS 12.0, *)) return s32_headless() ? 0 : [screen safeAreaInsets].top;
     return 0;
 }
 
@@ -92,7 +91,7 @@ static void ensure_native(void)
     }
     native_mode.depth = 32;
     camera_strip = 0;
-    if (CGDisplayIsBuiltin(CGMainDisplayID()) || getenv("S32_CAMERA_STRIP")) {
+    if ((!s32_headless() && CGDisplayIsBuiltin(CGMainDisplayID())) || getenv("S32_CAMERA_STRIP")) {
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         camera_strip = floor(screen_strip([[NSScreen screens] firstObject]));
         [pool release];
