@@ -597,7 +597,7 @@ struct start_context {
     uint32_t stack_size;
     uint32_t id_at;
     int detached;
-    int suspended;
+    semaphore_t suspended; /* the new thread waits for it until it has been suspended */
     pthread_mutex_t lock;
     pthread_cond_t ready;
     int started;
@@ -667,51 +667,6 @@ static void thread_cancelled(void *opaque)
     thread_ended(t);
 }
 
-struct start_gate {
-    mach_port_t port;
-    int open;
-    int used;
-};
-
-static struct start_gate gates[64];
-static pthread_mutex_t gates_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t gates_changed = PTHREAD_COND_INITIALIZER;
-
-static struct start_gate *gate_add(mach_port_t port)
-{
-    struct start_gate *gate = NULL;
-    pthread_mutex_lock(&gates_lock);
-    for (int k = 0; k < 64 && !gate; ++k) {
-        if (!gates[k].used) gate = &gates[k];
-    }
-    if (gate) *gate = (struct start_gate){port, 0, 1};
-    pthread_mutex_unlock(&gates_lock);
-    return gate;
-}
-
-static void gate_wait(struct start_gate *gate)
-{
-    pthread_mutex_lock(&gates_lock);
-    while (!gate->open) pthread_cond_wait(&gates_changed, &gates_lock);
-    gate->used = 0;
-    pthread_mutex_unlock(&gates_lock);
-}
-
-static int gate_open(mach_port_t port)
-{
-    int found = 0;
-    pthread_mutex_lock(&gates_lock);
-    for (int k = 0; k < 64; ++k) {
-        if (gates[k].used && !gates[k].open && gates[k].port == port) {
-            gates[k].open = 1;
-            found = 1;
-        }
-    }
-    if (found) pthread_cond_broadcast(&gates_changed);
-    pthread_mutex_unlock(&gates_lock);
-    return found;
-}
-
 static void *thread_main(void *opaque)
 {
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
@@ -726,13 +681,16 @@ static void *thread_main(void *opaque)
     body_finished = context->finished;
     body_opaque = context->opaque;
     register_thread(t->tsd, context->detached);
-    struct start_gate *gate = context->suspended ? gate_add(pthread_mach_thread_np(pthread_self())) : NULL;
+    semaphore_t suspended = context->suspended;
     pthread_mutex_lock(&context->lock);
     if (context->id_at) gw32(context->id_at, t->tsd);
     context->started = 1;
     pthread_cond_signal(&context->ready);
     pthread_mutex_unlock(&context->lock);
-    if (gate) gate_wait(gate);
+    if (suspended) {
+        while (semaphore_wait(suspended) == KERN_ABORTED) {}
+        semaphore_destroy(mach_task_self(), suspended);
+    }
     uint32_t result;
     pthread_cleanup_push(thread_cancelled, t);
     result = run ? run(body_opaque) : (uint32_t)cpu_call(function, &argument, 1);
@@ -756,6 +714,12 @@ static int start_thread(struct start_context *context, pthread_t *host)
         pthread_mutex_lock(&context->lock);
         while (!context->started) pthread_cond_wait(&context->ready, &context->lock);
         pthread_mutex_unlock(&context->lock);
+        if (context->suspended) {
+            thread_suspend(pthread_mach_thread_np(*host));
+            semaphore_signal(context->suspended);
+        }
+    } else if (context->suspended) {
+        semaphore_destroy(mach_task_self(), context->suspended);
     }
     pthread_mutex_destroy(&context->lock);
     pthread_cond_destroy(&context->ready);
@@ -787,7 +751,11 @@ static void create_thread(struct gcall *c, int suspended)
     context->caller = c->ret;
     context->stack_size = stack_size;
     context->detached = detached;
-    context->suspended = suspended;
+    if (suspended && semaphore_create(mach_task_self(), &context->suspended, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS) {
+        free(context);
+        R32(c, EAGAIN);
+        return;
+    }
     context->id_at = A(c, 0);
     pthread_t host;
     R32(c, (uint32_t)start_thread(context, &host));
@@ -892,15 +860,7 @@ BRIDGE(b_exit)
     pthread_exit((void *)(uintptr_t)A(c, 0));
 }
 
-BRIDGE(b_thread_resume)
-{
-    mach_port_t port = A(c, 0);
-    if (gate_open(port)) {
-        R32(c, KERN_SUCCESS);
-        return;
-    }
-    R32(c, (uint32_t)thread_resume(port));
-}
+BRIDGE(b_thread_resume) { R32(c, (uint32_t)thread_resume(A(c, 0))); }
 
 BRIDGE(b_thread_suspend)
 {
@@ -920,7 +880,6 @@ BRIDGE(b_thread_terminate)
         gthread_detach();
         pthread_exit(NULL);
     }
-    gate_open(port);
     R32(c, (uint32_t)thread_terminate(port));
 }
 
