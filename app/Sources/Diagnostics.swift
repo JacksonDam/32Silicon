@@ -153,7 +153,9 @@ enum Diagnostics {
 
     private static func recordValue(_ record: URL, _ key: String) -> Any? {
         guard let data = try? Data(contentsOf: record) else { return nil }
-        return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?[key]
+        // records of 0.3 and older may hold bytes that aren't UTF-8
+        let text = Data(String(decoding: data, as: UTF8.self).utf8)
+        return (try? JSONSerialization.jsonObject(with: text) as? [String: Any])?[key]
     }
 
     private static func recordText(_ record: URL, _ key: String) -> String? {

@@ -12,6 +12,7 @@ int s32_log_in_file(void);
 void s32_log_write(const char *text);
 int s32_log_fd(void); /* 2, or another descriptor of the log when the program uses 2 for a file */
 FILE *s32_log_stream(void);
+int s32_utf8_length(const char *at); /* the bytes of the character there, 0 when it is none */
 void s32_debug(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void s32_note(const char *format, ...) __attribute__((format(printf, 1, 2))); /* only when the messages go to a file */
 void s32_warn(const char *format, ...) __attribute__((format(printf, 1, 2)));

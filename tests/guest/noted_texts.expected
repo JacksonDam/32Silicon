@@ -1,0 +1,9 @@
+the record is UTF-8
+threw the C++ exception std::runtime_error: Latin-1 L\\xf6we.dat, Mac Roman L\\x9awe.dat
+threw the C++ exception std::runtime_error: UTF-8 Löwe.dat, €, 😀
+threw the C++ exception std::runtime_error: none \\xc0\\xaf \\xe0\\x80\\x80 \\xed\\xa0\\x80 \\xf4\\x90\\x80\\x80 \\xff, half \\xe2\\x82
+threw the C++ exception std::runtime_error: \"quoted\" C:\\DATA\\ \u0009
+looked for /tmp/none ... whole
+threw the C++ exception std::runtime_error: /tmp/none ... whole
+threw the C++ exception std::runtime_error: x/tmp/none ... cut inside a character
+threw the C++ exception std::runtime_error: the end"

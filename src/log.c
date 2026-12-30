@@ -41,6 +41,32 @@ void s32_log_opened(const char *path)
 
 int s32_log_in_file(void) { return log_path[0] != 0; }
 
+int s32_utf8_length(const char *at)
+{
+    const unsigned char *p = (const unsigned char *)at;
+    int length = p[0] < 0x80 ? 1 : p[0] >= 0xc2 && p[0] < 0xe0 ? 2 : p[0] >= 0xe0 && p[0] < 0xf0 ? 3 : p[0] >= 0xf0 && p[0] < 0xf5 ? 4 : 0;
+    if ((p[0] == 0xe0 && p[1] < 0xa0) || (p[0] == 0xed && p[1] > 0x9f) || (p[0] == 0xf0 && p[1] < 0x90) || (p[0] == 0xf4 && p[1] > 0x8f)) return 0;
+    for (int k = 1; k < length; ++k)
+        if ((p[k] & 0xc0) != 0x80) return 0;
+    return length;
+}
+
+/* A program's texts may be in another encoding or cut inside a character. NULL when all of it can stay. */
+static char *readable(const char *text)
+{
+    const char *at = text;
+    for (int n; *at; at += n)
+        if (!(n = s32_utf8_length(at))) break;
+    char *out = *at ? malloc(4 * strlen(text) + 1) : NULL, *to = out;
+    if (!out) return NULL;
+    for (int n; *text; text += n ? n : 1) {
+        if ((n = s32_utf8_length(text))) memcpy(to, text, (size_t)n), to += n;
+        else to += snprintf(to, 5, "\\x%02x", (unsigned char)*text);
+    }
+    *to = 0;
+    return out;
+}
+
 /* A program may close descriptor 2 and get the number again for one of its files. */
 static int is_log(int fd)
 {
@@ -71,11 +97,14 @@ FILE *s32_log_stream(void)
 void s32_log_write(const char *text)
 {
     int saved = errno, fd = 2;
+    char *changed = readable(text);
+    if (changed) text = changed;
     int moved = !is_log(2);
     if (moved) fd = open(log_path, O_WRONLY | O_APPEND | O_CLOEXEC);
     ssize_t written = fd < 0 ? 0 : write(fd, text, strlen(text));
     (void)written;
     if (moved && fd >= 0) close(fd);
+    free(changed);
     errno = saved;
 }
 

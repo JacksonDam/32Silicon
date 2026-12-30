@@ -718,6 +718,31 @@ def check_ends(shop):
     print('reasons for an end passed')
 
 
+def check_diagnostics(shop):
+    """A program's crash reports are saved with its record, whatever bytes its texts hold."""
+    app = shop.app('Bytes', shop.build('bytes', '#include <stdio.h>\nint main(void) { return fopen("no folder/L\\xf6we.dat", "r") != NULL; }\n')).parent
+    shop.run(TOOL, '--patch', app)
+    del shop.env['S32_NO_LOG_FILE']
+    shop.run(app / 'Contents/MacOS/Game')
+    shop.env['S32_NO_LOG_FILE'] = '1'
+    logs, reports = shop.root / 'Library/Logs/32Silicon', shop.root / 'Library/Logs/DiagnosticReports'
+    record = logs / 'Bytes.record.json'
+    notes = json.loads(record.read_text())['notes']
+    if notes != ['looked for no folder/L\\xf6we.dat, which is not there']:
+        raise SystemExit(f'the record of a program with a Latin-1 text has the notes {notes}')
+    reports.mkdir()
+    (reports / 'Bytes.ips').write_text('{"bundleID": "example.s32.Bytes"}\n{}\n')
+    for data in (record.read_bytes(), record.read_bytes().replace(b'\\\\xf6', b'\xf6')):
+        record.write_bytes(data)
+        listed = shop.run(TOOL, '--diagnostics')
+        if 'Crash Reports/Bytes.ips' not in listed or 'Launch Records/Bytes.record.json' not in listed:
+            raise SystemExit(f'the diagnostics with the record {data} are\n{listed}')
+    for path in (reports / 'Bytes.ips', record, logs / 'Bytes.log'):
+        path.unlink()
+    reports.rmdir()
+    print('diagnostics passed')
+
+
 def check_broken(shop):
     """An app that lost a part of the patch says so in its log: it would seem to do nothing otherwise."""
     program = shop.build('broken', 'int main(void) { return 0; }\n')
@@ -1251,7 +1276,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken]
+    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

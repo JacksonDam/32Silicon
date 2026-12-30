@@ -545,9 +545,11 @@ static void put_string(FILE *f, const char *text)
 {
     fputc('"', f);
     for (const unsigned char *p = (const unsigned char *)text; *p; ++p) {
+        int length = s32_utf8_length((const char *)p);
         if (*p == '"' || *p == '\\') fprintf(f, "\\%c", *p);
         else if (*p < 0x20) fprintf(f, "\\u%04x", *p);
-        else fputc(*p, f);
+        else if (!length) fprintf(f, "\\\\x%02x", *p);
+        else fwrite(p, 1, (size_t)length, f), p += length - 1;
     }
     fputc('"', f);
 }
