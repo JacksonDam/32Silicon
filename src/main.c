@@ -17,6 +17,7 @@
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 #include <limits.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,7 +51,10 @@ void launch_log_to_file(const char *title, int helper)
     snprintf(path, sizeof(path), "%s/%s.log", directory, title);
     struct stat out;
     int read_by_another = helper && fstat(1, &out) == 0 && !S_ISCHR(out.st_mode);
-    if (!freopen(path, "a", stderr)) return;
+    int file = open(path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (file < 0) return;
+    dup2(file, 2);
+    if (file != 2) close(file);
     setvbuf(stderr, NULL, _IONBF, 0);
     s32_log_opened(path);
     if (read_by_another) return;
@@ -335,8 +339,16 @@ static int opened_from_finder(int launched)
     return setting ? atoi(setting) : getppid() == 1 && service && !strncmp(service, "application.", 12);
 }
 
+/* a Windows program of Wine's starts others with nothing but the variables of Windows */
+static void find_home(void)
+{
+    struct passwd *user = getenv("HOME") ? NULL : getpwuid(getuid());
+    if (user && user->pw_dir) setenv("HOME", user->pw_dir, 1);
+}
+
 int main(int argc, char **argv)
 {
+    find_home();
     const char *child_cpu = getenv("S32_CHILD_CPU");
     if (!child_cpu || strcmp(child_cpu, "compat32")) leave_rosetta(argv);
     child_cpu = take_setting("S32_CHILD_CPU");
