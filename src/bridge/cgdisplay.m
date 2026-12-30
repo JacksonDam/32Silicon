@@ -642,9 +642,11 @@ static NSRect picture_frame(void);
 /* The pointer cannot leave a real display, so a click beside the picture is one at its edge. */
 - (void)sendEvent:(NSEvent *)event
 {
-    static const NSEventMask buttons = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDown |
-                                       NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged;
-    NSWindow *game = buttons & NSEventMaskFromType([event type]) ? s32_display_game_window() : nil;
+    static const NSEventMask pointer = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDown |
+                                       NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged | NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp |
+                                       NSEventMaskOtherMouseDragged | NSEventMaskMouseMoved | NSEventMaskScrollWheel;
+    NSWindow *game = pointer & NSEventMaskFromType([event type]) ? s32_display_game_window() : nil;
+    if ([event type] == NSEventTypeMouseMoved && ![game acceptsMouseMovedEvents]) game = nil;
     if (!game) {
         [super sendEvent:event];
         return;
@@ -653,9 +655,26 @@ static NSRect picture_frame(void);
     NSPoint p = [self convertPointToScreen:[event locationInWindow]];
     p.x = fmax(NSMinX(in), fmin(p.x, NSMaxX(in) - 1));
     p.y = fmax(NSMinY(in) + 1, fmin(p.y, NSMaxY(in)));
-    [game sendEvent:[NSEvent mouseEventWithType:[event type] location:[game convertPointFromScreen:p] modifierFlags:[event modifierFlags]
-                                      timestamp:[event timestamp] windowNumber:[game windowNumber] context:nil eventNumber:[event eventNumber]
-                                     clickCount:[event clickCount] pressure:[event pressure]]];
+    p = [game convertPointFromScreen:p];
+    if ([event type] == NSEventTypeScrollWheel) {
+        NSView *content = [game contentView];
+        [[([content superview] ?: content) hitTest:p] scrollWheel:event];
+        return;
+    }
+    NSEvent *there = [NSEvent mouseEventWithType:[event type] location:p modifierFlags:[event modifierFlags] timestamp:[event timestamp]
+                                    windowNumber:[game windowNumber] context:nil eventNumber:[event eventNumber]
+                                      clickCount:[event clickCount] pressure:[event pressure]];
+    CGEventRef whole = CGEventCreateCopy([there CGEvent]);
+    if (whole) {
+        static const CGEventField kept[] = {kCGMouseEventDeltaX, kCGMouseEventDeltaY, kCGMouseEventButtonNumber};
+        for (int k = 0; k < 3; ++k) CGEventSetIntegerValueField(whole, kept[k], CGEventGetIntegerValueField([event CGEvent], kept[k]));
+        CGEventSetIntegerValueField(whole, kCGMouseEventWindowUnderMousePointer, [game windowNumber]);
+        CGEventSetIntegerValueField(whole, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, [game windowNumber]);
+        NSEvent *made = [NSEvent eventWithCGEvent:whole];
+        CFRelease(whole);
+        if ([made window] == game) there = made;
+    }
+    [game sendEvent:there];
 }
 @end
 
@@ -704,6 +723,7 @@ static NSWindow *black_window(void)
     [window setBackgroundColor:[NSColor blackColor]];
     [window setOpaque:YES];
     [window setHidesOnDeactivate:YES];
+    [window setAcceptsMouseMovedEvents:YES];
     [window setReleasedWhenClosed:NO];
     return window;
 }

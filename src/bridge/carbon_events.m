@@ -3,6 +3,7 @@
 #include "carbon_controls.h"
 #include "cf.h"
 #include "cgdisplay.h"
+#include "cocoa_display.h"
 
 #include "../log.h"
 
@@ -1726,7 +1727,7 @@ static void translate_native(NSEvent *ns)
     uint32_t window = 0;
     if (cls == kEventClassMouse) {
         struct cwindow *w = [ns window] ? carbon_window_for_ns([ns window]) : NULL;
-        if (!w && [ns window] && !s32_cgl_is_fullscreen_window([ns window])) return;
+        if (!w && [ns window] && !s32_cgl_is_fullscreen_window([ns window]) && !s32_display_is_shield([ns window])) return;
         double h, v;
         carbon_pointer_to_global(native_screen_point(ns), &h, &v);
         if (!w) {
