@@ -256,7 +256,7 @@ int s32_mode_answers(id target, SEL sel)
         NSEventType type = [(NSEvent *)target type];
         if (type == NSEventTypePeriodic) return 0;
         NSWindow *window = [(NSEvent *)target window];
-        return window ? state_of(window) || s32_cgl_is_fullscreen_window(window) : full && (from_mouse & NSEventMaskFromType(type)) != 0;
+        return window ? state_of(window) || s32_cgl_is_fullscreen_window(window) || s32_display_is_shield(window) : full && (from_mouse & NSEventMaskFromType(type)) != 0;
     }
     if ([target isKindOfClass:[NSWindow class]]) return state_of(target) || (switched && between_window_and_screen(sel));
     if (!s32_mode_placed || ![target isKindOfClass:[NSView class]]) return 0;
@@ -291,7 +291,7 @@ int s32_mode_answers(id target, SEL sel)
 - (NSWindow *)s32_modeWindow
 {
     NSWindow *window = [self window];
-    return s32_cgl_is_fullscreen_window(window) ? nil : window;
+    return s32_cgl_is_fullscreen_window(window) ? nil : s32_display_is_shield(window) ? s32_display_game_window() : window;
 }
 - (NSPoint)s32_modeLocationInWindow
 {

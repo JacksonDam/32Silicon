@@ -16,6 +16,7 @@ double s32_mode_scale(NSWindow *window);           /* how much larger than that 
 NSRect s32_screen_area(NSScreen *screen);          /* the part of it that is a program's screen */
 int s32_display_is_shield(NSWindow *window);
 int s32_display_covered_by(NSWindow *window);
+NSWindow *s32_display_game_window(void);           /* the one that covers the display, or nil */
 NSPoint s32_guest_screen_point(NSPoint host); /* on the display of the program's mode */
 NSPoint s32_host_screen_point(NSPoint guest);
 int s32_mode_window_fills(NSWindow *window); /* the screen of the mode the program switched to */

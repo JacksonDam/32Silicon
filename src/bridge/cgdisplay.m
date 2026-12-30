@@ -612,8 +612,28 @@ BRIDGE(b_CGDisplaySwitchToMode)
 @interface S32BlackWindow : NSWindow
 @end
 
+static NSRect picture_frame(void);
+
 @implementation S32BlackWindow
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
+/* The pointer cannot leave a real display, so a click beside the picture is one at its edge. */
+- (void)sendEvent:(NSEvent *)event
+{
+    static const NSEventMask buttons = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged | NSEventMaskRightMouseDown |
+                                       NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged;
+    NSWindow *game = buttons & NSEventMaskFromType([event type]) ? s32_display_game_window() : nil;
+    if (!game) {
+        [super sendEvent:event];
+        return;
+    }
+    NSRect in = picture_frame();
+    NSPoint p = [self convertPointToScreen:[event locationInWindow]];
+    p.x = fmax(NSMinX(in), fmin(p.x, NSMaxX(in) - 1));
+    p.y = fmax(NSMinY(in) + 1, fmin(p.y, NSMaxY(in)));
+    [game sendEvent:[NSEvent mouseEventWithType:[event type] location:[game convertPointFromScreen:p] modifierFlags:[event modifierFlags]
+                                      timestamp:[event timestamp] windowNumber:[game windowNumber] context:nil eventNumber:[event eventNumber]
+                                     clickCount:[event clickCount] pressure:[event pressure]]];
+}
 @end
 
 @interface S32MenuBarWatch : NSObject
@@ -742,6 +762,12 @@ static void show_shield(int on)
 int s32_display_covered_by(NSWindow *window)
 {
     return !s32_display_is_shield(window) && [window isVisible] && NSContainsRect(NSInsetRect([window frame], -1, -1), picture_frame());
+}
+
+NSWindow *s32_display_game_window(void)
+{
+    NSWindow *game = largest_window();
+    return game && s32_display_covered_by(game) ? game : nil;
 }
 
 /* The menu bar lies beside the camera, above the program's display. A game that covers its display wants that place black. */
