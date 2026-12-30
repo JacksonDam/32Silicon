@@ -407,7 +407,7 @@ void menu_set_key(struct mitem *it, uint16_t key)
         }
         return;
     }
-    it->key = reserved_key(key) ? 0 : key & 0xFF;
+    it->key = key & 0xFF;
 }
 
 uint16_t menu_shown_key(struct mitem *it)
