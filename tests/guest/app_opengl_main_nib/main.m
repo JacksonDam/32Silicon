@@ -16,7 +16,7 @@ static OSStatus content_event(EventHandlerCallRef next, EventRef event, void *da
 {
     (void)next;
     (void)data;
-    if (GetEventClass(event) == kEventClassWindow || GetEventKind(event) == kEventControlClick) {
+    if (GetEventClass(event) != kEventClassControl) {
         closed = 1;
         return noErr;
     }
@@ -35,13 +35,13 @@ static WindowRef settings_window(void)
     WindowRef window = NULL;
     HIViewRef content = NULL;
     Rect bounds = {260, 300, 560, 700};
-    static const EventTypeSpec draws[] = {{kEventClassControl, kEventControlDraw}, {kEventClassControl, kEventControlClick}};
-    static const EventTypeSpec closes[] = {{kEventClassWindow, kEventWindowClose}};
+    static const EventTypeSpec draws[] = {{kEventClassControl, kEventControlDraw}};
+    static const EventTypeSpec closes[] = {{kEventClassWindow, kEventWindowClose}, {kEventClassMouse, kEventMouseDown}};
     CreateNewWindow(kDocumentWindowClass, kWindowStandardDocumentAttributes | kWindowStandardHandlerAttribute | kWindowCompositingAttribute, &bounds, &window);
     SetWindowTitleWithCFString(window, CFSTR("Settings"));
     HIViewFindByID(HIViewGetRoot(window), kHIViewWindowContentID, &content);
-    InstallControlEventHandler(content, content_event, 2, draws, NULL, NULL);
-    InstallWindowEventHandler(window, content_event, 1, closes, NULL, NULL);
+    InstallControlEventHandler(content, content_event, 1, draws, NULL, NULL);
+    InstallWindowEventHandler(window, content_event, 2, closes, NULL, NULL);
     ShowWindow(window);
     SelectWindow(window);
     return window;
