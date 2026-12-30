@@ -13,8 +13,6 @@
 #include "window_surface.h"
 #include "../gmem.h"
 
-static char no_alpha;
-
 @implementation NSOpenGLPixelFormat (S32Guest)
 - (id)s32_guestInitWithAttributes:(const NSOpenGLPixelFormatAttribute *)attributes
 {
@@ -25,7 +23,6 @@ static char no_alpha;
         return nil;
     }
     id result = [self initWithCGLPixelFormatObj:s32_cgl_pf_host(pf)];
-    if (!s32_cgl_pf_alpha(pf)) objc_setAssociatedObject(result, &no_alpha, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     s32_cgl_pf_release(pf);
     return result;
 }
@@ -75,7 +72,6 @@ static id replacement_init_format(id self, SEL _cmd, NSOpenGLPixelFormat *format
 {
     id result = original_init_format(self, _cmd, format, share);
     if (result) s32_cgl_adopt_mgl([(NSOpenGLContext *)result CGLContextObj], [format CGLPixelFormatObj], share ? [share CGLContextObj] : NULL);
-    if (result && objc_getAssociatedObject(format, &no_alpha)) s32_cgl_set_opaque([(NSOpenGLContext *)result CGLContextObj]);
     return refresh_handle(result);
 }
 

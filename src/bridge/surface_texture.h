@@ -21,6 +21,5 @@ void s32_surface_texture_defined(GLenum target);
 CGLError s32_cgl_surface_texture(struct cgl_ctx *reader, GLenum target, GLenum internal, struct cgl_ctx *surface);
 struct cgl_ctx *s32_cgl_from_surface_id(uint32_t id);
 uint32_t s32_cgl_surface_id(struct cgl_ctx *ctx);
-void s32_cgl_set_opaque(CGLContextObj host);
 
 #endif

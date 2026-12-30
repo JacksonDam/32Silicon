@@ -1,0 +1,8 @@
+NSOpenGLPixelFormat, no alpha: tied ff8000 alpha ff swapped 00ff00 alpha ff
+NSOpenGLPixelFormat, alpha: tied ff8000 alpha 00 swapped 00ff00 alpha 00
+its CGL format, no alpha: tied ff8000 alpha ff swapped 00ff00 alpha ff
+its CGL format, alpha: tied ff8000 alpha 00 swapped 00ff00 alpha 00
+from a CGL format, no alpha: tied ff8000 alpha ff swapped 00ff00 alpha ff
+from a CGL format, alpha: tied ff8000 alpha 00 swapped 00ff00 alpha 00
+CGL only, no alpha: tied ff8000 alpha ff swapped 00ff00 alpha ff
+CGL only, alpha: tied ff8000 alpha 00 swapped 00ff00 alpha 00

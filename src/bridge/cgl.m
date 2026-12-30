@@ -52,7 +52,6 @@ struct cgl_pf {
     GLint screens;
     int fullscreen;
     int offscreen;
-    int alpha; /* whether the program asked for it */
     int refs;
     uint32_t handle;
 };
@@ -240,7 +239,6 @@ struct cgl_ctx {
     int surface_size[2], pixel_size[2], covers_screen;
     int whole[2], whole_on;
     int swap_interval;
-    int opaque; /* its pixel format was asked for without alpha */
     uint32_t surface_id;
     GLint depth_bits, stencil_bits, samples; /* what its pixel format asks for */
     struct cgl_ctx *next;
@@ -1374,6 +1372,41 @@ static void show_surface(struct cgl_ctx *ctx)
     s32_surface_texture_show(ctx->host, &source);
 }
 
+/* formats that the program asked for without alpha: macOS gives it to all of them */
+static struct opaque_pf {
+    CGLPixelFormatObj host;
+    struct opaque_pf *next;
+} *opaque_pfs;
+
+static void note_opaque(CGLPixelFormatObj host)
+{
+    struct opaque_pf *made = calloc(1, sizeof(*made));
+    made->host = CGLRetainPixelFormat(host);
+    pthread_mutex_lock(&lock);
+    for (struct opaque_pf **link = &opaque_pfs; *link;) {
+        struct opaque_pf *o = *link;
+        if (CGLGetPixelFormatRetainCount(o->host) > 1) {
+            link = &o->next;
+            continue;
+        }
+        *link = o->next;
+        CGLReleasePixelFormat(o->host);
+        free(o);
+    }
+    made->next = opaque_pfs;
+    opaque_pfs = made;
+    pthread_mutex_unlock(&lock);
+}
+
+static int is_opaque(CGLPixelFormatObj host)
+{
+    pthread_mutex_lock(&lock);
+    struct opaque_pf *o = opaque_pfs;
+    while (o && o->host != host) o = o->next;
+    pthread_mutex_unlock(&lock);
+    return o != NULL;
+}
+
 static GLenum without_alpha(GLenum internal)
 {
     switch (internal) {
@@ -1391,7 +1424,7 @@ CGLError s32_cgl_surface_texture(struct cgl_ctx *reader, GLenum target, GLenum i
     s32_debug("gl: a texture of context %08x shows the surface of context %08x%s", reader->guest, surface->guest, none ? ", which has none" : "");
     if (none) return (CGLError)kCGErrorInvalidConnection;
     if (target != GL_TEXTURE_2D && target != GL_TEXTURE_RECTANGLE_ARB) return kCGLBadEnumeration;
-    if (surface->opaque) internal = without_alpha(internal);
+    if (is_opaque(CGLGetPixelFormat(surface->host))) internal = without_alpha(internal);
 #ifdef S32_MGL
     if (reader->mgl && surface->mgl) return s32_mgl_surface_texture(reader->mgl, target, internal, surface->mgl) ? kCGLNoError : kCGLBadValue;
     if (reader->mgl || surface->mgl) return kCGLBadMatch;
@@ -1415,12 +1448,6 @@ struct cgl_ctx *s32_cgl_from_surface_id(uint32_t id)
     while (ctx && (!id || ctx->surface_id != id)) ctx = ctx->next;
     pthread_mutex_unlock(&lock);
     return ctx;
-}
-
-void s32_cgl_set_opaque(CGLContextObj host)
-{
-    struct cgl_ctx *ctx = s32_cgl_from_host(host);
-    if (ctx) ctx->opaque = 1;
 }
 
 void s32_gl_flushed(void)
@@ -2033,7 +2060,6 @@ uint32_t s32_cgl_pf_guest(CGLPixelFormatObj host)
     pthread_mutex_unlock(&lock);
     return pf->handle;
 }
-int s32_cgl_pf_alpha(struct cgl_pf *pf) { return pf && pf->alpha; }
 CGLPixelFormatObj s32_cgl_pf_host(struct cgl_pf *pf) { return pf ? pf->host : NULL; }
 int s32_cgl_pf_fullscreen(struct cgl_pf *pf) { return pf && pf->fullscreen; }
 
@@ -2148,7 +2174,7 @@ struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscre
     pf->screens = screens;
     pf->fullscreen = fullscreen;
     pf->offscreen = offscreen;
-    pf->alpha = alpha;
+    if (!alpha) note_opaque(host);
     pf->refs = 1;
     pf->handle = handle_for_opaque(pf);
     return pf;
@@ -2285,7 +2311,6 @@ struct cgl_ctx *s32_cgl_create(struct cgl_pf *pf, struct cgl_ctx *share, CGLErro
     }
     if (*error || !host) return NULL;
     struct cgl_ctx *ctx = new_record(host, pf, 0);
-    ctx->opaque = !pf->alpha;
     adopt_mgl(ctx, pf->host, share);
     return ctx;
 }
