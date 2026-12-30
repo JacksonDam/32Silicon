@@ -204,6 +204,8 @@ static NSEvent *with_delta(NSEvent *event)
     return result && [result window] == [event window] ? result : event;
 }
 
+static int native_events;
+
 static void post_mouse(NSEventType type, NSInteger clicks)
 {
     point_held = 0;
@@ -220,7 +222,7 @@ static void post_mouse(NSEventType type, NSInteger clicks)
         }
     }
     NSWindow *window = window_under_pointer();
-    if (carbon_target(window)) {
+    if (!native_events && carbon_target(window)) {
         post_carbon_mouse(type, clicks);
         return;
     }
@@ -231,7 +233,7 @@ static void post_mouse(NSEventType type, NSInteger clicks)
                                     windowNumber:window ? [window windowNumber] : 0 context:nil eventNumber:0
                                       clickCount:clicks pressure:pressed ? 1 : 0];
     if (!s32_headless() && (type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged)) event = with_delta(event);
-    if (!window || !s32_headless() || type == NSEventTypeMouseMoved || type == NSEventTypeRightMouseDown ||
+    if (!window || !s32_headless() || native_events || type == NSEventTypeMouseMoved || type == NSEventTypeRightMouseDown ||
         type == NSEventTypeRightMouseUp || in_mouse_down) {
         s32_event_poll_reset();
         [NSApp postEvent:event atStart:NO];
@@ -306,7 +308,7 @@ static void post_key_event(uint16_t code, NSString *characters, int up, uint32_t
 {
     s32_input_hold_key(code, !up);
     NSWindow *window = [NSApp keyWindow] ? [NSApp keyWindow] : window_under_pointer();
-    if ((!window && s32_headless()) || carbon_target(window)) {
+    if (!native_events && ((!window && s32_headless()) || carbon_target(window))) {
         post_carbon_key(code, characters, up, modifiers);
         return;
     }
@@ -320,7 +322,7 @@ static void post_key_event(uint16_t code, NSString *characters, int up, uint32_t
                                       windowNumber:[window windowNumber] context:nil
                                         characters:characters charactersIgnoringModifiers:characters isARepeat:NO
                                            keyCode:code];
-        if (!window || !s32_headless() || in_mouse_down || (modifiers & cmdKey)) {
+        if (!window || !s32_headless() || native_events || in_mouse_down || (modifiers & cmdKey)) {
             s32_event_poll_reset();
             [NSApp postEvent:event atStart:NO];
             return;
@@ -866,6 +868,8 @@ static void perform(const char *action, const char *argument)
         [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
     } else if (!strcmp(action, "shot")) {
         s32_gl_shot(argument);
+    } else if (!strcmp(action, "native")) {
+        native_events = atoi(argument);
     } else if (!strcmp(action, "trace")) {
         s32_trace_gate = atoi(argument);
     } else if (!strcmp(action, "peek")) {

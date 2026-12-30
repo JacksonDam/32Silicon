@@ -260,7 +260,7 @@ int carbon_event_get_param(uint32_t event, uint32_t name, uint32_t type, uint32_
     const uint8_t *bytes = p ? p->bytes : made;
     size_t length = p ? p->size : 0;
     uint32_t from = p ? p->type : type;
-    if (!e || (!p && !synthesized_param(e, name, type, made, &length, &from))) return 0;
+    if (!p && (!e || !e->native || !synthesized_param(e, name, type, made, &length, &from))) return 0;
     size_t changed = coerced_param(from, (uint32_t)length, bytes, type, other);
     if (changed) {
         bytes = other;
@@ -1887,6 +1887,11 @@ int carbon_hot_key(uint32_t code, int down, uint32_t modifiers)
     return 0;
 }
 
+static NSEvent *translated;
+
+/* The program finds the shortcuts of its menus in the Carbon event. AppKit must not choose the item a second time. */
+int carbon_took_key(NSEvent *event) { return event && event == translated && [event type] == NSEventTypeKeyDown; }
+
 static int pump_one(double wait)
 {
     if (!pthread_main_np()) {
@@ -1917,7 +1922,10 @@ static int pump_one(double wait)
         }
         if (s32_tsm_key(ns)) return 1;
         translate_native(ns);
+        NSEvent *outer = translated;
+        translated = ns;
         [NSApp sendEvent:ns];
+        translated = outer;
         [NSApp updateWindows];
         return 1;
     }
