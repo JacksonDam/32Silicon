@@ -188,6 +188,7 @@ void bridge_cxx_register(void);
 void bridge_posix_register(void);
 void bridge_iokit_register(void);
 void bridge_accelerate_register(void);
+void bridge_lapack_register(void);
 void bridge_zlib_register(void);
 void bridge_bzip2_register(void);
 void bridge_icu_register(void);

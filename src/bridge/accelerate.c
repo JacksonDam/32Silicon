@@ -65,6 +65,7 @@ BRIDGE(b_vgathraD)
 BRIDGE(b_vvfabf) { vvfabsf(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
 
 #include "veclib_generated.h"
+#include "veclib_newer.h"
 
 static const struct bridge_def defs[] = {
     BFN("_create_fftsetup", b_create_fftsetup),
@@ -83,5 +84,6 @@ static const struct bridge_def defs[] = {
 void bridge_accelerate_register(void)
 {
     bridge_register(generated, sizeof(generated) / sizeof(generated[0]));
+    bridge_register(newer, sizeof(newer) / sizeof(newer[0]));
     bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
 }

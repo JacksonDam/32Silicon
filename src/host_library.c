@@ -61,6 +61,7 @@ static void register_bridges(void)
     bridge_generated_register();
     bridge_iokit_register();
     bridge_accelerate_register();
+    bridge_lapack_register();
     bridge_zlib_register();
     bridge_bzip2_register();
     bridge_icu_register();
