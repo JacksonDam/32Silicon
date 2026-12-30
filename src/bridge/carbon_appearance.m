@@ -1949,13 +1949,6 @@ int ctl_theme_brush_rgb(int16_t brush, uint16_t rgb[3])
     rgb[0] = color.red;
     rgb[1] = color.green;
     rgb[2] = color.blue;
-    CGColorRef painted = NULL;
-    if (HIThemeBrushCreateCGColor((ThemeBrush)brush, &painted) != noErr || !painted) return 1;
-    size_t n = CGColorGetNumberOfComponents(painted);
-    const CGFloat *part = CGColorGetComponents(painted);
-    if ((n == 4 || n == 2) && part[n - 1] >= 1)
-        for (int k = 0; k < 3; ++k) rgb[k] = (uint16_t)(lround(fmax(0, fmin(1, part[n == 4 ? k : 0])) * 255) * 257);
-    CGColorRelease(painted);
     return 1;
 }
 
