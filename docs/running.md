@@ -143,6 +143,10 @@ What is different from a Mac:
 - Left out are the assembler versions, compression with zlib, `X509_TEA_set_state` and `X509_TEA_is_enabled`.
 - 0.9.7 and 0.9.8 know TLS 1.0 at most, so most of today's servers refuse them. They have not been maintained since 2007 and 2015 and are here for old programs only.
 
+## SQLite
+
+`/usr/lib/libsqlite3.dylib` of current macOS has no 32-bit part. `tools/build_runtime.py` builds SQLite 3.55.0 for i386, with the full-text search (FTS3), R*Tree and column metadata that Mac OS X's had. It reads and writes the files of every version since 3.0. A program that brings a copy in its bundle gets that copy.
+
 ## Helper programs
 
 Apps can start 32-bit helpers with `posix_spawn`, `posix_spawnp` and the `exec` family. The same runtime runs each i386 helper, including helpers inside an exported app. The caller can set the helper's arguments, pass a custom environment and connect its input or output to a pipe. Native programs and scripts run through macOS. See [Processes and timers](bridges/libsystem.md#processes-and-timers-srcbridgeprocessc) for architecture selection and which settings reach a helper.

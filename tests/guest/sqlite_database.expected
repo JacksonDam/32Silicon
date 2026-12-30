@@ -1,0 +1,16 @@
+open 0
+create 0
+prepare 0
+insert 101, row 1
+insert 101, row 2
+insert 101, row 3
+close 0
+open again 0
+function 0
+found word=jukebox score=10000000001 doubled=0.5
+found word=quartz score=10000000000 doubled=0.0
+found word=zephyr score=10000000002 doubled=1.0
+select 0
+write 8 (attempt to write a readonly database)
+close 0
+by its short name: the same

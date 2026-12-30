@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Fetch the open-source projects that make up the guest runtime: Apple's and LLVM's C++ libraries, OpenSSL 0.9.7 and
-0.9.8, and Python 2.3 and 2.7.
+0.9.8, SQLite, and Python 2.3 and 2.7.
 
 They are built for i386 by tools/build_runtime.py and loaded as guest code in
 place of the system's libstdc++, libc++, libc++abi, libgcc_s/libunwind, libcrypto,
-libssl and Python framework. The sources are not part of this repository (each keeps its own licence);
+libssl, libsqlite3 and Python framework. The sources are not part of this repository (each keeps its own licence);
 they are cloned into vendor/ at fixed tags, or downloaded and checked against a fixed hash.
 """
 import hashlib
@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VENDOR = os.path.join(ROOT, 'vendor')
@@ -33,6 +34,8 @@ ARCHIVES = [
      '7c122deff7700f04fb9daa5b5b3a885b19a73da05c2a264403666817c7631977'),
     ('Python-2.7', 'https://www.python.org/ftp/python/2.7.18/Python-2.7.18.tgz',
      'da3080e3b488f648a3d7a4560ddee895284c3380b11d6de75edb986526b9a814'),
+    ('SQLite', 'https://sqlite.org/2026/sqlite-amalgamation-3550000.zip',
+     'c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782'),
 ]
 
 
@@ -49,8 +52,12 @@ def fetch_archive(name, url, sha256):
         if found != sha256:
             sys.exit('%s has the SHA-256 %s, not %s' % (url, found, sha256))
         unpacked = os.path.join(work, 'unpacked')
-        with tarfile.open(path) as archive:
-            archive.extractall(unpacked, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
+        if path.endswith('.zip'):
+            with zipfile.ZipFile(path) as archive:
+                archive.extractall(unpacked)
+        else:
+            with tarfile.open(path) as archive:
+                archive.extractall(unpacked, **({'filter': 'data'} if hasattr(tarfile, 'data_filter') else {}))
         shutil.move(os.path.join(unpacked, *os.listdir(unpacked)), target)
 
 

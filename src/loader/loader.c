@@ -1244,9 +1244,10 @@ static const char *system_python(const char *name)
 }
 
 /* A copy the program brings goes before these; the short names meant 0.9.8 from Mac OS X 10.6 on, and 0.9 is 10.2's 0.9.6. */
-static const char *system_openssl(const char *name)
+static const char *system_library(const char *name)
 {
     const char *base = strncmp(name, "/usr/lib/", 9) ? "" : name + 9;
+    if (!strcmp(base, "libsqlite3.dylib") || !strcmp(base, "libsqlite3.0.dylib")) return "libsqlite3.0.dylib";
     if (!strcmp(base, "libcrypto.dylib")) return "libcrypto.0.9.8.dylib";
     if (!strcmp(base, "libssl.dylib")) return "libssl.0.9.8.dylib";
     if (!strcmp(base, "libcrypto.0.9.dylib")) return "libcrypto.0.9.7.dylib";
@@ -1254,9 +1255,9 @@ static const char *system_openssl(const char *name)
     return !strncmp(base, "libcrypto.0.9.", 14) || !strncmp(base, "libssl.0.9.", 11) ? base : NULL;
 }
 
-static int is_openssl(const char *base)
+static int may_be_brought(const char *base)
 {
-    return !strncmp(base, "libcrypto.", 10) || !strncmp(base, "libssl.", 7);
+    return !strncmp(base, "libcrypto.", 10) || !strncmp(base, "libssl.", 7) || !strncmp(base, "libsqlite3.", 11);
 }
 
 static char *guest_library_override(const char *name)
@@ -1265,7 +1266,7 @@ static char *guest_library_override(const char *name)
     if (!directory) return NULL;
     const char *base = strrchr(name, '/'), *python = system_python(name);
     base = python ? python : base ? base + 1 : name;
-    if (is_openssl(base) && !(base = system_openssl(name))) return NULL;
+    if (may_be_brought(base) && !(base = system_library(name))) return NULL;
     if (!runtime_may_have(directory, base)) return NULL;
     return existing_i386(join_path(directory, base));
 }
@@ -1839,7 +1840,7 @@ struct gimage *loader_dlopen(const char *path, struct gimage *requester, int *cr
     *created = 0;
     char *resolved = NULL;
     if (requester && path[0] == '@') resolved = resolve_dependency(requester, path);
-    else if (system_python(path) || system_openssl(path)) resolved = guest_library_override(path);
+    else if (system_python(path) || system_library(path)) resolved = guest_library_override(path);
     else if (!(resolved = search_library_path("DYLD_LIBRARY_PATH", path)) && !is_system_path(path))
         resolved = existing_i386(strdup(path));
     if (!resolved) return NULL;

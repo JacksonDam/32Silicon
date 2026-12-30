@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Build the guest runtime: i386 libgcc_s/libunwind, libc++abi, libc++, libstdc++, OpenSSL 0.9.7 and 0.9.8, Python 2.3
-and 2.7, and the start program for Team Fortress 2.
+"""Build the guest runtime: i386 libgcc_s/libunwind, libc++abi, libc++, libstdc++, OpenSSL 0.9.7 and 0.9.8, SQLite,
+Python 2.3 and 2.7, and the start program for Team Fortress 2.
 
-The sources are Apple's, LLVM's, OpenSSL's and Python's open-source releases (fetched into vendor/ by
+The sources are Apple's, LLVM's, OpenSSL's, SQLite's and Python's open-source releases (fetched into vendor/ by
 tools/fetch_runtime_sources.py). Each library is compiled with clang for
 i386-apple-macos10.7 and linked by tools/i386ld.py into build/runtime/i386/ if anything in it changed,
 where the loader picks them up in place of the system libraries of the same
@@ -298,6 +298,15 @@ def libraries():
         },
         *openssl_libraries(),
         {
+            'name': 'libsqlite3.0.dylib',
+            'install': '/usr/lib/libsqlite3.0.dylib',
+            'sources': [os.path.join(VENDOR, 'SQLite', 'sqlite3.c')],
+            'flags': ['-DSQLITE_ENABLE_' + feature for feature in
+                      ('FTS3', 'FTS3_PARENTHESIS', 'RTREE', 'COLUMN_METADATA')] + ['-DHAVE_USLEEP=1'],
+            'cxxflags': [],
+            'links': [],
+        },
+        {
             'name': 'source-start',
             'sources': [os.path.join(ROOT, 'runtime', 'source_start', 'main.c')],
             'flags': [],
@@ -362,7 +371,7 @@ def main():
     parser.add_argument('-v', '--verbose', action='store_true')
     parser.add_argument('only', nargs='*')
     options = parser.parse_args()
-    if not all(os.path.isdir(os.path.join(VENDOR, name)) for name in ('libstdcxx', 'Python', 'Python-2.7', 'OpenSSL-0.9.7', 'OpenSSL-0.9.8')):
+    if not all(os.path.isdir(os.path.join(VENDOR, name)) for name in ('libstdcxx', 'Python', 'Python-2.7', 'OpenSSL-0.9.7', 'OpenSSL-0.9.8', 'SQLite')):
         subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'fetch_runtime_sources.py')], check=True)
     record.verbose = options.verbose
     sysroot = os.path.realpath(sdk())
