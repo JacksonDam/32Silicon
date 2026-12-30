@@ -121,6 +121,8 @@ For a program that shows nothing, the log also has:
 - the place in the program that ended it, when it ends within 10 seconds, without a window or with an error, and the last 12 things it looked for in vain or caught as an exception ("earlier it looked for …").
 - programs it could not start and libraries it could not use, such as those for PowerPC Macs, and the programs that it starts ("helper NAME started").
 
+Bytes in a program's file names and messages that are not UTF-8 stand there as `\xNN`, also in the record of the run.
+
 An app that cannot run at all, because a part of the patch is missing, says why in a window and in the log.
 
 ## Sorenson Video and QDesign Music
