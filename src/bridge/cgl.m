@@ -1398,7 +1398,14 @@ void s32_gl_write_png(const char *path, int w, int h, const uint8_t *rgba_bottom
     free(flipped);
 }
 
-static void dump_frame(struct cgl_ctx *ctx, unsigned frame)
+static char *_Atomic shot_path;
+
+void s32_gl_shot(const char *path)
+{
+    free(atomic_exchange(&shot_path, *path ? strdup(path) : NULL));
+}
+
+static void dump_frame(struct cgl_ctx *ctx, const char *path)
 {
     GLsizei w, h;
     if (ctx->kind == DRAWABLE_VDF) {
@@ -1438,10 +1445,8 @@ static void dump_frame(struct cgl_ctx *ctx, unsigned frame)
     glBindBuffer(GL_PIXEL_PACK_BUFFER_ARB, (GLuint)pack);
     if (ctx->kind != DRAWABLE_VDF) glReadBuffer((GLenum)buffer);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, (GLuint)read);
-    char path[1024];
-    snprintf(path, sizeof(path), "%s-%06u.png", dump_prefix(), frame);
     s32_gl_write_png(path, w, h, pixels);
-    s32_debug("gl: wrote frame %u to %s", frame, path);
+    s32_debug("gl: wrote a frame to %s", path);
     free(pixels);
 }
 
@@ -1616,7 +1621,7 @@ static void present_mgl(struct cgl_ctx *ctx)
         if (s32_trace_gate) fprintf(stderr, "32silicon: frame %u begins\n", frames + 1);
         if (frames == (unsigned)(trace_from + trace_count)) dump_textures(ctx, 1);
     }
-    if (dump_prefix() && (ctx->kind == DRAWABLE_VDF || (ctx->kind == DRAWABLE_VIEW && ctx->metal_surface))) {
+    if ((dump_prefix() || shot_path) && (ctx->kind == DRAWABLE_VDF || (ctx->kind == DRAWABLE_VIEW && ctx->metal_surface))) {
         static unsigned every, from, until;
         if (!every) {
             const char *text = getenv("S32_GL_DUMP_EVERY");
@@ -1631,12 +1636,15 @@ static void present_mgl(struct cgl_ctx *ctx)
             int dw, dh;
             metal_surface(ctx, &w, &h, &dw, &dh, NULL);
         }
-        if (frames >= from && frames <= until && frames % every == 0 && w > 0 && h > 0) {
+        int dump = dump_prefix() && frames >= from && frames <= until && frames % every == 0;
+        if ((dump || shot_path) && w > 0 && h > 0) {
             uint8_t *pixels = malloc((size_t)w * 4 * (size_t)h);
             if (s32_mgl_read_frame(ctx->mgl, w, h, pixels)) {
-                char path[1024];
+                char path[1024], *shot = atomic_exchange(&shot_path, NULL);
                 snprintf(path, sizeof(path), "%s-%06u.png", dump_prefix(), frames);
-                s32_gl_write_png(path, w, h, pixels);
+                if (dump) s32_gl_write_png(path, w, h, pixels);
+                if (shot) s32_gl_write_png(shot, w, h, pixels);
+                free(shot);
             }
             free(pixels);
         }
@@ -1742,7 +1750,18 @@ static void present(struct cgl_ctx *ctx)
             from = frames;
             until = frames + count;
         }
-        if (frames >= from && frames <= until && frames % every == 0) with_current(ctx, ^{ dump_frame(ctx, frames); });
+        if (frames >= from && frames <= until && frames % every == 0) {
+            with_current(ctx, ^{
+                char path[1024];
+                snprintf(path, sizeof(path), "%s-%06u.png", dump_prefix(), frames);
+                dump_frame(ctx, path);
+            });
+        }
+    }
+    if (shot_path) {
+        char *shot = atomic_exchange(&shot_path, NULL);
+        if (shot) with_current(ctx, ^{ dump_frame(ctx, shot); });
+        free(shot);
     }
     if (ctx->kind == DRAWABLE_VDF) {
         with_current(ctx, ^{

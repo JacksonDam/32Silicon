@@ -19,6 +19,7 @@ int carbon_menu_bar_hit(double h, double v);
 
 int s32_cocoa_loop;
 static const char *script;
+static const char *follow;
 static double script_start;
 static NSPoint pointer;
 static int point_held;
@@ -830,8 +831,28 @@ static void perform(const char *action, const char *argument)
         if (!carbon_menu_script_command(code)) carbon_post_focus_command(code);
     } else if (!strcmp(action, "quit")) {
         [NSApp performSelector:@selector(terminate:) withObject:nil afterDelay:0];
+    } else if (!strcmp(action, "shot")) {
+        s32_gl_shot(argument);
     } else {
         s32_warn("input script: unknown action %s", action);
+    }
+}
+
+static void follow_file(void)
+{
+    static FILE *file;
+    static char line[PATH_MAX + 64];
+    static size_t used;
+    if (!file && !(file = fopen(follow, "r"))) return;
+    clearerr(file);
+    while (!deferred_count && fgets(line + used, (int)(sizeof(line) - used), file)) {
+        used += strlen(line + used);
+        if (line[used - 1] != '\n' && used < sizeof(line) - 1) return;
+        line[strcspn(line, "\n")] = '\0';
+        used = 0;
+        char *argument = strchr(line, ':');
+        if (argument) *argument++ = '\0';
+        if (*line) perform(line, argument ? argument : "");
     }
 }
 
@@ -876,7 +897,8 @@ static void run_script(void)
         carbon_window_dump_all();
         if (deferred_count) return;
     }
-    CFRunLoopTimerInvalidate(timer);
+    if (follow) follow_file();
+    else CFRunLoopTimerInvalidate(timer);
 }
 
 @interface S32DraggingInfo : NSObject <NSDraggingInfo> {
@@ -1002,7 +1024,7 @@ int s32_input_script_pending(const char *action)
 
 void s32_input_script_poll(void)
 {
-    if (script && *script) {
+    if (script && (*script || follow)) {
         @autoreleasepool {
             run_script();
         }
@@ -1017,7 +1039,10 @@ void s32_input_script_init(void)
         if (drag) method_setImplementation(drag, (IMP)headless_drag);
     }
     script = getenv("S32_INPUT_SCRIPT");
-    if (!script || !*script) return;
+    follow = getenv("S32_INPUT_FOLLOW");
+    if (follow && !*follow) follow = NULL;
+    if (!script && follow) script = "";
+    if (!script || (!*script && !follow)) return;
     script_start = CFAbsoluteTimeGetCurrent();
     NSRect screen = [[[NSScreen screens] firstObject] frame];
     pointer = NSMakePoint(NSMidX(screen), NSMidY(screen));

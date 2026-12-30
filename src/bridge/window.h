@@ -13,6 +13,7 @@ typedef struct objc_object NSWindow;
 
 int s32_headless(void);
 #ifdef __OBJC__
+void s32_gl_shot(const char *path);
 int s32_cgl_is_fullscreen_window(NSWindow *window);
 NSWindow *s32_cgl_new_fullscreen_window(void);
 void s32_cgl_show_fullscreen_window(NSWindow *window);
