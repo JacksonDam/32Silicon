@@ -20,7 +20,7 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_source_workers, &fix_source_drawing_system, &fix_source_drawing_device,
                                                &fix_source_drawing_togl, &fix_source_drawing_launcher, &fix_left_4_dead_2_steam,
                                                &fix_age_of_wonders_3, &fix_age_of_wonders_3_debug,
-                                               &fix_duke_nukem_forever_focus};
+                                               &fix_duke_nukem_forever_focus, &fix_civilization_iv_messages};
 
 static const struct windows_fix *const windows_fixes[] = {&fix_max_payne_3_film, &fix_max_payne_3_memory};
 static int enabled;
