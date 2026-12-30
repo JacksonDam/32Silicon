@@ -52,7 +52,7 @@ enum {
 int qt_image_alloc(struct qt_image *img, int width, int height)
 {
     memset(img, 0, sizeof(*img));
-    if (width <= 0 || height <= 0) return 0;
+    if (width <= 0 || height <= 0 || width > INT32_MAX / 4 / height) return 0;
     img->width = width;
     img->height = height;
     img->row_bytes = width * 4;

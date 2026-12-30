@@ -1,0 +1,10 @@
+context 0 0
+BGRA of 128x72: 0, attribute 1, 128x72 BGRA
+2vuy without a size: 0, attribute 1, 64x32 2vuy
+48x16 without a format: 0, attribute 1, 48x16 ARGB
+removed: 0, attribute 0, 64x32 ARGB
+rows too long: 0, attribute 1, no image
+rows of nothing: 0, attribute 1, no image
+removed: 0, attribute 0, 64x32 ARGB
+target too long: 0, attribute 1, no image
+removed: 0, attribute 0, 64x32 ARGB

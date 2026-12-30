@@ -305,6 +305,7 @@ static CVPixelBufferRef context_buffer(struct visual_context *v, const struct qt
     if (!pb || (width == (size_t)img->width && height == (size_t)img->height &&
                 (v->gl || CVPixelBufferGetPixelFormatType(pb) == v->format)))
         return pb;
+    if (width > (size_t)INT32_MAX / 4 / height) return pb;
     if (!v->transfer) {
         if (VTPixelTransferSessionCreate(NULL, &v->transfer)) return pb;
         VTSessionSetProperty(v->transfer, kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, kCVImageBufferYCbCrMatrix_ITU_R_601_4);
@@ -717,27 +718,38 @@ static int number(CFDictionaryRef d, CFStringRef key, int *out)
 #define VISUAL_KEY(name) static CFStringRef name##_value(void) { return CFSTR(TEXT_##name); }
 VISUAL_KEYS(VISUAL_KEY)
 
-static void apply_attributes(struct visual_context *v, CFDictionaryRef attributes)
+static void read_attributes(struct visual_context *v)
 {
-    if (!attributes || CFGetTypeID(attributes) != CFDictionaryGetTypeID()) return;
-    CFIndex count = CFDictionaryGetCount(attributes);
-    const void **keys = malloc(sizeof(void *) * (size_t)(count + 1)), **values = malloc(sizeof(void *) * (size_t)(count + 1));
-    CFDictionaryGetKeysAndValues(attributes, keys, values);
-    for (CFIndex k = 0; k < count; ++k) CFDictionarySetValue(v->attributes, keys[k], values[k]);
-    free(keys);
-    free(values);
+    int format = kCVPixelFormatType_32ARGB, width = 0, height = 0, buffer_width = 0, buffer_height = 0;
     CFDictionaryRef pixels = CFDictionaryGetValue(v->attributes, kQTVisualContextPixelBufferAttributesKey_value());
-    int format;
     if (pixels && CFGetTypeID(pixels) == CFDictionaryGetTypeID()) {
-        if (number(pixels, kCVPixelBufferPixelFormatTypeKey, &format)) v->format = (OSType)format;
-        number(pixels, kCVPixelBufferWidthKey, &v->buffer_width);
-        number(pixels, kCVPixelBufferHeightKey, &v->buffer_height);
+        number(pixels, kCVPixelBufferPixelFormatTypeKey, &format);
+        number(pixels, kCVPixelBufferWidthKey, &buffer_width);
+        number(pixels, kCVPixelBufferHeightKey, &buffer_height);
     }
     CFDictionaryRef dims = CFDictionaryGetValue(v->attributes, kQTVisualContextTargetDimensionsKey_value());
     if (dims && CFGetTypeID(dims) == CFDictionaryGetTypeID()) {
-        number(dims, kQTVisualContextTargetDimensions_WidthKey_value(), &v->width);
-        number(dims, kQTVisualContextTargetDimensions_HeightKey_value(), &v->height);
+        number(dims, kQTVisualContextTargetDimensions_WidthKey_value(), &width);
+        number(dims, kQTVisualContextTargetDimensions_HeightKey_value(), &height);
     }
+    v->format = (OSType)format;
+    v->width = width;
+    v->height = height;
+    v->buffer_width = buffer_width;
+    v->buffer_height = buffer_height;
+}
+
+static void apply_attributes(struct visual_context *v, CFDictionaryRef attributes)
+{
+    if (attributes && CFGetTypeID(attributes) == CFDictionaryGetTypeID()) {
+        CFIndex count = CFDictionaryGetCount(attributes);
+        const void **keys = malloc(sizeof(void *) * (size_t)(count + 1)), **values = malloc(sizeof(void *) * (size_t)(count + 1));
+        CFDictionaryGetKeysAndValues(attributes, keys, values);
+        for (CFIndex k = 0; k < count; ++k) CFDictionarySetValue(v->attributes, keys[k], values[k]);
+        free(keys);
+        free(values);
+    }
+    read_attributes(v);
 }
 
 static int32_t context_count(uint32_t handle, int change)
@@ -756,7 +768,6 @@ static struct visual_context *new_context(int gl, uint32_t attributes)
     v->magic = CONTEXT_MAGIC;
     v->refs = 1;
     v->gl = gl;
-    v->format = kCVPixelFormatType_32ARGB;
     v->attributes = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(v->attributes, kQTVisualContextTypeKey_value(),
                          gl ? kQTVisualContextType_OpenGLTexture_value() : kQTVisualContextType_PixelBuffer_value());
@@ -891,6 +902,7 @@ BRIDGE(b_QTVisualContextSetAttribute)
         CFRelease(one);
     } else {
         CFDictionaryRemoveValue(v->attributes, key);
+        read_attributes(v);
     }
     R32(c, noErr);
 }
