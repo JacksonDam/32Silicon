@@ -227,6 +227,7 @@ void qd_copy_pixmap(uint32_t src, uint32_t dst);
 void qd_dispose_pixmap(uint32_t pm);
 void qd_copy_pixpat(uint32_t src, uint32_t dst);
 void qd_dispose_pixpat(uint32_t pp);
+void qd_port_copy_pixpat(uint32_t rec, int which, uint32_t pp);
 uint32_t qd_copy_handle(uint32_t from);
 uint32_t qd_new_seed(void);
 void qd_color_register(void);

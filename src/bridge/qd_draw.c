@@ -1612,11 +1612,21 @@ static void set_pixpat(uint32_t rec, uint32_t field, uint32_t pp)
     if (rec && pp) gw32(rec + field, pp);
 }
 
+/* which: 0 the pen's pattern, 1 the background's, 2 the fill pattern */
+void qd_port_copy_pixpat(uint32_t rec, int which, uint32_t pp)
+{
+    static const uint32_t fields[3] = {P_PNPAT, P_BKPAT, P_FILLPAT};
+    uint32_t mine = rec ? qd_port_own_pixpat(rec, which) : 0;
+    if (!mine || !gr32(mine) || !pp || !gr32(pp)) return;
+    if (pp != mine) qd_copy_pixpat(pp, mine);
+    gw32(rec + fields[which], mine);
+}
+
 BRIDGE(b_PenPixPat) { set_pixpat(qd_current_rec(), P_PNPAT, A(c, 0)); }
 BRIDGE(b_BackPixPat) { set_pixpat(qd_current_rec(), P_BKPAT, A(c, 0)); }
-BRIDGE(b_SetPortPenPixPat) { set_pixpat(qd_rec(A(c, 0)), P_PNPAT, A(c, 1)); }
-BRIDGE(b_SetPortBackPixPat) { set_pixpat(qd_rec(A(c, 0)), P_BKPAT, A(c, 1)); }
-BRIDGE(b_SetPortFillPixPat) { set_pixpat(qd_rec(A(c, 0)), P_FILLPAT, A(c, 1)); }
+BRIDGE(b_SetPortPenPixPat) { qd_port_copy_pixpat(qd_rec(A(c, 0)), 0, A(c, 1)); }
+BRIDGE(b_SetPortBackPixPat) { qd_port_copy_pixpat(qd_rec(A(c, 0)), 1, A(c, 1)); }
+BRIDGE(b_SetPortFillPixPat) { qd_port_copy_pixpat(qd_rec(A(c, 0)), 2, A(c, 1)); }
 
 static void get_pixpat(struct gcall *c, uint32_t field)
 {

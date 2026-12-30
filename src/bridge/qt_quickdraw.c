@@ -709,7 +709,7 @@ static void destroy_port(struct qd_port *g)
     if (g->dirty) qt_dispose_region(g->dirty);
     forget_current(g->ref, 0);
     if (thread_device == g->device && g->owns_device) thread_device = 0;
-    for (int k = 0; k < 3; ++k) s32_handle_dispose(g->own_pat[k]);
+    for (int k = 0; k < 3; ++k) qd_dispose_pixpat(g->own_pat[k]);
     s32_handle_dispose(g->bits_pixmap);
     s32_handle_dispose(g->bits_ctab);
     qd_dispose_record(g->rec);
@@ -3671,7 +3671,22 @@ void qd_dispose_pixpat(uint32_t pp)
     s32_handle_dispose(pp);
 }
 
-BRIDGE(b_DisposePixPat) { qd_dispose_pixpat(A(c, 0)); }
+static void ports_let_go(uint32_t pp)
+{
+    static const uint32_t fields[3] = {P_PNPAT, P_BKPAT, P_FILLPAT};
+    pthread_mutex_lock(&lock);
+    for (int b = 0; pp && b < BUCKETS; ++b)
+        for (struct link *l = by_ref[b]; l; l = l->next)
+            for (int k = 0; k < 3; ++k)
+                if (gr32(l->port->rec + fields[k]) == pp) qd_port_copy_pixpat(l->port->rec, k, pp);
+    pthread_mutex_unlock(&lock);
+}
+
+BRIDGE(b_DisposePixPat)
+{
+    ports_let_go(A(c, 0));
+    qd_dispose_pixpat(A(c, 0));
+}
 
 BRIDGE(b_PixPatChanged)
 {

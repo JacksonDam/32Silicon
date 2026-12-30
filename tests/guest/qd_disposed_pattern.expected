@@ -1,0 +1,22 @@
+pen red: ff0000
+the pattern changed: 00ff00
+port gives a copy 1
+the pattern disposed: 00ff00
+a copy of it: 00ff00
+state 0
+pen normal: 000000
+state back 0
+after it: 00ff00
+filled: 0000ff
+state 0
+the pen after it: 000000
+background blue: 0000ff
+the pattern changed: ff0000
+the pattern disposed: ff0000
+background plain: ffffff
+port pen blue: 0000ff
+the pattern changed: 0000ff
+the pattern disposed: 0000ff
+pen normal: 000000
+the first pattern still there: ff0000
+the second too: 0000ff

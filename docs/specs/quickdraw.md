@@ -453,7 +453,8 @@ Also: `DisposePixMap`, `DisposePixPat`, `GetCTSeed`, `QDGetCGDirectDisplayID`.
   - `DisposePixMap` frees the record and its colour table, never the pixels.
   - `NewPixPat` makes `patType` 1 with a `patMap` from `NewPixMap`, empty `patData`/`patXData`/`patXMap` handles, and `pat1Data` = `GetQDGlobalsGray`.
   - `CopyPixPat` copies every part.
-  - `DisposePixPat` frees them.
+  - `DisposePixPat` frees them. A port that still uses the pattern keeps drawing with it (Lion), so it gets a copy first.
+  - `PenPixPat` and `BackPixPat` put the program's handle in the port, and later changes to the pattern show; `SetPortPenPixPat`, `SetPortBackPixPat` and `SetPortFillPixPat` copy it (Lion).
   - `GetPixPat(id)` reads `'ppat'` resource `id`, laid out as Listing A-1 and the `'ppat'` resource format in chapter 4, big-endian, into native structures. It returns NULL when the resource is missing.
   - `MakeRGBPat(pp, rgb)` makes `patType` 2 with `patMap` bounds (0,0,8,8) and `rowBytes` 2, storing the colour in the pattern's colour table.
   - `PixPatChanged` sets `patXValid` to -1 and drops any cached expansion.
