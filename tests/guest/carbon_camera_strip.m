@@ -1,6 +1,7 @@
 // sdk: 10.6
 #import <AppKit/AppKit.h>
 #include <Carbon/Carbon.h>
+#include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>
 
@@ -32,6 +33,11 @@ int main(void)
     [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
     CGDirectDisplayID display = CGMainDisplayID();
     pointer("desktop");
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(display);
+    size_t (*wide)(CGDisplayModeRef) = dlsym(RTLD_DEFAULT, "CGDisplayModeGetPixelWidth"), (*high_)(CGDisplayModeRef) = dlsym(RTLD_DEFAULT, "CGDisplayModeGetPixelHeight");
+    double across = wide ? (double)wide(mode) / CGDisplayModeGetWidth(mode) : 1, down = high_ ? (double)high_(mode) / CGDisplayModeGetHeight(mode) : 1;
+    printf("pixels are square: %d\n", fabs(across - down) < 0.01);
+    CGDisplayModeRelease(mode);
     Rect r = {100, 100, 300, 500};
     WindowRef window;
     CreateNewWindow(kOverlayWindowClass, kWindowStandardHandlerAttribute, &r, &window);

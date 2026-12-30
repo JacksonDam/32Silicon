@@ -1,4 +1,5 @@
 desktop: events agree, Carbon agrees
+pixels are square: 1
 window: from the top 100, from the left 100
 moved: from the top 60, from the left 50
 moved by AppKit: 30,100

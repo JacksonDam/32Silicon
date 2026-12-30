@@ -1207,7 +1207,13 @@ BRIDGE(b_CGDisplayModeGetPixelWidth)
 BRIDGE(b_CGDisplayModeGetPixelHeight)
 {
     CFTypeRef mode = obj(c, 0);
-    R32(c, listed_mode(mode) ? listed_int(mode, CFSTR("Height")) : is_mode(mode) ? (uint32_t)CGDisplayModeGetPixelHeight((CGDisplayModeRef)mode) : 0);
+    uint32_t pixels = listed_mode(mode) ? listed_int(mode, CFSTR("Height")) : is_mode(mode) ? (uint32_t)CGDisplayModeGetPixelHeight((CGDisplayModeRef)mode) : 0;
+    if (pixels && s32_display_strip() && is_desktop_mode((CGDisplayModeRef)mode)) {
+        uint32_t size[2];
+        mode_size((CGDisplayModeRef)mode, size);
+        pixels = (uint32_t)((uint64_t)pixels * size[1] / CGDisplayModeGetHeight((CGDisplayModeRef)mode));
+    }
+    R32(c, pixels);
 }
 
 BRIDGE(b_CGDisplayModeRetain)
