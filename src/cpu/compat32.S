@@ -76,6 +76,7 @@ _s32_c32_gateway:
     addq $16, %rsp
     movq %rax, %rdx
     shrq $32, %rdx
+    movl %eax, %eax /* Rosetta takes all 64 bits for a 32-bit jump through it */
     popq %rdi
     popq %rsi
     popq %rbp
