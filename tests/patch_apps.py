@@ -1051,6 +1051,19 @@ def check_other_processors(shop):
     expect('PowerPC parts', lines[-1], "PowerPC only, so the app can't use them: "
            'Contents/Frameworks/libmixed.dylib, Contents/Resources/Setup.app/Contents/MacOS/Setup')
     shutil.rmtree(shop.common / 'Mixed')
+
+    contents = shop.app('Folders', shop.build('folders', 'int main(void) { return 0; }\n'))
+    for path, data in (('libs-intel/libsound.0.5.dylib', thin(7, 6, '<')), ('libs-intel/libpicture-1.2.0.11.2.dylib', thin(7, 6, '<')),
+                       ('libs-ppc/libsound.0.5.dylib', thin(power, 6)), ('libs-ppc/libpicture-1.2.0.11.1.dylib', thin(power, 6)),
+                       ('libs-ppc/libmovie.dylib', thin(power, 6))):
+        (contents / path).parent.mkdir(parents=True, exist_ok=True)
+        (contents / path).write_bytes(data)
+    lines = shop.run(TOOL, '--check-app', contents.parent).splitlines()
+    expect('PowerPC folder', lines[-1], "PowerPC only, so the app can't use it: Contents/libs-ppc/libmovie.dylib")
+    (contents / 'libs-ppc/libmovie.dylib').unlink()
+    lines = shop.run(TOOL, '--check-app', contents.parent).splitlines()
+    expect('a folder for each processor', [line for line in lines if 'PowerPC' in line], [])
+    shutil.rmtree(shop.common / 'Folders')
     if wrong:
         raise SystemExit('\n'.join(wrong))
     print('apps for other processors passed')

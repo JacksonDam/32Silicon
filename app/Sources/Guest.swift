@@ -55,19 +55,25 @@ enum Guest {
             : "It has no 32-bit Intel code."
     }
 
-    /// Programs and libraries inside an app that were made for PowerPC Macs only, by their paths in the app.
+    /// Programs and libraries inside an app that were made for PowerPC Macs only, by their paths in the app. Those that also lie
+    /// there for Intel Macs, whatever their version, are left out: some apps bring a folder of libraries for each processor.
     static func powerPCParts(of bundle: URL) -> [String] {
+        func name(_ path: String) -> Substring { (path as NSString).lastPathComponent.prefix { $0 != "." } }
         guard let files = FileManager.default.enumerator(at: bundle, includingPropertiesForKeys: [.isRegularFileKey, .isExecutableKey]) else { return [] }
         let base = bundle.standardizedFileURL.path + "/"
-        var found: [String] = [], looked = 0
-        for case let file as URL in files where looked < 5000 && found.count < 20 {
+        var found: [String] = [], intel = Set<Substring>(), looked = 0
+        for case let file as URL in files where looked < 5000 {
             guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isExecutableKey]), values.isRegularFile == true,
                   values.isExecutable == true || file.pathExtension == "dylib" else { continue }
             looked += 1
             let path = file.standardizedFileURL.path
-            if MachOFile.isPowerPCOnly(file) { found.append(path.hasPrefix(base) ? String(path.dropFirst(base.count)) : file.lastPathComponent) }
+            if MachOFile.isPowerPCOnly(file) {
+                found.append(path.hasPrefix(base) ? String(path.dropFirst(base.count)) : file.lastPathComponent)
+            } else if MachOFile.isMachO(file) {
+                intel.insert(name(path))
+            }
         }
-        return found.sorted()
+        return Array(found.filter { !intel.contains(name($0)) }.sorted().prefix(20))
     }
 
     static func verdict(for bundle: URL) -> Verdict {
