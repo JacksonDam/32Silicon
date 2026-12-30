@@ -16,6 +16,7 @@
 #include <math.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <time.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -705,6 +706,19 @@ BRIDGE(b_CGOpenGLDisplayMaskToDisplayID)
 BRIDGE(b_CGDisplayMirrorsDisplay) { R32(c, s32_is_display(A(c, 0)) ? kCGNullDirectDisplay : UINT32_MAX); }
 BRIDGE(b_none_available) { R32(c, kCGErrorNoneAvailable); }
 BRIDGE(b_zero) { R32(c, 0); }
+
+BRIDGE(b_CGDisplayBeamPosition)
+{
+    uint32_t lines = mode_of(A(c, 0)).height;
+    uint64_t frame = 1000000000ull / 60, at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) % frame;
+    R32(c, (uint32_t)(at * (lines + lines / 24) / frame));
+}
+
+BRIDGE(b_CGDisplayWaitForBeamPositionOutsideLines)
+{
+    uint32_t lines = mode_of(A(c, 0)).height, upper = A(c, 1), lower = A(c, 2);
+    R32(c, upper > lower || (!upper && lines && lower >= lines - 1) ? kCGErrorIllegalArgument : 0);
+}
 BRIDGE(b_CGDisplayBaseAddress) { R32(c, s32_is_display(A(c, 0)) ? s32_screen_memory() : 0); }
 BRIDGE(b_CGDisplayAddressForPosition)
 {
@@ -1156,8 +1170,8 @@ static const struct bridge_def cgdisplay_defs[] = {
     BFN("_CGDisplayIOServicePort", b_CGDisplayIOServicePort),
     BFN("_CGDisplayBaseAddress", b_CGDisplayBaseAddress),
     BFN("_CGDisplayAddressForPosition", b_CGDisplayAddressForPosition),
-    BFN("_CGDisplayBeamPosition", b_zero),
-    BFN("_CGDisplayWaitForBeamPositionOutsideLines", b_zero),
+    BFN("_CGDisplayBeamPosition", b_CGDisplayBeamPosition),
+    BFN("_CGDisplayWaitForBeamPositionOutsideLines", b_CGDisplayWaitForBeamPositionOutsideLines),
     BFN("_CGDisplayCanSetPalette", b_zero),
     BFN("_CGDisplaySetPalette", b_none_available),
     BFN("_CGDisplayHideCursor", b_CGDisplayHideCursor),
