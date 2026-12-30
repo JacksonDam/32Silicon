@@ -1397,15 +1397,15 @@ static int overlap(struct hiobject *a, struct hiobject *b)
 
 enum { BACKDROPS = 16 };
 
-/* The group boxes, tab panes and the like that show behind a view, back to front. */
-static int backdrops(struct hiobject *v, struct hiobject *target, struct hiobject *out[BACKDROPS])
+/* The group boxes, tab panes and the like that show behind a view, back to front, up to the parent that gave the background. */
+static int backdrops(struct hiobject *v, struct hiobject *target, struct hiobject *from, struct hiobject *out[BACKDROPS])
 {
-    struct cview *cv = ctl_view(v);
+    struct cview *cv = v == from ? NULL : ctl_view(v);
     struct hiobject *parent = cv ? cv->superview : NULL;
     struct cview *pv = parent ? ctl_view(parent) : NULL;
     if (!pv) return 0;
-    int n = backdrops(parent, target, out);
-    if (is_backdrop(parent) && n < BACKDROPS) out[n++] = parent;
+    int n = backdrops(parent, target, from, out);
+    if (parent != from && is_backdrop(parent) && n < BACKDROPS) out[n++] = parent;
     for (int k = 0; k < pv->nsubviews && pv->subviews[k] != v && n < BACKDROPS; ++k)
         if (is_backdrop(pv->subviews[k]) && overlap(pv->subviews[k], target)) out[n++] = pv->subviews[k];
     return n;
@@ -1431,6 +1431,9 @@ static struct hiobject *special_parent(struct hiobject *v)
     }
     return NULL;
 }
+
+static int given_background(struct hiobject *v, uint32_t port, int16_t depth, int color, struct hiobject **from);
+static void default_background(struct hiobject *v, uint32_t port, struct hiobject *from);
 
 static int32_t kind_draw_default(struct hiobject *v, uint32_t event)
 {
@@ -1469,17 +1472,17 @@ static int32_t kind_draw_default(struct hiobject *v, uint32_t event)
         wm_rgn_free(structure);
         return noErr;
     }
-    struct hiobject *bg = special_parent(v), *behind[BACKDROPS];
+    struct hiobject *bg = special_parent(v), *from = NULL, *behind[BACKDROPS];
     struct cwindow *w = ctl_window(v);
     struct qrgn *erase = wm_rgn_new();
     int nbehind = 0;
     if (!(cv->features & F_DOES_NOT_DRAW)) {
-        if (cv->color_proc || (bg && !is_backdrop(bg)) || !w || port != w->port) {
-            struct ctl_port_state *saved = ctl_port_save(port);
-            ctl_setup_background(v, port, 32, 1);
+        int foreign = !w || port != w->port;
+        struct ctl_port_state *saved = cv->color_proc || bg || foreign ? ctl_port_save(port) : NULL;
+        int given = given_background(v, port, 32, 1, &from);
+        if (from == v || (!given && (cv->color_proc || (bg && !is_backdrop(bg)) || foreign))) {
+            if (!given) default_background(v, port, NULL);
             ctl_erase_region(port, structure);
-            ctl_port_restore(saved, port);
-            ctl_port_state_free(saved);
         } else {
             wm_rgn_copy(erase, clip);
             CGRect areas[2];
@@ -1496,9 +1499,12 @@ static int32_t kind_draw_default(struct hiobject *v, uint32_t event)
                 wm_rgn_free(look);
                 wm_rgn_free(one);
             }
-            carbon_window_erase_local(w, erase);
-            nbehind = backdrops(v, v, behind);
+            if (given) ctl_erase_region(port, erase);
+            else carbon_window_erase_local(w, erase);
+            nbehind = backdrops(v, v, from, behind);
         }
+        if (saved) ctl_port_restore(saved, port);
+        ctl_port_state_free(saved);
     }
     struct ctl_cg cgs;
     CGContextRef cg = nbehind ? ctl_cg_begin(&cgs, port, erase, 1) : NULL;
@@ -1883,10 +1889,10 @@ int32_t ctl_view_builtin(uint32_t target, uint32_t event, void *data)
     return eventNotHandledErr;
 }
 
-static int apply_backdrops(struct hiobject *v, uint32_t port, const uint16_t rgb[3])
+static int apply_backdrops(struct hiobject *v, uint32_t port, const uint16_t rgb[3], struct hiobject *from)
 {
     struct hiobject *behind[BACKDROPS];
-    int n = backdrops(v, v, behind), tw = 8, th = 8;
+    int n = backdrops(v, v, from, behind), tw = 8, th = 8;
     CGPoint at = ctl_local_to_event(v, CGPointZero);
     CGSize size = ctl_view(v)->frame.size;
     if (!n || size.width <= 0 || size.height <= 0) return 0;
@@ -1921,40 +1927,48 @@ static int apply_backdrops(struct hiobject *v, uint32_t port, const uint16_t rgb
     return 1;
 }
 
-void ctl_setup_background(struct hiobject *v, uint32_t port, int16_t depth, int color)
+static int given_background(struct hiobject *v, uint32_t port, int16_t depth, int color, struct hiobject **from)
 {
-    struct cview *cv = ctl_view(v);
-    if (!cv) return;
-    uint32_t old = ctl_current_port();
+    uint32_t old = ctl_current_port(), proc = ctl_view(v)->color_proc;
+    struct hiobject *k = NULL;
+    *from = NULL;
     ctl_set_current_port(port);
-    if (cv->color_proc) {
+    if (proc) {
         uint32_t args[4] = {v->ref, MSG_SET_UP_BACKGROUND, (uint32_t)(int32_t)depth, (uint32_t)(color != 0)};
-        if ((int32_t)(uint32_t)cpu_call(cv->color_proc, args, 4) == noErr) {
-            ctl_set_current_port(old);
-            return;
-        }
+        if ((int32_t)(uint32_t)cpu_call(proc, args, 4) == noErr) *from = v;
     }
-    struct hiobject *k = special_parent(v);
-    if (k) {
+    for (struct hiobject *sub = v; !*from && (k = special_parent(sub)); sub = k) {
         uint32_t event = ctl_event(kEventControlApplyBackground, k);
-        carbon_event_set_param(event, kEventParamControlSubControl, typeControlRef, 4, &v->ref);
+        carbon_event_set_param(event, kEventParamControlSubControl, typeControlRef, 4, &sub->ref);
         carbon_event_set_param(event, kEventParamControlDrawDepth, typeSInt16, 2, &depth);
         uint8_t c8 = color != 0;
         carbon_event_set_param(event, kEventParamControlDrawInColor, typeBoolean, 1, &c8);
         carbon_event_set_param(event, kEventParamGrafPort, typeGrafPtr, 4, &port);
         int32_t status = ctl_send(event, k);
         carbon_event_release(event);
-        if (status == noErr) {
-            ctl_set_current_port(old);
-            return;
-        }
+        if (status == noErr) *from = k;
+        else if (!is_backdrop(k)) break;
     }
-    struct cwindow *w = ctl_window(v);
-    uint16_t rgb[3];
-    if (w) carbon_window_back_color(w, rgb);
-    else if (!ctl_theme_brush_rgb(kThemeBrushDocumentWindowBackground, rgb)) rgb[0] = rgb[1] = rgb[2] = 0xFFFF;
-    if (!k || !is_backdrop(k) || !apply_backdrops(v, port, rgb)) ctl_port_set_bk(port, rgb);
     ctl_set_current_port(old);
+    return *from != NULL;
+}
+
+static void default_background(struct hiobject *v, uint32_t port, struct hiobject *from)
+{
+    struct cwindow *w = ctl_window(v);
+    struct hiobject *k = special_parent(v);
+    uint16_t rgb[3];
+    if (from) ctl_port_bk(port, rgb);
+    else if (w) carbon_window_back_color(w, rgb);
+    else if (!ctl_theme_brush_rgb(kThemeBrushDocumentWindowBackground, rgb)) rgb[0] = rgb[1] = rgb[2] = 0xFFFF;
+    if ((!k || !is_backdrop(k) || !apply_backdrops(v, port, rgb, from)) && !from) ctl_port_set_bk(port, rgb);
+}
+
+void ctl_setup_background(struct hiobject *v, uint32_t port, int16_t depth, int color)
+{
+    struct hiobject *from;
+    if (!ctl_view(v)) return;
+    if (!given_background(v, port, depth, color, &from) || (from != v && from != special_parent(v))) default_background(v, port, from);
 }
 
 void ctl_setup_text_color(struct hiobject *v, uint32_t port, int16_t depth, int color)

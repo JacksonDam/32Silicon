@@ -1,0 +1,9 @@
+group box: asked for check box 1 text 1 user pane 1, wrong port 0
+group box: red behind check box 1 text 1 user pane 1, beside them 0
+group box, not answered: red 0, answered: red 1
+check group box: asked for check box 1 text 1 user pane 1, wrong port 0
+check group box: red behind check box 1 text 1 user pane 1, beside them 0
+check group box, not answered: red 0, answered: red 1
+tabs: asked for check box 1 text 1 user pane 1, wrong port 0
+tabs: red behind check box 1 text 1 user pane 1, beside them 0
+tabs, not answered: red 0, answered: red 1
