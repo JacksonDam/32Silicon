@@ -1,0 +1,3 @@
+RunApplicationEventLoop: update each time, content each time, view each time
+WaitNextEvent: updateEvt each time
+ReceiveNextEvent: update each time, view each time

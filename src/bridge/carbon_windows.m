@@ -1093,6 +1093,19 @@ static void end_update(struct cwindow *w)
     if (port && !screen_updates_disabled) port_flush(port);
 }
 
+static int wants_update(struct cwindow *w)
+{
+    return w->visible && !w->collapsed && w->update_armed && !compositing(w) && !(w->attributes & kWindowNoUpdatesAttribute) &&
+           !wm_rgn_empty(w->update);
+}
+
+int carbon_update_waits(void)
+{
+    for (struct cwindow *w = window_list; w; w = w->next)
+        if (!w->disposed && wants_update(w)) return 1;
+    return 0;
+}
+
 int carbon_pending_update(void)
 {
     struct cwindow **order;
@@ -1100,8 +1113,7 @@ int carbon_pending_update(void)
     struct cwindow *found = NULL;
     for (int k = 0; k < n; ++k) {
         struct cwindow *w = order[k];
-        if (w->visible && !w->collapsed && w->update_armed && !compositing(w) &&
-            !(w->attributes & kWindowNoUpdatesAttribute) && !wm_rgn_empty(w->update))
+        if (wants_update(w))
             found = found && found->update_serial < w->update_serial ? found : w;
         else if (w->update_armed && wm_rgn_empty(w->update))
             w->update_armed = 0;

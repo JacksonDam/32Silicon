@@ -1935,6 +1935,27 @@ static NSEvent *next_event_within(double wait)
     }
 }
 
+static int sleeping;
+
+/* Timers and sources run inside the wait for an event. Nothing else ends it for the updates they ask for and shows what they draw. */
+static void before_sleep(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
+{
+    static int showing;
+    if (!sleeping || showing) return;
+    showing = 1;
+    if (carbon_update_waits()) carbon_wake_main();
+    if (carbon_windows_need_present()) carbon_present_dirty();
+    showing = 0;
+}
+
+static void watch_sleep(void)
+{
+    static CFRunLoopObserverRef observer;
+    if (observer) return;
+    observer = CFRunLoopObserverCreate(NULL, kCFRunLoopBeforeWaiting, true, 0, before_sleep, NULL);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+}
+
 static int pump_one(double wait)
 {
     if (!pthread_main_np()) {
@@ -1947,11 +1968,14 @@ static int pump_one(double wait)
     carbon_ui_ensure_app();
     if (wait == 0 && s32_event_poll_empty(kCFRunLoopDefaultMode)) return 0;
     @autoreleasepool {
+        if (wait != 0) watch_sleep();
+        sleeping += wait != 0;
         NSEvent *ns = wait > 0 ? next_event_within(wait)
                                : [NSApp nextEventMatchingMask:NSEventMaskAny
                                                     untilDate:wait < 0 ? [NSDate distantFuture] : [NSDate distantPast]
                                                        inMode:NSDefaultRunLoopMode
                                                       dequeue:YES];
+        sleeping -= wait != 0;
         if (ns && peek_checked_at > 0) s32_event_peek_found(ns);
         s32_event_poll_done(ns != nil, UINT32_MAX);
         if (!ns) return 0;

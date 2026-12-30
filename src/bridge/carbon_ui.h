@@ -331,6 +331,7 @@ void carbon_window_notify(struct cwindow *w);
 void carbon_window_select(struct cwindow *w);
 int carbon_window_blocked_by_modal(struct cwindow *w);
 int carbon_pending_update(void);
+int carbon_update_waits(void);
 void carbon_present_dirty(void);
 void carbon_window_dump_all(void);
 void carbon_log_views(struct cwindow *w);
