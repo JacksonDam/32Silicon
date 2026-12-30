@@ -66,6 +66,9 @@ Known differences from Apple's GL:
   otherwise. `glShadeModel(GL_FLAT)` does take the last one's.
 - The pattern of `glLineStipple` starts again at each segment of a strip when a vertex program or
   shader draws it.
+- An attribute that a shader reads only behind `if (false)` counts as read.
+- A buffer that is deleted while a vertex array object that is not bound uses it is gone at once;
+  Apple keeps it for that object.
 - `glMap1*` and `glMap2*` are not kept in display lists, and `glDepthBoundsEXT` does not limit drawing.
 - `glClipPlane` holds for `gl_ClipVertex`, or for `gl_Position` in a shader that does not write that, as OpenGL's
   specification has it; Apple's GL ignores the planes in the second case. Valve's games count on it with an ATI card, the
@@ -182,6 +185,10 @@ bits in `ctx->detour` (`variants.m`), and a draw tests that word once.
   A shader gets the kind it names; only for positions does the other kind step in
   when the named one is off, as with Apple's OpenGL (`mgl_vao_choose`; the tests
   `gl_position_arrays` and `gl_attribute_arrays` hold what Apple's draws).
+- An array may stay on although its buffer is deleted or its pointer leads nowhere. A draw looks
+  only at the arrays its vertex stage reads (`mgl_arrays_read`), and at edge flags only for the
+  outlines of polygons. An attribute that a shader declares and never reads has no place, as with
+  Apple's OpenGL (tests `gl_dead_arrays` and `gl_feedback_arrays`).
 - Depths to compare with are kept between 0 and 1 as GL does for 16 and 24 bits;
   textures of 32 bits get a variant that leaves them alone. Another variant
   applies `GL_DEPTH_TEXTURE_MODE` to `shadow2D`.
