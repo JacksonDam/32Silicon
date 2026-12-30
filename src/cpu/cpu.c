@@ -427,7 +427,7 @@ static void report_state(const char *title, const char *what, uint32_t eip, cons
     char where[512];
     describe(where, sizeof(where), eip);
     if (!strcmp(title, "guest crash")) s32_record_crash(what, where);
-    fflush(stdout);
+    if (strcmp(title, "guest sample")) fflush(stdout); /* a signal ends a program without that, and a fork's copy would come twice */
     fprintf(s32_log_stream(), "32silicon: %s: %s\n", title, what);
     fprintf(s32_log_stream(), "  eip=%08x %s\n", eip, where);
     if (fault_address) fprintf(s32_log_stream(), "  fault address=%08x\n", fault_address);
