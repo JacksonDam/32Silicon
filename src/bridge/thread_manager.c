@@ -7,7 +7,6 @@
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <pthread.h>
-#include <sched.h>
 #include <stdlib.h>
 #include <time.h>
 
@@ -177,12 +176,6 @@ static int yield_locked(struct tm_thread *me, uint32_t suggested)
 {
     if (running != me || critical) return threadProtocolErr;
     struct tm_thread *next = pick_locked(me, suggested);
-    if (next == me) {
-        pthread_mutex_unlock(&tm_lock);
-        sched_yield();
-        pthread_mutex_lock(&tm_lock);
-        return noErr_;
-    }
     switch_to_locked(me, next);
     return noErr_;
 }
@@ -309,11 +302,7 @@ BRIDGE(b_DisposeThread)
 BRIDGE(b_YieldToAnyThread)
 {
     struct tm_thread *me = self();
-    if (!me) {
-        sched_yield();
-        R32(c, noErr_);
-        return;
-    }
+    if (!me) FAIL(c, noErr_);
     pthread_mutex_lock(&tm_lock);
     int r = yield_locked(me, kNoThreadID);
     pthread_mutex_unlock(&tm_lock);
