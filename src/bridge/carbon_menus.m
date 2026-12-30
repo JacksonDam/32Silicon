@@ -794,20 +794,6 @@ double menu_item_width(struct menu *m, struct mitem *it)
     return menu_item_separator(it) ? 0 : menu_item_text_width(m, it) + menu_item_key_width(it) + icon_width(it) + 12.0 * it->indent;
 }
 
-int16_t menu_item_custom_size(struct menu *m, int index0, int height)
-{
-    uint32_t kind = height ? kEventMenuMeasureItemHeight : kEventMenuMeasureItemWidth;
-    uint32_t param = height ? kEventParamMenuItemHeight : kEventParamMenuItemWidth;
-    int16_t standard = (int16_t)(height ? menu_item_height(m, index0) : lround(menu_item_width(m, &m->items[index0])));
-    uint32_t event = menu_event(kind, m, 0);
-    uint16_t index = (uint16_t)(index0 + 1);
-    carbon_event_set_param(event, kEventParamMenuItemIndex, typeMenuItemIndex, 2, &index);
-    int16_t value = standard;
-    if (menu_send(event, m, kEventTargetDontPropagate) == noErr) carbon_event_get_param(event, param, typeSInt16, 2, &value);
-    carbon_event_release(event);
-    return value;
-}
-
 static void standard_size(struct menu *m, float *width, float *height)
 {
     uint32_t mods = menu_display_modifiers();

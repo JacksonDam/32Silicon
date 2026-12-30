@@ -1,11 +1,14 @@
-measure 1: status 0, wide 1
-measure 3: status 0, wide 1
 wider by 50
-measure 1: status 0, wide 1
-measure 3: status 0, wide 1
-text inside 1, baseline inside the text 1, room at the end 1, context 1 of the item's height 1
-If Statement: title "If Statement<tab>" and a picture of 20 by 8, red 160 other 0
+measured 1, drawn before it is shown 0
+If Statement: text inside 1, baseline inside the text 1, room at the end 1, context 1 of the item's height 1
+red 154 in 20 columns, at the end 1, text 1
 Plain: not drawn
-Swatch: title "" and a picture of 40 by 10, red 400 other 0
-both looks asked for 1
+Swatch: red 398 in 40 columns, at the end 0, text 0
+Pill: the current port is as high as the context 1, a row as high as others 1
+red 325 in 139 columns, at the end 1, text 0
+rows stay as high, within a point each 1
+disabled looks 0
+If Statement: red 154 in 20 columns, at the end 1, text 1
+disabled looks 1
+current context left alone 1
 If Statement: not drawn

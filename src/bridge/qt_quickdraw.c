@@ -2809,10 +2809,11 @@ BRIDGE(b_GetPixBounds)
     R32(c, A(c, 1));
 }
 
+/* without a port, that of the current one: TextMate takes its height for a menu item's context */
 BRIDGE(b_GetPortBounds)
 {
     int16_t r[4] = {0, 0, 0, 0};
-    struct qd_port *q = port_of(A(c, 0));
+    struct qd_port *q = port_of(A(c, 0) ? A(c, 0) : qt_current_port());
     if (!q || q->kind == KIND_WINDOW) s32_window_port_bounds(q ? q->ref : A(c, 0), r);
     if (q) qd_read_rect(q->rec + P_RECT, r);
     if (A(c, 1)) qd_write_rect(A(c, 1), r);
