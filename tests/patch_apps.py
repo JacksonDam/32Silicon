@@ -1266,10 +1266,12 @@ def check_installer(shop):
     results = [export(app('Disc', 'Install', 'example.s32.Install'), 'First'),
                export(app('Set', 'Start', 'example.s32.CoreSetup'), 'Second'),
                export(app('Place', 'Uninstaller', 'example.s32.Uninstall'), 'Third'),
-               export(app('Suite', 'Draw', 'example.s32.draw', naming), 'Fourth')]
+               export(app('Suite', 'Draw', 'example.s32.draw', naming), 'Fourth'),
+               export(app('Sketch', 'Sketch', 'example.s32.sketch'), 'Fifth')]
     expected = [('the core package of Disc', ['Common', 'Install.app', 'en', 'pack']),
                 ('the core package of Set', ['Common', 'Start.app', 'en', 'pack']),
-                ('nothing', ['Uninstaller.app']), ('nothing', ['Common', 'Draw.app'])]
+                ('nothing', ['Uninstaller.app']), ('nothing', ['Common', 'Draw.app']),
+                ('the core package of Sketch', ['Common', 'Sketch.app', 'en', 'pack'])]
     if results != expected:
         raise SystemExit(f'exported installers: {results}')
 

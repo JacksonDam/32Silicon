@@ -345,7 +345,8 @@ enum Guest {
             let item = libraries.appendingPathComponent(name)
             files.append(item.pathExtension == "framework" ? item.appendingPathComponent(item.deletingPathExtension().lastPathComponent) : item)
         }
-        var found = isInstaller(bundle) ? packages(beside: bundle) : []
+        let hasFolder = bundle.deletingLastPathComponent().lastPathComponent == bundle.deletingPathExtension().lastPathComponent
+        var found = isInstaller(bundle) ? packages(beside: bundle) : hasFolder ? filesBeside(bundle, shortNames: true) : []
         let isFound = { (name: String) in found.contains { $0 == name || $0.hasPrefix(name + "/") || name.hasPrefix($0 + "/") } }
         for name in scriptReferences(of: bundle) + namedFolders(of: bundle) where !isFound(name) { found.append(name) }
         for file in files {
