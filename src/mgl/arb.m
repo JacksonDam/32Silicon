@@ -241,6 +241,7 @@ void mgl_glProgramStringARB(GLenum target, GLenum format, GLsizei length, const 
     struct mgl_arb_program *p = a->bound[s];
     char *error = NULL;
     struct mgl_arb_info info;
+    mgl_dump_source(s == MGL_VERTEX ? "arbvp" : "arbfp", p->name, "arb", string, (size_t)length);
     char *glsl = mgl_arb_translate(s, string, (size_t)length, &info, &error);
     if (!glsl) {
         set_error(a, info.error_position >= 0 ? info.error_position : 0, error);

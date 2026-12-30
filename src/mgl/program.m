@@ -90,6 +90,7 @@ void mgl_glCompileShader(GLuint name)
     }
     free(s->log);
     s->log = NULL;
+    if (s->source) mgl_dump_source(s->type == GL_VERTEX_SHADER ? "vs" : s->type == GL_FRAGMENT_SHADER ? "fs" : "other", name, "glsl", s->source, strlen(s->source));
     if (s->type == GL_GEOMETRY_SHADER || s->type == GL_TESS_CONTROL_SHADER || s->type == GL_TESS_EVALUATION_SHADER) {
         s->compiled = 1;
         s->log = strdup("");
@@ -477,6 +478,24 @@ static id<MTLFunction> specialized(id<MTLLibrary> library, int alpha_test, char 
         *log = strdup(text ? text : "Metal specialization failed");
     }
     return f;
+}
+
+void mgl_dump_source(const char *kind, GLuint name, const char *extension, const char *text, size_t size)
+{
+    static const char *dir;
+    static int checked;
+    static unsigned serial;
+    if (!checked) {
+        dir = getenv("S32_GL_SHADER_DUMP");
+        checked = 1;
+    }
+    if (!dir) return;
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/%05u-%s-%u.%s", dir, __atomic_add_fetch(&serial, 1, __ATOMIC_RELAXED), kind, name, extension);
+    FILE *f = fopen(path, "w");
+    if (!f) return;
+    fwrite(text, 1, size, f);
+    fclose(f);
 }
 
 void mgl_dump_failed(const char *text, const char *kind, const char *error)
