@@ -1374,6 +1374,13 @@ uint32_t objc_protocol_named(const char *name)
     return p;
 }
 
+void objc_register_protocol(uint32_t protocol)
+{
+    s32_rlock_lock(&objc_lock);
+    register_protocol(protocol, protocol_class_mirror());
+    s32_rlock_unlock(&objc_lock);
+}
+
 void objc_each_protocol(void (^use)(uint32_t protocol))
 {
     s32_rlock_lock(&objc_lock);
@@ -1637,12 +1644,14 @@ int objc_add_method(uint32_t cls, uint32_t gsel, uint32_t imp, uint32_t types, i
     s32_rlock_lock(&objc_lock);
     struct gmethod *existing = gclass_find_own(g, gsel);
     if (existing) {
-        if (old) *old = existing->imp;
+        const uint32_t before = existing->imp;
+        if (old) *old = before;
         if (replace) {
             existing->imp = imp;
             gw32(existing->entry + 8, imp);
         }
         s32_rlock_unlock(&objc_lock);
+        if (replace) objc_implementation_changed(existing, before);
         gclass_flush_cache();
         return replace;
     }
@@ -1667,6 +1676,7 @@ int objc_add_method(uint32_t cls, uint32_t gsel, uint32_t imp, uint32_t types, i
     s32_rlock_unlock(&objc_lock);
     Class target = host ? host : g->shadow;
     if (target) objc_install_method(target, m, host ? host : class_getSuperclass(target), 1);
+    if (!host) objc_implementation_changed(m, 0);
     gclass_flush_cache();
     return 1;
 }
@@ -1704,7 +1714,10 @@ static uint32_t set_imp(uint32_t entry, uint32_t imp)
     uint32_t old = gr32(entry + 8);
     gw32(entry + 8, imp);
     struct gmethod *m = gmethod_for_entry(entry);
-    if (m) m->imp = imp;
+    if (m) {
+        m->imp = imp;
+        objc_implementation_changed(m, old);
+    }
     gclass_flush_cache();
     return old;
 }

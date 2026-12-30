@@ -153,6 +153,9 @@ struct gclass *objc_receiver_class(uint32_t self);
 
 void objc_shadow_install(struct gclass *cls);
 uint32_t objc_forwarder(int stret);
+int objc_is_forwarder(uint32_t imp);
+void objc_implementation_changed(struct gmethod *m, uint32_t old);
+void objc_register_protocol(uint32_t protocol);
 uint32_t objc_lookup_imp(uint32_t self, uint32_t gsel, int stret);
 struct gmethod *objc_host_category_find(id object, uint32_t gsel, int class_method);
 struct gclass *objc_host_category_record(Class cls, int create);

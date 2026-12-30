@@ -2412,6 +2412,8 @@ uint32_t objc_forwarder(int stret)
     return forwarders[stret ? 1 : 0];
 }
 
+int objc_is_forwarder(uint32_t imp) { return imp && (imp == forwarders[0] || imp == forwarders[1]); }
+
 static uint32_t block_method(uint32_t gsel)
 {
     const char *name = g2h(gsel);
@@ -3168,7 +3170,7 @@ static void shadow_forward_invocation(id self, SEL _cmd, NSInvocation *invocatio
     SEL sel = [invocation selector];
     uint32_t gself = 0;
     struct gmethod *m = guest_method_for(self, sel, &gself);
-    if (!m) {
+    if (!m || objc_is_forwarder(m->imp)) {
         struct gmethod *custom = guest_method_for(self, _cmd, &gself);
         if (custom) {
             const uint32_t args[] = {gself, custom->sel, objc_to_guest(invocation)};
@@ -3687,6 +3689,16 @@ static void install_window_hooks(Class target, SEL sel)
     class_addMethod(target, @selector(setRepresentedURL:), (IMP)represented_url_imp, "v@:@");
 }
 
+/* A method that the program has turned into the forwarder is one that the host has to forward as well. */
+void objc_implementation_changed(struct gmethod *m, uint32_t old)
+{
+    Class target = m->owner ? m->owner->shadow : Nil;
+    if (!target || objc_is_forwarder(old) == objc_is_forwarder(m->imp)) return;
+    if (objc_is_forwarder(m->imp) && m->host_types)
+        class_replaceMethod(target, sel_host(m->sel), (IMP)_objc_msgForward, m->host_types);
+    else objc_install_method(target, m, class_getSuperclass(target), 1);
+}
+
 void objc_install_method(Class target, struct gmethod *m, Class parent, int replace)
 {
     const char *name = g2h(m->sel);
@@ -3806,6 +3818,8 @@ static const struct bridge_def objc_msg_bridges[] = {
     BFN("_s32_objc_lookup_super_stret", b_lookup_super_stret),
     BFN("_s32_objc_nesting", b_nesting),
     BFN("_s32_objc_escape", b_escape),
+    BFN("__objc_msgForward", b_forward),
+    BFN("__objc_msgForward_stret", b_forward_stret),
     BFN("_s32_objc_report_uncaught", b_report_uncaught),
 };
 
@@ -3815,8 +3829,8 @@ void objc_msg_register(void)
     objc_trace = trace && trace[0] && strcmp(trace, "0") != 0 ? (atoi(trace) > 1 ? 2 : 1) : 0;
     thread_cache_ready = pthread_key_create(&thread_cache_key, thread_cache_free) == 0;
     bridge_register(objc_msg_bridges, sizeof(objc_msg_bridges) / sizeof(objc_msg_bridges[0]));
-    forwarders[0] = bridge_callback(b_forward, "objc forward");
-    forwarders[1] = bridge_callback(b_forward_stret, "objc forward stret");
+    forwarders[0] = bridge_lookup("__objc_msgForward");
+    forwarders[1] = bridge_lookup("__objc_msgForward_stret");
     super_forwarders[0] = bridge_callback(b_forward_super, "objc forward super");
     super_forwarders[1] = bridge_callback(b_forward_super_stret, "objc forward super stret");
     for (size_t k = 0; k < sizeof(specials) / sizeof(specials[0]); ++k) {

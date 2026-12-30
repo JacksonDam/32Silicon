@@ -1,0 +1,18 @@
+added 1, again 0, one it has 0
+color: T@"NSString",C,V_color
+color: Tq,R
+width: Tq,R
+3 properties
+before: 0
+after: 1, name MadeHere, taken 1
+add:to: i16@0:4i8i12
+optional 1 0, class 1
+copying 1, wide Tq,R
+adopted 1 1
+direct -1
+forwarding add:to:
+forwarded 7
+no method is the forwarder 1
+direct -1
+forwarding five
+structure 1 2 3 4 5

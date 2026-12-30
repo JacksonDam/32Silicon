@@ -354,6 +354,111 @@ BRIDGE(b_class_addProtocol)
     R32(c, 1);
 }
 
+/* properties and protocols made while the program runs */
+
+static uint32_t property_attributes(uint32_t attributes, uint32_t count)
+{
+    size_t size = 1;
+    for (uint32_t k = 0; k < count; ++k) size += strlen(text_at(gr32(attributes + 8 * k))) + strlen(text_at(gr32(attributes + 8 * k + 4))) + 1;
+    char *text = calloc(1, size);
+    for (uint32_t k = 0; k < count; ++k) {
+        if (k) strlcat(text, ",", size);
+        strlcat(text, text_at(gr32(attributes + 8 * k)), size);
+        strlcat(text, text_at(gr32(attributes + 8 * k + 4)), size);
+    }
+    uint32_t made = gstrdup(text);
+    free(text);
+    return made;
+}
+
+static uint32_t property_list(uint32_t old, const char *name, uint32_t attributes, uint32_t count)
+{
+    const uint32_t before = old ? gr32(old + 4) : 0, list = gcalloc(1, 8 + 8 * (before + 1));
+    gw32(list, 8);
+    gw32(list + 4, before + 1);
+    for (uint32_t k = 0; k < before; ++k) memcpy(g2h(list + 8 + 8 * k), g2h(old + 8 + gr32(old) * k), 8);
+    gw32(list + 8 + 8 * before, gstrdup(name));
+    gw32(list + 12 + 8 * before, property_attributes(attributes, count));
+    return list;
+}
+
+static void put_property(struct gcall *c, int replace)
+{
+    struct gclass *g = A(c, 0) ? gclass_at(A(c, 0)) : NULL;
+    uint32_t found = 0;
+    if (!g || !AS(c, 1)) {
+        R32(c, 0);
+        return;
+    }
+    struct items present = {0};
+    own_properties(&present, A(c, 0));
+    for (uint32_t k = 0; k < present.count && !found; ++k)
+        if (!strcmp(text_at(gr32(present.values[k])), AS(c, 1))) found = present.values[k];
+    free(present.values);
+    if (found && replace) gw32(found + 4, property_attributes(A(c, 2), A(c, 3)));
+    if (!found) {
+        struct gprops *extra = calloc(1, sizeof(*extra));
+        extra->list = property_list(0, AS(c, 1), A(c, 2), A(c, 3));
+        s32_rlock_lock(&objc_lock);
+        extra->next = g->properties;
+        g->properties = extra;
+        s32_rlock_unlock(&objc_lock);
+    }
+    R32(c, !found);
+}
+BRIDGE(b_class_addProperty) { put_property(c, 0); }
+BRIDGE(b_class_replaceProperty) { put_property(c, 1); }
+
+enum { NEW_PROTOCOL = 0x57a11ed };
+
+/* Until it is registered, a protocol's first word is NEW_PROTOCOL and its extension lies behind it. */
+BRIDGE(b_objc_allocateProtocol)
+{
+    if (!AS(c, 0) || objc_protocol_named(AS(c, 0))) {
+        R32(c, 0);
+        return;
+    }
+    const uint32_t protocol = gcalloc(1, 20 + 16);
+    gw32(protocol, NEW_PROTOCOL);
+    gw32(protocol + 4, gstrdup(AS(c, 0)));
+    gw32(protocol + 20, 16);
+    R32(c, protocol);
+}
+BRIDGE(b_objc_registerProtocol)
+{
+    const uint32_t protocol = A(c, 0);
+    if (!protocol || gr32(protocol) != NEW_PROTOCOL) return;
+    gw32(protocol, protocol + 20);
+    objc_register_protocol(protocol);
+}
+BRIDGE(b_protocol_addMethodDescription)
+{
+    const uint32_t protocol = A(c, 0), instance = A(c, 4) & 0xff;
+    if (!protocol || gr32(protocol) != NEW_PROTOCOL || !A(c, 1)) return;
+    const uint32_t slot = A(c, 3) & 0xff ? protocol + (instance ? 12 : 16) : protocol + 20 + (instance ? 4 : 8);
+    const uint32_t old = gr32(slot), before = old ? gr32(old) : 0, list = gcalloc(1, 4 + 8 * (before + 1));
+    if (before) memcpy(g2h(list + 4), g2h(old + 4), 8 * before);
+    gw32(list, before + 1);
+    gw32(list + 4 + 8 * before, A(c, 1));
+    gw32(list + 8 + 8 * before, A(c, 2) ? gstrdup(AS(c, 2)) : 0);
+    gw32(slot, list);
+}
+BRIDGE(b_protocol_addProtocol)
+{
+    if (!A(c, 0) || !A(c, 1) || gr32(A(c, 0)) != NEW_PROTOCOL) return;
+    const uint32_t node = gcalloc(1, 12);
+    gw32(node, gr32(A(c, 0) + 8));
+    gw32(node + 4, 1);
+    gw32(node + 8, A(c, 1));
+    gw32(A(c, 0) + 8, node);
+}
+BRIDGE(b_protocol_addProperty)
+{
+    const uint32_t protocol = A(c, 0);
+    if (!protocol || gr32(protocol) != NEW_PROTOCOL || !AS(c, 1) || !(A(c, 4) & 0xff) || !(A(c, 5) & 0xff)) return;
+    gw32(protocol + 32, property_list(gr32(protocol + 32), AS(c, 1), A(c, 2), A(c, 3)));
+}
+
 /* methods */
 
 BRIDGE(b_method_getDescription) { R32(c, A(c, 0)); }
@@ -1025,6 +1130,8 @@ static const struct bridge_def defs[] = {
     D(class_copyPropertyList), D(class_getProperty), D(property_getName), D(property_getAttributes),
     D(class_copyProtocolList), D(protocol_copyProtocolList), D(objc_copyProtocolList), D(protocol_conformsToProtocol), D(protocol_isEqual),
     D(protocol_copyMethodDescriptionList), D(protocol_getMethodDescription), D(protocol_copyPropertyList), D(protocol_getProperty), D(class_addProtocol),
+    D(class_addProperty), D(class_replaceProperty), D(objc_allocateProtocol), D(objc_registerProtocol), D(protocol_addMethodDescription), D(protocol_addProtocol),
+    D(protocol_addProperty),
     D(method_getDescription), D(class_respondsToMethod), D(method_copyReturnType), D(method_copyArgumentType), D(method_getReturnType),
     D(method_getArgumentType), D(method_getSizeOfArguments), D(method_getArgumentInfo), D(method_invoke), D(method_invoke_stret),
     D(objc_msgSendv), D(objc_msgSendv_fpret), D(objc_msgSendv_stret), D(class_addMethods), D(class_removeMethods), D(class_nextMethodList),
