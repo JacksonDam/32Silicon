@@ -29,8 +29,8 @@ static void dispatch_in(uint32_t context, uint32_t id, struct gcall *c)
     if (back) {
         s32_cgl_make_current(back);
     } else {
-        s32_gl_forget_thread_bindings();
-        CGLSetCurrentContext(before);
+        s32_cgl_make_current(NULL);
+        if (before) CGLSetCurrentContext(before);
     }
 }
 

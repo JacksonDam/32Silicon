@@ -1343,9 +1343,9 @@ static void present(struct cgl_ctx *ctx);
 
 /* textures that show another context's surface */
 
-static struct s32_surface_source surface_source(struct cgl_ctx *ctx)
+struct s32_surface_source s32_cgl_surface_source(struct cgl_ctx *ctx, int here)
 {
-    if (ctx->vdf_pending) with_current(ctx, ^{ vdf_build(ctx); });
+    if (here && ctx->vdf_pending) with_current(ctx, ^{ vdf_build(ctx); });
     if (ctx->kind == DRAWABLE_VDF || ctx->scaled)
         return (struct s32_surface_source){ctx->vdf.fbo, GL_COLOR_ATTACHMENT0_EXT, ctx->vdf.width, ctx->vdf.height};
     GLint doubled = 1, enabled = 0, backing[2] = {0, 0};
@@ -1368,7 +1368,7 @@ static int single_buffered(struct cgl_ctx *ctx)
 
 static void show_surface(struct cgl_ctx *ctx)
 {
-    struct s32_surface_source source = surface_source(ctx);
+    struct s32_surface_source source = s32_cgl_surface_source(ctx, 1);
     s32_surface_texture_show(ctx->host, &source);
 }
 
@@ -1429,8 +1429,7 @@ CGLError s32_cgl_surface_texture(struct cgl_ctx *reader, GLenum target, GLenum i
     if (reader->mgl && surface->mgl) return s32_mgl_surface_texture(reader->mgl, target, internal, surface->mgl) ? kCGLNoError : kCGLBadValue;
     if (reader->mgl || surface->mgl) return kCGLBadMatch;
 #endif
-    struct s32_surface_source source = surface_source(surface);
-    return s32_surface_texture_tie(reader->host, target, internal, surface->host, &source);
+    return s32_surface_texture_tie(reader->host, target, internal, surface);
 }
 
 uint32_t s32_cgl_surface_id(struct cgl_ctx *ctx)
@@ -1975,7 +1974,9 @@ void s32_gl_present(CGLContextObj host)
 CGLError s32_cgl_make_current(struct cgl_ctx *ctx)
 {
     s32_gl_forget_thread_bindings();
+    s32_surface_texture_entering(ctx ? ctx->host : NULL);
     CGLError error = CGLSetCurrentContext(ctx ? ctx->host : NULL);
+    s32_surface_texture_entered();
     if (!error && ctx && ctx->vdf_pending) vdf_build(ctx);
     return error;
 }
@@ -1994,7 +1995,7 @@ static void destroy_record(struct cgl_ctx *ctx)
     pthread_mutex_unlock(&lock);
     s32_gl_context_dying(ctx->host, 1);
     s32_surface_texture_gone(ctx->host);
-    if (CGLGetCurrentContext() == ctx->host) CGLSetCurrentContext(NULL);
+    if (CGLGetCurrentContext() == ctx->host) s32_cgl_make_current(NULL);
 #ifdef S32_MGL
     if (ctx->mgl) {
         s32_mgl_destroy(ctx->mgl);
@@ -2375,8 +2376,7 @@ BRIDGE(b_CGLGetContextRetainCount)
 BRIDGE(b_CGLSetCurrentContext)
 {
     if (!A(c, 0)) {
-        s32_gl_forget_thread_bindings();
-        R32(c, (uint32_t)CGLSetCurrentContext(NULL));
+        R32(c, (uint32_t)s32_cgl_make_current(NULL));
         return;
     }
     WITH_CONTEXT(ctx);

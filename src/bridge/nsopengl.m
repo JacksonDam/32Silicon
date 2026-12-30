@@ -90,6 +90,7 @@ static void (*original_flush)(id, SEL);
 static void (*original_set_view)(id, SEL, NSView *);
 static IMP original_set_full_screen, original_set_offscreen;
 static void (*original_make_current)(id, SEL);
+static void (*original_clear_current)(id, SEL);
 static void (*original_clear_drawable)(id, SEL);
 static id (*original_view)(id, SEL);
 static void (*original_set_best)(id, SEL, BOOL);
@@ -432,10 +433,19 @@ static void replacement_make_current(id self, SEL _cmd)
 {
     s32_gl_changed();
     s32_gl_forget_thread_bindings();
+    s32_surface_texture_entering([(NSOpenGLContext *)self CGLContextObj]);
     original_make_current(self, _cmd);
+    s32_surface_texture_entered();
     if (!s32_gl_vdf_current() && s32_headless()) {
         attach_headless(self, objc_getAssociatedObject(self, &headless_view));
     }
+}
+
+static void replacement_clear_current(id self, SEL _cmd)
+{
+    s32_surface_texture_entering(NULL);
+    original_clear_current(self, _cmd);
+    s32_surface_texture_entered();
 }
 
 static void replacement_clear_drawable(id self, SEL _cmd)
@@ -774,6 +784,7 @@ __attribute__((constructor)) static void install_nsopengl_hooks(void)
     swap_method(cls, @selector(setFullScreen), (IMP)replacement_set_full_screen, &original_set_full_screen);
     swap_method(cls, @selector(setOffScreen:width:height:rowbytes:), (IMP)replacement_set_offscreen, &original_set_offscreen);
     swap_method(cls, @selector(makeCurrentContext), (IMP)replacement_make_current, &original_make_current);
+    swap_method(object_getClass(cls), @selector(clearCurrentContext), (IMP)replacement_clear_current, &original_clear_current);
     swap_method(cls, @selector(clearDrawable), (IMP)replacement_clear_drawable, &original_clear_drawable);
     swap_method(cls, @selector(view), (IMP)replacement_view, &original_view);
     swap_method(cls, @selector(update), (IMP)replacement_update, &original_update);

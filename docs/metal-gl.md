@@ -39,7 +39,9 @@ Other paths into GL:
 - Surface textures (`aglSurfaceTexture`, `glutSurfaceTexture`, NSOpenGLContext's
   `createTexture:fromView:internalFormat:`; `surface_texture.m`): a swap of the drawn context keeps a
   copy of its frame on the GPU, and the texture takes the newest one when it is next used. Contexts
-  that take part do not use the GL worker. `src/bridge/surface_texture.c` does the same on Apple's GL.
+  that take part do not use the GL worker. `src/bridge/surface_texture.c` does the same on Apple's GL,
+  which crashes when two threads use one context. So it keeps a list of the context that is current on
+  each thread, and a surface that another thread is drawing gives its first picture at its next swap.
 - Core Image and Quartz Composer still draw into the host's GL, so what they draw into a program's
   GL context is not seen.
 - Pbuffers, those of CGL, AGL and `NSOpenGLPixelBuffer`, are not the host's, which no longer makes

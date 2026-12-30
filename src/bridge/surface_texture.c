@@ -12,14 +12,22 @@
 #include "surface_texture.h"
 
 /* aglSurfaceTexture and its relatives on Apple's OpenGL. Each swap of the surface's context copies its picture into an
-   IOSurface, and a helper in the reader's share group copies it on into the texture. */
+   IOSurface, and a helper in the reader's share group copies it on into the texture. A context that is current on another
+   thread stays alone: two threads at once crash Apple's OpenGL. */
 
 struct surface {
     CGLContextObj host;
     IOSurfaceRef image;
     GLuint texture, fbo;
-    int width, height, ties;
+    int width, height, ties, attached;
+    CFAbsoluteTime left; /* by its last texture; the next one may come soon */
     struct surface *next;
+};
+
+struct user {
+    CGLContextObj now, next; /* current on this thread, and about to be */
+    int taken;
+    struct user *after;
 };
 
 struct tie {
@@ -35,7 +43,55 @@ struct tie {
 int s32_surface_textures;
 static struct surface *surfaces;
 static struct tie *ties;
+static struct user *users;
+static __thread struct user *me;
+static pthread_key_t leaving;
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
+
+static void thread_ends(void *user)
+{
+    pthread_mutex_lock(&lock);
+    *(struct user *)user = (struct user){.after = ((struct user *)user)->after};
+    pthread_mutex_unlock(&lock);
+    me = NULL;
+}
+
+static void new_key(void) { pthread_key_create(&leaving, thread_ends); }
+
+void s32_surface_texture_entering(CGLContextObj host)
+{
+    pthread_mutex_lock(&lock);
+    if (!me) {
+        static pthread_once_t once = PTHREAD_ONCE_INIT;
+        pthread_once(&once, new_key);
+        for (me = users; me && me->taken; me = me->after) {}
+        if (!me) {
+            me = calloc(1, sizeof(*me));
+            me->after = users;
+            users = me;
+        }
+        me->taken = 1;
+        me->now = CGLGetCurrentContext();
+        pthread_setspecific(leaving, me);
+    }
+    me->next = host;
+    pthread_mutex_unlock(&lock);
+}
+
+void s32_surface_texture_entered(void)
+{
+    pthread_mutex_lock(&lock);
+    me->now = CGLGetCurrentContext();
+    me->next = NULL;
+    pthread_mutex_unlock(&lock);
+}
+
+static int used_elsewhere(CGLContextObj host)
+{
+    for (struct user *u = users; u; u = u->after)
+        if (u != me && (u->now == host || u->next == host)) return 1;
+    return 0;
+}
 
 static GLuint new_name(void)
 {
@@ -77,19 +133,28 @@ static void attach(GLuint *fbo, GLenum point, GLenum target, GLuint texture)
     glFramebufferTexture2D(point, GL_COLOR_ATTACHMENT0, target, texture, 0);
 }
 
+/* an empty picture in the surface's size */
+static int fit_image(struct surface *s, const struct s32_surface_source *source)
+{
+    if (source->width <= 0 || source->height <= 0) return 0;
+    if (s->image && s->width == source->width && s->height == source->height) return 1;
+    if (s->image) CFRelease(s->image);
+    s->image = new_image(source->width, source->height);
+    s->width = source->width;
+    s->height = source->height;
+    s->attached = 0;
+    return s->image != NULL;
+}
+
 /* with the surface's context current */
 static void copy_picture(struct surface *s, const struct s32_surface_source *source)
 {
     GLint read = 0, draw = 0, bound = 0, buffer = 0;
-    if (source->width <= 0 || source->height <= 0) return;
+    if (!fit_image(s, source)) return;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
-    if (!s->image || s->width != source->width || s->height != source->height) {
-        if (s->image) CFRelease(s->image);
-        s->image = new_image(source->width, source->height);
-        s->width = source->width;
-        s->height = source->height;
-        if (!s->image) return;
+    if (!s->attached) {
+        s->attached = 1;
         if (!s->texture) s->texture = new_name();
         glGetIntegerv(GL_TEXTURE_BINDING_RECTANGLE_ARB, &bound);
         glBindTexture(GL_TEXTURE_RECTANGLE_ARB, s->texture);
@@ -138,14 +203,14 @@ static void bring(struct tie *t)
     CGLSetCurrentContext(before);
 }
 
-static void surface_free(struct surface *s, int alive)
+static void surface_free(struct surface *s)
 {
     for (struct surface **link = &surfaces; *link; link = &(*link)->next)
         if (*link == s) {
             *link = s->next;
             break;
         }
-    if (alive && s->host) {
+    if (!used_elsewhere(s->host)) {
         CGLContextObj before = CGLGetCurrentContext();
         CGLSetCurrentContext(s->host);
         if (s->texture) glDeleteTextures(1, &s->texture);
@@ -154,6 +219,7 @@ static void surface_free(struct surface *s, int alive)
     }
     if (s->image) CFRelease(s->image);
     free(s);
+    __atomic_sub_fetch(&s32_surface_textures, 1, __ATOMIC_RELAXED);
 }
 
 static void untie(struct tie **link)
@@ -164,11 +230,14 @@ static void untie(struct tie **link)
         CGLContextObj before = CGLGetCurrentContext();
         CGLSetCurrentContext(t->helper);
         glDeleteTextures(1, &t->image);
+        glDeleteFramebuffers(1, &t->read_fbo);
+        glDeleteFramebuffers(1, &t->draw_fbo);
         CGLSetCurrentContext(before);
     }
     CGLReleaseContext(t->helper);
     if (t->shown) CFRelease(t->shown);
-    if (!--t->from->ties) surface_free(t->from, 1);
+    t->from->left = CFAbsoluteTimeGetCurrent();
+    if (!--t->from->ties && !used_elsewhere(t->from->host)) surface_free(t->from); /* else a later swap does it */
     free(t);
     __atomic_sub_fetch(&s32_surface_textures, 1, __ATOMIC_RELAXED);
 }
@@ -181,46 +250,65 @@ static void untie_texture(CGLShareGroupObj group, GLuint name)
     }
 }
 
-CGLError s32_surface_texture_tie(CGLContextObj reader, GLenum target, GLenum internal, CGLContextObj host, const struct s32_surface_source *source)
+CGLError s32_surface_texture_tie(CGLContextObj reader, GLenum target, GLenum internal, struct cgl_ctx *surface)
 {
-    CGLContextObj before = CGLGetCurrentContext(), helper = NULL;
+    CGLContextObj before = CGLGetCurrentContext(), host = s32_cgl_host(surface), helper = NULL;
+    CGLShareGroupObj group = CGLGetShareGroup(reader);
     GLint name = 0;
     CGLSetCurrentContext(reader);
     glGetIntegerv(target == GL_TEXTURE_2D ? GL_TEXTURE_BINDING_2D : GL_TEXTURE_BINDING_RECTANGLE_ARB, &name);
     glFlush();
     CGLSetCurrentContext(before);
     if (!name) return kCGLBadValue;
-    CGLError error = CGLCreateContext(CGLGetPixelFormat(reader), reader, &helper);
-    if (error) return error;
     pthread_mutex_lock(&lock);
-    untie_texture(CGLGetShareGroup(reader), (GLuint)name);
-    struct surface *s = surfaces;
-    while (s && s->host != host) s = s->next;
-    if (!s) {
-        s = calloc(1, sizeof(*s));
-        s->host = host;
-        s->next = surfaces;
-        surfaces = s;
+    struct tie *t = ties;
+    while (t && !(t->group == group && t->texture == (GLuint)name && t->from->host == host && t->target == target && t->internal == internal)) t = t->next;
+    if (t) {
+        t->reader = reader;
+        bring(t);
     }
-    struct tie *t = calloc(1, sizeof(*t));
-    t->from = s;
-    ++s->ties;
-    t->reader = reader;
-    t->helper = helper;
-    t->group = CGLGetShareGroup(reader);
-    t->texture = (GLuint)name;
-    t->target = target;
-    t->internal = internal;
-    t->next = ties;
-    ties = t;
-    __atomic_add_fetch(&s32_surface_textures, 1, __ATOMIC_RELAXED);
-    if (!s->image) {
-        CGLSetCurrentContext(host);
-        copy_picture(s, source);
-        CGLSetCurrentContext(before);
-    }
-    bring(t);
     pthread_mutex_unlock(&lock);
+    if (!t) {
+        CGLError error = CGLCreateContext(CGLGetPixelFormat(reader), reader, &helper);
+        if (error) return error;
+        pthread_mutex_lock(&lock);
+        struct surface *s = surfaces;
+        while (s && s->host != host) s = s->next;
+        if (!s) {
+            s = calloc(1, sizeof(*s));
+            s->host = host;
+            s->next = surfaces;
+            surfaces = s;
+            __atomic_add_fetch(&s32_surface_textures, 1, __ATOMIC_RELAXED);
+        }
+        ++s->ties;
+        untie_texture(group, (GLuint)name);
+        t = calloc(1, sizeof(*t));
+        t->from = s;
+        t->reader = reader;
+        t->helper = helper;
+        t->group = group;
+        t->texture = (GLuint)name;
+        t->target = target;
+        t->internal = internal;
+        t->next = ties;
+        ties = t;
+        __atomic_add_fetch(&s32_surface_textures, 1, __ATOMIC_RELAXED);
+        if (!s->image) {
+            int elsewhere = used_elsewhere(host);
+            struct s32_surface_source source = s32_cgl_surface_source(surface, !elsewhere);
+            if (elsewhere) {
+                fit_image(s, &source);
+            } else {
+                if (!source.fbo) source.buffer = GL_FRONT; /* after a swap the other one has an older picture */
+                CGLSetCurrentContext(host);
+                copy_picture(s, &source);
+                CGLSetCurrentContext(before);
+            }
+        }
+        bring(t);
+        pthread_mutex_unlock(&lock);
+    }
     CGLSetCurrentContext(reader);
     glBindTexture(target, (GLuint)name);
     CGLSetCurrentContext(before);
@@ -234,7 +322,9 @@ void s32_surface_texture_show(CGLContextObj host, const struct s32_surface_sourc
     pthread_mutex_lock(&lock);
     struct surface *s = surfaces;
     while (s && s->host != host) s = s->next;
-    if (s) {
+    if (s && !s->ties && CFAbsoluteTimeGetCurrent() - s->left > 1) {
+        surface_free(s);
+    } else if (s) {
         CGLContextObj before = CGLGetCurrentContext();
         if (before && before != host) glFlush();
         CGLSetCurrentContext(host);
@@ -253,6 +343,10 @@ void s32_surface_texture_gone(CGLContextObj context)
     for (struct tie **link = &ties; *link;) {
         if ((*link)->reader == context || (*link)->from->host == context) untie(link);
         else link = &(*link)->next;
+    }
+    for (struct surface *s = surfaces, *next; s; s = next) {
+        next = s->next;
+        if (s->host == context) surface_free(s);
     }
     pthread_mutex_unlock(&lock);
 }
