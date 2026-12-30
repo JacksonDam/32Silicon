@@ -52,13 +52,30 @@ void s32_library_ready(const char *path)
     }
 }
 
+/* HFS+ took FILE/rsrc for the resource fork of a file until 10.6 */
+static const char *fork_path(const char *path, char *out, size_t size)
+{
+    size_t length = strlen(path);
+    struct stat st;
+    char file[PATH_MAX], target[PATH_MAX];
+    if (length < 6 || length >= size || strcmp(path + length - 5, "/rsrc")) return path;
+    snprintf(file, sizeof(file), "%.*s", (int)(length - 5), path);
+    if (stat(file, &st) != 0 || !S_ISREG(st.st_mode)) return path;
+    int link = lstat(file, &st) == 0 && S_ISLNK(st.st_mode) && realpath(file, target);
+    return (size_t)snprintf(out, size, "%s/..namedfork/rsrc", link ? target : file) < size ? out : path;
+}
+
 const char *s32_old_path(const char *path)
 {
     static _Thread_local char files[2][PATH_MAX];
     static _Thread_local unsigned turn;
-    const char *found = s32_library_file(path, files[turn & 1], PATH_MAX);
-    if (found != path) ++turn;
-    return found;
+    if (!path) return path;
+    char library[PATH_MAX], *out = files[turn & 1];
+    const char *found = s32_library_file(path, library, sizeof(library)), *fork = fork_path(found, out, PATH_MAX);
+    if (fork == path) return path;
+    if (fork != out) strlcpy(out, fork, PATH_MAX);
+    ++turn;
+    return out;
 }
 
 const char *s32_new_file(const char *path)

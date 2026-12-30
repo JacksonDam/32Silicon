@@ -1,0 +1,11 @@
+file/rsrc: open "resource fork", fopen "resource fork", stat 0 size 13, lstat 0 size 13
+link/rsrc: open "resource fork", fopen "resource fork", stat 0 size 13, lstat 0 size 13
+folder/rsrc: open "a file", fopen "a file", stat 0 size 6, lstat 0 size 6
+empty/rsrc: open "", fopen "", stat -1 size 0, lstat -1 size 0
+nothing/rsrc: open "", fopen "", stat -1 size 0, lstat -1 size 0
+a full path 0
+written 8
+file/..namedfork/rsrc: open "RESOURCE fork", fopen "RESOURCE fork", stat 0 size 13, lstat 0 size 13
+access, getattrlist and truncate answer the same 1, 1, 1
+file: open "data fork", fopen "data fork", stat 0 size 9, lstat 0 size 9
+the file in the folder is gone 1
