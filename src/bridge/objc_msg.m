@@ -2866,6 +2866,8 @@ static void forward(struct gcall *c, int stret, int super)
                 object_getClassName(target), sel_getName(sel), start ? " to super" : "");
     }
     struct leaving *goes = NULL;
+    /* sent to an object that is still alive: the host may put it in an autorelease pool meanwhile and release it again */
+    if (!start && sel == @selector(dealloc) && target != releasing && !object_isClass(target)) sel = @selector(release);
     if (start && sel == @selector(dealloc)) {
         if (finish_explicit_dealloc(target) || leave(target, class_getMethodImplementation(start, sel))) return;
         if (leaving && leaving->object == target) goes = leaving;
