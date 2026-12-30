@@ -386,6 +386,16 @@ void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint
     if (gmem_is_mapped(regs[5], 8)) print_code(gr32(regs[5] + 4), 32, 32);
 }
 
+/* the program's exception port hears of a fault first; most end the program or start its crash reporter */
+void cpu_report_taken(int kind, uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint32_t fault_address)
+{
+    static int told;
+    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) >= 3) return;
+    char what[64];
+    snprintf(what, sizeof(what), "exception %d goes to a port of the program", kind);
+    report_state("guest fault", what, eip, regs, eflags, fault_address);
+}
+
 void cpu_report_sample(const char *what, uint32_t eip, const uint32_t regs[8], uint32_t eflags)
 {
     report_state("guest sample", what, eip, regs, eflags, 0);

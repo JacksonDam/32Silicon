@@ -3,6 +3,7 @@
 #include "bridge.h"
 #include "../cpu/backend.h"
 #include "../log.h"
+#include "../cpu/backend.h"
 
 #include <mach/mach.h>
 #include <pthread.h>
@@ -261,6 +262,7 @@ int s32_exception_raise(struct gthread *t, struct cpu_fault *f, struct cpu_state
     pthread_mutex_unlock(&lock);
     if (!ports[0].name && !ports[1].name) return 0;
     int taken = 0;
+    cpu_report_taken(type, s->eip, s->regs, s->eflags, f->vaddr);
     s32_signals_in_fault(t, f, s);
     for (int k = 0; k < 2 && !taken; ++k) taken = ports[k].name && ask(t, &ports[k], type, codes, s);
     s32_signals_in_fault(t, NULL, NULL);

@@ -1,0 +1,12 @@
+guest fault: exception 1 goes to a port of the program
+fault address=00000010
+guest fault: exception 1 goes to a port of the program
+fault address=00000010
+guest fault: exception 1 goes to a port of the program
+fault address=00000010
+handler: exception 1 at the start ends the program
+ended 3
+guest fault: exception 1 goes to a port of the program
+bridge stub _strlen
+handler: exception 1 at the start ends the program
+ended 3
