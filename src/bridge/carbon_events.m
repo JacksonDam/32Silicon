@@ -1913,6 +1913,24 @@ static NSEvent *translated;
 /* The program finds the shortcuts of its menus in the Carbon event. AppKit must not choose the item a second time. */
 int carbon_took_key(NSEvent *event) { return event && event == translated && [event type] == NSEventTypeKeyDown; }
 
+/* waits until the time that clock says, see sleep.c */
+static NSEvent *next_event_within(double wait)
+{
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), until = now + (uint64_t)(fmin(wait, 1e9) * 1e9);
+    for (;;) {
+        uint64_t rest = until > now ? until - now : 0, ask = rest < 50000 ? rest : s32_sleep_ask(rest);
+        NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                            untilDate:[NSDate dateWithTimeIntervalSinceNow:(double)ask / 1e9]
+                                               inMode:NSDefaultRunLoopMode
+                                              dequeue:YES];
+        if (event) return event;
+        uint64_t then = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+        s32_sleep_took(rest, ask, then - now);
+        now = then;
+        if (now >= until) return nil;
+    }
+}
+
 static int pump_one(double wait)
 {
     if (!pthread_main_np()) {
@@ -1925,11 +1943,11 @@ static int pump_one(double wait)
     carbon_ui_ensure_app();
     if (wait == 0 && s32_event_poll_empty(kCFRunLoopDefaultMode)) return 0;
     @autoreleasepool {
-        NSDate *until = wait < 0    ? [NSDate distantFuture]
-                        : wait == 0 ? [NSDate distantPast]
-                                    : [NSDate dateWithTimeIntervalSinceNow:wait];
-        NSEvent *ns = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode
-                                           dequeue:YES];
+        NSEvent *ns = wait > 0 ? next_event_within(wait)
+                               : [NSApp nextEventMatchingMask:NSEventMaskAny
+                                                    untilDate:wait < 0 ? [NSDate distantFuture] : [NSDate distantPast]
+                                                       inMode:NSDefaultRunLoopMode
+                                                      dequeue:YES];
         if (ns && peek_checked_at > 0) s32_event_peek_found(ns);
         s32_event_poll_done(ns != nil);
         if (!ns) return 0;
@@ -1986,7 +2004,10 @@ static void idle_menus(void)
 static void evloop_wait(struct evloop *l, double wait)
 {
     if (!l->depth++) CFRunLoopAddSource(l->run_loop, l->wake, kCFRunLoopDefaultMode);
-    CFRunLoopRunInMode(kCFRunLoopDefaultMode, wait < 0 ? 0 : wait > 1e9 ? 1e9 : wait, true);
+    uint64_t rest = wait <= 0 ? 0 : (uint64_t)(fmin(wait, 1e9) * 1e9), ask = rest < 50000 ? rest : s32_sleep_ask(rest);
+    uint64_t from = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, (double)ask / 1e9, true) == kCFRunLoopRunTimedOut)
+        s32_sleep_took(rest, ask, clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - from);
     if (!--l->depth) CFRunLoopRemoveSource(l->run_loop, l->wake, kCFRunLoopDefaultMode);
 }
 

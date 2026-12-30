@@ -1,0 +1,7 @@
+ReceiveNextEvent 1000: soon after
+ReceiveNextEvent 8000: soon after
+RunCurrentEventLoop 1000: soon after
+RunCurrentEventLoop 8000: soon after
+WaitNextEvent 16667: soon after
+another thread, ReceiveNextEvent 1000: soon after
+another thread, ReceiveNextEvent 8000: soon after
