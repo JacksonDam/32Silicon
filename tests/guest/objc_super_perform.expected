@@ -1,0 +1,12 @@
+setFirst: one
+setSecond: two
+nothing given
+a and b
+forwarded setFourth: four
+NSInvalidArgumentException
+responds 1
+setDrawer: drawer
+setDrawer: from a nib
+responds without a method 0 0
+sheet from a nib
+by its key

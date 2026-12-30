@@ -1,6 +1,4 @@
-#include <execinfo.h>
 #include <ffi/ffi.h>
-#include <ptrauth.h>
 
 #include "window_surface.h"
 #include "cgdisplay.h"
@@ -52,6 +50,7 @@ enum {
     SP_WEB_ADDRESS,
     SP_CODE_VALUES,
     SP_PERFORM,
+    SP_RESPONDS,
     SP_REDRAW,
     SP_DISPLAY,
     SP_UNCOVER,
@@ -235,6 +234,8 @@ static const struct special specials[] = {
     {"openFile:", SP_REPLACE, 0, -1, "s32_openFile:"},
     {"openFile:withApplication:", SP_REPLACE, 0, -1, "s32_openFile:withApplication:"},
     {"openURL:", SP_REPLACE, 0, -1, "s32_openURL:"},
+    {"respondsToSelector:", SP_RESPONDS, 0, -1, NULL},
+    {"instancesRespondToSelector:", SP_RESPONDS, 0, -1, NULL},
     {"standardUserDefaults", SP_REPLACE, 0, -1, "s32_standardUserDefaults"},
     {"initWithAttributes:", SP_REPLACE, 0, -1, "s32_guestInitWithAttributes:"},
     {"setView:", SP_REPLACE, 0, -1, "s32_guestSetView:"},
@@ -2340,6 +2341,17 @@ static int guest_waits; /* the main thread is in a nextEventMatchingMask: of the
 }
 @end
 
+static void unrecognized(struct gcall *c, id target, SEL sel)
+{
+    @try {
+        [target doesNotRecognizeSelector:sel];
+    } @catch (id exception) {
+        objc_throw_to_guest(c, exception);
+    }
+}
+
+static int outlet_setter(id target, Class cls, SEL sel);
+
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
 {
@@ -2613,18 +2625,28 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         else s32_note_unwritable([path fileSystemRepresentation]);
         return 1;
     }
+    case SP_RESPONDS: {
+        SEL asked = sel_host(gr32(args));
+        if (!asked || !outlet_setter(target, sel == @selector(respondsToSelector:) ? object_getClass(target) : (Class)target, asked)) return 0;
+        c->eax = 0;
+        return 1;
+    }
     case SP_PERFORM: {
         if (stret || p->nargs != p->special_arg + 1) return 0;
         SEL inner = sel_host(gr32(args));
-        struct plan *other = inner ? plan_for(start ? start : object_getClass(target), inner, target) : NULL;
+        if (inner && outlet_setter(target, object_getClass(target), inner)) {
+            unrecognized(c, target, inner);
+            return 1;
+        }
+        struct plan *other = inner ? plan_for(object_getClass(target), inner, target) : NULL;
         int places = other && (other->special == SP_PLACE || other->special == SP_PLACE_ORDER);
         if (!other || (other->special && !places) || other->nargs != p->special_arg) return 0;
         for (int i = 0; i < other->nargs; ++i)
             if (other->args[i].gsize != 4) return 0;
         if (!pthread_main_np() && changes_windows(inner) && is_window(target)) {
-            call_on_main(c, other, target, start, inner, args + 4, hidden, 0);
+            call_on_main(c, other, target, Nil, inner, args + 4, hidden, 0);
         } else {
-            call_in_mode(c, other, target, start, inner, args + 4, hidden, 0);
+            call_in_mode(c, other, target, Nil, inner, args + 4, hidden, 0);
         }
         return 1;
     }
@@ -2805,11 +2827,7 @@ static void forward(struct gcall *c, int stret, int super)
     struct plan *p = plan_for_in(t, cls, sel, target);
     if (!p && !start && send_on(c, target, sel, gsel, base)) return;
     if (!p) {
-        @try {
-            [target doesNotRecognizeSelector:sel];
-        } @catch (id exception) {
-            objc_throw_to_guest(c, exception);
-        }
+        unrecognized(c, target, sel);
         return;
     }
     uint32_t args = c->sp + 4 + 4 * (base + 2);
@@ -3905,18 +3923,27 @@ static uint32_t keyed_ivar(id self, NSString *key, uint32_t *block, const char *
 }
 
 /* a nib sets an outlet without keeping it; setValue:forKey: keeps the new value */
-static int setting_from_nib(void)
+static __thread id connecting;
+static IMP connect_outlet;
+
+static void connect_from_nib(id self, SEL _cmd)
 {
-    static uintptr_t connect;
-    if (!connect) {
-        Method m = class_getInstanceMethod(objc_getClass("NSNibOutletConnector"), sel_registerName("establishConnection"));
-        connect = m ? (uintptr_t)ptrauth_strip((void *)method_getImplementation(m), ptrauth_key_function_pointer) : 1;
+    id outer = connecting;
+    connecting = [self source];
+    @try {
+        ((void (*)(id, SEL))connect_outlet)(self, _cmd);
+    } @finally {
+        connecting = outer;
     }
-    void *frames[24];
-    int n = backtrace(frames, 24);
-    for (int k = 0; k < n; ++k)
-        if ((uintptr_t)frames[k] - connect < 0x1000) return 1;
-    return 0;
+}
+
+static void watch_nib_outlets(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod(objc_getClass("NSNibOutletConnector"), sel_registerName("establishConnection"));
+        if (m) connect_outlet = method_setImplementation(m, (IMP)connect_from_nib);
+    });
 }
 
 static NSValue *boxed_struct(const char *type, const void *guest)
@@ -3960,7 +3987,7 @@ static int set_keyed_ivar(id self, id value, NSString *key)
     if (!ivar) return 0;
     uint32_t at = block + gr32(ivar + 8);
     if (*type == '@') {
-        if (setting_from_nib()) {
+        if (connecting == self) {
             gw32(at, objc_to_guest(value));
             return 1;
         }
@@ -4052,6 +4079,12 @@ static void shadow_outlet_setter(id self, SEL _cmd, id value)
     set_keyed_ivar(self, value, [NSString stringWithUTF8String:key]);
 }
 
+/* a class of the program without a setter seems to have one, for the host's nib loading and key-value coding only */
+static int outlet_setter(id target, Class cls, SEL sel)
+{
+    return target != connecting && class_getMethodImplementation(cls, sel) == (IMP)shadow_outlet_setter;
+}
+
 static void add_outlet_setter(Class cls, struct gclass *rec, Class parent, const char *key)
 {
     if (!*key) return;
@@ -4066,6 +4099,7 @@ static void add_outlet_setters(Class cls, struct gclass *rec, Class parent)
 {
     uint32_t list = rec->ivars;
     uint32_t count = list ? gr32(list) : 0;
+    if (count) watch_nib_outlets();
     for (uint32_t k = 0; k < count; ++k) {
         uint32_t name = gr32(list + 4 + 12 * k), type = gr32(list + 8 + 12 * k);
         if (!name || !type || *(const char *)g2h(type) != '@') continue;
