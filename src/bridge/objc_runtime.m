@@ -537,10 +537,11 @@ uint32_t twin_guest(id object)
         s32_rlock_unlock(&objc_lock);
         return (uint32_t)v;
     }
-    struct gclass *g = gclass_for_host_class(object_getClass(object));
+    const uint32_t old = objc_leaving_block(object);
+    struct gclass *g = old ? NULL : gclass_for_host_class(object_getClass(object));
     if (!g || g->meta) {
         s32_rlock_unlock(&objc_lock);
-        return 0;
+        return old;
     }
     uint32_t size = g->instance_size > 4 ? g->instance_size : 4;
     uint32_t block = gcalloc(1, size + twin_extra);
@@ -609,12 +610,6 @@ void twin_free(uint32_t block)
     struct gclass *g = gclass_at(gr32(block));
     if (g && (gr32(g->addr + GC_INFO) & GCLS_HAS_CXX_STRUCTORS)) gclass_destruct(g, block);
     gfree(block);
-}
-
-void twin_release_block(id object)
-{
-    const uint32_t block = twin_detach(object);
-    if (block) twin_free(block);
 }
 
 static uint32_t identity_for_host(const void *pointer)

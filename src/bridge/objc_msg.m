@@ -614,7 +614,8 @@ static __thread Class pending_super;
 static __thread id releasing;
 
 /* An object of the program's that is on its way out. Once the last class has freed its memory, another thread may get the
-   same address for a new object, so the address has to stop standing for this one's block before that. */
+   same address for a new object, so the address has to stop standing for this one's block before that, but not before the
+   helpers associated with the object are gone: they may still name it. */
 struct last_moment {
     id object;
     uint32_t block;
@@ -624,7 +625,7 @@ struct last_moment {
 struct leaving {
     id object;
     uint32_t block;
-    int detached;
+    int detached, gone;
     struct last_moment *moment;
     struct leaving *outer;
 };
@@ -655,26 +656,49 @@ static void let_go(struct last_moment *m)
 }
 @end
 
-/* before a host class's dealloc */
-static void leave(id object, IMP dealloc)
+/* what object_dispose does, with the block let go of in between */
+void objc_dispose(id object)
 {
+    struct leaving *l = leaving && leaving->object == object && !leaving->gone && !leaving->detached ? leaving : NULL;
+    objc_destructInstance(object);
+    const uint32_t block = twin_detach(object);
+    if (l) {
+        l->block = block;
+        l->detached = l->gone = 1;
+    }
+    free(object);
+    if (!l && block) twin_free(block);
+}
+
+/* the block of an object whose watcher is gone already, for the helpers that go after it */
+uint32_t objc_leaving_block(id object)
+{
+    for (const struct leaving *l = leaving; l; l = l->outer)
+        if (l->object == object && !l->gone) return l->moment && l->moment->detached ? l->moment->block : 0;
+    return 0;
+}
+
+/* before a host class's dealloc; 1 when that is done already */
+static int leave(id object, IMP dealloc)
+{
+    enum { RELEASED_LAST = 1 << 16 }; /* OBJC_ASSOCIATION_SYSTEM_OBJECT since macOS 11, without effect before */
     static IMP last;
     static char key;
     struct leaving *l = leaving;
-    if (!l || l->object != object || l->detached || l->moment) return;
+    if (!l || l->object != object || l->gone || l->moment) return 0;
     if (!last) last = class_getMethodImplementation([NSObject class], @selector(dealloc));
     if (dealloc == last) {
-        l->block = twin_detach(object);
-        l->detached = 1;
-        return;
+        objc_dispose(object);
+        return 1;
     }
     l->moment = calloc(1, sizeof(*l->moment));
-    if (!l->moment) return;
+    if (!l->moment) return 0;
     *l->moment = (struct last_moment){.object = object, .users = 2};
     S32LastWatcher *watcher = [[S32LastWatcher alloc] init];
     watcher->moment = l->moment;
-    objc_setAssociatedObject(object, &key, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(object, &key, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC | RELEASED_LAST);
     [watcher release];
+    return 0;
 }
 static __thread id focus_bracket;
 static pthread_mutex_t finished_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -2734,9 +2758,10 @@ static void forward(struct gcall *c, int stret, int super)
         fprintf(stderr, "32silicon: objc: guest sends %c[%s %s]%s\n", object_isClass(target) ? '+' : '-',
                 object_getClassName(target), sel_getName(sel), start ? " to super" : "");
     }
+    struct leaving *goes = NULL;
     if (start && sel == @selector(dealloc)) {
-        if (finish_explicit_dealloc(target)) return;
-        leave(target, class_getMethodImplementation(start, sel));
+        if (finish_explicit_dealloc(target) || leave(target, class_getMethodImplementation(start, sel))) return;
+        if (leaving && leaving->object == target) goes = leaving;
     }
     if (start && target == focus_bracket && (sel == @selector(lockFocus) || sel == @selector(unlockFocus))) return;
     struct plan *p = plan_for_in(t, cls, sel, target);
@@ -2756,6 +2781,7 @@ static void forward(struct gcall *c, int stret, int super)
         return;
     }
     call_host(c, p, target, start, sel, args, hidden, stret, nil);
+    if (goes) goes->gone = 1;
 }
 
 BRIDGE(b_forward)
@@ -3746,18 +3772,18 @@ static void shadow_dealloc(id self, SEL _cmd)
     struct leaving l = {.object = self, .outer = leaving};
     releasing = self;
     leaving = &l;
-    if (m) {
-        const uint32_t args[] = {gself, m->sel};
-        cpu_call(m->imp, args, 2);
-    } else {
-        IMP imp = objc_native_imp(self, _cmd);
-        if (imp) {
-            leave(self, imp);
-            ((void (*)(id, SEL))imp)(self, _cmd);
+    @try {
+        if (m) {
+            const uint32_t args[] = {gself, m->sel};
+            cpu_call(m->imp, args, 2);
+        } else {
+            IMP imp = objc_native_imp(self, _cmd);
+            if (imp && !leave(self, imp)) ((void (*)(id, SEL))imp)(self, _cmd);
         }
+    } @finally {
+        releasing = outer;
+        leaving = l.outer;
     }
-    releasing = outer;
-    leaving = l.outer;
     if (l.moment) {
         s32_rlock_lock(&objc_lock);
         l.moment->over = 1;

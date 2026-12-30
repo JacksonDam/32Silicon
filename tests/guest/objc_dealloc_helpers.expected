@@ -1,0 +1,14 @@
+Plain      here      seen 300, same 300, right 300, wrong 0
+Plain      elsewhere seen 300, same 300, right 300, wrong 0
+Ending     here      seen 300, same 300, right 300, wrong 0
+Ending     elsewhere seen 300, same 300, right 300, wrong 0
+EndingMore here      seen 300, same 300, right 300, wrong 0
+EndingMore elsewhere seen 300, same 300, right 300, wrong 0
+Job        here      seen 300, same 300, right 300, wrong 0
+Job        elsewhere seen 300, same 300, right 300, wrong 0
+JobEnding  here      seen 300, same 300, right 300, wrong 0
+JobEnding  elsewhere seen 300, same 300, right 300, wrong 0
+Freed      here      seen 300, same 300, right 300, wrong 0
+Freed      elsewhere seen 300, same 300, right 300, wrong 0
+Freed      at once, wrong 0
+Ending     at once, wrong 0

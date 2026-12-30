@@ -1330,9 +1330,7 @@ BRIDGE(b_NSFrameRect)
 BRIDGE(b_NSDeallocateObject)
 {
     id object = objc_from_guest(A(c, 0));
-    if (!object) return;
-    twin_release_block(object);
-    object_dispose(object);
+    if (object) objc_dispose(object);
 }
 
 BRIDGE(b_NSIncrementExtraRefCount)

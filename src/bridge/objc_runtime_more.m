@@ -800,10 +800,7 @@ BRIDGE(b_object_copy) { R32(c, copy_object(A(c, 0), A(c, 1))); }
 BRIDGE(b_object_dispose)
 {
     id object = objc_from_guest(A(c, 0));
-    if (object) {
-        twin_release_block(object);
-        object_dispose(object);
-    }
+    if (object) objc_dispose(object);
     R32(c, 0);
 }
 static uint32_t realloc_object(uint32_t object, uint32_t size)
@@ -812,8 +809,7 @@ static uint32_t realloc_object(uint32_t object, uint32_t size)
     if (!g) return object;
     uint32_t copy = copy_object(object, size > g->instance_size ? size - g->instance_size : 0);
     id old = objc_from_guest(object);
-    twin_release_block(old);
-    object_dispose(old);
+    objc_dispose(old);
     return copy;
 }
 BRIDGE(b_object_realloc) { R32(c, realloc_object(A(c, 0), A(c, 1))); }
