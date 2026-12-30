@@ -1,0 +1,7 @@
+enabled at first 0
+set 1 enable 1
+enabled 1
+size 1000 x 700
+inside the window ff0000ff beyond it ff0000ff
+swap interval 1 error 0 0
+disabled 0
