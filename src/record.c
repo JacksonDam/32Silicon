@@ -324,7 +324,7 @@ static double number_in(const char *text, const char *key)
     return at ? atof(at + strlen(key)) : -1;
 }
 
-/* A run that was killed cannot say so. Its record still says that it is running. */
+/* A run that was killed, or stopped by one of macOS's libraries, cannot say so. Its record still says that it is running. */
 static void log_previous(void)
 {
     char text[8192];
@@ -343,9 +343,9 @@ static void log_previous(void)
     if (whole && strstr(whole, "\"exit\": \"running\"") && strstr(whole, "\"crash\": \"\"")) {
         int pid = (int)number_in(whole, "\"pid\": ");
         if (pid > 0 && pid != getpid() && kill(pid, 0) != 0 && errno == ESRCH) {
-            snprintf(text, sizeof(text), "32silicon: the run before this one was killed from outside, %.0f s after its start or up to 5 s later, "
-                     "with %.0f windows and %.0f frames\n", number_in(whole, "\"duration\": "), number_in(whole, "\"windows\": "),
-                     number_in(whole, "\"frames\": "));
+            snprintf(text, sizeof(text), "32silicon: the run before this one stopped without a word, %.0f s after its start or up to 5 s later, "
+                     "with %.0f windows and %.0f frames: it was killed from outside, or it crashed in macOS, which then has a crash report\n",
+                     number_in(whole, "\"duration\": "), number_in(whole, "\"windows\": "), number_in(whole, "\"frames\": "));
             log_line(text);
         }
     }
