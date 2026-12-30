@@ -2894,9 +2894,12 @@ int objc_is_forwarder(uint32_t imp) { return imp && (imp == forwarders[0] || imp
 
 BRIDGE(b_block_autorelease)
 {
-    S32GuestBlock *holder = [[S32GuestBlock alloc] init];
-    holder->block = A(c, 0);
-    [holder autorelease];
+    enum { NEEDS_FREE = 1 << 24 };
+    if (gr32(A(c, 0) + 4) & NEEDS_FREE) {
+        S32GuestBlock *holder = [[S32GuestBlock alloc] init];
+        holder->block = A(c, 0);
+        [holder autorelease];
+    }
     R32(c, A(c, 0));
 }
 
