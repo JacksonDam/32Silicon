@@ -2422,7 +2422,8 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             R32(c, 0);
             return 1;
         }
-        int skip = s32_event_poll_skip();
+        uint32_t kinds = gr32(args + p->args[0].goff);
+        int skip = s32_event_poll_skip(kinds);
         if (!until || until == distant_past ||
             ([until isKindOfClass:[NSDate class]] && [until timeIntervalSinceNow] <= 0)) {
             id mode = skip ? nil : objc_from_guest(gr32(args + p->args[2].goff));
@@ -2436,7 +2437,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         call_host(c, p, target, start, sel, args, hidden, stret, nil);
         --guest_waits;
         if (c->eax) s32_event_peek_found(objc_from_guest(c->eax));
-        s32_event_poll_done(c->eax != 0);
+        s32_event_poll_done(c->eax != 0, kinds);
         return 1;
     }
     case SP_POST_EVENT: {

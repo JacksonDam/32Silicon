@@ -1787,11 +1787,13 @@ void carbon_menu_idle(void);
 int s32_tsm_key(NSEvent *event);
 
 static uint64_t poll_quiet_until;
+static uint32_t poll_quiet_kinds;
 static uint64_t poll_interval = 1;
 
-int s32_event_poll_skip(void)
+int s32_event_poll_skip(uint32_t kinds)
 {
     s32_hid_events_taken();
+    if (kinds & ~__atomic_load_n(&poll_quiet_kinds, __ATOMIC_RELAXED)) return 0;
     uint64_t until = __atomic_load_n(&poll_quiet_until, __ATOMIC_RELAXED);
     return until && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until;
 }
@@ -1824,7 +1826,7 @@ void s32_event_peek_found(const void *found)
     }
 }
 
-void s32_event_poll_done(int got_event)
+void s32_event_poll_done(int got_event, uint32_t kinds)
 {
     peek_checked_at = 0;
     if (poll_interval == 1) {
@@ -1832,6 +1834,7 @@ void s32_event_poll_done(int got_event)
         poll_interval = (uint64_t)((text && *text ? atof(text) : 4.0) * 1e6);
     }
     uint64_t until = got_event || !poll_interval ? 0 : clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + poll_interval;
+    __atomic_store_n(&poll_quiet_kinds, kinds, __ATOMIC_RELAXED);
     __atomic_store_n(&poll_quiet_until, until, __ATOMIC_RELAXED);
 }
 
@@ -1857,7 +1860,7 @@ int s32_event_poll_empty(const void *mode)
         peek_checked_at = [[NSProcessInfo processInfo] systemUptime];
         return 0;
     }
-    s32_event_poll_done(0);
+    s32_event_poll_done(0, UINT32_MAX);
     return 1;
 }
 
@@ -1939,7 +1942,7 @@ static int pump_one(double wait)
         return 0;
     }
     tell_active();
-    if (wait == 0 && s32_event_poll_skip()) return 0;
+    if (wait == 0 && s32_event_poll_skip(UINT32_MAX)) return 0;
     carbon_ui_ensure_app();
     if (wait == 0 && s32_event_poll_empty(kCFRunLoopDefaultMode)) return 0;
     @autoreleasepool {
@@ -1949,7 +1952,7 @@ static int pump_one(double wait)
                                                        inMode:NSDefaultRunLoopMode
                                                       dequeue:YES];
         if (ns && peek_checked_at > 0) s32_event_peek_found(ns);
-        s32_event_poll_done(ns != nil);
+        s32_event_poll_done(ns != nil, UINT32_MAX);
         if (!ns) return 0;
         if ([ns type] == NSEventTypeApplicationDefined && [ns subtype] == 0x5332) return 1;
         if (hot_keys && ([ns type] == NSEventTypeKeyDown || [ns type] == NSEventTypeKeyUp) &&
