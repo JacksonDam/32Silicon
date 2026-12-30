@@ -728,22 +728,22 @@ BRIDGE(b_dispatch_source_set_timer)
 
 BRIDGE(b_dispatch_async_and_wait)
 {
-    struct work w = {0, 0, A(c, 1)};
+    struct work w = {0, 0, A(c, 1), pthread_main_np()};
     dispatch_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 BRIDGE(b_dispatch_async_and_wait_f)
 {
-    struct work w = {A(c, 2), A(c, 1), 0};
+    struct work w = {A(c, 2), A(c, 1), 0, pthread_main_np()};
     dispatch_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 BRIDGE(b_dispatch_barrier_async_and_wait)
 {
-    struct work w = {0, 0, A(c, 1)};
+    struct work w = {0, 0, A(c, 1), pthread_main_np()};
     dispatch_barrier_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 BRIDGE(b_dispatch_barrier_async_and_wait_f)
 {
-    struct work w = {A(c, 2), A(c, 1), 0};
+    struct work w = {A(c, 2), A(c, 1), 0, pthread_main_np()};
     dispatch_barrier_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 
