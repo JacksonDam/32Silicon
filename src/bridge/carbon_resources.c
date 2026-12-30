@@ -1468,16 +1468,20 @@ static uint32_t named(uint32_t type, uint32_t name_address, int current_only)
 BRIDGE(b_Get1NamedResource) { R32(c, named(A(c, 0), A(c, 1), 1)); }
 BRIDGE(b_GetNamedResource) { R32(c, named(A(c, 0), A(c, 1), 0)); }
 
+/* Another ID at every call: Inside Macintosh tells programs to call again until they get one in the range they want. */
 static int16_t unique_id(uint32_t type, int current_only)
 {
+    static uint32_t seed = 1;
     ensure_open();
     pthread_mutex_lock(&lock);
     int16_t id = 128;
-    for (;; ++id) {
-        int used = 0;
+    for (int tries = 0; tries < 0x20000; ++tries) {
+        seed = seed * 1103515245u + 12345;
+        id = (int16_t)(seed >> 16 & 0x7fff);
+        int used = id < 128;
         for (struct rmap *m = current_only ? current : top; m && !used; m = current_only ? NULL : m->below)
             used = find_entry(m, type, id) != NULL;
-        if (!used || id == 32767) break;
+        if (!used) break;
     }
     res_error = noErr;
     pthread_mutex_unlock(&lock);
