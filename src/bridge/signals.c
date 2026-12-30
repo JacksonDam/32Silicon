@@ -138,6 +138,7 @@ void s32_signals_thread_removed(struct gthread *t)
     if (main_thread == t) main_thread = NULL;
     uint32_t left = __atomic_exchange_n(&t->sig_pending, 0, __ATOMIC_SEQ_CST);
     pthread_mutex_unlock(&registry_lock);
+    s32_exceptions_forget(t);
     if (left) __atomic_fetch_or(&process_pending, left, __ATOMIC_SEQ_CST);
 }
 
@@ -360,6 +361,8 @@ static uint32_t fault_area(struct gthread *t, struct cpu_fault *f, const struct 
     gw32(info + 8, (uint32_t)f->code);
     gw32(info + 24, f->addr);
     write_context(uc, mc, t->sig_mask, s->regs, s->eip, s->eflags);
+    gw32(mc + 12 + 56, s->fs);
+    gw32(mc + 12 + 60, s->gs);
     gw32(uc, (uint32_t)on_alternate);
     gw32(uc + 8, area - 20);
     gw32(uc + 12, alt_size);
@@ -377,8 +380,15 @@ static uint32_t read_context(uint32_t uc, struct cpu_state *s)
     for (int k = 0; k < 8; ++k) s->regs[context_order[k]] = gr32(mc + 12 + 4 * k);
     s->eflags = gr32(mc + 12 + 36);
     s->eip = gr32(mc + 12 + 40);
+    s->fs = gr16(mc + 12 + 56);
+    s->gs = gr16(mc + 12 + 60);
     memcpy(s->fx, g2h(mc + 12 + 64 + 8), sizeof(s->fx));
     return gr32(uc + 4);
+}
+
+static int same_state(const struct cpu_state *a, const struct cpu_state *b)
+{
+    return !memcmp(a->regs, b->regs, sizeof(a->regs)) && a->eip == b->eip && !memcmp(a->fx, b->fx, sizeof(a->fx));
 }
 
 static uint32_t handler_mask(const struct gthread *t, const struct gsig *h, int sig)
@@ -389,6 +399,10 @@ static uint32_t handler_mask(const struct gthread *t, const struct gsig *h, int 
 int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s)
 {
     struct gsig h;
+    if (s32_exception_raise(t, f, s)) {
+        set_thread_mask(t, t->sig_mask);
+        return 1;
+    }
     uint32_t area = sigreturn_stub ? fault_area(t, f, s, &h) : 0;
     if (!area) return 0;
     gw32(area + 24, FAULT_FRAME_MAGIC);
@@ -407,6 +421,8 @@ int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s
 int s32_signal_fault_nested(struct gthread *t, struct cpu_fault *f, struct cpu_state *s)
 {
     struct gsig h;
+    struct cpu_state before = *s;
+    if (s32_exception_raise(t, f, s)) return same_state(&before, s) ? 1 : 2;
     uint32_t area = fault_area(t, f, s, &h);
     if (!area) return 0;
     uint32_t sp = t->sp, uc = area + 32 + INFO_SIZE;
@@ -418,7 +434,7 @@ int s32_signal_fault_nested(struct gthread *t, struct cpu_fault *f, struct cpu_s
     struct cpu_state after;
     memset(&after, 0, sizeof(after));
     set_thread_mask(t, read_context(uc, &after));
-    if (!memcmp(after.regs, s->regs, sizeof(after.regs)) && after.eip == s->eip && !memcmp(after.fx, s->fx, sizeof(after.fx))) return 1;
+    if (same_state(&after, s)) return 1;
     *s = after;
     return 2;
 }
@@ -617,6 +633,16 @@ static void update_host(int sig)
     installed[sig] = 0;
 }
 
+/* The program has a handler for its faults from now on. */
+void s32_signals_expect_faults(int memory)
+{
+    s32_fault_handlers = 1;
+    if (!memory) return;
+    gmem_enforce();
+    if (gmem_faults_hook) gmem_faults_hook();
+    if (loader_only_code_below(GMEM_LOW)) gmem_close_low();
+}
+
 static int set_action(int sig, const struct g_sigaction *act, struct g_sigaction *old)
 {
     if (!valid(sig) || (act && (sig == SIGKILL || sig == SIGSTOP) && act->handler != G_SIG_DFL)) {
@@ -634,14 +660,7 @@ static int set_action(int sig, const struct g_sigaction *act, struct g_sigaction
         table[sig].mask = act->mask;
         table[sig].flags = act->flags;
         update_host(sig);
-        if (act->handler > G_SIG_IGN && !asynchronous(sig)) {
-            s32_fault_handlers = 1;
-            if (bit(sig) & MEMORY_FAULTS) {
-                gmem_enforce();
-                if (gmem_faults_hook) gmem_faults_hook();
-                if (loader_only_code_below(GMEM_LOW)) gmem_close_low();
-            }
-        }
+        if (act->handler > G_SIG_IGN && !asynchronous(sig)) s32_signals_expect_faults((bit(sig) & MEMORY_FAULTS) != 0);
     }
     pthread_mutex_unlock(&table_lock);
     return 0;
@@ -1091,18 +1110,62 @@ uint32_t s32_signals_guest_for_port(uint32_t port)
     return guest;
 }
 
+int s32_signals_with_port(uint32_t port, void (*use)(struct gthread *t, void *context), void *context)
+{
+    struct gthread *t = NULL;
+    pthread_mutex_lock(&registry_lock);
+    for (int k = 0; k < thread_count && !t; ++k)
+        if (pthread_mach_thread_np((pthread_t)threads[k]->host_thread) == port) t = threads[k];
+    if (t) use(t, context);
+    pthread_mutex_unlock(&registry_lock);
+    return t != NULL;
+}
+
+void s32_signals_in_fault(struct gthread *t, const struct cpu_fault *f, struct cpu_state *s)
+{
+    pthread_mutex_lock(&registry_lock);
+    t->fault = f;
+    t->fault_state = s;
+    pthread_mutex_unlock(&registry_lock);
+}
+
+struct state_query {
+    uint32_t *regs;
+    uint8_t *fx;
+    int error;
+};
+
+static void query_state(struct gthread *t, void *context)
+{
+    struct state_query *q = context;
+    q->error = cpu_thread_state(t, q->regs, q->fx);
+    const struct cpu_state *s = t->fault_state;
+    if (!s) return;
+    static const uint8_t segments[] = {0x1f, 0, 0, 0x17, 0x1f, 0x1f};
+    for (int k = 0; k < 8; ++k) q->regs[k] = s->regs[context_order[k]];
+    for (int k = 0; k < 6; ++k) q->regs[8 + k] = segments[k];
+    q->regs[9] = s->eflags;
+    q->regs[10] = s->eip;
+    q->regs[14] = s->fs;
+    q->regs[15] = s->gs;
+    if (q->fx) memcpy(q->fx, s->fx, sizeof(s->fx));
+    q->error = 0;
+}
+
 int s32_signals_thread_state(uint32_t port, uint32_t regs[16], uint8_t fx[288])
 {
-    int r = -1;
-    pthread_mutex_lock(&registry_lock);
-    for (int k = 0; k < thread_count; ++k) {
-        if (pthread_mach_thread_np((pthread_t)threads[k]->host_thread) == port) {
-            r = cpu_thread_state(threads[k], regs, fx);
-            break;
-        }
-    }
-    pthread_mutex_unlock(&registry_lock);
-    return r;
+    struct state_query q = {regs, fx, -1};
+    s32_signals_with_port(port, query_state, &q);
+    return q.error;
+}
+
+/* The debug registers of a thread: kept for the program, without an effect */
+static void read_debug_state(struct gthread *t, void *values) { memcpy(values, t->debug_state, sizeof(t->debug_state)); }
+static void write_debug_state(struct gthread *t, void *values) { memcpy(t->debug_state, values, sizeof(t->debug_state)); }
+
+int s32_signals_debug_state(uint32_t port, uint32_t values[8], int set)
+{
+    return s32_signals_with_port(port, set ? write_debug_state : read_debug_state, values) ? 0 : -1;
 }
 
 uint32_t s32_signals_thread_ports(uint32_t *ports, uint32_t capacity)
@@ -1118,6 +1181,7 @@ uint32_t s32_signals_thread_ports(uint32_t *ports, uint32_t capacity)
 static void after_fork_child(void)
 {
     struct gthread *self = gthread_signal_current();
+    s32_exceptions_after_fork(self);
     thread_count = 0;
     main_thread = NULL;
     if (self) {

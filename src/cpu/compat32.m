@@ -248,6 +248,8 @@ static void state_from_context(const ucontext_t *uc, struct cpu_state *s)
     s->eip = (uint32_t)ss->__rip;
     s->eflags = (uint32_t)ss->__rflags;
     copy_fx(s->fx, context_fx(uc), 0);
+    s->fs = (uint16_t)ss->__fs;
+    s->gs = (uint16_t)ss->__gs;
 }
 
 /* The thread goes on with s in the run of guest code l. */
@@ -266,6 +268,7 @@ static void state_to_context(ucontext_t *uc, const struct cpu_state *s, struct g
     ss->__rflags = (ss->__rflags & ~(uint64_t)(FLAGS_USER | FLAG_DF)) | (s->eflags & (FLAGS_USER | FLAG_DF));
     ss->__r14 = l->host_sp;
     ss->__cs = s32_c32_cs32;
+    ss->__fs = s->fs;
     copy_fx(context_fx(uc), s->fx, 1);
     thread_of(g)->level = l;
     g->sp = l->saved_sp;
@@ -285,6 +288,8 @@ static void state_at_call(struct gthread *g, struct cpu_state *s)
     s->regs[4] = g->sp;
     s->eip = t->stub;
     s->eflags = 0x202;
+    __asm__ volatile("movw %%fs, %0" : "=m"(s->fs));
+    s->gs = THREAD_GS;
 }
 
 static int returned_to(uint32_t esp, uint32_t slot) { return esp - slot - 4 < FRAME_GAP - 4; }
@@ -665,6 +670,7 @@ static int compat32_thread_state(struct gthread *g, uint32_t regs[16], uint8_t f
             s.eip = (uint32_t)ts.__rip;
             s.eflags = (uint32_t)ts.__rflags;
         }
+        s.fs = (uint16_t)ts.__fs;
     }
     static const int order[8] = {0, 3, 1, 2, 7, 6, 5, 4};
     for (int k = 0; k < 8; ++k) regs[k] = s.regs[order[k]];
@@ -672,8 +678,9 @@ static int compat32_thread_state(struct gthread *g, uint32_t regs[16], uint8_t f
     regs[9] = s.eflags;
     regs[10] = s.eip;
     regs[11] = 0x17;
-    regs[12] = regs[13] = regs[14] = 0x1f;
-    regs[15] = 0x37;
+    regs[12] = regs[13] = 0x1f;
+    regs[14] = s.fs;
+    regs[15] = THREAD_GS;
     if (fx) memcpy(fx, s.fx, sizeof(s.fx));
     return 0;
 }

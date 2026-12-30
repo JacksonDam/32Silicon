@@ -1,0 +1,117 @@
+nothing set: 0
+set 0
+bad behavior 4, bad mask 4
+set: 0 [4e first 3 1]
+half: 0 [2 first 3 1] [20 none 0 0]
+state and identity
+ load from 0
+  identity at first: exception 1, code 2 at 0+10
+  task 1 flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ store to a page
+  identity at first: exception 1, code 2 at page+20
+  task 1 flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ division
+  identity at first: exception 3, code 1
+  task 1 flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ illegal
+  identity at first: exception 2, code 1
+  task 1 flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ breakpoint
+  identity at first: exception 6, code 2
+  task 1 flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+state
+ load from 0
+  state at first: exception 1, code 2 at 0+10
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ store to a page
+  state at first: exception 1, code 2 at page+20
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ division
+  state at first: exception 3, code 1
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ illegal
+  state at first: exception 2, code 1
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+ breakpoint
+  state at first: exception 6, code 2
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+identity
+ load from 0
+  raise at first: exception 1, code 2 at 0+10
+  task 1 state 0 words 16, exception state 0 words 3 trap 14, float state 0 words 131, ebx b0b0
+  set 0 0
+  went on, eax 1234 xmm1 55aa
+ store to a page
+  raise at first: exception 1, code 2 at page+20
+  task 1 state 0 words 16, exception state 0 words 3 trap 14, float state 0 words 131, ebx b0b0
+  set 0 0
+  went on, eax 1234 xmm1 55aa
+ division
+  raise at first: exception 3, code 1
+  task 1 state 0 words 16, exception state 0 words 3 trap 0, float state 0 words 131, ebx b0b0
+  set 0 0
+  went on, eax 1234 xmm1 55aa
+ illegal
+  raise at first: exception 2, code 1
+  task 1 state 0 words 16, exception state 0 words 3 trap 6, float state 0 words 131, ebx b0b0
+  set 0 0
+  went on, eax 1234 xmm1 55aa
+ breakpoint
+  raise at first: exception 6, code 2
+  task 1 state 0 words 16, exception state 0 words 3 trap 3, float state 0 words 131, ebx b0b0
+  set 0 0
+  went on, eax 1234 xmm1 55aa
+the page opens and the store is done again
+  raise at first: exception 1, code 2 at page+20
+  task 1 state 0 words 16, exception state 0 words 3 trap 14, float state 0 words 131, ebx b0b0
+  set 0 0
+  went on, eax 7 xmm1 55aa
+  stored 7
+inside memcpy
+  raise at first: exception 1, code 2 at page+0
+  task 1 state 0 words 16, exception state 0 words 3 trap 14, float state 0 words 131, ebx 0
+  set 0 0
+  copied
+refused by the thread's port
+  raise at first: exception 1, code 2 at 0+10
+  task 1 state 0 words 16, exception state 0 words 3 trap 14, float state 0 words 131, ebx b0b0
+  refused
+  signal 10, eax 7
+taken by the task's port
+task: 0 [2 second 2 1]
+  raise at first: exception 1, code 2 at 0+10
+  task 1 state 0 words 16, exception state 0 words 3 trap 14, float state 0 words 131, ebx b0b0
+  refused
+  state at second: exception 1, code 2 at 0+10
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+refused by both
+  raise at first: exception 1, code 2 at 0+10
+  task 1 state 0 words 16, exception state 0 words 3 trap 14, float state 0 words 131, ebx b0b0
+  refused
+  state at second: exception 1, code 2 at 0+10
+  flavor 1 words 16 ebx b0b0
+  refused
+  signal 10, eax 7
+another thread uses the task's port
+in another thread: 0
+  state at second: exception 1, code 2 at 0+10
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+swap 0: 1 [2 first 1 1]
+swapped: 0 [2 second 2 1] [4c first 1 1]
+  state at second: exception 1, code 2 at 0+10
+  flavor 1 words 16 ebx b0b0
+  went on, eax 1234 xmm1 0
+only signals
+  signal 10, eax 7

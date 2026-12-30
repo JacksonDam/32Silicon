@@ -20,9 +20,12 @@ enum {
     G_THREAD_STATE = 7,
     G_FLOAT_STATE = 8,
     G_EXCEPTION_STATE = 9,
+    G_DEBUG_STATE32 = 10,
+    G_DEBUG_STATE = 12,
     THREAD_STATE32_COUNT = 16,
     FLOAT_STATE32_COUNT = 131,
     EXCEPTION_STATE32_COUNT = 3,
+    DEBUG_STATE32_COUNT = 8,
     SUBMAP_INFO_64_COUNT = 16,
     SUBMAP_INFO_64_SIZE = 64,
     SHARE_PRIVATE = 2,
@@ -613,38 +616,6 @@ BRIDGE(b_task_get_special_port)
 
 BRIDGE(b_task_set_special_port) { R32(c, (uint32_t)task_set_special_port(A(c, 0), (int)A(c, 1), A(c, 2))); }
 
-BRIDGE(b_task_get_exception_ports)
-{
-    mach_msg_type_number_t count = A(c, 3) ? gr32(A(c, 3)) : 0;
-    kern_return_t r = task_get_exception_ports(A(c, 0), A(c, 1), AP(c, 2), &count, AP(c, 4), AP(c, 5), AP(c, 6));
-    if (A(c, 3)) gw32(A(c, 3), count);
-    R32(c, (uint32_t)r);
-}
-
-/* a store into read-only memory may be one the program expects from now on */
-static void watch_faults(uint32_t mask, uint32_t port)
-{
-    if ((mask & EXC_MASK_BAD_ACCESS) && port && gmem_faults_hook) gmem_faults_hook();
-}
-
-BRIDGE(b_task_set_exception_ports)
-{
-    watch_faults(A(c, 1), A(c, 2));
-    R32(c, (uint32_t)task_set_exception_ports(A(c, 0), A(c, 1), A(c, 2), (exception_behavior_t)A(c, 3),
-                                              (thread_state_flavor_t)A(c, 4)));
-}
-
-BRIDGE(b_task_swap_exception_ports)
-{
-    watch_faults(A(c, 1), A(c, 2));
-    mach_msg_type_number_t count = A(c, 6) ? gr32(A(c, 6)) : 0;
-    kern_return_t r = task_swap_exception_ports(A(c, 0), A(c, 1), A(c, 2), (exception_behavior_t)A(c, 3),
-                                                (thread_state_flavor_t)A(c, 4), AP(c, 5), &count, AP(c, 7), AP(c, 8),
-                                                AP(c, 9));
-    if (A(c, 6)) gw32(A(c, 6), count);
-    R32(c, (uint32_t)r);
-}
-
 BRIDGE(b_task_policy)
 {
     R32(c, (uint32_t)task_policy(A(c, 0), (policy_t)A(c, 1), AP(c, 2), A(c, 3), (boolean_t)A(c, 4), (boolean_t)A(c, 5)));
@@ -688,41 +659,128 @@ BRIDGE(b_task_threads)
     R32(c, KERN_SUCCESS);
 }
 
-static kern_return_t guest_thread_state(uint32_t port, uint32_t flavor, uint32_t out, uint32_t count_out)
+static uint32_t words_of(uint32_t flavor)
 {
-    uint32_t regs[16];
+    return flavor == G_THREAD_STATE32 ? THREAD_STATE32_COUNT : flavor == G_FLOAT_STATE32 ? FLOAT_STATE32_COUNT
+           : flavor == G_EXCEPTION_STATE32 ? EXCEPTION_STATE32_COUNT : flavor == G_DEBUG_STATE32 ? DEBUG_STATE32_COUNT : 0;
+}
+
+static uint32_t either_kind(uint32_t flavor)
+{
+    return flavor == G_THREAD_STATE || flavor == G_FLOAT_STATE || flavor == G_EXCEPTION_STATE ? flavor - 6
+           : flavor == G_DEBUG_STATE ? G_DEBUG_STATE32 : 0;
+}
+
+static void read_fault(struct gthread *t, void *context)
+{
+    uint32_t *words = context;
+    const struct cpu_fault *f = t->fault;
+    if (!f) return;
+    words[0] = (uint32_t)f->trapno;
+    words[1] = f->err;
+    words[2] = f->vaddr;
+}
+
+static kern_return_t thread_state(uint32_t port, uint32_t flavor, uint32_t *words, uint32_t *count)
+{
+    uint32_t regs[16], header = 0, room = *count, kind = either_kind(flavor);
     uint8_t fx[288];
-    uint32_t count = count_out ? gr32(count_out) : 0;
     if (s32_signals_thread_state(port, regs, fx) != 0) return KERN_INVALID_ARGUMENT;
-    uint32_t base = out, header = 0;
-    if (flavor == G_THREAD_STATE || flavor == G_FLOAT_STATE || flavor == G_EXCEPTION_STATE) {
+    if (kind) {
         header = 2;
-        flavor -= 6;
-        base = out + 8;
+        flavor = kind;
     }
-    uint32_t need = flavor == G_THREAD_STATE32 ? THREAD_STATE32_COUNT
-                    : flavor == G_FLOAT_STATE32 ? FLOAT_STATE32_COUNT
-                    : flavor == G_EXCEPTION_STATE32 ? EXCEPTION_STATE32_COUNT
-                                                    : 0;
-    if (!need) return KERN_INVALID_ARGUMENT;
-    if (count < need + header) return KERN_INVALID_ARGUMENT;
+    uint32_t need = words_of(flavor);
+    if (!need || room < need + header) return KERN_INVALID_ARGUMENT;
     if (header) {
-        gw32(out, flavor);
-        gw32(out + 4, need);
+        words[0] = flavor;
+        words[1] = need;
+        words += 2;
     }
-    if (flavor == G_THREAD_STATE32) {
-        memcpy(g2h(base), regs, sizeof(regs));
-    } else if (flavor == G_FLOAT_STATE32) {
-        memset(g2h(base), 0, FLOAT_STATE32_COUNT * 4);
-        memcpy(g2h(base + 8), fx, sizeof(fx));
-    } else {
-        memset(g2h(base), 0, EXCEPTION_STATE32_COUNT * 4);
-    }
-    if (count_out) gw32(count_out, need + header);
+    memset(words, 0, need * 4);
+    if (flavor == G_THREAD_STATE32) memcpy(words, regs, sizeof(regs));
+    else if (flavor == G_FLOAT_STATE32) memcpy(words + 2, fx, sizeof(fx));
+    else if (flavor == G_EXCEPTION_STATE32) s32_signals_with_port(port, read_fault, words);
+    else if (s32_signals_debug_state(port, words, 0) != 0) return KERN_INVALID_ARGUMENT;
+    *count = need + header;
     return KERN_SUCCESS;
 }
 
-BRIDGE(b_thread_get_state) { R32(c, (uint32_t)guest_thread_state(A(c, 0), A(c, 1), A(c, 2), A(c, 3))); }
+static int debug_control_is_valid(uint32_t *dr7)
+{
+    for (int k = 0; k < 4; ++k) {
+        uint32_t kind = *dr7 >> (16 + 4 * k) & 3, length = *dr7 >> (18 + 4 * k) & 3;
+        if (kind == 2 || (kind == 0 && length)) return 0;
+    }
+    if (*dr7 & 0xaa) return 0;
+    *dr7 = (*dr7 & ~0xd800u) | 0x400;
+    return 1;
+}
+
+struct new_state {
+    uint32_t flavor;
+    const uint32_t *words;
+    int done;
+};
+
+/* only a thread whose fault the program looks at is where its registers can change */
+static void change_fault_state(struct gthread *t, void *context)
+{
+    static const int order[8] = {0, 3, 1, 2, 7, 6, 5, 4};
+    struct new_state *n = context;
+    struct cpu_state *s = t->fault_state;
+    if (!s) return;
+    if (n->flavor == G_THREAD_STATE32) {
+        for (int k = 0; k < 8; ++k) s->regs[order[k]] = n->words[k];
+        s->eflags = n->words[9];
+        s->eip = n->words[10];
+        s->fs = (uint16_t)n->words[14];
+        s->gs = (uint16_t)n->words[15];
+    } else {
+        memcpy(s->fx, n->words + 2, sizeof(s->fx));
+    }
+    n->done = 1;
+}
+
+static kern_return_t set_thread_state(uint32_t port, uint32_t flavor, const uint32_t *words, uint32_t count)
+{
+    uint32_t kind = either_kind(flavor), values[DEBUG_STATE32_COUNT];
+    if (kind) {
+        if (count < 2 || words[0] != kind) return KERN_INVALID_ARGUMENT;
+        flavor = kind;
+        words += 2;
+        count -= 2;
+    }
+    if (flavor == G_EXCEPTION_STATE32) return KERN_INVALID_ARGUMENT;
+    if (!words_of(flavor) || count < words_of(flavor)) return KERN_INVALID_ARGUMENT;
+    if (flavor == G_DEBUG_STATE32) {
+        memcpy(values, words, sizeof(values));
+        return debug_control_is_valid(&values[7]) && s32_signals_debug_state(port, values, 1) == 0 ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
+    }
+    struct new_state n = {flavor, words, 0};
+    if (!s32_signals_with_port(port, change_fault_state, &n)) return KERN_INVALID_ARGUMENT;
+    return n.done ? KERN_SUCCESS : KERN_NOT_SUPPORTED;
+}
+
+int s32_thread_state_of_fault(struct gthread *t, uint32_t flavor, uint32_t *words, uint32_t *count)
+{
+    return thread_state(pthread_mach_thread_np((pthread_t)t->host_thread), flavor, words, count);
+}
+
+int s32_set_state_of_fault(struct gthread *t, uint32_t flavor, const uint32_t *words, uint32_t count)
+{
+    return set_thread_state(pthread_mach_thread_np((pthread_t)t->host_thread), flavor, words, count);
+}
+
+BRIDGE(b_thread_set_state)
+{
+    R32(c, A(c, 2) ? (uint32_t)set_thread_state(A(c, 0), A(c, 1), AP(c, 2), A(c, 3)) : KERN_INVALID_ARGUMENT);
+}
+
+BRIDGE(b_thread_get_state)
+{
+    R32(c, A(c, 2) && A(c, 3) ? (uint32_t)thread_state(A(c, 0), A(c, 1), AP(c, 2), AP(c, 3)) : KERN_INVALID_ARGUMENT);
+}
 
 BRIDGE(b_thread_abort) { R32(c, (uint32_t)thread_abort(A(c, 0))); }
 BRIDGE(b_thread_abort_safely) { R32(c, (uint32_t)thread_abort_safely(A(c, 0))); }
@@ -758,32 +816,6 @@ BRIDGE(b_thread_get_special_port)
 }
 
 BRIDGE(b_thread_set_special_port) { R32(c, (uint32_t)thread_set_special_port(A(c, 0), (int)A(c, 1), A(c, 2))); }
-
-BRIDGE(b_thread_get_exception_ports)
-{
-    mach_msg_type_number_t count = A(c, 3) ? gr32(A(c, 3)) : 0;
-    kern_return_t r = thread_get_exception_ports(A(c, 0), A(c, 1), AP(c, 2), &count, AP(c, 4), AP(c, 5), AP(c, 6));
-    if (A(c, 3)) gw32(A(c, 3), count);
-    R32(c, (uint32_t)r);
-}
-
-BRIDGE(b_thread_set_exception_ports)
-{
-    watch_faults(A(c, 1), A(c, 2));
-    R32(c, (uint32_t)thread_set_exception_ports(A(c, 0), A(c, 1), A(c, 2), (exception_behavior_t)A(c, 3),
-                                                (thread_state_flavor_t)A(c, 4)));
-}
-
-BRIDGE(b_thread_swap_exception_ports)
-{
-    watch_faults(A(c, 1), A(c, 2));
-    mach_msg_type_number_t count = A(c, 6) ? gr32(A(c, 6)) : 0;
-    kern_return_t r = thread_swap_exception_ports(A(c, 0), A(c, 1), A(c, 2), (exception_behavior_t)A(c, 3),
-                                                  (thread_state_flavor_t)A(c, 4), AP(c, 5), &count, AP(c, 7), AP(c, 8),
-                                                  AP(c, 9));
-    if (A(c, 6)) gw32(A(c, 6), count);
-    R32(c, (uint32_t)r);
-}
 
 BRIDGE(b_thread_policy)
 {
@@ -1267,9 +1299,6 @@ static const struct bridge_def defs[] = {
     BFN("_task_get_emulation_vector", b_task_get_emulation_vector),
     BFN("_task_get_special_port", b_task_get_special_port),
     BFN("_task_set_special_port", b_task_set_special_port),
-    BFN("_task_get_exception_ports", b_task_get_exception_ports),
-    BFN("_task_set_exception_ports", b_task_set_exception_ports),
-    BFN("_task_swap_exception_ports", b_task_swap_exception_ports),
     BFN("_task_policy", b_task_policy),
     BFN("_task_set_policy", b_task_set_policy),
     BFN("_task_policy_set", b_task_policy_set),
@@ -1281,8 +1310,8 @@ static const struct bridge_def defs[] = {
     BFN("_task_set_ras_pc", b_kern_not_supported),
     BFN("_thread_get_state", b_thread_get_state),
     BFN("_act_get_state", b_thread_get_state),
-    BFN("_thread_set_state", b_kern_not_supported),
-    BFN("_act_set_state", b_kern_not_supported),
+    BFN("_thread_set_state", b_thread_set_state),
+    BFN("_act_set_state", b_thread_set_state),
     BFN("_thread_create", b_kern_not_supported),
     BFN("_thread_create_running", b_kern_not_supported),
     BFN("_thread_abort", b_thread_abort),
@@ -1296,9 +1325,6 @@ static const struct bridge_def defs[] = {
     BFN("_thread_switch", b_thread_switch),
     BFN("_thread_get_special_port", b_thread_get_special_port),
     BFN("_thread_set_special_port", b_thread_set_special_port),
-    BFN("_thread_get_exception_ports", b_thread_get_exception_ports),
-    BFN("_thread_set_exception_ports", b_thread_set_exception_ports),
-    BFN("_thread_swap_exception_ports", b_thread_swap_exception_ports),
     BFN("_thread_policy", b_thread_policy),
     BFN("_thread_set_policy", b_thread_set_policy),
     BFN("_vm_copy", b_vm_copy),

@@ -855,6 +855,25 @@ static void string_op(struct icpu *c, const struct insn *i, unsigned kind, unsig
     }
 }
 
+/* sldt, str, sgdt, sidt and smsw, which programs may use too: tables as a 64-bit Mac OS X has them */
+static void system_register(struct icpu *c, const struct insn *i)
+{
+    enum { LDT = 0x30, TASK = 0x40, GDT_LIMIT = 0x97, IDT_LIMIT = 0xfff };
+    const uint32_t gdt = 0x00202000, idt = 0x00203000, cr0 = 0x80010033;
+    int table = i->op == 0x101 && i->reg < 2;
+    if ((i->op == 0x100 && i->reg > 1) || (i->op == 0x101 && !table && i->reg != 4) || (table && i->mod == 3))
+        interp_raise(c, EXC_GP, i->op);
+    if (table) {
+        uint32_t address = insn_ea(c, i);
+        mw16(address, i->reg ? IDT_LIMIT : GDT_LIMIT);
+        mw32(address + 2, i->reg ? idt : gdt);
+        return;
+    }
+    uint32_t value = i->op == 0x101 ? cr0 : i->reg ? TASK : LDT;
+    if (i->mod == 3) sreg(c, i->rm, (i->pfx & PFX_66) ? 2 : 4, value);
+    else mw16(insn_ea(c, i), (uint16_t)value);
+}
+
 static void do_cpuid(struct icpu *c)
 {
     uint32_t leaf = c->r[R_EAX];
@@ -974,7 +993,7 @@ static int two_byte_integer(unsigned op)
 {
     if ((op >= 0x140 && op <= 0x14f) || (op >= 0x180 && op <= 0x19f) || (op >= 0x1c8 && op <= 0x1cf)) return 1;
     switch (op) {
-    case 0x10b: case 0x105: case 0x134:
+    case 0x100: case 0x101: case 0x10b: case 0x105: case 0x134:
     case 0x119: case 0x11a: case 0x11b: case 0x11c: case 0x11d: case 0x11e: case 0x11f:
     case 0x131: case 0x1a2: case 0x1a0: case 0x1a8: case 0x1a1: case 0x1a9:
     case 0x1a3: case 0x1ab: case 0x1b3: case 0x1bb: case 0x1ba:
@@ -1467,6 +1486,9 @@ static void exec_two(struct icpu *c, const struct insn *i)
         return;
     }
     switch (op) {
+    case 0x100: case 0x101:
+        system_register(c, i);
+        return;
     case 0x10b:
         interp_raise(c, EXC_UD, op);
     case 0x105:
@@ -4048,6 +4070,8 @@ static void state_get(struct icpu *c, struct cpu_state *s)
     s->eip = c->insn_eip;
     s->eflags = interp_flags(c);
     sse_fxsave_image(c, s->fx);
+    s->fs = c->seg_sel[S_FS];
+    s->gs = c->seg_sel[S_GS] ? c->seg_sel[S_GS] : THREAD_GS;
 }
 
 static void state_set(struct icpu *c, const struct cpu_state *s)
@@ -4057,6 +4081,9 @@ static void state_set(struct icpu *c, const struct cpu_state *s)
     c->eflags = (c->eflags & ~(F_ARITH | F_DF | F_ID)) | (s->eflags & (F_ARITH | F_DF | F_ID));
     c->lf_op = LF_NONE;
     sse_fxrstor_image(c, s->fx);
+    uint16_t gs = s->gs == THREAD_GS ? 0 : s->gs;
+    if (s->fs != c->seg_sel[S_FS]) set_segment(c, S_FS, s->fs);
+    if (gs != c->seg_sel[S_GS]) set_segment(c, S_GS, gs);
 }
 
 /* cli, sti, hlt, in, out and the 0f forms that only the system may use */
@@ -4633,8 +4660,9 @@ static int interp_thread_state(struct gthread *g, uint32_t regs[16], uint8_t fx[
     regs[9] = c->eflags;
     regs[10] = cur ? cur->eip : c->insn_eip;
     regs[11] = 0x17;
-    regs[12] = regs[13] = regs[14] = 0x1f;
-    regs[15] = 0x37;
+    regs[12] = regs[13] = 0x1f;
+    regs[14] = c->seg_sel[S_FS];
+    regs[15] = c->seg_sel[S_GS] ? c->seg_sel[S_GS] : THREAD_GS;
     if (fx) sse_fxsave_image(held ? held : c, fx);
     free(held);
     return 0;

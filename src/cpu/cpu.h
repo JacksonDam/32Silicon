@@ -54,6 +54,10 @@ struct gthread {
     int sched_policy;
     int sched_priority;
     int main;
+    uint32_t debug_state[8];
+    struct exception_ports *exception_ports;
+    const struct cpu_fault *fault; /* while a port of the program's hears of a fault */
+    struct cpu_state *fault_state;
     uint32_t start_function; /* what pthread_create was given, and who called it */
     uint32_t start_argument;
     uint32_t start_caller;
@@ -82,7 +86,10 @@ struct cpu_state {
     uint32_t eip;
     uint32_t eflags;
     uint8_t fx[288];
+    uint16_t fs, gs;
 };
+
+enum { THREAD_GS = 0x37 }; /* what %gs is while it leads to the thread's data */
 
 /* a hardware exception as a signal: its number and code, and what the exception state shows */
 struct cpu_fault {

@@ -914,6 +914,7 @@ void bridge_init(void)
     bridge_gcd_register();
     bridge_longdouble_register();
     bridge_signals_register();
+    bridge_exceptions_register();
     bridge_process_register();
     bridge_mach_more_register();
     bridge_files_more_register();
