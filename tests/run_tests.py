@@ -424,5 +424,12 @@ def main():
     return 1 if bad else 0
 
 
+SILENT = """(version 1) (allow default)
+(deny mach-lookup (global-name "com.apple.audio.SystemSoundServer-OSX"))
+(allow process-exec (with no-sandbox) (literal "/bin/ps") (literal "/usr/bin/top"))"""
+
 if __name__ == '__main__':
+    if not os.environ.get('S32_TESTS_SILENT'):  # AppKit beeps by itself, for example at a key that no window takes
+        os.environ['S32_TESTS_SILENT'] = '1'
+        os.execv('/usr/bin/sandbox-exec', ['sandbox-exec', '-p', SILENT, sys.executable] + sys.argv)
     sys.exit(main())
