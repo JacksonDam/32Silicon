@@ -242,6 +242,7 @@ struct cgl_ctx {
     int swap_interval;
     int opaque; /* its pixel format was asked for without alpha */
     uint32_t surface_id;
+    GLint depth_bits, stencil_bits, samples; /* what its pixel format asks for */
     struct cgl_ctx *next;
 };
 
@@ -785,14 +786,8 @@ static void metal_push_surface(struct cgl_ctx *ctx)
     int sw, sh, dw, dh;
     metal_surface(ctx, &sw, &sh, &dw, &dh, NULL);
     if (sw <= 0 || sh <= 0 || !ctx->mgl) return;
-    GLint depth = 24, stencil = 8, samples = 0;
-    if (ctx->pf) {
-        CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFADepthSize, &depth);
-        CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFAStencilSize, &stencil);
-        CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFASamples, &samples);
-    }
     s32_mgl_set_pixels(ctx->mgl, ctx->pixel_size[0], ctx->pixel_size[1]);
-    s32_mgl_set_surface(ctx->mgl, sw, sh, depth, stencil, samples);
+    s32_mgl_set_surface(ctx->mgl, sw, sh, ctx->depth_bits, ctx->stencil_bits, ctx->samples);
 }
 
 /* A full screen window ends below the camera of a MacBook. Should it end lower than the program's display does, a program
@@ -884,8 +879,8 @@ static void metal_attach(struct cgl_ctx *ctx, NSView *parent, NSRect frame, int 
     ctx->metal_best = best;
     ctx->kind = DRAWABLE_VIEW;
     metal_measure(ctx);
-    s32_debug("gl: context %08x presents through Metal at %dx%d (%dx%d pixels)", ctx->guest, ctx->surface_size[0],
-              ctx->surface_size[1], ctx->pixel_size[0], ctx->pixel_size[1]);
+    s32_debug("gl: context %08x presents through Metal at %dx%d (%dx%d pixels, %d samples)", ctx->guest, ctx->surface_size[0],
+              ctx->surface_size[1], ctx->pixel_size[0], ctx->pixel_size[1], ctx->samples);
 }
 
 void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another)
@@ -1000,17 +995,11 @@ static void attach_vdf(struct cgl_ctx *ctx, int width, int height)
     view_release(ctx);
 #ifdef S32_MGL
     if (ctx->mgl) {
-        GLint depth = 24, stencil = 8, samples = 0;
-        if (ctx->pf) {
-            CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFADepthSize, &depth);
-            CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFAStencilSize, &stencil);
-            CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFASamples, &samples);
-        }
         ctx->kind = DRAWABLE_VDF;
         ctx->vdf.width = width;
         ctx->vdf.height = height;
         ctx->vdf_pending = 0;
-        s32_mgl_attach_offscreen(ctx->mgl, width, height, depth, stencil, samples);
+        s32_mgl_attach_offscreen(ctx->mgl, width, height, ctx->depth_bits, ctx->stencil_bits, ctx->samples);
         return;
     }
 #endif
@@ -1831,15 +1820,7 @@ static void present_mgl(struct cgl_ctx *ctx)
         if (!layer) return;
         s32_mgl_present_layer(ctx->mgl, layer, dw, dh, sync ? 1 : ctx->covers_screen ? -1 : 0);
         [layer release];
-        if (sw > 0 && sh > 0) {
-            GLint depth = 24, stencil = 8, samples = 0;
-            if (ctx->pf) {
-                CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFADepthSize, &depth);
-                CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFAStencilSize, &stencil);
-                CGLDescribePixelFormat(ctx->pf->host, 0, kCGLPFASamples, &samples);
-            }
-            s32_mgl_set_surface(ctx->mgl, sw, sh, depth, stencil, samples);
-        }
+        if (sw > 0 && sh > 0) s32_mgl_set_surface(ctx->mgl, sw, sh, ctx->depth_bits, ctx->stencil_bits, ctx->samples);
         return;
     }
     s32_mgl_present(ctx->mgl);
@@ -2256,6 +2237,7 @@ static void adopt_mgl(struct cgl_ctx *ctx, CGLPixelFormatObj format, struct cgl_
 {
 #ifdef S32_MGL
     GLint profile = kCGLOGLPVersion_Legacy;
+    if (!format) format = CGLGetPixelFormat(ctx->host);
     if (format) CGLDescribePixelFormat(format, 0, kCGLPFAOpenGLProfile, &profile);
     int core = profile != kCGLOGLPVersion_Legacy;
     s32_debug("gl: context %08x profile %x share %08x%s", ctx->guest, profile, share ? share->guest : 0,
@@ -2263,14 +2245,18 @@ static void adopt_mgl(struct cgl_ctx *ctx, CGLPixelFormatObj format, struct cgl_
     if (!s32_mgl_enabled || (!core && s32_mgl_enabled < 2) || (share && !share->mgl)) return;
     with_current(ctx, ^{ s32_mgl_capture(core); });
     ctx->mgl = s32_mgl_create(share ? share->mgl : NULL, core);
-    GLint doubled = 1, depth = 24, stencil = 8, accum = 0, auxiliary = 0;
+    GLint doubled = 1, depth = 24, stencil = 8, accum = 0, auxiliary = 0, samples = 0;
     if (format) {
         CGLDescribePixelFormat(format, 0, kCGLPFADoubleBuffer, &doubled);
         CGLDescribePixelFormat(format, 0, kCGLPFADepthSize, &depth);
         CGLDescribePixelFormat(format, 0, kCGLPFAStencilSize, &stencil);
         CGLDescribePixelFormat(format, 0, kCGLPFAAccumSize, &accum);
         CGLDescribePixelFormat(format, 0, kCGLPFAAuxBuffers, &auxiliary);
+        CGLDescribePixelFormat(format, 0, kCGLPFASamples, &samples);
     }
+    ctx->depth_bits = depth;
+    ctx->stencil_bits = stencil;
+    ctx->samples = samples;
     s32_mgl_format(ctx->mgl, depth, stencil, accum, auxiliary);
     static const GLint unsynced = 0;
     CGLSetParameter(ctx->host, kCGLCPSwapInterval, &unsynced);

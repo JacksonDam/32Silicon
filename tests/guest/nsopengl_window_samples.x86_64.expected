@@ -1,0 +1,15 @@
+two buffers
+  window: buffers 0 samples 0, depth 0 stencil 0, smooth edge 0, error 0
+  next picture: buffers 0 samples 0, depth 0 stencil 0, smooth edge 0, error 0
+  another size: buffers 0 samples 0, depth 0 stencil 0, smooth edge 0, error 0
+  pixel buffer: buffers 0 samples 0, depth 0 stencil 0, smooth edge 0, error 0
+two buffers, four samples
+  window: buffers 1 samples 4, depth 1 stencil 0, smooth edge 1, error 0
+  next picture: buffers 1 samples 4, depth 1 stencil 0, smooth edge 1, error 0
+  another size: buffers 1 samples 4, depth 1 stencil 0, smooth edge 1, error 0
+  pixel buffer: buffers 0 samples 0, depth 1 stencil 1, smooth edge 0, error 0
+one buffer, two samples
+  window: buffers 1 samples 2, depth 1 stencil 1, smooth edge 1, error 0
+  next picture: buffers 1 samples 2, depth 1 stencil 1, smooth edge 1, error 0
+  another size: buffers 1 samples 2, depth 1 stencil 1, smooth edge 1, error 0
+  pixel buffer: buffers 0 samples 0, depth 1 stencil 1, smooth edge 0, error 0
