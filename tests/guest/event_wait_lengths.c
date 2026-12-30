@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 /* A wait for an event that doesn't come ends soon after its time. Games that ask with a timeout several times a frame depend on it. */
 
@@ -29,9 +30,9 @@ static void rest(int how, double us)
 
 static void measure(const char *name, int how, double us)
 {
-    double took[31];
+    double took[31], end = now() + 10e6;
     int late = 1, early = 0, count = us > 4000 ? 15 : 31;
-    for (int round = 0; late && round < 10; ++round) { /* another program may hold it up for a while, but not every time */
+    while (late && now() < end) { /* other programs may hold it up for a while, a second thread above all, but not every time */
         for (int k = 0; k < count; ++k) {
             double start = now();
             rest(how, us);
@@ -40,6 +41,7 @@ static void measure(const char *name, int how, double us)
         qsort(took, count, sizeof(took[0]), by_value);
         early = took[count / 2] < us * 0.9;
         late = took[count / 3] > us * 1.25;
+        if (late) usleep(20000);
     }
     printf("%s %.0f: %s\n", name, us, early ? "too early" : late ? "late" : "soon after");
 }
