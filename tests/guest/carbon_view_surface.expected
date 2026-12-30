@@ -1,0 +1,12 @@
+surface 320 x 240: image 1, context 1
+nothing drawn yet: ffffff ffffff ffffff
+board: 204060 204060 204060
+surface 200 x 100: image 1, context 1
+dialog: 204060 ff0000 204060
+typed qi: a word
+typed qix: no word
+dialog painted again: 204060 00ff00 204060
+surfaces freed: 1
+dialog gone: 204060 204060 ffffff
+drawn at least 5 times: 1
+surfaces freed: 2

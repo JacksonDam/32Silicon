@@ -1,6 +1,7 @@
 #import "carbon_controls.h"
 #include "carbon_dialogs.h"
 #include "icon_internal.h"
+#include "image_data.h"
 
 #include "../log.h"
 
@@ -123,7 +124,7 @@ static void draw_image(CGContextRef cg, CGImageRef image, CGRect r, int scale)
     CGContextClipToRect(cg, r);
     CGContextTranslateCTM(cg, at.origin.x, at.origin.y + at.size.height);
     CGContextScaleCTM(cg, 1, -1);
-    CGContextDrawImage(cg, CGRectMake(0, 0, at.size.width, at.size.height), image);
+    s32_draw_image(cg, CGRectMake(0, 0, at.size.width, at.size.height), image);
     CGContextRestoreGState(cg);
 }
 
