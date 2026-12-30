@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "cfm.h"
 #include "handles.h"
 #include "../cpu/cpu.h"
 #include "../log.h"
@@ -388,6 +389,7 @@ struct link_callback {
     uint32_t user_info;
     uint32_t link;
     uint32_t stamps;
+    uint32_t block;
 };
 
 static CVReturn link_output(CVDisplayLinkRef link, const CVTimeStamp *now, const CVTimeStamp *output, CVOptionFlags flags_in,
@@ -401,9 +403,9 @@ static CVReturn link_output(CVDisplayLinkRef link, const CVTimeStamp *now, const
     s32_time_field_to_guest(g2h(cb->stamps), 16);
     s32_time_field_to_guest(g2h(cb->stamps + 80), 16);
     gw64(cb->stamps + 160, 0);
-    uint32_t args[7] = {cb->link, cb->stamps, cb->stamps + 80, (uint32_t)flags_in, (uint32_t)(flags_in >> 32),
+    uint32_t args[8] = {cb->block, cb->link, cb->stamps, cb->stamps + 80, (uint32_t)flags_in, (uint32_t)(flags_in >> 32),
                         cb->stamps + 160, cb->user_info};
-    CVReturn r = (CVReturn)(int32_t)(uint32_t)cpu_call(cb->function, args, 7);
+    CVReturn r = (CVReturn)(int32_t)(uint32_t)cpu_call(cb->function, cb->block ? args : args + 1, 7);
     if (flags_out) *flags_out = gr64(cb->stamps + 160);
     return r;
 }
@@ -420,7 +422,20 @@ BRIDGE(b_CVDisplayLinkSetOutputCallback)
         return;
     }
     struct link_callback *cb = calloc(1, sizeof(*cb));
-    *cb = (struct link_callback){A(c, 1), A(c, 2), A(c, 0), 0};
+    *cb = (struct link_callback){A(c, 1), A(c, 2), A(c, 0), 0, 0};
+    R32(c, (uint32_t)CVDisplayLinkSetOutputCallback(link, link_output, cb));
+}
+
+BRIDGE(b_CVDisplayLinkSetOutputHandler)
+{
+    CVDisplayLinkRef link = link_at(A(c, 0));
+    struct link_callback *cb = link && A(c, 1) ? calloc(1, sizeof(*cb)) : NULL;
+    if (!cb) {
+        R32(c, (uint32_t)kCVReturnInvalidArgument);
+        return;
+    }
+    const uint32_t block = s32_block_copy(A(c, 1));
+    *cb = (struct link_callback){gr32(block + 12), 0, A(c, 0), 0, block};
     R32(c, (uint32_t)CVDisplayLinkSetOutputCallback(link, link_output, cb));
 }
 
@@ -448,6 +463,7 @@ static const struct bridge_def defs[] = {
     BFN("_CVDisplayLinkGetNominalOutputVideoRefreshPeriod", b_CVDisplayLinkGetNominalOutputVideoRefreshPeriod),
     BFN("_CVDisplayLinkGetOutputVideoLatency", b_CVDisplayLinkGetOutputVideoLatency),
     BFN("_CVDisplayLinkSetOutputCallback", b_CVDisplayLinkSetOutputCallback),
+    BFN("_CVDisplayLinkSetOutputHandler", b_CVDisplayLinkSetOutputHandler),
 };
 
 void bridge_corevideo_register(void)

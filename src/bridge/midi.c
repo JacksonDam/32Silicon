@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "cfm.h"
 #include "handles.h"
 #include "window.h"
 #include "../log.h"
@@ -23,7 +24,7 @@ struct reader {
     MIDIObjectRef host;
     MIDIClientRef client;
     int destination;
-    uint32_t proc, refcon;
+    uint32_t proc, refcon, block;
     uint32_t list, list_size;
     pthread_mutex_t lock;
     struct reader *next;
@@ -31,7 +32,7 @@ struct reader {
 
 struct client {
     MIDIClientRef host;
-    uint32_t proc, refcon;
+    uint32_t proc, refcon, block;
     uint32_t message;
     struct client *next;
 };
@@ -126,7 +127,8 @@ static void deliver(struct reader *r, const MIDIPacketList *list, void *connecti
     pthread_mutex_lock(&r->lock);
     uint32_t guest = guest_list(r, list);
     if (guest && r->proc) {
-        uint32_t args[3] = {guest, r->refcon, refcon_to_guest(connection)};
+        const uint32_t from = refcon_to_guest(connection);
+        uint32_t args[3] = {r->block ? r->block : guest, r->block ? guest : r->refcon, from};
         audio_guest_call(r->proc, args, 3);
     }
     pthread_mutex_unlock(&r->lock);
@@ -198,7 +200,7 @@ static void notify_trampoline(const MIDINotification *message, void *refcon)
     uint32_t cell = gmalloc(sizeof(body));
     if (!cell) return;
     memcpy(g2h(cell), body, sizeof(body));
-    uint32_t args[2] = {cell, k->refcon};
+    uint32_t args[2] = {k->block ? k->block : cell, k->block ? cell : k->refcon};
     audio_guest_call(k->proc, args, 2);
     gfree(cell);
 }
@@ -215,20 +217,23 @@ OSStatus s32_midi_client(CFStringRef name, MIDINotifyProc proc, void *user, MIDI
     return s;
 }
 
-BRIDGE(b_MIDIClientCreate)
+/* a block takes the place of a procedure and of what the procedure gets back */
+static void create_client(struct gcall *c, uint32_t block, uint32_t out)
 {
     struct client *k = calloc(1, sizeof(*k));
-    if (!k || !A(c, 3)) {
+    if (!k || !out) {
         free(k);
         R32(c, (uint32_t)kMIDIInvalidClient);
         return;
     }
-    k->proc = A(c, 1);
-    k->refcon = A(c, 2);
+    k->block = s32_block_copy(block);
+    k->proc = block ? gr32(k->block + 12) : A(c, 1);
+    k->refcon = block ? 0 : A(c, 2);
     OSStatus s = s32_midi_client((CFStringRef)audio_host_cf(A(c, 0)), k->proc ? notify_trampoline : NULL, k, &k->host);
     if (s) {
+        s32_block_release(k->block);
         free(k);
-        gw32(A(c, 3), 0);
+        gw32(out, 0);
         R32(c, (uint32_t)s);
         return;
     }
@@ -236,34 +241,40 @@ BRIDGE(b_MIDIClientCreate)
     k->next = clients;
     clients = k;
     pthread_mutex_unlock(&lock);
-    gw32(A(c, 3), k->host);
+    gw32(out, k->host);
     R32(c, 0);
 }
 
-static void create_reader(struct gcall *c, int destination)
+BRIDGE(b_MIDIClientCreate) { create_client(c, 0, A(c, 3)); }
+BRIDGE(b_MIDIClientCreateWithBlock) { create_client(c, A(c, 2), A(c, 1)); }
+
+static void create_reader(struct gcall *c, int destination, uint32_t block, uint32_t out)
 {
-    if (!A(c, 4)) {
+    if (!out) {
         R32(c, (uint32_t)kMIDIUnknownEndpoint);
         return;
     }
-    struct reader *r = new_reader(A(c, 2), A(c, 3), destination);
+    block = s32_block_copy(block);
+    struct reader *r = block ? new_reader(gr32(block + 12), 0, destination) : new_reader(A(c, 2), A(c, 3), destination);
     if (!r) {
         R32(c, (uint32_t)kMIDIMessageSendErr);
         return;
     }
+    r->block = block;
     CFStringRef name = (CFStringRef)audio_host_cf(A(c, 1));
     OSStatus s = destination ? MIDIDestinationCreate(A(c, 0), name, read_trampoline, r, &r->host)
                              : MIDIInputPortCreate(A(c, 0), name, read_trampoline, r, &r->host);
     if (s) {
         pthread_mutex_destroy(&r->lock);
+        s32_block_release(block);
         free(r);
-        gw32(A(c, 4), 0);
+        gw32(out, 0);
         R32(c, (uint32_t)s);
         return;
     }
     r->client = A(c, 0);
     keep_reader(r);
-    gw32(A(c, 4), r->host);
+    gw32(out, r->host);
     R32(c, 0);
 }
 
@@ -303,8 +314,10 @@ BRIDGE(b_MIDIClientDispose)
     R32(c, (uint32_t)s);
 }
 
-BRIDGE(b_MIDIInputPortCreate) { create_reader(c, 0); }
-BRIDGE(b_MIDIDestinationCreate) { create_reader(c, 1); }
+BRIDGE(b_MIDIInputPortCreate) { create_reader(c, 0, 0, A(c, 4)); }
+BRIDGE(b_MIDIDestinationCreate) { create_reader(c, 1, 0, A(c, 4)); }
+BRIDGE(b_MIDIInputPortCreateWithBlock) { create_reader(c, 0, A(c, 3), A(c, 2)); }
+BRIDGE(b_MIDIDestinationCreateWithBlock) { create_reader(c, 1, A(c, 3), A(c, 2)); }
 
 BRIDGE(b_MIDIPortConnectSource)
 {
@@ -529,6 +542,9 @@ BRIDGE(b_MIDIUnimplemented) { R32(c, (uint32_t)UNIMPLEMENTED); }
 
 static const struct bridge_def defs[] = {
     BFN("_MIDIClientCreate", b_MIDIClientCreate),
+    BFN("_MIDIClientCreateWithBlock", b_MIDIClientCreateWithBlock),
+    BFN("_MIDIInputPortCreateWithBlock", b_MIDIInputPortCreateWithBlock),
+    BFN("_MIDIDestinationCreateWithBlock", b_MIDIDestinationCreateWithBlock),
     BFN("_MIDIInputPortCreate", b_MIDIInputPortCreate),
     BFN("_MIDIDestinationCreate", b_MIDIDestinationCreate),
     BFN("_MIDIPortConnectSource", b_MIDIPortConnectSource),

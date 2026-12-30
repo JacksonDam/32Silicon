@@ -638,6 +638,14 @@ BRIDGE(b_CGPathApply)
     CGPathApply(path, &a, path_applier);
 }
 
+BRIDGE(b_CGPathApplyWithBlock)
+{
+    CGPathRef path = (CGPathRef)obj(c, 0);
+    if (!path || !A(c, 1)) return;
+    struct applier a = {A(c, 1), gr32(A(c, 1) + 12)};
+    CGPathApply(path, &a, path_applier);
+}
+
 static void host_psn(uint32_t g, ProcessSerialNumber *out)
 {
     out->highLongOfPSN = gr32(g);
@@ -1442,6 +1450,7 @@ static const struct bridge_def defs[] = {
     BFN("_CGPatternCreate", b_CGPatternCreate),
     BFN("_CGPSConverterCreate", b_CGPSConverterCreate),
     BFN("_CGPathApply", b_CGPathApply),
+    BFN("_CGPathApplyWithBlock", b_CGPathApplyWithBlock),
     BFN("_CGEventPostToPSN", b_CGEventPostToPSN),
     BFN("_CGEventTapCreateForPSN", b_CGEventTapCreateForPSN),
     BFN("_CGGetEventTapList", b_CGGetEventTapList),

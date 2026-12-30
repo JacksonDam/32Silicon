@@ -604,6 +604,24 @@ BRIDGE(b_dispatch_semaphore_create)
 {
     R32(c, adopt(dispatch_semaphore_create((long)(int32_t)A(c, 0))));
 }
+/* Activities only group what a program writes to the system's log. The code that they take has to run all the same. */
+BRIDGE(b_os_activity_create) { R32(c, adopt(dispatch_semaphore_create(0))); }
+BRIDGE(b_os_activity_initiate) { call_block(A(c, 3)); }
+BRIDGE(b_os_activity_initiate_f) { cpu_call(A(c, 4), &c->args[3], 1); }
+BRIDGE(b_os_activity_apply) { call_block(A(c, 1)); }
+BRIDGE(b_os_activity_apply_f) { cpu_call(A(c, 2), &c->args[1], 1); }
+BRIDGE(b_os_activity_nothing) { R32(c, 0); }
+BRIDGE(b_os_activity_get_identifier)
+{
+    if (A(c, 1)) gw64(A(c, 1), 0);
+    R64(c, 0);
+}
+BRIDGE(b_os_retain)
+{
+    b_dispatch_retain(c);
+    R32(c, A(c, 0));
+}
+
 BRIDGE(b_dispatch_semaphore_wait)
 {
     R32(c, (uint32_t)dispatch_semaphore_wait(from_guest(A(c, 0)), (dispatch_time_t)AQ(c, 1)));
@@ -1197,6 +1215,22 @@ static const struct bridge_def defs[] = {
     BFN("_dispatch_assert_queue", b_dispatch_assert_queue),
     BFN("_dispatch_assert_queue_barrier", b_dispatch_assert_queue_barrier),
     BFN("_dispatch_assert_queue_not", b_dispatch_assert_queue_not),
+    BFN("_os_retain", b_os_retain),
+    BFN("_os_release", b_dispatch_release),
+    BFN("__os_activity_create", b_os_activity_create),
+    BFN("__os_activity_start", b_os_activity_create),
+    BFN("_os_activity_end", b_dispatch_release),
+    BFN("__os_activity_initiate", b_os_activity_initiate),
+    BFN("__os_activity_initiate_f", b_os_activity_initiate_f),
+    BFN("_os_activity_apply", b_os_activity_apply),
+    BFN("_os_activity_apply_f", b_os_activity_apply_f),
+    BFN("_os_activity_scope_enter", b_os_activity_nothing),
+    BFN("_os_activity_scope_leave", b_os_activity_nothing),
+    BFN("__os_activity_label_useraction", b_os_activity_nothing),
+    BFN("__os_activity_set_breadcrumb", b_os_activity_nothing),
+    BFN("_os_activity_get_identifier", b_os_activity_get_identifier),
+    BDATA("__os_activity_none", 16, NULL),
+    BDATA("__os_activity_current", 16, NULL),
 };
 
 void *s32_dispatch_queue_host(uint32_t guest) { return from_guest(guest); }

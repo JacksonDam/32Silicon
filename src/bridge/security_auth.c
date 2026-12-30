@@ -1,4 +1,5 @@
 #include "security.h"
+#include "cfm.h"
 #include "format.h"
 #include "handles.h"
 #include "ls_open.h"
@@ -126,26 +127,55 @@ BRIDGE(b_AuthorizationCreate)
     R32(c, (uint32_t)status);
 }
 
-BRIDGE(b_AuthorizationCopyRights)
+static OSStatus copy_rights(const struct gcall *c, uint32_t *out)
 {
     struct item_set rights, environment;
-    if (!set_in(A(c, 1), &rights) || !set_in(A(c, 2), &environment)) {
-        R32(c, (uint32_t)errAuthorizationInvalidSet);
-        return;
-    }
+    if (!set_in(A(c, 1), &rights) || !set_in(A(c, 2), &environment)) return errAuthorizationInvalidSet;
     AuthorizationFlags flags = A(c, 3);
     int prompt = may_prompt(flags, set_ptr(&rights));
     AuthorizationRights *granted = NULL;
     OSStatus status = AuthorizationCopyRights(handle_host(A(c, 0)), set_ptr(&rights), set_ptr(&environment),
-                                              allowed(flags), A(c, 4) ? &granted : NULL);
+                                              allowed(flags), out ? &granted : NULL);
     status = unprompted(status, prompt);
     if (granted) {
-        if (status == errAuthorizationSuccess && A(c, 4)) gw32(A(c, 4), set_out(granted));
+        if (status == errAuthorizationSuccess && out) *out = set_out(granted);
         AuthorizationFreeItemSet(granted);
     }
     set_done(&rights);
     set_done(&environment);
+    return status;
+}
+
+BRIDGE(b_AuthorizationCopyRights)
+{
+    uint32_t granted = 0;
+    const OSStatus status = copy_rights(c, A(c, 4) ? &granted : NULL);
+    if (granted) gw32(A(c, 4), granted);
     R32(c, (uint32_t)status);
+}
+
+struct answered {
+    uint32_t block, granted;
+    OSStatus status;
+};
+
+static void tell_answered(void *opaque)
+{
+    struct answered *a = opaque;
+    if (!gthread_current()) gthread_attach_sized(512 * 1024);
+    const uint32_t args[3] = {a->block, (uint32_t)a->status, a->granted};
+    cpu_call(gr32(a->block + 12), args, 3);
+    s32_block_release(a->block);
+    free(a);
+}
+
+BRIDGE(b_AuthorizationCopyRightsAsync)
+{
+    struct answered *a = A(c, 4) ? calloc(1, sizeof(*a)) : NULL;
+    if (!a) return;
+    a->block = s32_block_copy(A(c, 4));
+    a->status = copy_rights(c, &a->granted);
+    dispatch_async_f(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), a, tell_answered);
 }
 
 BRIDGE(b_AuthorizationCopyInfo)
@@ -269,6 +299,7 @@ BRIDGE(b_AuthorizationDenied) { R32(c, (uint32_t)errAuthorizationDenied); }
 static const struct bridge_def defs[] = {
     BFN("_AuthorizationCreate", b_AuthorizationCreate),
     BFN("_AuthorizationCopyRights", b_AuthorizationCopyRights),
+    BFN("_AuthorizationCopyRightsAsync", b_AuthorizationCopyRightsAsync),
     BFN("_AuthorizationCopyInfo", b_AuthorizationCopyInfo),
     BFN("_AuthorizationFreeItemSet", b_AuthorizationFreeItemSet),
     BFN("_AuthorizationMakeExternalForm", b_AuthorizationMakeExternalForm),

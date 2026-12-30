@@ -605,6 +605,15 @@ BRIDGE(b_AudioComponentInstanceNew)
     R32(c, (uint32_t)s);
 }
 
+BRIDGE(b_AudioComponentInstantiate)
+{
+    if (!A(c, 2)) return;
+    uint32_t instance = 0;
+    const OSStatus s = new_instance(A(c, 0), &instance);
+    const uint32_t args[3] = {A(c, 2), instance, (uint32_t)s};
+    cpu_call(gr32(A(c, 2) + 12), args, 3);
+}
+
 BRIDGE(b_AudioComponentInstanceDispose) { R32(c, (uint32_t)dispose_instance(A(c, 0))); }
 
 BRIDGE(b_AudioComponentInstanceGetComponent)
@@ -2152,6 +2161,7 @@ static const struct bridge_def defs[] = {
     BFN("_AudioComponentGetDescription", b_AudioComponentGetDescription),
     BFN("_AudioComponentGetVersion", b_AudioComponentGetVersion),
     BFN("_AudioComponentInstanceNew", b_AudioComponentInstanceNew),
+    BFN("_AudioComponentInstantiate", b_AudioComponentInstantiate),
     BFN("_OpenDefaultAudioOutput", b_OpenDefaultAudioOutput),
     BFN("_OpenSystemSoundAudioOutput", b_OpenSystemSoundAudioOutput),
     BFN("_AudioComponentInstanceDispose", b_AudioComponentInstanceDispose),
