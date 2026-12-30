@@ -2697,9 +2697,9 @@ static void finish_launching(id self, SEL _cmd)
         s32_main_turn_after(2, ^{ [NSApp s32_launched:@0]; });
     }
     ((void (*)(id, SEL))original_finish_launching)(self, _cmd);
-    s32_nsopengl_launched();
     static int requested;
     if (!requested++) s32_request_activation();
+    s32_nsopengl_launched();
 }
 
 static IMP original_set_presentation, original_presentation;
