@@ -1,0 +1,21 @@
+compositing
+  content from the root: 0 another view
+  content from the content: 0 content
+  root control 0 content
+  a view from itself: 0 outer
+  a view from its parent: 0 outer
+  a view that is not there: -30584 nothing
+  a view from itself with one inside that has the same ID: 0 outer
+  by control ID 0 inner
+  both from the root: 0 outer
+  of two side by side: the second, by control ID the second
+not compositing
+  content from the root: 0 another view
+  content from the content: 0 content
+  a view from itself: 0 outer
+  a view from its parent: 0 outer
+  a view that is not there: -30584 nothing
+  a view from itself with one inside that has the same ID: 0 outer
+  by control ID 0 inner
+  both from the root: 0 outer
+  of two side by side: the second, by control ID the second

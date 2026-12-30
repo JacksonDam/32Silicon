@@ -1374,16 +1374,17 @@ BRIDGE(b_CreateUserPaneControl)
     create_output(c, 3, v, status);
 }
 
-static struct hiobject *find_id(struct hiobject *v, uint32_t signature, int32_t id, int include)
+static struct hiobject *find_id(struct hiobject *v, uint32_t signature, int32_t id, int inner_first)
 {
     struct cview *cv = ctl_view(v);
     if (!cv) return NULL;
-    if (include && cv->signature == signature && cv->id == id) return v;
+    int match = cv->signature == signature && cv->id == id;
+    if (match && !inner_first) return v;
     for (int k = cv->nsubviews - 1; k >= 0; --k) {
-        struct hiobject *hit = find_id(cv->subviews[k], signature, id, 1);
+        struct hiobject *hit = find_id(cv->subviews[k], signature, id, inner_first);
         if (hit) return hit;
     }
-    return NULL;
+    return match ? v : NULL;
 }
 
 struct hiobject *ctl_find_by_id(struct hiobject *start, uint32_t signature, int32_t id) { return find_id(start, signature, id, 0); }
@@ -1393,7 +1394,7 @@ BRIDGE(b_GetControlByID)
     struct cwindow *w = carbon_window(A(c, 0));
     uint32_t signature = A(c, 1) ? gr32(A(c, 1)) : 0;
     int32_t id = A(c, 1) ? (int32_t)gr32(A(c, 1) + 4) : 0;
-    struct hiobject *hit = w && w->root_view ? find_id(w->root_view, signature, id, 0) : NULL;
+    struct hiobject *hit = w && w->root_view ? find_id(w->root_view, signature, id, 1) : NULL;
     uint32_t found = hit ? hit->ref : 0;
     if (!found && w) found = carbon_nib_find_control(w->ref, signature, id);
     if (A(c, 2)) gw32(A(c, 2), found);
