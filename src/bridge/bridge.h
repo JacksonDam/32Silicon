@@ -242,6 +242,7 @@ static inline void s32_time_field_to_host(void *base, size_t offset)
     memcpy((char *)base + offset, &v, 8);
 }
 int s32_try_on_main(void (^block)(void));
+int s32_main_run_loop(void (*work)(void)); /* runs it from the run loop the main thread is in */
 void s32_main_later(void (^block)(void));
 void s32_main_now(void (^block)(void)); /* waits for it */
 int s32_main_lock(pthread_mutex_t *mutex);

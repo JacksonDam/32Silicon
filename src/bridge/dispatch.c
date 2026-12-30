@@ -40,6 +40,9 @@ struct gobj {
     uint32_t cancel_block;
     uint32_t cancel_function;
     int owned;
+    int on_main;           /* a source or queue whose target is the main queue */
+    int late;              /* its event came while the program was busy in the main queue */
+    unsigned long late_data;
     struct gobj *next;
 };
 
@@ -244,6 +247,115 @@ static struct work *async_function(uint32_t context, uint32_t function)
     return w;
 }
 
+/* The program's work for the main queue. The host's queue only hands it over to the run loop: a program may run its whole main
+   loop in there, and today's AppKit and this runtime need the host's queue to go on meanwhile. The program's other work for
+   the queue waits until then, as on a Mac. */
+struct main_work {
+    dispatch_function_t function;
+    void *context;
+    dispatch_semaphore_t done;
+    dispatch_group_t group;
+    struct main_work *next;
+};
+
+static struct main_work *main_first, **main_last = &main_first;
+static int main_busy;
+static int queues_on_main;
+
+static void run_main_work(void)
+{
+    if (main_busy) return;
+    main_busy = 1;
+    while (main_first) {
+        struct main_work *m = main_first;
+        if (!(main_first = m->next)) main_last = &main_first;
+        m->function(m->context);
+        if (m->done) dispatch_semaphore_signal(m->done);
+        if (m->group) {
+            dispatch_group_leave(m->group);
+            dispatch_release(m->group);
+        }
+        free(m);
+    }
+    main_busy = 0;
+}
+
+static void hand_over(void *opaque)
+{
+    struct main_work *m = opaque;
+    *main_last = m;
+    main_last = &m->next;
+    if (main_busy) return;
+    const struct s32_host *host = __atomic_load_n(&s32_host, __ATOMIC_ACQUIRE);
+    if (!host || !pthread_main_np() || !host->main_run_loop(run_main_work)) run_main_work(); /* dispatch_main has no run loop */
+}
+
+static struct main_work *main_work(void *context, dispatch_function_t function)
+{
+    struct main_work *m = calloc(1, sizeof(*m));
+    m->context = context;
+    m->function = function;
+    return m;
+}
+
+static int is_main(void *queue)
+{
+    if (queue == (void *)dispatch_get_main_queue()) return 1;
+    if (!__atomic_load_n(&queues_on_main, __ATOMIC_RELAXED)) return 0;
+    struct gobj *r = record_for(queue);
+    return r && r->on_main;
+}
+
+static void submit(dispatch_queue_t queue, struct work *w)
+{
+    if (is_main(queue)) dispatch_async_f(queue, main_work(w, run_work), hand_over);
+    else dispatch_async_f(queue, w, run_work);
+}
+
+static void submit_barrier(dispatch_queue_t queue, struct work *w)
+{
+    if (is_main(queue)) submit(queue, w);
+    else dispatch_barrier_async_f(queue, w, run_work);
+}
+
+static void submit_later(dispatch_time_t when, dispatch_queue_t queue, struct work *w)
+{
+    if (is_main(queue)) dispatch_after_f(when, queue, main_work(w, run_work), hand_over);
+    else dispatch_after_f(when, queue, w, run_work);
+}
+
+static void submit_in_group(dispatch_group_t group, dispatch_queue_t queue, struct work *w)
+{
+    if (!is_main(queue)) {
+        dispatch_group_async_f(group, queue, w, run_work);
+        return;
+    }
+    struct main_work *m = main_work(w, run_work);
+    dispatch_retain(m->group = group);
+    dispatch_group_enter(group);
+    dispatch_async_f(queue, m, hand_over);
+}
+
+static void submit_after_group(dispatch_group_t group, dispatch_queue_t queue, struct work *w)
+{
+    if (is_main(queue)) dispatch_group_notify_f(group, queue, main_work(w, run_work), hand_over);
+    else dispatch_group_notify_f(group, queue, w, run_work);
+}
+
+static void submit_and_wait(dispatch_queue_t queue, struct work *w, int barrier)
+{
+    if (!is_main(queue) || pthread_main_np()) {
+        if (barrier) dispatch_barrier_sync_f(queue, w, run_work_sync);
+        else dispatch_sync_f(queue, w, run_work_sync);
+        return;
+    }
+    struct main_work *m = main_work(w, run_work_sync);
+    dispatch_semaphore_t done = m->done = dispatch_semaphore_create(0);
+    dispatch_async_f(queue, m, hand_over);
+    dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    dispatch_release(done);
+}
+
 static void init_main_queue(uint32_t address)
 {
     main_queue_guest = address;
@@ -260,36 +372,36 @@ SOURCE_TYPE(T_DATA_ADD) SOURCE_TYPE(T_DATA_OR) SOURCE_TYPE(T_MACH_SEND) SOURCE_T
 SOURCE_TYPE(T_PROC) SOURCE_TYPE(T_READ) SOURCE_TYPE(T_SIGNAL) SOURCE_TYPE(T_TIMER) SOURCE_TYPE(T_VNODE)
 SOURCE_TYPE(T_WRITE)
 
-BRIDGE(b_dispatch_async) { dispatch_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work); }
-BRIDGE(b_dispatch_async_f) { dispatch_async_f(from_guest(A(c, 0)), async_function(A(c, 1), A(c, 2)), run_work); }
+BRIDGE(b_dispatch_async) { submit(from_guest(A(c, 0)), async_block(A(c, 1))); }
+BRIDGE(b_dispatch_async_f) { submit(from_guest(A(c, 0)), async_function(A(c, 1), A(c, 2))); }
 BRIDGE(b_dispatch_barrier_async)
 {
-    dispatch_barrier_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work);
+    submit_barrier(from_guest(A(c, 0)), async_block(A(c, 1)));
 }
 BRIDGE(b_dispatch_barrier_async_f)
 {
-    dispatch_barrier_async_f(from_guest(A(c, 0)), async_function(A(c, 1), A(c, 2)), run_work);
+    submit_barrier(from_guest(A(c, 0)), async_function(A(c, 1), A(c, 2)));
 }
 
 BRIDGE(b_dispatch_sync)
 {
     struct work w = {0, 0, A(c, 1)};
-    dispatch_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+    submit_and_wait(from_guest(A(c, 0)), &w, 0);
 }
 BRIDGE(b_dispatch_sync_f)
 {
     struct work w = {A(c, 2), A(c, 1), 0};
-    dispatch_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+    submit_and_wait(from_guest(A(c, 0)), &w, 0);
 }
 BRIDGE(b_dispatch_barrier_sync)
 {
     struct work w = {0, 0, A(c, 1)};
-    dispatch_barrier_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+    submit_and_wait(from_guest(A(c, 0)), &w, 1);
 }
 BRIDGE(b_dispatch_barrier_sync_f)
 {
     struct work w = {A(c, 2), A(c, 1), 0};
-    dispatch_barrier_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+    submit_and_wait(from_guest(A(c, 0)), &w, 1);
 }
 
 static void run_apply(void *opaque, size_t index)
@@ -318,11 +430,11 @@ BRIDGE(b_dispatch_apply_f)
 
 BRIDGE(b_dispatch_after)
 {
-    dispatch_after_f((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_block(A(c, 3)), run_work);
+    submit_later((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_block(A(c, 3)));
 }
 BRIDGE(b_dispatch_after_f)
 {
-    dispatch_after_f((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_function(A(c, 3), A(c, 4)), run_work);
+    submit_later((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_function(A(c, 3), A(c, 4)));
 }
 
 static pthread_mutex_t once_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -375,7 +487,18 @@ BRIDGE(b_dispatch_queue_get_label)
     R32(c, r->label);
 }
 
-BRIDGE(b_dispatch_set_target_queue) { dispatch_set_target_queue(from_guest(A(c, 0)), from_guest(A(c, 1))); }
+BRIDGE(b_dispatch_set_target_queue)
+{
+    void *target = from_guest(A(c, 1));
+    struct gobj *r = guest_record(A(c, 0));
+    if (r && target && is_main(target)) {
+        r->on_main = 1;
+        __atomic_store_n(&queues_on_main, 1, __ATOMIC_RELAXED);
+    } else if (r) {
+        r->on_main = 0;
+    }
+    dispatch_set_target_queue(from_guest(A(c, 0)), target);
+}
 BRIDGE(b_dispatch_main) { dispatch_main(); }
 
 BRIDGE(b_dispatch_retain)
@@ -474,19 +597,19 @@ BRIDGE(b_dispatch_group_wait)
 }
 BRIDGE(b_dispatch_group_async)
 {
-    dispatch_group_async_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
+    submit_in_group(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)));
 }
 BRIDGE(b_dispatch_group_async_f)
 {
-    dispatch_group_async_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_function(A(c, 2), A(c, 3)), run_work);
+    submit_in_group(from_guest(A(c, 0)), from_guest(A(c, 1)), async_function(A(c, 2), A(c, 3)));
 }
 BRIDGE(b_dispatch_group_notify)
 {
-    dispatch_group_notify_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
+    submit_after_group(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)));
 }
 BRIDGE(b_dispatch_group_notify_f)
 {
-    dispatch_group_notify_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_function(A(c, 2), A(c, 3)), run_work);
+    submit_after_group(from_guest(A(c, 0)), from_guest(A(c, 1)), async_function(A(c, 2), A(c, 3)));
 }
 
 BRIDGE(b_dispatch_semaphore_create)
@@ -521,24 +644,67 @@ BRIDGE(b_dispatch_source_create)
         R32(c, 0);
         return;
     }
-    dispatch_source_t s = dispatch_source_create(host_source_type(kind), A(c, 1), A(c, 2), from_guest(A(c, 3)));
+    void *queue = from_guest(A(c, 3));
+    dispatch_source_t s = dispatch_source_create(host_source_type(kind), A(c, 1), A(c, 2), queue);
     R32(c, adopt(s));
+    if (s && queue && is_main(queue)) record_for(s)->on_main = 1;
 }
 
-static void source_event(void *opaque)
+static void run_source_event(struct gobj *r)
 {
-    struct gobj *r = opaque;
     ensure_guest_thread();
     if (r->event_block) call_block(r->event_block);
     else if (r->event_function) cpu_call(r->event_function, &r->context, 1);
 }
 
-static void source_cancel(void *opaque)
+static void late_source_event(void *opaque)
 {
     struct gobj *r = opaque;
+    void *host = r->host;
+    if (!dispatch_source_testcancel(host)) run_source_event(r);
+    r->late = 0;
+    dispatch_resume(host);
+    dispatch_release(host);
+}
+
+static void source_event(void *opaque)
+{
+    struct gobj *r = opaque;
+    if (!r->on_main || !main_busy) {
+        run_source_event(r);
+        return;
+    }
+    dispatch_retain(r->host);
+    dispatch_suspend(r->host);
+    r->late_data = dispatch_source_get_data(r->host);
+    r->late = 1;
+    hand_over(main_work(r, late_source_event));
+}
+
+static void run_source_cancel(struct gobj *r)
+{
     ensure_guest_thread();
     if (r->cancel_block) call_block(r->cancel_block);
     else if (r->cancel_function) cpu_call(r->cancel_function, &r->context, 1);
+}
+
+static void late_source_cancel(void *opaque)
+{
+    struct gobj *r = opaque;
+    void *host = r->host;
+    run_source_cancel(r);
+    dispatch_release(host);
+}
+
+static void source_cancel(void *opaque)
+{
+    struct gobj *r = opaque;
+    if (!r->on_main || !main_busy) {
+        run_source_cancel(r);
+        return;
+    }
+    dispatch_retain(r->host);
+    hand_over(main_work(r, late_source_cancel));
 }
 
 static void set_handler(struct gcall *c, int cancel, int is_block)
@@ -563,7 +729,11 @@ BRIDGE(b_dispatch_source_set_cancel_handler_f) { set_handler(c, 1, 0); }
 
 BRIDGE(b_dispatch_source_cancel) { dispatch_source_cancel(from_guest(A(c, 0))); }
 BRIDGE(b_dispatch_source_testcancel) { R32(c, (uint32_t)dispatch_source_testcancel(from_guest(A(c, 0)))); }
-BRIDGE(b_dispatch_source_get_data) { R32(c, (uint32_t)dispatch_source_get_data(from_guest(A(c, 0)))); }
+BRIDGE(b_dispatch_source_get_data)
+{
+    struct gobj *r = guest_record(A(c, 0));
+    R32(c, (uint32_t)(r && r->late ? r->late_data : dispatch_source_get_data(from_guest(A(c, 0)))));
+}
 BRIDGE(b_dispatch_source_get_handle) { R32(c, (uint32_t)dispatch_source_get_handle(from_guest(A(c, 0)))); }
 BRIDGE(b_dispatch_source_get_mask) { R32(c, (uint32_t)dispatch_source_get_mask(from_guest(A(c, 0)))); }
 BRIDGE(b_dispatch_source_merge_data) { dispatch_source_merge_data(from_guest(A(c, 0)), A(c, 1)); }

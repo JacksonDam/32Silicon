@@ -1,0 +1,5 @@
+window of another thread 50 x 40
+context of another thread has the view 1
+during the loop: finished 1, other work 0 0, its group waits 1, source 0
+group: other work 1 2
+after it: source 5, sync returned 1
