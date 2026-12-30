@@ -25,6 +25,7 @@ int s32_nsopengl_hold(id view, SEL sel);
 void s32_nsopengl_display(id target, const struct CGRect *area, int marked, void (^display)(void));
 void s32_nsopengl_window_appears(NSWindow *window);
 void s32_window_give_device(NSWindow *window);
+int s32_nsopengl_is_displaying(void); /* the main thread, one of its OpenGL views */
 #endif
 int s32_muted(void);
 

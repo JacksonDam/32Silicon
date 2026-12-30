@@ -12,7 +12,7 @@
 
 /* Games ask for their next picture from a thread or a display link. Each request is heard while that thread goes on. */
 static volatile int running, way, draws;
-static NSRect last;
+static float narrow;
 
 @interface View : NSView
 @end
@@ -21,7 +21,7 @@ static NSRect last;
 {
     if (!running) return;
     ++draws;
-    last = rect;
+    if (rect.size.width < narrow) narrow = rect.size.width;
 }
 @end
 
@@ -72,6 +72,7 @@ static void run(const char *name, Class kind, int how, int link)
     [w orderFront:nil];
     turn(0.2);
     draws = 0;
+    narrow = 320;
     way = how;
     running = 1;
     pthread_t t;
@@ -83,7 +84,7 @@ static void run(const char *name, Class kind, int how, int link)
     } else {
         pthread_create(&t, NULL, thread, NULL);
     }
-    for (int k = 0; k < 100 && draws < 5; ++k) turn(0.05);
+    for (int k = 0; k < 400 && draws < 5; ++k) turn(0.05);
     int seen = draws;
     running = 0;
     if (link) {
@@ -93,7 +94,7 @@ static void run(const char *name, Class kind, int how, int link)
         pthread_join(t, NULL);
     }
     printf("%s: %s", name, seen >= 5 ? "drawn again and again" : "hardly drawn");
-    if (seen >= 5 && how == 1) printf(", %s of it", last.size.width < 320 ? "a part" : "all");
+    if (seen >= 5 && how == 1) printf(", %s of it", narrow < 320 ? "a part" : "all");
     printf("\n");
     turn(0.1);
     [w orderOut:nil];

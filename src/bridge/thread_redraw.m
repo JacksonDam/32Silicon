@@ -1,11 +1,13 @@
 /* Mac OS X let any thread ask for a view to be drawn again. Today's AppKit leaves the request to that thread's transaction,
    which ends with a turn of its run loop: a thread without one, such as a display link's, is heard when it ends. The main
-   thread makes such requests instead, those for one view together. */
+   thread makes such requests instead, those for one view together. A request made while an OpenGL view is drawn waits for the
+   run loop's next turn too: AppKit would answer it before it gives the program any event. */
 #import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 #include <pthread.h>
 #include <stdlib.h>
 
+#include "window.h"
 #include "window_surface.h"
 
 IMP objc_native_imp(id self, SEL sel);
@@ -78,7 +80,7 @@ void s32_redraw_wanted(id target)
 
 int s32_redraw_later(id view, const NSRect *rect)
 {
-    if (pthread_main_np() || ![view isKindOfClass:[NSView class]]) return 0;
+    if ((pthread_main_np() && !s32_nsopengl_is_displaying()) || ![view isKindOfClass:[NSView class]]) return 0;
     if (![view allowsWeakReference]) return 1;
     pthread_mutex_lock(&lock);
     struct request *r = requests;

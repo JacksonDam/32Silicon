@@ -9,7 +9,7 @@ void s32_drawing_restore(CGContextRef context);
 #import <AppKit/AppKit.h>
 BOOL s32_window_has_surface(NSWindow *window);
 void s32_window_surface_redraw(id target, const NSRect *rect);
-int s32_redraw_later(id view, const NSRect *rect); /* 0 on the main thread */
+int s32_redraw_later(id view, const NSRect *rect); /* 0 if it can be made now */
 void s32_redraw_wanted(id target);                 /* before another thread displays it */
 void s32_window_surface_uncover(NSView *view, const NSRect *rect);
 NSGraphicsContext *s32_window_surface_beneath(NSWindow *window);
