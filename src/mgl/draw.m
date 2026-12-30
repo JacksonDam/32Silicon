@@ -412,11 +412,13 @@ static void set_slice(MTLRenderPassAttachmentDescriptor *d, id<MTLTexture> tex, 
     else d.slice = (NSUInteger)t->layer;
 }
 
+static void clear_put_off(struct mgl_ctx *ctx, struct mgl_texture *t);
+
 static void flush_mismatched(struct mgl_ctx *ctx, struct mgl_pass_target *pt)
 {
     struct mgl_texture *x = pt->texture;
     if (x && (x->clear.color || x->clear.depth || x->clear.stencil) && (x->clear.level != pt->level || x->clear.layer != pt->layer))
-        mgl_texture_flush_clear(ctx, x);
+        clear_put_off(ctx, x);
 }
 
 /* what was copied into the plain buffer goes back to where the samples are */
@@ -3847,6 +3849,7 @@ static void copy_to_texture(struct mgl_ctx *ctx, struct mgl_texture *t, GLenum t
         }
     }
     mgl_texture_written(ctx, t);
+    if (owner) owner->used_serial = ctx->serial;
 }
 
 static int copy_fits(struct mgl_ctx *ctx, struct mgl_texture *t, GLint level, GLint xoff, GLint yoff, GLsizei w, GLsizei h)
@@ -4161,7 +4164,14 @@ void mgl_present_texture(struct mgl_ctx *ctx, id<MTLTexture> dst)
     draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, dw == w && dh == h ? GL_NEAREST : GL_LINEAR, NULL, NULL);
 }
 
+/* Something other than a drawing is about to read or write the texture: the clears before it are made first. */
 void mgl_texture_flush_clear(struct mgl_ctx *ctx, struct mgl_texture *t)
+{
+    if (((ctx->load.pending && !ctx->pass_open) || ctx->tail.depth || ctx->tail.stencil) && is_target(ctx_targets(ctx), t)) finish_drawing(ctx);
+    clear_put_off(ctx, t);
+}
+
+static void clear_put_off(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
     if (!t->clear.color && !t->clear.depth && !t->clear.stencil) return;
     mgl_texture_realize(ctx, t);

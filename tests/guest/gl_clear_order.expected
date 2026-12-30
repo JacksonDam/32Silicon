@@ -1,0 +1,16 @@
+small levels made after a clear: 255 0 0, error 0
+upload into a part after a clear: 0 0 255, error 0
+  the rest: 255 0 0, error 0
+new image after a clear: 0 0 255, error 0
+new image of another size after a clear: 0 0 255, error 0
+image read after a clear: 0 255 0
+copy made before its source was filled: 0 255 0, error 0
+  the source: 0 0 255, error 0
+depths after a clear, near: 0 0 0, error 0
+  far: 0 255 255, error 0
+depth read after a clear: 0.25
+depth image read after a clear: 0.75
+depths after a drawing and a clear, near: 255 255 0, error 0
+  far: 0 255 255, error 0
+depth read after a clear: 0.25
+depth image read after a clear: 0.75
