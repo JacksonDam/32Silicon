@@ -702,6 +702,7 @@ void mgl_present(struct mgl_ctx *ctx)
     mgl_debug_frame_end(ctx);
     mgl_gpu_frame(ctx);
     if (ctx->shown) mgl_shown_draw(ctx);
+    else if (ctx->load.pending && !ctx->pass_open && ctx->fb0_color) mgl_ensure_pass(ctx);
     mgl_flush(ctx);
     if (ctx->shown) mgl_shown_ready(ctx);
     ctx->fb0_drawn = 0;
