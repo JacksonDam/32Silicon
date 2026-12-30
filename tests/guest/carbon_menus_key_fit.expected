@@ -1,0 +1,16 @@
+Cmd K: Cmd K,
+Cmd Opt K: Cmd Opt K, Cmd fb, Cmd Opt fb,
+Cmd Ctrl F: Cmd Ctrl F,
+Cmd Shift S: Cmd Shift S,
+Cmd Opt Shift T: Cmd Shift Opt T,
+Cmd Opt H: Cmd Opt H,
+Cmd =: Cmd =,
+Cmd Shift =: Cmd Shift =, Cmd +, Cmd Shift +,
+Cmd Shift 1: Cmd Shift 1, Cmd !, Cmd Shift !,
+Shift =: Shift =, +, Shift +,
+Cmd A that types k: Cmd K, Cmd A,
+Cmd K with K/0 left, K/0 right: right
+Cmd Shift = with +/0 left, =/1 right: right
+Cmd Shift = with =/1 left, +/0 right: left
+Cmd Shift = with +/1 left, +/0 right: left
+Cmd Shift 1 with 1/0 left, !/0 right: right

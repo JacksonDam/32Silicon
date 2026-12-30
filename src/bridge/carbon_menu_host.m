@@ -396,7 +396,8 @@ static void host_open(S32MirrorMenu *ns)
         popup_choice.index = item.index;
         return;
     }
-    if (carbon_took_key([NSApp currentEvent])) return;
+    NSEvent *event = [NSApp currentEvent];
+    if (carbon_took_key(event) && menu_item_takes_key(m, item.index, event)) return;
     menu_post_choice(m, item.index);
 }
 

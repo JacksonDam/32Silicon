@@ -182,6 +182,7 @@ uint32_t menu_display_modifiers(void);
 int menu_find_command(struct menu *start, uint32_t command, struct menu **out);
 int menu_guest_part(struct menu *m);
 int menu_matching_key_present(struct mitem *it);
+int menu_item_takes_key(struct menu *m, int index, NSEvent *native);
 void menu_dispose_bar_handle(uint32_t h);
 void menu_delete_item(struct menu *m, int index);
 struct mitem *menu_insert_text(struct menu *m, int after, CFStringRef text);

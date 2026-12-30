@@ -1,6 +1,7 @@
 #import "carbon_menus.h"
 
 #include "../log.h"
+#include "keyboard_layouts.h"
 
 int carbon_target_has_handler(uint32_t target, uint32_t cls, uint32_t kind);
 uint32_t carbon_ui_mode(void);
@@ -734,9 +735,17 @@ BRIDGE(b_HIMenuSetSelection)
     R32(c, noErr);
 }
 
+struct key_try {
+    uint8_t upper;
+    uint16_t unicode;
+    uint32_t modifiers;
+};
+
 struct key_match {
     uint8_t ch;
     uint16_t unicode;
+    struct key_try tries[8];
+    int exact, ntries;
     uint32_t code;
     int has_code;
     uint32_t modifiers;
@@ -747,6 +756,10 @@ struct key_match {
     int index;
     uint32_t context;
     struct menu *top;
+    struct {
+        uint32_t menu, top, context;
+        int index;
+    } second;
 };
 
 static uint8_t upper_mac(uint8_t ch)
@@ -764,23 +777,64 @@ static uint8_t upper_mac(uint8_t ch)
     return used ? out : ch;
 }
 
+static uint8_t mac_from_unicode(uint16_t unicode)
+{
+    if (unicode < 0x80) return (uint8_t)unicode;
+    CFStringRef s = CFStringCreateWithCharacters(NULL, &unicode, 1);
+    uint8_t ch = 0;
+    CFIndex used = 0;
+    CFStringGetBytes(s, CFRangeMake(0, 1), kCFStringEncodingMacRoman, 0, false, &ch, 1, &used);
+    CFRelease(s);
+    return used ? ch : 0;
+}
+
+static void add_try(struct key_match *k, uint8_t ch, uint16_t unicode, uint32_t modifiers)
+{
+    if (!ch && !unicode) return;
+    k->tries[k->ntries++] = (struct key_try){upper_mac(ch), unicode, modifiers & (cmdKey | shiftKey | optionKey | controlKey)};
+}
+
+static int is_capital(uint16_t unicode)
+{
+    return CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetUppercaseLetter), unicode);
+}
+
+/* A menu's key is the event's character or what the key types without some of the modifiers. A Shift or Option that made
+   the character need not be a modifier of the item (Shift and = choose Command +), but an item that names it goes first. */
+static void add_tries(struct key_match *k)
+{
+    k->ntries = 0;
+    add_try(k, k->ch, k->unicode, k->modifiers);
+    k->exact = k->ntries;
+    if (!k->has_code) return;
+    uint32_t held = k->modifiers & (shiftKey | optionKey), command = k->modifiers & cmdKey;
+    uint32_t with[] = {0, command, held, held & ~shiftKey, held & shiftKey};
+    uint16_t typed[5];
+    if (!keyboard_layout_characters(k->code, with, 5, typed)) return;
+    for (int n = 0; n < 4; ++n) add_try(k, mac_from_unicode(typed[n]), typed[n], k->modifiers);
+    k->exact = k->ntries;
+    uint8_t plain = upper_mac(mac_from_unicode(typed[0]));
+    for (int n = 2; n < 5; ++n) {
+        if (!with[n] || (n > 2 && with[n] == held) || ((with[n] & shiftKey) && is_capital(typed[n]))) continue;
+        uint8_t ch = mac_from_unicode(typed[n]);
+        if (upper_mac(ch) != plain) add_try(k, ch, typed[n], k->modifiers & ~with[n]);
+    }
+}
+
 static int item_key_matches(struct mitem *it, struct key_match *k)
 {
     int is_virtual = 0;
     uint32_t key = menu_matching_key(it, &is_virtual);
-    if (is_virtual) {
-        if (!k->has_code || key != k->code) return 0;
-    } else {
-        if (!key) return 0;
-        if (key < 0x100) {
-            if (upper_mac((uint8_t)key) != upper_mac(k->ch)) return 0;
-        } else if (key != k->unicode) {
-            return 0;
-        }
-    }
     uint32_t want = (it->modifiers & kMenuNoCommandModifier ? 0 : cmdKey) | (it->modifiers & kMenuShiftModifier ? shiftKey : 0) |
                     (it->modifiers & kMenuOptionModifier ? optionKey : 0) | (it->modifiers & kMenuControlModifier ? controlKey : 0);
-    return (k->modifiers & (cmdKey | shiftKey | optionKey | controlKey)) == want;
+    if (is_virtual)
+        return k->has_code && key == k->code && (k->modifiers & (cmdKey | shiftKey | optionKey | controlKey)) == want;
+    uint8_t upper = key && key < 0x100 ? upper_mac((uint8_t)key) : 0;
+    for (int n = 0; key && n < k->ntries; ++n) {
+        struct key_try *t = &k->tries[n];
+        if (t->modifiers == want && (key < 0x100 ? upper == t->upper : key == t->unicode)) return n < k->exact ? 1 : 2;
+    }
+    return 0;
 }
 
 static int item_matchable(struct menu *m, int k, struct key_match *km)
@@ -835,7 +889,8 @@ static int match_menu(struct visit_list *v, struct menu *m, struct key_match *km
     }
     int enabled_once = 0;
     for (int k = 0; !skip_default && menu_from_ref(ref) && k < m->nitems; ++k) {
-        if (!item_matchable(m, k, km)) continue;
+        int fit = item_matchable(m, k, km);
+        if (!fit || (fit == 2 && km->second.menu)) continue;
         struct mitem *it = &m->items[k];
         if (it->attributes & kMenuItemAttrUpdateSingleItem) {
             update_status(m, k + 1, context);
@@ -845,6 +900,13 @@ static int match_menu(struct visit_list *v, struct menu *m, struct key_match *km
         }
         if (!menu_from_ref(ref) || k >= m->nitems) break;
         if ((km->options & kMenuEventIncludeDisabledItems) || menu_item_choosable(m, k)) {
+            if (fit == 2) {
+                km->second.menu = ref;
+                km->second.index = k + 1;
+                km->second.context = context;
+                km->second.top = top ? top->ref : 0;
+                continue;
+            }
             km->menu = m;
             km->index = k + 1;
             km->context = context;
@@ -866,6 +928,7 @@ static int match_key(struct menu *start, struct key_match *km)
     struct visit_list *v = calloc(1, sizeof(*v));
     int found = 0;
     uint32_t key = kMenuContextKeyMatching;
+    add_tries(km);
     if (start) {
         uint32_t context = key | (menu_is_top(start) ? kMenuContextMenuBar | kMenuContextPullDown : 0);
         found = match_menu(v, start, km, context, key | kMenuContextSubmenu | (menu_is_top(start) ? kMenuContextMenuBar : 0),
@@ -886,6 +949,14 @@ static int match_key(struct menu *start, struct key_match *km)
                                key | kMenuContextSubmenu | kMenuContextMenuBar, NULL);
     }
     free(v);
+    struct menu *second = found ? NULL : menu_from_ref(km->second.menu);
+    if (second && menu_item(second, (uint32_t)km->second.index)) {
+        found = 1;
+        km->menu = second;
+        km->index = km->second.index;
+        km->context = km->second.context;
+        km->top = menu_from_ref(km->second.top);
+    }
     if (found && !(km->options & kMenuEventQueryOnly)) hilite(km->top);
     return found;
 }
@@ -953,6 +1024,20 @@ static int key_from_event(uint32_t event, struct key_match *km)
     km->repeat = kind == kEventRawKeyRepeat;
     km->event = event;
     return 1;
+}
+
+int menu_item_takes_key(struct menu *m, int index, NSEvent *native)
+{
+    struct mitem *it = menu_item(m, (uint32_t)index);
+    struct key_match km;
+    uint32_t event = carbon_event_create(kEventClassKeyboard, kEventRawKeyDown, native);
+    int takes = it && key_from_event(event, &km);
+    if (takes) {
+        add_tries(&km);
+        takes = item_key_matches(it, &km);
+    }
+    carbon_event_release(event);
+    return takes != 0;
 }
 
 BRIDGE(b_IsMenuKeyEvent)

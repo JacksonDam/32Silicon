@@ -517,6 +517,37 @@ int32_t keyboard_current_identifier(void)
     return layout.identifier;
 }
 
+int keyboard_layout_characters(uint32_t code, const uint32_t *modifiers, int count, uint16_t *characters)
+{
+    __block CFDataRef uchr = NULL;
+    pthread_mutex_lock(&layout_lock);
+    if (chosen_layout >= 0 && layouts[chosen_layout].uchr_host) uchr = CFRetain(layouts[chosen_layout].uchr_host);
+    pthread_mutex_unlock(&layout_lock);
+    if (!uchr) {
+        s32_try_on_main(^{
+            TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
+            CFTypeRef data = source ? TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) : NULL;
+            if (data && CFGetTypeID(data) == CFDataGetTypeID()) uchr = CFRetain(data);
+            if (source) CFRelease(source);
+        });
+    }
+    if (!uchr || code >= KEYS) {
+        if (uchr) CFRelease(uchr);
+        return 0;
+    }
+    for (int k = 0; k < count; ++k) {
+        UInt32 dead = 0;
+        UniCharCount length = 0;
+        UniChar typed[4] = {0};
+        OSStatus status = UCKeyTranslate((const UCKeyboardLayout *)CFDataGetBytePtr(uchr), (UInt16)code, kUCKeyActionDown,
+                                         modifiers[k] >> 8 & 0xFF, KEYBOARD_TYPE, kUCKeyTranslateNoDeadKeysMask, &dead, 4,
+                                         &length, typed);
+        characters[k] = !status && length == 1 ? typed[0] : 0;
+    }
+    CFRelease(uchr);
+    return 1;
+}
+
 static void store_layout(uint32_t out, int index)
 {
     if (out) gw32(out, index >= 0 ? layouts[index].ref : 0);
