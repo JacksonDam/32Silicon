@@ -1,0 +1,13 @@
+count 1
+released: the first constant, long enough
+autoreleased: the first constant, long enough
+same 1
+same 1
+same 1
+same 1
+used: another one, also long enough
+in a list 1 1
+used: the first constant, long enough|another one, also long enough
+used: the first constant, long enough
+made at run time, long enough made at run time by a call
+end the first constant, long enough another one, also long enough

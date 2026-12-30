@@ -111,6 +111,10 @@ BRIDGE(b_CFStringCreateWithSubstring)
 BRIDGE(b_CFStringCreateCopy)
 {
     CFStringRef s = S(1);
+    if (s && cf_constant_for_host(s) && ALLOC(0) == cf_guest_allocator()) {
+        RCF(c, s);
+        return;
+    }
     RGIVE(c, s ? CFStringCreateCopy(ALLOC(0), s) : NULL);
 }
 
@@ -204,9 +208,9 @@ BRIDGE(b_CFStringMakeConstantString)
                                                        &kCFTypeDictionaryValueCallBacks);
     CFStringRef found = CFDictionaryGetValue(interned, key);
     if (!found) {
-        CFDictionarySetValue(interned, key, key);
-        cf_make_immortal(key);
-        found = key;
+        found = cf_lasting_string(key);
+        CFDictionarySetValue(interned, found, found);
+        cf_make_immortal(found);
     }
     pthread_mutex_unlock(&intern_lock);
     CFRelease(key);

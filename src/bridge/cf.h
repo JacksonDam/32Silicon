@@ -40,6 +40,7 @@ const void *cf_settle(const void *object);
 uint32_t cf_give(const void *object);
 void cf_make_immortal(const void *host);
 int cf_is_immortal(const void *host);
+CFStringRef cf_lasting_string(CFStringRef text);
 
 uint32_t cf_guest_copy(const void *object, uint32_t kind, const void *bytes, uint32_t size);
 void cf_free_with_object(const void *object, uint32_t guest_pointer, CFAllocatorRef deallocator);

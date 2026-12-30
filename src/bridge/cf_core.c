@@ -420,8 +420,11 @@ void cf_make_immortal(const void *host)
 {
     if (!host) return;
     s32_rlock_lock(&lock);
-    extra_locked(host, NULL)->immortal = 1;
+    struct extra *x = extra_locked(host, NULL);
+    const int first = !x->immortal;
+    x->immortal = 1;
     s32_rlock_unlock(&lock);
+    for (int k = 0; first && k < 1000; ++k) CFRetain(host); /* for a program that sends it release */
 }
 
 int cf_is_immortal(const void *host)
@@ -507,18 +510,54 @@ struct constant {
     int unicode;
 };
 
+/* What a compiler makes of a constant string. Nobody counts who holds it, so a program may release it as often as it likes. */
+struct laid_out {
+    const void *isa;
+    uint64_t flags;
+    const void *text;
+    long length;
+};
+
+extern const int __CFConstantStringClassReference[];
+
+static CFStringRef lay_out(const void *text, size_t count, int wide)
+{
+    const size_t size = count * (wide ? 2 : 1);
+    struct laid_out *s = calloc(1, sizeof(*s) + size + 2);
+    if (!s) s32_fatal("out of memory in the CoreFoundation bridge");
+    *s = (struct laid_out){__CFConstantStringClassReference, wide ? 0x7d0 : 0x7c8, s + 1, (long)count};
+    if (size) memcpy(s + 1, text, size);
+    return (CFStringRef)s;
+}
+
+CFStringRef cf_lasting_string(CFStringRef text)
+{
+    const CFIndex count = CFStringGetLength(text);
+    UniChar *wide = malloc((size_t)count * 2 + 2);
+    if (!wide) s32_fatal("out of memory in the CoreFoundation bridge");
+    CFStringGetCharacters(text, CFRangeMake(0, count), wide);
+    CFIndex plain = 0;
+    while (plain < count && wide[plain] < 0x80) ++plain;
+    if (plain == count)
+        for (CFIndex k = 0; k < count; ++k) ((char *)wide)[k] = (char)wide[k];
+    CFStringRef made = lay_out(wide, (size_t)count, plain < count);
+    free(wide);
+    return made;
+}
+
 static CFStringRef make_constant_string(uint32_t bytes, uint32_t length, int unicode)
 {
-    if (!length) return CFStringCreateWithBytes(kCFAllocatorSystemDefault, (const UInt8 *)"", 0,
-                                                kCFStringEncodingASCII, false);
-    uint32_t size = unicode ? length * 2 : length;
-    if (!gmem_is_mapped(bytes, size)) return NULL;
-    if (unicode) return CFStringCreateWithCharacters(kCFAllocatorSystemDefault, g2h(bytes), (CFIndex)length);
+    if (!length) return lay_out(NULL, 0, 0);
+    if (!gmem_is_mapped(bytes, unicode ? length * 2 : length)) return NULL;
+    if (unicode) return lay_out(g2h(bytes), length, 1);
     CFStringRef s = CFStringCreateWithBytes(kCFAllocatorSystemDefault, g2h(bytes), (CFIndex)length,
                                             kCFStringEncodingUTF8, false);
     if (!s) s = CFStringCreateWithBytes(kCFAllocatorSystemDefault, g2h(bytes), (CFIndex)length,
                                         kCFStringEncodingMacRoman, false);
-    return s;
+    if (!s) return NULL;
+    CFStringRef made = cf_lasting_string(s);
+    CFRelease(s);
+    return made;
 }
 
 static int constant_layout(uint32_t value, uint32_t *bytes, uint32_t *length, int *unicode)
@@ -566,7 +605,7 @@ static struct constant *constant_entry(uint32_t value)
     k = pmap_get(&constants, value);
     if (k) {
         s32_rlock_unlock(&lock);
-        CFRelease(host);
+        free((void *)host);
         return k;
     }
     k = malloc(sizeof(*k));
