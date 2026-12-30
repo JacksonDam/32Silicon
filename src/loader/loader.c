@@ -702,6 +702,35 @@ uint32_t loader_lookup(struct gimage *image, const char *name)
     return lookup_depth(image, name, 0);
 }
 
+/* as dlsym looks through a library: itself, all it links to, then what each of those links to */
+static uint32_t lookup_linked(const struct gimage *image, const char *name, uint8_t *seen)
+{
+    uint32_t found = 0;
+    unsigned fresh = 0;
+    struct gimage **next = calloc(image->ndeps + 1, sizeof(*next));
+    for (unsigned k = 0; k < image->ndeps && !found; ++k) {
+        struct gimage *linked = image->deps[k].image;
+        if (!linked || seen[linked->index]) continue;
+        seen[linked->index] = 1;
+        next[fresh++] = linked;
+        found = loader_lookup(linked, name);
+    }
+    for (unsigned k = 0; k < fresh && !found; ++k) found = lookup_linked(next[k], name, seen);
+    free(next);
+    return found;
+}
+
+uint32_t loader_lookup_with_linked(struct gimage *image, const char *name)
+{
+    uint32_t found = loader_lookup(image, name);
+    if (found || !image) return found;
+    uint8_t *seen = calloc((size_t)image_count + 1, 1);
+    seen[image->index] = 1;
+    found = lookup_linked(image, name, seen);
+    free(seen);
+    return found;
+}
+
 uint32_t loader_lookup_global(const char *name)
 {
     for (struct gimage *image = loader_images; image; image = image->next) {

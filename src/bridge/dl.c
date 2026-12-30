@@ -250,7 +250,7 @@ BRIDGE(b_dlsym)
     if (s32_host && s32_host->steamclient_handle(handle)) {
         address = s32_host->steamclient_symbol(name);
     } else if (image) {
-        address = loader_lookup(image, symbol);
+        address = loader_lookup_with_linked(image, symbol);
         if (!address && image == loader_main) address = loader_lookup_global(symbol);
         if (!address) address = bridge_lookup(symbol);
     } else if (handle >= HANDLE_HOST && handle < HANDLE_HOST + library_count) {
