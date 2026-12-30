@@ -14,6 +14,26 @@ data: 256000 bytes, ff00ff00 to ff0000ff
 the part is left
 written: ffffff00
 released 256000 bytes at the same address
+providers
+drawn: ff00ed8a
+copy: 320 x 200, 64000 pixels, aa000000 to aa00f9ff, the program's provider 1, the part's 0
+part: 100 x 50, 15780 pixels, aa00064a to aa0043ed, the program's provider 0, the part's 1
+part of the part: 20 x 20, 6100 pixels, aa00078b to aa001f5e, the program's provider 0, the part's 0
+copy of the part: 100 x 50, 15780 pixels, aa00064a to aa0043ed, the program's provider 0, the part's 1
+the inner part's provider is left: bb00078b
+providers, alpha last
+drawn: ff8aed00
+copy: 320 x 200, 64000 pixels, aa000000 to aa00f9ff, the program's provider 1, the part's 0
+part: 100 x 50, 15780 pixels, aa00064a to aa0043ed, the program's provider 0, the part's 1
+part of the part: 20 x 20, 6100 pixels, aa00078b to aa001f5e, the program's provider 0, the part's 0
+copy of the part: 100 x 50, 15780 pixels, aa00064a to aa0043ed, the program's provider 0, the part's 1
+the inner part's provider is left: bb00078b
+the part in two rectangles that do not meet: 0, of a context's image: 0
+an empty part: 0, one outside: 0
+clear: 00000000
+the shadow of an image beside the clip: ffff0000 00000000
+clear: 00000000
+the shadow of its upper half: 00000000 ffff0000
 a mask
 closed: 00000000
 open: ff000000

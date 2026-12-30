@@ -84,6 +84,114 @@ static void parts(void)
     free(pixels);
 }
 
+static unsigned first_of(CGImageRef image, unsigned *last)
+{
+    CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+    unsigned count = CFDataGetLength(data) / 4, first = *(unsigned *)CFDataGetBytePtr(data);
+    *last = ((unsigned *)CFDataGetBytePtr(data))[count - 1];
+    printf("%u pixels, ", count);
+    CFRelease(data);
+    return first;
+}
+
+static void number(unsigned *pixels, unsigned value)
+{
+    int k;
+    for (k = 0; k < W * H; ++k) pixels[k] = value + k;
+}
+
+/* The provider of a copy is the image's; that of a part has the image's rows from the part's first pixel to its last. */
+static void providers(const char *label, CGBitmapInfo info)
+{
+    unsigned *pixels = calloc(1, W * H * 4), first, last, k;
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixels, W * H * 4, NULL);
+    CGImageRef image = CGImageCreate(W, H, 8, 32, W * 4, space, info, provider, NULL, false, kCGRenderingIntentDefault);
+    printf("%s\n", label);
+    number(pixels, 0xff000000);
+    draw("drawn", image, space, 1);
+    CGImageRef copy = CGImageCreateCopy(image), part = CGImageCreateWithImageInRect(image, CGRectMake(10, 5, 100, 50));
+    CGImageRef inner = CGImageCreateWithImageInRect(part, CGRectMake(1, 1, 20, 20)), again = CGImageCreateCopy(part);
+    CGImageRef images[] = {copy, part, inner, again};
+    static const char *names[] = {"copy", "part", "part of the part", "copy of the part"};
+    number(pixels, 0xaa000000);
+    for (k = 0; k < 4; ++k) {
+        printf("%s: %d x %d, ", names[k], (int)CGImageGetWidth(images[k]), (int)CGImageGetHeight(images[k]));
+        first = first_of(images[k], &last);
+        printf("%08x to %08x, the program's provider %d, the part's %d\n", first, last, CGImageGetDataProvider(images[k]) == provider,
+               CGImageGetDataProvider(images[k]) == CGImageGetDataProvider(part));
+    }
+    CGDataProviderRef kept = CGDataProviderRetain(CGImageGetDataProvider(inner));
+    for (k = 0; k < 4; ++k) CGImageRelease(images[k]);
+    CGImageRelease(image);
+    CGDataProviderRelease(provider);
+    number(pixels, 0xbb000000);
+    CFDataRef data = CGDataProviderCopyData(kept);
+    printf("the inner part's provider is left: %08x\n", *(unsigned *)CFDataGetBytePtr(data));
+    CFRelease(data);
+    CGDataProviderRelease(kept);
+    CGColorSpaceRelease(space);
+    free(pixels);
+}
+
+static void nothing(void)
+{
+    unsigned *pixels = calloc(1, W * H * 4);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGBitmapInfo info = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host;
+    CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixels, W * H * 4, NULL);
+    CGImageRef image = CGImageCreate(W, H, 8, 32, W * 4, space, info, provider, NULL, false, kCGRenderingIntentDefault);
+    CGContextRef context = CGBitmapContextCreate(NULL, 20, 20, 8, 80, space, info);
+    CGImageRef plain = CGBitmapContextCreateImage(context);
+    CGRect apart = CGRectIntersection(CGRectMake(0, 0, 10, 10), CGRectMake(40, 40, 10, 10));
+    printf("the part in two rectangles that do not meet: %d, of a context's image: %d\n", CGImageCreateWithImageInRect(image, apart) != NULL,
+           CGImageCreateWithImageInRect(plain, apart) != NULL);
+    printf("an empty part: %d, one outside: %d\n", CGImageCreateWithImageInRect(image, CGRectZero) != NULL,
+           CGImageCreateWithImageInRect(image, CGRectMake(W, H, 5, 5)) != NULL);
+    CGImageRelease(plain);
+    CGContextRelease(context);
+    CGImageRelease(image);
+    CGDataProviderRelease(provider);
+    CGColorSpaceRelease(space);
+    free(pixels);
+}
+
+/* The rows that cast the shadow are not those inside the clip. */
+static void shadows(void)
+{
+    static const struct {
+        const char *name;
+        CGRect clip, at;
+        CGSize offset;
+    } cases[] = {
+        {"the shadow of an image beside the clip", {{0, 0}, {W, H}}, {{-W - 50, 0}, {W, H}}, {W + 50, 0}},
+        {"the shadow of its upper half", {{0, 0}, {W, 20}}, {{0, 0}, {W, H}}, {0, -H / 2}},
+    };
+    unsigned *pixels = calloc(1, W * H * 4), k;
+    CGFloat parts[] = {1, 0, 0, 1};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGColorRef red = CGColorCreate(space, parts);
+    for (k = 0; k < 2; ++k) {
+        memset(pixels, 0, W * H * 4);
+        CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, pixels, W * H * 4, NULL);
+        CGImageRef image = CGImageCreate(W, H, 8, 32, W * 4, space, kCGImageAlphaPremultipliedLast, provider, NULL, false, kCGRenderingIntentDefault);
+        draw("clear", image, space, 1);
+        memset(pixels, 0xff, W * H / 2 * 4);
+        memset(out, 0, sizeof(out));
+        CGContextRef context = CGBitmapContextCreate(out, W, H, 8, W * 4, space, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        CGContextClipToRect(context, cases[k].clip);
+        CGContextSetShadowWithColor(context, cases[k].offset, 0, red);
+        CGContextDrawImage(context, cases[k].at, image);
+        CGContextRelease(context);
+        printf("%s: %08x %08x\n", cases[k].name, out[W * 10 + 100], out[W * (H - 10) + 100]);
+        CGImageRelease(image);
+        CGDataProviderRelease(provider);
+    }
+    CGColorRelease(red);
+    CGColorSpaceRelease(space);
+    free(pixels);
+}
+
 static void mask(void)
 {
     unsigned char *bits = malloc(W * H);
@@ -155,6 +263,10 @@ int main(void)
 {
     check("the whole size", W * H * 4);
     parts();
+    providers("providers", kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    providers("providers, alpha last", kCGImageAlphaPremultipliedLast);
+    nothing();
+    shadows();
     mask();
     formats();
 #ifdef __i386__

@@ -394,7 +394,7 @@ BRIDGE(b_CGImageCreateWithJPEGDataProvider)
 static CGImageRef image_now(struct gcall *c, unsigned i) { return s32_image_now((CGImageRef)obj(c, i), 0, SIZE_MAX); }
 
 BRIDGE(b_CGImageCreateWithImageInRect) { R32(c, created(s32_image_part((CGImageRef)obj(c, 0), rect_arg(c, 1)))); }
-BRIDGE(b_CGImageCreateCopy) { R32(c, created(s32_image_part((CGImageRef)obj(c, 0), CGRectNull))); }
+BRIDGE(b_CGImageCreateCopy) { R32(c, created(s32_image_copy((CGImageRef)obj(c, 0)))); }
 BRIDGE(b_CGImageCreateWithMask)
 {
     CGImageRef image = image_now(c, 0), mask = image_now(c, 1);
@@ -662,6 +662,20 @@ BRIDGE(b_CGContextDrawImage)
     CONTEXT_OR_RETURN(g);
     CGImageRef image = (CGImageRef)obj(c, 5);
     if (image) s32_draw_image(g, rect_arg(c, 1), image);
+}
+
+BRIDGE(b_CGContextSetShadow)
+{
+    CONTEXT_OR_RETURN(g);
+    CGContextSetShadow(g, CGSizeMake(AF(c, 1), AF(c, 2)), AF(c, 3));
+    s32_context_has_shadow(g);
+}
+
+BRIDGE(b_CGContextSetShadowWithColor)
+{
+    CONTEXT_OR_RETURN(g);
+    CGContextSetShadowWithColor(g, CGSizeMake(AF(c, 1), AF(c, 2)), AF(c, 3), (CGColorRef)obj(c, 4));
+    s32_context_has_shadow(g);
 }
 
 BRIDGE(b_CGContextDrawTiledImage)
@@ -1174,6 +1188,8 @@ static const struct bridge_def cgimage_defs[] = {
     BFN("_CGContextFlush", b_CGContextFlush),
     BFN("_CGContextSynchronize", b_CGContextSynchronize),
     BFN("_CGContextDrawImage", b_CGContextDrawImage),
+    BFN("_CGContextSetShadow", b_CGContextSetShadow),
+    BFN("_CGContextSetShadowWithColor", b_CGContextSetShadowWithColor),
     BFN("_CGContextDrawTiledImage", b_CGContextDrawTiledImage),
     BFN("_CGContextClipToMask", b_CGContextClipToMask),
     BFN("_CGImageDestinationAddImage", b_CGImageDestinationAddImage),

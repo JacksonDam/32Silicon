@@ -17,8 +17,10 @@
     const uint8_t *shown;    /* what the newest image shows */
     CGImageRef newest;       /* NULL while that is the image itself */
     CGDataProviderRef live;  /* on the program's memory itself */
-    CGImageRef whole, seen;  /* a part's image, and that one's newest when the part was cut out */
+    CGImageRef whole, seen;  /* the image of a part or copy, and that one's newest when this was made from it */
+    BOOL copy;
     CGRect part;
+    CGDataProviderRef lent; /* a part's provider, once the program asked for it */
 }
 @end
 
@@ -29,11 +31,12 @@
     CGDataProviderRelease(live);
     CGImageRelease(whole);
     CGImageRelease(seen);
+    CGDataProviderRelease(lent);
     [super dealloc];
 }
 @end
 
-static char key;
+static char key, shadow_key;
 enum { SMALL = 16 << 10 }; /* bytes that are compared sooner than another image is made */
 
 static S32ImageData *record_of(CGImageRef image) { return image ? objc_getAssociatedObject((id)image, &key) : nil; }
@@ -68,20 +71,20 @@ void s32_image_reads(CGImageRef image, CGDataProviderRef given, uint32_t data, c
     keep(image, r);
 }
 
-static CGImageRef cut_out(CGImageRef image, CGRect part)
+static CGImageRef cut_out(CGImageRef image, BOOL copy, CGRect part)
 {
-    return CGRectIsNull(part) ? CGImageCreateCopy(image) : CGImageCreateWithImageInRect(image, part);
+    return copy ? CGImageCreateCopy(image) : CGImageCreateWithImageInRect(image, part);
 }
 
-CGImageRef s32_image_part(CGImageRef whole, CGRect part)
+static CGImageRef made_from(CGImageRef whole, BOOL copy, CGRect part)
 {
     S32ImageData *of = record_of(whole);
-    if (!of) return cut_out(whole, part);
+    if (!of) return cut_out(whole, copy, part);
     CGImageRef seen;
     @synchronized(of) {
         seen = CGImageRetain(of->newest ? of->newest : whole);
     }
-    CGImageRef image = cut_out(seen, part);
+    CGImageRef image = cut_out(seen, copy, part);
     if (image == seen) {
         CGImageRelease(image);
         image = CGImageRetain(whole);
@@ -93,16 +96,14 @@ CGImageRef s32_image_part(CGImageRef whole, CGRect part)
     S32ImageData *r = [[S32ImageData alloc] init];
     r->whole = CGImageRetain(whole);
     r->seen = seen;
+    r->copy = copy;
     r->part = part;
     keep(image, r);
     return image;
 }
 
-CGDataProviderRef s32_image_given_provider(CGImageRef image)
-{
-    S32ImageData *r = record_of(image);
-    return r ? r->given : NULL;
-}
+CGImageRef s32_image_part(CGImageRef whole, CGRect part) { return made_from(whole, NO, part); }
+CGImageRef s32_image_copy(CGImageRef whole) { return made_from(whole, YES, CGRectNull); }
 
 static void free_bytes(void *info, const void *bytes, size_t size)
 {
@@ -142,6 +143,69 @@ static void not_ours(void *info, const void *bytes, size_t size) { (void)info, (
 
 static BOOL still_there(S32ImageData *r) { return !r->block || gmalloc_size(r->data) == r->block; }
 
+struct lent {
+    CGImageRef image; /* the one that reads the program's memory */
+    size_t from, size;
+};
+
+static size_t lent_bytes(void *info, void *to, off_t position, size_t count)
+{
+    const struct lent *l = info;
+    S32ImageData *r = record_of(l->image);
+    if (position < 0 || (size_t)position >= l->size) return 0;
+    if (count > l->size - (size_t)position) count = l->size - (size_t)position;
+    size_t at = l->from + (size_t)position;
+    @synchronized(r) {
+        size_t readable = still_there(r) ? s32_readable(r->data, r->span) : 0, live = at < readable ? MIN(count, readable - at) : 0;
+        if (live) memcpy(to, (uint8_t *)g2h(r->data) + at, live);
+        memcpy((uint8_t *)to + live, r->shown + at + live, count - live);
+    }
+    return count;
+}
+
+static void lent_released(void *info)
+{
+    struct lent *l = info;
+    CGImageRelease(l->image);
+    free(l);
+}
+
+/* A part has the rows of its image, from its first pixel to its last. */
+static CGDataProviderRef lend(CGImageRef image)
+{
+    static const CGDataProviderDirectCallbacks calls = {.version = 0, .getBytesAtPosition = lent_bytes, .releaseInfo = lent_released};
+    size_t row = CGImageGetBytesPerRow(image), pixel = CGImageGetBitsPerPixel(image), bits = 0;
+    struct lent l = {image, 0, row * (CGImageGetHeight(image) - 1) + (CGImageGetWidth(image) * pixel + 7) / 8};
+    S32ImageData *r = record_of(image);
+    for (; r->whole; l.image = r->whole, r = record_of(l.image)) {
+        if (r->copy) continue;
+        CGRect all = CGRectMake(0, 0, CGImageGetWidth(r->whole), CGImageGetHeight(r->whole)), part = CGRectIntersection(CGRectIntegral(r->part), all);
+        l.from += (size_t)part.origin.y * row;
+        bits += (size_t)part.origin.x * pixel;
+    }
+    l.from += bits / 8;
+    if (r->row != row || l.from + l.size > r->span) return NULL;
+    struct lent *kept = malloc(sizeof(*kept));
+    if (!kept) return NULL;
+    *kept = l;
+    CGImageRetain(l.image);
+    CGDataProviderRef provider = CGDataProviderCreateDirect(kept, (off_t)l.size, &calls);
+    if (!provider) lent_released(kept);
+    return provider;
+}
+
+CGDataProviderRef s32_image_given_provider(CGImageRef image)
+{
+    S32ImageData *r = record_of(image);
+    if (!r) return NULL;
+    if (!r->whole) return r->given;
+    if (r->copy) return s32_image_given_provider(r->whole);
+    @synchronized(r) {
+        if (!r->lent) r->lent = lend(image);
+        return r->lent;
+    }
+}
+
 CGImageRef s32_image_now(CGImageRef image, size_t first, size_t rows)
 {
     S32ImageData *r = record_of(image);
@@ -151,9 +215,8 @@ CGImageRef s32_image_now(CGImageRef image, size_t first, size_t rows)
     if (rows > height - first) rows = height - first;
     @synchronized(r) {
         if (r->whole) {
-            BOOL all = CGRectIsNull(r->part);
-            CGImageRef now = s32_image_now(r->whole, first + (all ? 0 : (size_t)MAX(r->part.origin.y, 0)), rows + 1);
-            CGImageRef made = now == r->seen ? NULL : cut_out(now, r->part);
+            CGImageRef now = s32_image_now(r->whole, first + (r->copy ? 0 : (size_t)MAX(r->part.origin.y, 0)), rows + 1);
+            CGImageRef made = now == r->seen ? NULL : cut_out(now, r->copy, r->part);
             if (made) {
                 CGImageRelease(r->newest);
                 CGImageRelease(r->seen);
@@ -184,7 +247,7 @@ static CGImageRef live_image(CGImageRef image)
 {
     S32ImageData *r = record_of(image);
     if (r && r->whole) {
-        CGImageRef whole = live_image(r->whole), made = cut_out(whole, r->part);
+        CGImageRef whole = live_image(r->whole), made = cut_out(whole, r->copy, r->part);
         CGImageRelease(whole);
         return made;
     }
@@ -202,17 +265,16 @@ static void rows_drawn(CGContextRef context, CGRect r, CGImageRef image, size_t 
     double height = (double)CGImageGetHeight(image), each = height / r.size.height;
     *first = 0;
     *rows = SIZE_MAX;
-    if (!(r.size.width > 0 && r.size.height > 0) || CGRectIsInfinite(r)) return;
+    if (!(r.size.width > 0 && r.size.height > 0) || CGRectIsInfinite(r) || objc_getAssociatedObject((id)context, &shadow_key)) return;
     CGRect seen = CGRectIntersection(r, CGContextGetClipBoundingBox(context));
-    if (CGRectIsEmpty(seen)) {
-        *rows = 0;
-        return;
-    }
+    if (CGRectIsEmpty(seen)) return; /* it may still cast a shadow set with NSShadow */
     double beside = ceil(each) + 2, top = floor((CGRectGetMaxY(r) - CGRectGetMaxY(seen)) * each) - beside;
     double end = ceil((CGRectGetMaxY(r) - CGRectGetMinY(seen)) * each) + beside;
     *first = top > 0 ? (size_t)top : 0;
     *rows = (size_t)MIN(end, height) - *first;
 }
+
+void s32_context_has_shadow(CGContextRef context) { objc_setAssociatedObject((id)context, &shadow_key, @YES, OBJC_ASSOCIATION_ASSIGN); }
 
 void s32_draw_image(CGContextRef context, CGRect rect, CGImageRef image)
 {
