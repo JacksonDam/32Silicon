@@ -37,8 +37,8 @@ int ctl_text_font_id(struct hiobject *v, int fallback)
     }
 }
 
-static void draw_text(struct hiobject *v, CGContextRef cg, CFStringRef text, CGRect box, int hflush, int vflush, int font,
-                      int truncate, int white)
+static void draw_text_in(struct hiobject *v, CGContextRef cg, CFStringRef text, CGRect box, int hflush, int vflush, int font,
+                         int truncate, CGColorRef color)
 {
     if (!text || !CFStringGetLength(text)) return;
     HIThemeTextInfo info;
@@ -51,20 +51,16 @@ static void draw_text(struct hiobject *v, CGContextRef cg, CFStringRef text, CGR
     info.verticalFlushness = (HIThemeTextVerticalFlush)vflush;
     info.truncationPosition = truncate ? kHIThemeTextTruncationEnd : kHIThemeTextTruncationNone;
     info.truncationMaxLines = truncate ? 1 : 0;
-    if (white) {
-        CGContextSetRGBFillColor(cg, 1, 1, 1, 1);
-    } else {
-        CGColorRef color = ctl_text_color(v);
-        CGContextSetFillColorWithColor(cg, color);
-        CGColorRelease(color);
-    }
+    CGContextSetFillColorWithColor(cg, color);
     HIThemeDrawTextBox(text, &box, &info, cg, kHIThemeOrientationNormal);
 }
 
 void ctl_draw_text(struct hiobject *v, CGContextRef cg, CFStringRef text, CGRect box, int hflush, int vflush, int font,
                    int truncate)
 {
-    draw_text(v, cg, text, box, hflush, vflush, font, truncate, 0);
+    CGColorRef color = ctl_text_color(v);
+    draw_text_in(v, cg, text, box, hflush, vflush, font, truncate, color);
+    CGColorRelease(color);
 }
 
 int ctl_text_size(CFStringRef text, int font, double width, double *w, double *h, double *baseline)
@@ -91,37 +87,98 @@ static ThemeButtonValue button_value(int32_t value)
     return value == 1 ? kThemeButtonOn : value == 2 ? kThemeButtonMixed : kThemeButtonOff;
 }
 
-/* The system draws the bodies of these buttons lower than their rectangles, where a control's clip cuts them off. */
-static double body_excess(ThemeButtonKind kind, double height)
+enum { SAMPLE_WIDTH = 80, SAMPLE_HEIGHT = 80, SAMPLE_MARGIN = 20 };
+
+static void sample_button(ThemeButtonKind kind, ThemeDrawState state, uint32_t adornment, int height, uint32_t *pixels)
 {
-    static float known[7][64];
-    int slot = kind == kThemePushButton ? 0 : kind == kThemePushButtonSmall ? 1 : kind == kThemePushButtonMini ? 2 :
-               kind == kThemePopupButton ? 3 : kind == kThemePopupButtonSmall ? 4 : kind == kThemePopupButtonMini ? 5 : -1;
-    int h = (int)height;
-    if (slot < 0 || h < 8 || h >= 64 || h != height) return 0;
-    if (known[slot][h]) return known[slot][h] - 1;
-    enum { SCALE = 2, WIDTH = 80, EDGE = 8 };
-    int rows = (h + 2 * EDGE) * SCALE, first = -1, last = -1;
-    uint8_t *alpha = calloc((size_t)rows, WIDTH * SCALE);
-    CGContextRef cg = CGBitmapContextCreate(alpha, WIDTH * SCALE, (size_t)rows, 8, WIDTH * SCALE, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
-    if (cg) {
-        CGContextTranslateCTM(cg, 0, rows);
-        CGContextScaleCTM(cg, SCALE, -SCALE);
-        HIThemeButtonDrawInfo info = {.version = 0, .state = kThemeStateActive, .kind = kind};
-        HIRect r = {{EDGE, EDGE}, {WIDTH - 2 * EDGE, h}};
-        HIThemeDrawButton(&r, &info, cg, kHIThemeOrientationNormal, NULL);
-        CGContextRelease(cg);
-        for (int y = 0; y < rows; ++y) {
-            if (alpha[y * WIDTH * SCALE + WIDTH * SCALE / 2] < 0xf0) continue;
-            if (first < 0) first = y;
-            last = y;
+    memset(pixels, 0, SAMPLE_WIDTH * SAMPLE_HEIGHT * 4);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef cg = CGBitmapContextCreate(pixels, SAMPLE_WIDTH, SAMPLE_HEIGHT, 8, SAMPLE_WIDTH * 4, space,
+                                            (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+    CGColorSpaceRelease(space);
+    if (!cg) return;
+    CGContextTranslateCTM(cg, 0, SAMPLE_HEIGHT);
+    CGContextScaleCTM(cg, 1, -1);
+    HIThemeButtonDrawInfo info = {.state = state, .kind = kind, .adornment = adornment};
+    HIRect r = CGRectMake(SAMPLE_MARGIN, SAMPLE_MARGIN, SAMPLE_WIDTH - 2 * SAMPLE_MARGIN, height), label;
+    HIThemeDrawButton(&r, &info, cg, kHIThemeOrientationNormal, &label);
+    CGContextRelease(cg);
+}
+
+struct overhang {
+    int known, side, top, bottom;
+};
+
+static struct overhang button_overhang(ThemeButtonKind kind, int height)
+{
+    static struct overhang cache[3][40];
+    int k = kind == kThemePushButtonSmall ? 1 : kind == kThemePushButtonMini ? 2 : 0;
+    struct overhang o = {1, 0, 0, 0};
+    if (height < 1 || height >= 40) return o;
+    if (cache[k][height].known) return cache[k][height];
+    uint32_t *pixels = malloc(SAMPLE_WIDTH * SAMPLE_HEIGHT * 4);
+    sample_button(kind, kThemeStateActive, kThemeAdornmentNone, height, pixels);
+    int left = SAMPLE_WIDTH, top = SAMPLE_HEIGHT, bottom = -1;
+    for (int y = 0; y < SAMPLE_HEIGHT; ++y) {
+        for (int x = 0; x < SAMPLE_WIDTH; ++x) {
+            if (pixels[y * SAMPLE_WIDTH + x] >> 24 < 0x10) continue;
+            if (x < left) left = x;
+            if (y < top) top = y;
+            bottom = y + 1;
         }
     }
-    free(alpha);
-    double above = (double)first / SCALE - EDGE, below = (double)(last + 1) / SCALE - EDGE - h;
-    double excess = first < 0 || below <= 0 || above <= 0 ? 0 : below < above ? below : above;
-    known[slot][h] = (float)excess + 1;
-    return excess;
+    free(pixels);
+    if (bottom > 0) {
+        o.side = left < SAMPLE_MARGIN ? SAMPLE_MARGIN - left : 0;
+        o.top = SAMPLE_MARGIN - top;
+        o.bottom = bottom - (SAMPLE_MARGIN + height);
+    }
+    return cache[k][height] = o;
+}
+
+static int is_push(ThemeButtonKind kind)
+{
+    return kind == kThemePushButton || kind == kThemePushButtonSmall || kind == kThemePushButtonMini;
+}
+
+/* The theme's push buttons are a little taller than the controls: rows of the plain middle are left out. */
+static void draw_push(CGContextRef cg, CGRect r, const HIThemeButtonDrawInfo *info, HIRect *label)
+{
+    int height = (int)lround(r.size.height);
+    struct overhang o = button_overhang(info->kind, height);
+    CGRect inner = CGRectInset(r, o.side, 0);
+    if (inner.size.width < 1) inner = r;
+    if (o.top <= 0 && o.bottom <= 0) {
+        HIThemeDrawButton(&inner, info, cg, kHIThemeOrientationNormal, label);
+        return;
+    }
+    int excess = o.top + o.bottom;
+    double up = o.top, down = o.bottom;
+    if (excess <= 0) up = down = o.top > 0 ? o.top : -o.bottom;
+    else down = -down;
+    double middle = floor(height / 2.0);
+    for (int half = 0; half < 2; ++half) {
+        CGRect clip = half ? CGRectMake(r.origin.x, r.origin.y + middle, r.size.width, height - middle)
+                           : CGRectMake(r.origin.x, r.origin.y, r.size.width, middle);
+        CGContextSaveGState(cg);
+        CGContextClipToRect(cg, clip);
+        CGContextTranslateCTM(cg, 0, half ? down : up);
+        HIThemeDrawButton(&inner, info, cg, kHIThemeOrientationNormal, label);
+        CGContextRestoreGState(cg);
+    }
+    label->origin.y = r.origin.y;
+    label->size.height = height - 1;
+}
+
+static int is_dark(const HIThemeButtonDrawInfo *info, double height)
+{
+    if (height >= SAMPLE_HEIGHT - 2 * SAMPLE_MARGIN) height = SAMPLE_HEIGHT - 2 * SAMPLE_MARGIN;
+    uint32_t *pixels = malloc(SAMPLE_WIDTH * SAMPLE_HEIGHT * 4);
+    sample_button(info->kind, info->state, info->adornment, (int)height, pixels);
+    uint32_t p = pixels[(SAMPLE_MARGIN + (int)height / 2) * SAMPLE_WIDTH + SAMPLE_WIDTH / 2];
+    free(pixels);
+    double light = 0.3 * (p >> 16 & 255) + 0.59 * (p >> 8 & 255) + 0.11 * (p & 255);
+    return p >> 24 > 0xF0 && light < 0.7 * 255;
 }
 
 void ctl_draw_button(struct hiobject *v, CGContextRef cg, CGRect r, ThemeButtonKind kind, int32_t value, uint32_t adornment,
@@ -134,17 +191,19 @@ void ctl_draw_button(struct hiobject *v, CGContextRef cg, CGRect r, ThemeButtonK
     info.kind = kind;
     info.value = button_value(value);
     info.adornment = adornment;
-    HIRect label = r, body = CGRectOffset(r, 0, -body_excess(kind, r.size.height));
-    HIThemeDrawButton(&body, &info, cg, kHIThemeOrientationNormal, &label);
-    label.origin.y += r.origin.y - body.origin.y;
+    HIRect label = r;
+    if (is_push(kind)) draw_push(cg, r, &info, &label);
+    else HIThemeDrawButton(&r, &info, cg, kHIThemeOrientationNormal, &label);
     if (label_out) *label_out = label;
     if (title) {
-        int push = kind == kThemePushButton || kind == kThemePushButtonSmall || kind == kThemePushButtonMini;
-        int center = push || kind == kThemeBevelButton || kind == kThemeSmallBevelButton || kind == kThemeRoundedBevelButton ||
-                     kind == kThemeRoundButton;
-        int blue = push && adornment & kThemeAdornmentDefault && (info.state == kThemeStateActive || info.state == kThemeStatePressed);
-        draw_text(v, cg, title, label, center ? kHIThemeTextHorizontalFlushCenter : kHIThemeTextHorizontalFlushLeft,
-                  kHIThemeTextVerticalFlushCenter, font, 1, blue);
+        int center = is_push(kind) || kind == kThemeBevelButton || kind == kThemeSmallBevelButton ||
+                     kind == kThemeRoundedBevelButton || kind == kThemeRoundButton;
+        int filled = is_push(kind) && (adornment & kThemeAdornmentDefault || info.state == kThemeStatePressed) &&
+                     (info.state == kThemeStateActive || info.state == kThemeStatePressed) && is_dark(&info, r.size.height);
+        CGColorRef color = filled ? CGColorRetain(CGColorGetConstantColor(kCGColorWhite)) : ctl_text_color(v);
+        draw_text_in(v, cg, title, label, center ? kHIThemeTextHorizontalFlushCenter : kHIThemeTextHorizontalFlushLeft,
+                     kHIThemeTextVerticalFlushCenter, font, 1, color);
+        CGColorRelease(color);
     }
 }
 

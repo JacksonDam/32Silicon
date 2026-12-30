@@ -1374,7 +1374,16 @@ static void tabs_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     pinfo.size = tab_size;
     pinfo.kind = kHIThemeTabKindNormal;
     pinfo.adornment = kHIThemeTabPaneAdornmentNormal;
+    CGContextSaveGState(cg);
+    if (d->n > 0) {
+        CGRect tabs = CGRectNull;
+        for (int k = 1; k <= d->n; ++k) tabs = CGRectUnion(tabs, tab_rect(v, k));
+        CGContextAddRect(cg, ctl_bounds(v));
+        CGContextAddRect(cg, CGRectIntersection(CGRectInset(tabs, 1, 1), ctl_bounds(v)));
+        CGContextEOClip(cg);
+    }
     HIThemeDrawTabPane(&pane, &pinfo, cg, kHIThemeOrientationNormal);
+    CGContextRestoreGState(cg);
     int font = ctl_text_font_id(v, size == kControlTabSizeSmall ? kThemeSmallSystemFont : kThemeSystemFont);
     for (int k = 1; k <= d->n; ++k) {
         HIThemeTabDrawInfo info;
