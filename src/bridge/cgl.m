@@ -1377,9 +1377,10 @@ static GLenum without_alpha(GLenum internal)
 CGLError s32_cgl_surface_texture(struct cgl_ctx *reader, GLenum target, GLenum internal, struct cgl_ctx *surface)
 {
     if (!reader || !surface) return kCGLBadContext;
-    if (surface->kind == DRAWABLE_NONE && (surface->mgl || !surface->external)) return (CGLError)kCGErrorInvalidConnection;
+    int none = surface->kind == DRAWABLE_NONE && (surface->mgl || !surface->external);
+    s32_debug("gl: a texture of context %08x shows the surface of context %08x%s", reader->guest, surface->guest, none ? ", which has none" : "");
+    if (none) return (CGLError)kCGErrorInvalidConnection;
     if (target != GL_TEXTURE_2D && target != GL_TEXTURE_RECTANGLE_ARB) return kCGLBadEnumeration;
-    s32_debug("gl: a texture of context %08x shows the surface of context %08x", reader->guest, surface->guest);
     if (surface->opaque) internal = without_alpha(internal);
 #ifdef S32_MGL
     if (reader->mgl && surface->mgl) return s32_mgl_surface_texture(reader->mgl, target, internal, surface->mgl) ? kCGLNoError : kCGLBadValue;
