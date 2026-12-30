@@ -777,8 +777,8 @@ static void metal_push_surface(struct cgl_ctx *ctx)
     s32_mgl_set_surface(ctx->mgl, sw, sh, depth, stencil, samples);
 }
 
-/* A full screen window ends below the camera of a MacBook, but the display's size takes that strip in. A program that
-   draws for the whole display gets a surface of that size, fitted into its view. */
+/* A full screen window ends below the camera of a MacBook. Should it end lower than the program's display does, a program
+   that draws for the whole display gets a surface of that size, fitted into its view. */
 static void measure_whole(struct cgl_ctx *ctx, NSWindow *window, NSSize points, int width, int height)
 {
     uint32_t w = 0, h = 0;
