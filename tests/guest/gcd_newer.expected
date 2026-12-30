@@ -1,0 +1,36 @@
+both: 12 bytes "hello, world"
+part: 6 bytes "lo, wo"
+sizes 12 6 0
+  region at 0: "hello, ", object 1
+  region at 7: "world", object 1
+stopped after 1: 0
+region of byte 9: 5 bytes "world"
+at 7
+mapped: 6 bytes "mapped"
+taken: 5 bytes "taken"
+freed early 0
+freed 1
+written, left 0, error 0
+read: 6 bytes "456789"
+error 0
+same descriptor 1
+from the channel: 6 bytes "abcdef"
+finished, 6 in all, error 0
+channel wrote, error 0
+behind the barrier: 18 "010123456789abcdef"
+closed 0
+missing file: ENOENT
+cancelled 0 1
+waiting 1
+done 0
+ran 1, after it 1
+called: 3
+a kept copy: 5
+performed: 105
+in a group: 1105
+class 1 priority -4
+asleep 1
+awake 1, child is "child"
+waited for 2 and 1
+registered first 1, added 7
+memory pressure source 1

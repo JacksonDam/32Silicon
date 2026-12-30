@@ -7,6 +7,7 @@
 #include "../gmem.h"
 #include "../log.h"
 
+#include <Block.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <ffi/ffi.h>
@@ -365,47 +366,6 @@ static uint32_t guest_context(const void *host)
     return 0;
 }
 
-/* What the host sees for one of the program's blocks: a block whose copies keep a copy of the program's alive. */
-struct block_holder {
-    int32_t references;
-    uint32_t guest;
-};
-
-struct host_block {
-    void *isa;
-    int32_t flags;
-    int32_t reserved;
-    void *invoke;
-    const struct host_block_layout *layout;
-    struct block_holder *holder;
-};
-
-struct host_block_layout {
-    unsigned long reserved;
-    unsigned long size;
-    void (*copy)(struct host_block *to, const struct host_block *from);
-    void (*dispose)(const struct host_block *block);
-};
-
-extern void *_NSConcreteStackBlock[];
-
-static void holder_release(struct block_holder *holder)
-{
-    if (!holder || __atomic_sub_fetch(&holder->references, 1, __ATOMIC_ACQ_REL)) return;
-    s32_block_release(holder->guest);
-    free(holder);
-}
-
-static void host_block_copy(struct host_block *to, const struct host_block *from)
-{
-    to->holder = from->holder;
-    __atomic_add_fetch(&to->holder->references, 1, __ATOMIC_RELAXED);
-}
-
-static void host_block_dispose(const struct host_block *block) { holder_release(block->holder); }
-
-static const struct host_block_layout block_layout = {0, sizeof(struct host_block), host_block_copy, host_block_dispose};
-
 static void closure_call(ffi_cif *cif, void *ret, void **args, void *data)
 {
     struct closure *k = data;
@@ -414,9 +374,8 @@ static void closure_call(ffi_cif *cif, void *ret, void **args, void *data)
     uint32_t guest = k->guest;
     unsigned w = 0;
     if (k->block) {
-        const struct host_block *block = *(struct host_block **)*args++;
-        words[w++] = block->holder->guest;
-        guest = gr32(block->holder->guest + 12);
+        words[w] = s32_host_block_guest(*(void **)*args++);
+        guest = gr32(words[w++] + 12);
     }
     for (unsigned i = 0; i < k->nargs; ++i) {
         const struct token *t = &k->tokens[i + 1];
@@ -509,21 +468,6 @@ static void *closure_make(uint32_t guest, unsigned index, unsigned block)
 }
 
 static void *closure_code(uint32_t guest, unsigned index) { return guest ? closure_make(guest, index, 0) : NULL; }
-
-static struct host_block *block_argument(uint32_t guest, unsigned index)
-{
-    void *code = guest ? closure_make(0, index, 1) : NULL;
-    struct host_block *block = code ? calloc(1, sizeof(*block)) : NULL;
-    if (!block) return NULL;
-    block->isa = _NSConcreteStackBlock;
-    block->flags = 1 << 25; /* it has functions to copy and dispose */
-    block->invoke = code;
-    block->layout = &block_layout;
-    block->holder = calloc(1, sizeof(*block->holder));
-    block->holder->references = 1;
-    block->holder->guest = s32_block_copy(guest);
-    return block;
-}
 
 static void *closure_any(uint32_t guest)
 {
@@ -819,7 +763,7 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
             break;
         case 'o': v->p = (void *)object_argument(p, a, &made); ++at; break;
         case 'D': v->p = s32_dispatch_queue_host(a); ++at; break;
-        case 'V': v->p = scratch[k] = block_argument(a, t->a); ++at; break;
+        case 'V': v->p = a ? s32_host_block(a, closure_make(0, t->a, 1)) : NULL; ++at; break;
         case 'X':
             if (a && (scratch[k] = calloc(2, sizeof(void *)))) {
                 ((void **)scratch[k])[0] = closure_code(gr32(a), t->a);
@@ -900,7 +844,7 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
     if (quiet) {
         R32(c, result == 'i' ? quiet->result : 0);
         for (unsigned k = 0; k < p->nargs; ++k) {
-            if (tokens[k + 1].code == 'V' && scratch[k]) holder_release(((struct host_block *)scratch[k])->holder);
+            if (tokens[k + 1].code == 'V' && values[k].p) _Block_release(values[k].p);
             free(scratch[k]);
         }
         release_stand_ins(&made);
@@ -930,7 +874,7 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
             gw32(a, cf_clamp_index(ranges[k][0]));
             gw32(a + 4, cf_clamp_index(ranges[k][1]));
         }
-        if (t->code == 'V' && scratch[k]) holder_release(((struct host_block *)scratch[k])->holder);
+        if (t->code == 'V' && values[k].p) _Block_release(values[k].p);
         if ((t->code == 'u' || t->code == 'j') && scratch[k]) struct_out(&generated_structs[t->a], scratch[k], a);
         free(scratch[k]);
     }

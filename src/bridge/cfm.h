@@ -8,6 +8,9 @@ uint32_t s32_dispatch_queue_guest(void *host);
 uint32_t s32_block_copy(uint32_t block);
 void s32_block_release(uint32_t block);
 void s32_block_invoke(uint32_t block);
+/* A host block that runs the program's; invoke gets it first and asks which one it stands for. Block_release it. */
+void *s32_host_block(uint32_t guest, void *invoke);
+uint32_t s32_host_block_guest(const void *block);
 
 enum { S32_MP_QUEUE = 4, S32_MP_SEMAPHORE = 5, S32_MP_REGION = 8, S32_MP_EVENT = 9 };
 int s32_mp_kind(uint32_t id);
