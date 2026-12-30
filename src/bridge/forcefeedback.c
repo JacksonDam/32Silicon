@@ -196,6 +196,7 @@ BRIDGE(b_FFDeviceCreateEffect)
 BRIDGE(b_FFDeviceReleaseEffect)
 {
     FFEffectObjectReference ref = effect_arg(c, 1);
+    handle_detach(A(c, 1));
     HRESULT r = FFDeviceReleaseEffect(device_arg(c, 0), ref);
     if (r == FF_OK && ref) {
         forget_effect(ref);

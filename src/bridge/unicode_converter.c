@@ -102,6 +102,7 @@ static void dispose(struct gcall *c, int run)
     uint32_t handle = cell ? gr32(cell) : 0;
     void *info = opaque(handle);
     if (!info) FAIL(c, paramErr);
+    handle_detach(handle);
     OSStatus err = run ? DisposeUnicodeToTextRunInfo((UnicodeToTextRunInfo *)&info) : DisposeTextToUnicodeInfo((TextToUnicodeInfo *)&info);
     if (err == noErr) {
         handle_drop(handle);
