@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 void *s32_dispatch_queue_host(uint32_t guest);
+uint32_t s32_dispatch_queue_guest(void *host);
 uint32_t s32_block_copy(uint32_t block);
 void s32_block_release(uint32_t block);
 void s32_block_invoke(uint32_t block);

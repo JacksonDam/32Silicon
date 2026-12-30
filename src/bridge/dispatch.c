@@ -654,6 +654,7 @@ static const struct bridge_def defs[] = {
 };
 
 void *s32_dispatch_queue_host(uint32_t guest) { return from_guest(guest); }
+uint32_t s32_dispatch_queue_guest(void *host) { return to_guest(host); }
 uint32_t s32_block_copy(uint32_t block) { return block_copy(block); }
 void s32_block_release(uint32_t block) { block_release(block); }
 void s32_block_invoke(uint32_t block)

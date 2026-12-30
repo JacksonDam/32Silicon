@@ -1,0 +1,45 @@
+multiply: 12/2 flags 1 epoch 0
+multiply by a number: 750000000/1000000000 flags 1 epoch 0
+absolute: 7/5 flags 1 epoch 0
+maximum: 3/2 flags 1 epoch 0
+minimum: -7/5 flags 1 epoch 0
+with epoch: 5/6 flags 1 epoch 7
+clamped: 5/1 flags 1 epoch 0
+mapped: 5250000000/1000000000 flags 1 epoch 0
+end: 5/1 flags 1 epoch 0
+union: 1/1 for 11/1
+intersection: 3/1 for 2/1
+from to: 1/4 for 2/4
+contains 1 0, equal 1 0
+through a dictionary: 3/2 flags 1 epoch 0
+range through a dictionary: 3/1 for 9/1
+clock runs 1
+timebase 0
+set 0 0
+timebase time: 30/10 flags 1 epoch 0
+rate 0, then 0 2, in step with the clock 1
+same clock 1
+empty block 0 1
+fill 0 0
+reference 0 0
+contents axyza, contiguous 1
+all aaaaxyzaaaaaaaaa
+format 0 320x200 shown 320x200 type 1
+sample 0 total 16, ready 1, valid 1
+timing 0 needs 3, the third at 2
+one timing 0 at 1
+new timing 0, first: 100/30 flags 1 epoch 0
+range 0 of 2
+  sample 0 of three: size 4
+  sample 1 of three: size 6
+  sample 2 of three: size 6
+seen 3, by block 33
+attachment 1 mode 1
+encoder 0
+quality 0 0 1
+complete 0, encoded 3
+decoder 0
+  decoder frame 5: status 0, 320x240 at 0/25 for 1/25
+  decoder frame 6: status 0, 320x240 at 1/25 for 1/25
+  decoder frame 7: status 0, 320x240 at 2/25 for 1/25
+decoded 3

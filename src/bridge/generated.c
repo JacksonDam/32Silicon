@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "cf.h"
+#include "cfm.h"
 #include "handles.h"
 #include "window.h"
 #include "../cpu/cpu.h"
@@ -35,8 +36,10 @@ struct generated_struct {
 };
 
 #include "generated_c.h"
+#include "newer_functions.h"
 
-enum { COUNT = sizeof(generated_functions) / sizeof(generated_functions[0]), MAX_ARGS = 16, MAX_FLOATS = 16,
+enum { OLD_COUNT = sizeof(generated_functions) / sizeof(generated_functions[0]),
+       NEW_COUNT = sizeof(newer_functions) / sizeof(newer_functions[0]), COUNT = OLD_COUNT + NEW_COUNT, MAX_ARGS = 16, MAX_FLOATS = 16,
        MAX_ELEMENTS = 1 << 20 };
 
 struct token {
@@ -79,9 +82,24 @@ static ffi_type range_type = {0, 0, FFI_TYPE_STRUCT, range_elements};
 static ffi_type *wide_elements[] = {&ffi_type_uint32, &ffi_type_uint32, NULL};
 static ffi_type wide_type = {0, 0, FFI_TYPE_STRUCT, wide_elements};
 
-static ffi_type *host_type(char code)
+static ffi_type *words_elements[] = {&ffi_type_uint64, &ffi_type_uint64, &ffi_type_uint64, &ffi_type_uint64, &ffi_type_uint64,
+                                     &ffi_type_uint64, &ffi_type_uint64, &ffi_type_uint64, &ffi_type_uint64, &ffi_type_uint64,
+                                     &ffi_type_uint64, &ffi_type_uint64, NULL};
+enum { MAX_WORDS = sizeof(words_elements) / sizeof(words_elements[0]) - 1 };
+static ffi_type words_types[MAX_WORDS + 1];
+
+/* a structure of 8-byte words, the same on both sides and too large for registers */
+static ffi_type *words_type(unsigned count)
 {
-    switch (code) {
+    if (count < 3 || count > MAX_WORDS) return NULL;
+    words_types[count].type = FFI_TYPE_STRUCT;
+    words_types[count].elements = &words_elements[MAX_WORDS - count];
+    return &words_types[count];
+}
+
+static ffi_type *host_type(const struct token *t)
+{
+    switch (t->code) {
     case 'v': return &ffi_type_void;
     case 'c': return &ffi_type_sint8;
     case 'C': case 'B': return &ffi_type_uint8;
@@ -97,7 +115,7 @@ static ffi_type *host_type(char code)
     case 'd': case 'g': return &ffi_type_double;
     case 'p': case 'o': case 'k': case 'O': case 'b': case 't': case 'h': case 'Y': case 'A': case 'H': case 'w':
     case 'W': case 'K': case 'F': case 'r': case 'u': case 'j': case 'e': case 'm': case 'a': case 'M': case 'n':
-    case 'x': case 'z': case 'y': case 'G':
+    case 'x': case 'z': case 'y': case 'G': case 'V': case 'D': case 'X':
         return &ffi_type_pointer;
     case 'P': case 'Z': return &point_type;
     case 'R': return &rect_type;
@@ -105,21 +123,53 @@ static ffi_type *host_type(char code)
     case 'N': return &range_type;
     case 'U': return &wide_type;
     case 'J': return &ffi_type_pointer;
+    case 'E': return words_type(t->a);
     default: return NULL;
     }
 }
 
-static int find_index(const char *name)
+static const struct generated_function *function_at(int index)
 {
-    size_t low = 0, high = COUNT;
+    return index < OLD_COUNT ? &generated_functions[index] : &newer_functions[index - OLD_COUNT];
+}
+
+static int find_between(const char *name, size_t low, size_t high)
+{
     while (low < high) {
         size_t mid = (low + high) / 2;
-        int order = strcmp(generated_functions[mid].name, name);
+        int order = strcmp(function_at((int)mid)->name, name);
         if (!order) return (int)mid;
         if (order < 0) low = mid + 1;
         else high = mid;
     }
     return -1;
+}
+
+static int find_index(const char *name)
+{
+    const int index = find_between(name, 0, OLD_COUNT);
+    return index >= 0 ? index : find_between(name, OLD_COUNT, COUNT);
+}
+
+/* The signature of a callback, by number in the generated table or written out in the newer one. */
+enum { WRITTEN_OUT = 1000, MAX_WRITTEN_OUT = 256 };
+static const char *written_out[MAX_WRITTEN_OUT];
+static pthread_mutex_t written_out_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static const char *callback_signature(unsigned index)
+{
+    return index < WRITTEN_OUT ? generated_callbacks[index] : written_out[index - WRITTEN_OUT];
+}
+
+static uint16_t written_out_index(const char *text, size_t length)
+{
+    unsigned k = 0;
+    pthread_mutex_lock(&written_out_lock);
+    while (k < MAX_WRITTEN_OUT && written_out[k] && (strncmp(written_out[k], text, length) || written_out[k][length])) ++k;
+    if (k < MAX_WRITTEN_OUT && !written_out[k]) written_out[k] = strndup(text, length);
+    pthread_mutex_unlock(&written_out_lock);
+    if (k == MAX_WRITTEN_OUT) s32_fatal("too many kinds of callbacks");
+    return (uint16_t)(WRITTEN_OUT + k);
 }
 
 static int tokenize(const char *sig, struct token *out, unsigned max)
@@ -133,6 +183,11 @@ static int tokenize(const char *sig, struct token *out, unsigned max)
             t.a = (uint16_t)strtoul(sig + 1, &end, 10);
             if (*end == ',') t.b = (uint16_t)strtoul(end + 1, &end, 10);
             if (*end != '}') return -1;
+            sig = end + 1;
+        } else if (*sig == '(') {
+            const char *end = strchr(sig, ')');
+            if (!end) return -1;
+            t.a = written_out_index(sig + 1, (size_t)(end - sig - 1));
             sig = end + 1;
         }
         out[n++] = t;
@@ -175,15 +230,15 @@ static int direct_shape(const struct prepared *p)
 
 static void classify(struct prepared *p, int index)
 {
-    const char *sig = generated_functions[index].sig;
-    const char *name = generated_functions[index].name;
+    const char *sig = function_at(index)->sig;
+    const char *name = function_at(index)->name;
     size_t length = strlen(name);
     if (!strcmp(sig, "vo") && length > 7 && !strcmp(name + length - 7, "Release")) p->retain_release = RR_RELEASE;
     if (!strcmp(sig, "oo") && length > 6 && !strcmp(name + length - 6, "Retain")) p->retain_release = RR_RETAIN;
     /* Their arrays hold window numbers. */
     p->takes_numbers = !strncmp(name, "_CGWindowListCreate", 19);
     p->quiet = suppression(name);
-    p->keeps_errno = generated_functions[index].keeps_errno != 0;
+    p->keeps_errno = function_at(index)->keeps_errno != 0;
     p->direct = p->quiet ? DIRECT_NONE : (uint8_t)direct_shape(p);
 }
 
@@ -193,8 +248,8 @@ static struct prepared *prepare(int index)
     if (__atomic_load_n(&p->state, __ATOMIC_ACQUIRE)) return p->state > 0 ? p : NULL;
     pthread_mutex_lock(&lock);
     if (!p->state) {
-        const char *sig = generated_functions[index].sig;
-        const char *symbol = generated_functions[index].name + 1;
+        const char *sig = function_at(index)->sig;
+        const char *symbol = function_at(index)->name + 1;
         int count = sig[0] == '@' ? 0 : tokenize(sig, p->tokens, MAX_ARGS + 1);
         p->fn = sig[0] == '@' ? (void *)prepare : dlsym(RTLD_DEFAULT, symbol);
         const char *suffix = strchr(symbol, '$');
@@ -206,10 +261,10 @@ static struct prepared *prepare(int index)
         p->nargs = count > 0 ? (unsigned)count - 1 : 0;
         int ok = p->fn && (sig[0] == '@' || count > 0);
         for (unsigned k = 0; ok && sig[0] != '@' && k < p->nargs; ++k)
-            ok = (p->types[k] = host_type(p->tokens[k + 1].code)) != NULL;
+            ok = (p->types[k] = host_type(&p->tokens[k + 1])) != NULL;
         ok = ok && (sig[0] == '@' ||
-                    ffi_prep_cif(&p->cif, FFI_DEFAULT_ABI, p->nargs, host_type(p->tokens[0].code), p->types) == FFI_OK);
-        if (!ok) s32_warn("bridge: cannot call the host's %s", generated_functions[index].name + 1);
+                    ffi_prep_cif(&p->cif, FFI_DEFAULT_ABI, p->nargs, host_type(&p->tokens[0]), p->types) == FFI_OK);
+        if (!ok) s32_warn("bridge: cannot call the host's %s", function_at(index)->name + 1);
         if (ok && sig[0] != '@') classify(p, index);
         __atomic_store_n(&p->state, ok ? 1 : -1, __ATOMIC_RELEASE);
     }
@@ -240,6 +295,7 @@ union value {
     void *p;
     double v[6];
     long r[2];
+    uint64_t w[MAX_WORDS];
 };
 
 enum { WHEN_HEADLESS = 1, WHEN_MUTED = 2 };
@@ -288,10 +344,11 @@ enum { MAX_CALLBACK_ARGS = 12 };
 struct closure {
     uint32_t guest;
     unsigned index;
+    unsigned block;
     struct token tokens[MAX_CALLBACK_ARGS + 1];
     unsigned nargs;
     ffi_cif cif;
-    ffi_type *types[MAX_CALLBACK_ARGS];
+    ffi_type *types[MAX_CALLBACK_ARGS + 1];
     ffi_closure *closure;
     void *code;
     struct closure *next;
@@ -308,12 +365,59 @@ static uint32_t guest_context(const void *host)
     return 0;
 }
 
+/* What the host sees for one of the program's blocks: a block whose copies keep a copy of the program's alive. */
+struct block_holder {
+    int32_t references;
+    uint32_t guest;
+};
+
+struct host_block {
+    void *isa;
+    int32_t flags;
+    int32_t reserved;
+    void *invoke;
+    const struct host_block_layout *layout;
+    struct block_holder *holder;
+};
+
+struct host_block_layout {
+    unsigned long reserved;
+    unsigned long size;
+    void (*copy)(struct host_block *to, const struct host_block *from);
+    void (*dispose)(const struct host_block *block);
+};
+
+extern void *_NSConcreteStackBlock[];
+
+static void holder_release(struct block_holder *holder)
+{
+    if (!holder || __atomic_sub_fetch(&holder->references, 1, __ATOMIC_ACQ_REL)) return;
+    s32_block_release(holder->guest);
+    free(holder);
+}
+
+static void host_block_copy(struct host_block *to, const struct host_block *from)
+{
+    to->holder = from->holder;
+    __atomic_add_fetch(&to->holder->references, 1, __ATOMIC_RELAXED);
+}
+
+static void host_block_dispose(const struct host_block *block) { holder_release(block->holder); }
+
+static const struct host_block_layout block_layout = {0, sizeof(struct host_block), host_block_copy, host_block_dispose};
+
 static void closure_call(ffi_cif *cif, void *ret, void **args, void *data)
 {
     struct closure *k = data;
-    uint32_t words[2 * MAX_CALLBACK_ARGS];
+    uint32_t words[2 * MAX_CALLBACK_ARGS + 2 * MAX_WORDS + 1];
     uint32_t temps[MAX_CALLBACK_ARGS];
+    uint32_t guest = k->guest;
     unsigned w = 0;
+    if (k->block) {
+        const struct host_block *block = *(struct host_block **)*args++;
+        words[w++] = block->holder->guest;
+        guest = gr32(block->holder->guest + 12);
+    }
     for (unsigned i = 0; i < k->nargs; ++i) {
         const struct token *t = &k->tokens[i + 1];
         void *v = args[i];
@@ -339,6 +443,10 @@ static void closure_call(ffi_cif *cif, void *ret, void **args, void *data)
         case 'h': words[w++] = handle_for_opaque(*(void **)v); break;
         case 'x': words[w++] = guest_context(*(void **)v); break;
         case 'z': temps[i] = *(char **)v ? gstrdup(*(char **)v) : 0; words[w++] = temps[i]; break;
+        case 'E':
+            memcpy(&words[w], v, 8u * t->a);
+            w += 2u * t->a;
+            break;
         case 'y': temps[i] = *(void **)v ? gmemdup(*(void **)v, t->a) : 0; words[w++] = temps[i]; break;
         default: words[w++] = 0; break;
         }
@@ -346,8 +454,8 @@ static void closure_call(ffi_cif *cif, void *ret, void **args, void *data)
     char result = k->tokens[0].code;
     uint64_t r = 0;
     double fr = 0;
-    if (result == 'f' || result == 'd' || result == 'g') fr = cpu_call_fp(k->guest, words, w);
-    else r = cpu_call(k->guest, words, w);
+    if (result == 'f' || result == 'd' || result == 'g') fr = cpu_call_fp(guest, words, w);
+    else r = cpu_call(guest, words, w);
     for (unsigned i = 0; i < k->nargs; ++i) {
         if (!temps[i]) continue;
         if (k->tokens[i + 1].code == 'y') memcpy(*(void **)args[i], g2h(temps[i]), k->tokens[i + 1].a);
@@ -370,20 +478,21 @@ static void closure_call(ffi_cif *cif, void *ret, void **args, void *data)
     (void)cif;
 }
 
-static void *closure_code(uint32_t guest, unsigned index)
+static void *closure_make(uint32_t guest, unsigned index, unsigned block)
 {
-    if (!guest) return NULL;
     pthread_mutex_lock(&closure_lock);
     struct closure *k = closures;
-    while (k && (k->guest != guest || k->index != index)) k = k->next;
+    while (k && (k->guest != guest || k->index != index || k->block != block)) k = k->next;
     if (!k && (k = calloc(1, sizeof(*k)))) {
-        int n = tokenize(generated_callbacks[index], k->tokens, MAX_CALLBACK_ARGS + 1);
+        int n = tokenize(callback_signature(index), k->tokens, MAX_CALLBACK_ARGS + 1);
         int ok = n > 0;
         k->guest = guest;
         k->index = index;
+        k->block = block;
         k->nargs = ok ? (unsigned)n - 1 : 0;
-        for (unsigned i = 0; ok && i < k->nargs; ++i) ok = (k->types[i] = host_type(k->tokens[i + 1].code)) != NULL;
-        ok = ok && ffi_prep_cif(&k->cif, FFI_DEFAULT_ABI, k->nargs, host_type(k->tokens[0].code), k->types) == FFI_OK;
+        if (block) k->types[0] = &ffi_type_pointer;
+        for (unsigned i = 0; ok && i < k->nargs; ++i) ok = (k->types[block + i] = host_type(&k->tokens[i + 1])) != NULL;
+        ok = ok && ffi_prep_cif(&k->cif, FFI_DEFAULT_ABI, block + k->nargs, host_type(&k->tokens[0]), k->types) == FFI_OK;
         k->closure = ok ? ffi_closure_alloc(sizeof(ffi_closure), &k->code) : NULL;
         if (!k->closure || ffi_prep_closure_loc(k->closure, &k->cif, closure_call, k, k->code) != FFI_OK) {
             s32_warn("bridge: cannot make a host callback for guest function 0x%08x", guest);
@@ -397,6 +506,23 @@ static void *closure_code(uint32_t guest, unsigned index)
     }
     pthread_mutex_unlock(&closure_lock);
     return k ? k->code : NULL;
+}
+
+static void *closure_code(uint32_t guest, unsigned index) { return guest ? closure_make(guest, index, 0) : NULL; }
+
+static struct host_block *block_argument(uint32_t guest, unsigned index)
+{
+    void *code = guest ? closure_make(0, index, 1) : NULL;
+    struct host_block *block = code ? calloc(1, sizeof(*block)) : NULL;
+    if (!block) return NULL;
+    block->isa = _NSConcreteStackBlock;
+    block->flags = 1 << 25; /* it has functions to copy and dispose */
+    block->invoke = code;
+    block->layout = &block_layout;
+    block->holder = calloc(1, sizeof(*block->holder));
+    block->holder->references = 1;
+    block->holder->guest = s32_block_copy(guest);
+    return block;
 }
 
 static void *closure_any(uint32_t guest)
@@ -619,7 +745,7 @@ static void generated_call(struct gcall *c)
         R64(c, 0);
         return;
     }
-    const char *sig = generated_functions[index].sig;
+    const char *sig = function_at(index)->sig;
     if (sig[0] == '@') {
         invoke_upp(c, sig);
         return;
@@ -639,7 +765,7 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
 {
     const struct token *tokens = p->tokens;
     char result = tokens[0].code;
-    int hidden = result == 'R' || result == 'T';
+    int hidden = result == 'R' || result == 'T' || result == 'E';
     unsigned at = hidden ? 1 : 0;
     union value values[MAX_ARGS];
     void *pointers[MAX_ARGS];
@@ -692,6 +818,20 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
             ++at;
             break;
         case 'o': v->p = (void *)object_argument(p, a, &made); ++at; break;
+        case 'D': v->p = s32_dispatch_queue_host(a); ++at; break;
+        case 'V': v->p = scratch[k] = block_argument(a, t->a); ++at; break;
+        case 'X':
+            if (a && (scratch[k] = calloc(2, sizeof(void *)))) {
+                ((void **)scratch[k])[0] = closure_code(gr32(a), t->a);
+                ((void **)scratch[k])[1] = gp(gr32(a + 4));
+            }
+            v->p = scratch[k];
+            ++at;
+            break;
+        case 'E':
+            memcpy(v->w, &c->args[at], 8u * t->a);
+            at += 2u * t->a;
+            break;
         case 'K':
             v->p = (void *)s32_cf_from_guest(a);
             if (v->p) CFRetain(v->p);
@@ -759,7 +899,10 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
     const struct suppressed *quiet = p->quiet;
     if (quiet) {
         R32(c, result == 'i' ? quiet->result : 0);
-        for (unsigned k = 0; k < p->nargs; ++k) free(scratch[k]);
+        for (unsigned k = 0; k < p->nargs; ++k) {
+            if (tokens[k + 1].code == 'V' && scratch[k]) holder_release(((struct host_block *)scratch[k])->holder);
+            free(scratch[k]);
+        }
         release_stand_ins(&made);
         return;
     }
@@ -787,6 +930,7 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
             gw32(a, cf_clamp_index(ranges[k][0]));
             gw32(a + 4, cf_clamp_index(ranges[k][1]));
         }
+        if (t->code == 'V' && scratch[k]) holder_release(((struct host_block *)scratch[k])->holder);
         if ((t->code == 'u' || t->code == 'j') && scratch[k]) struct_out(&generated_structs[t->a], scratch[k], a);
         free(scratch[k]);
     }
@@ -808,6 +952,13 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
     case 'Y': R32(c, r.p && h_in_guest(r.p) ? h2g(r.p) : s32_static_string(r.p)); break;
     case 'A': R32(c, c->args[at - 1]); break;
     case 'k': RGIVE(c, r.p); break;
+    case 'x': R32(c, r.p && h_in_guest(r.p) ? h2g(r.p) : 0); break;
+    case 'D': R32(c, s32_dispatch_queue_guest(r.p)); break;
+    case 'E':
+        if (c->args[0]) memcpy(g2h(c->args[0]), r.w, 8u * tokens[0].a);
+        c->pop = 4;
+        R32(c, c->args[0]);
+        break;
     case 'P': case 'Z': R64(c, (uint64_t)float_slot(r.v[1]) << 32 | float_slot(r.v[0])); break;
     case 'N': R64(c, (uint64_t)(uint32_t)r.r[1] << 32 | (uint32_t)r.r[0]); break;
     case 'R': case 'T':
@@ -823,6 +974,6 @@ static struct bridge_def definitions[COUNT];
 
 void bridge_generated_register(void)
 {
-    for (size_t k = 0; k < COUNT; ++k) definitions[k] = (struct bridge_def)BFN(generated_functions[k].name, generated_call);
+    for (size_t k = 0; k < COUNT; ++k) definitions[k] = (struct bridge_def)BFN(function_at((int)k)->name, generated_call);
     bridge_register(definitions, COUNT);
 }
