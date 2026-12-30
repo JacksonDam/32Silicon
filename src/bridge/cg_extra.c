@@ -1,6 +1,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 
 #include "cf.h"
+#include "image_data.h"
 #include "cfm.h"
 #include "cgdisplay.h"
 #include "window.h"
@@ -240,7 +241,9 @@ BRIDGE(b_CGImageCreateWithMaskingColors)
     size_t n = 2 * CGColorSpaceGetNumberOfComponents(space);
     CGFloat v[MAX_COMPONENTS];
     if (n > MAX_COMPONENTS) n = MAX_COMPONENTS;
-    R32(c, created(CGImageCreateWithMaskingColors(image, floats_in(A(c, 1), n, v))));
+    CGImageRef now = s32_image_now(image, 0, SIZE_MAX);
+    R32(c, created(CGImageCreateWithMaskingColors(now, floats_in(A(c, 1), n, v))));
+    CGImageRelease(now);
 }
 
 static int has_alpha(CGBitmapInfo info)

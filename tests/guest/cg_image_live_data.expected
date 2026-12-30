@@ -1,0 +1,26 @@
+the whole size
+empty: 00000000
+written: ff102030
+painted: ffff0000
+smaller: ff405060
+released 256000 bytes at the same address
+parts
+lower half: 00000000
+other half written: 00000000
+written: ff0000ff
+copy: ff0000ff
+same provider: 1
+data: 256000 bytes, ff00ff00 to ff0000ff
+the part is left
+written: ffffff00
+released 256000 bytes at the same address
+a mask
+closed: 00000000
+open: ff000000
+filled through it: ff00ff00
+a size of one byte per pixel
+empty: 00000000
+written: ff102030
+painted: ffff0000
+smaller: ff405060
+released 64000 bytes at the same address

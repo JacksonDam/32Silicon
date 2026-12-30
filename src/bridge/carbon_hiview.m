@@ -1,6 +1,7 @@
 #import "carbon_controls.h"
 #include "carbon_dialogs.h"
 
+#include "image_data.h"
 #include "objc.h"
 #include "../log.h"
 
@@ -1882,7 +1883,7 @@ BRIDGE(b_HIViewDrawCGImage)
     CGContextSaveGState(cg);
     CGContextTranslateCTM(cg, r.origin.x, r.origin.y + r.size.height);
     CGContextScaleCTM(cg, 1, -1);
-    CGContextDrawImage(cg, CGRectMake(0, 0, r.size.width, r.size.height), image);
+    s32_draw_image(cg, CGRectMake(0, 0, r.size.width, r.size.height), image);
     CGContextRestoreGState(cg);
     R32(c, noErr);
 }

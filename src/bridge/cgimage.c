@@ -6,6 +6,7 @@
 #include "cf.h"
 #include "glcontext.h"
 #include "handles.h"
+#include "image_data.h"
 #include "../log.h"
 
 #include <dlfcn.h>
@@ -186,7 +187,6 @@ BRIDGE(b_retain)
 BRIDGE(b_release) { release_handle(A(c, 0)); }
 
 struct provider_data {
-    struct provider_data *next;
     CGDataProviderRef provider;
     void *copy;
     uint32_t info;
@@ -196,7 +196,16 @@ struct provider_data {
 };
 
 static pthread_mutex_t providers_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct provider_data *providers;
+static CFMutableDictionaryRef providers; /* the program's, with what they were made with */
+
+static int provider_known(CGDataProviderRef provider, struct provider_data *out)
+{
+    pthread_mutex_lock(&providers_lock);
+    const struct provider_data *p = provider && providers ? CFDictionaryGetValue(providers, provider) : NULL;
+    if (p) *out = *p;
+    pthread_mutex_unlock(&providers_lock);
+    return p != NULL;
+}
 
 static void provider_released(void *info, const void *data, size_t size)
 {
@@ -204,9 +213,7 @@ static void provider_released(void *info, const void *data, size_t size)
     (void)size;
     struct provider_data *p = info;
     pthread_mutex_lock(&providers_lock);
-    struct provider_data **at = &providers;
-    while (*at && *at != p) at = &(*at)->next;
-    if (*at) *at = p->next;
+    CFDictionaryRemoveValue(providers, p->provider);
     pthread_mutex_unlock(&providers_lock);
     if (p->release) {
         uint32_t args[3] = {p->info, p->data, p->size};
@@ -216,24 +223,36 @@ static void provider_released(void *info, const void *data, size_t size)
     free(p);
 }
 
+/* The size a program gives may be more than there is, which matters only to who reads that far. */
+static void *copy_of_memory(uint32_t data, size_t size)
+{
+    size_t readable = s32_readable(data, size);
+    uint8_t *copy = malloc(size ? size : 1);
+    if (!copy) return NULL;
+    memcpy(copy, g2h(data), readable);
+    memset(copy + readable, 0, size - readable);
+    return copy;
+}
+
 BRIDGE(b_CGDataProviderCreateWithData)
 {
     uint32_t data = A(c, 1), size = A(c, 2);
-    if (!data && size) {
+    struct provider_data *p = data && size ? calloc(1, sizeof(*p)) : NULL;
+    if (p) p->copy = copy_of_memory(data, size);
+    if (p && p->copy) p->provider = CGDataProviderCreateWithData(p, p->copy, size, provider_released);
+    if (!p || !p->provider) {
+        if (p) free(p->copy);
+        free(p);
         R32(c, 0);
         return;
     }
-    struct provider_data *p = calloc(1, sizeof(*p));
-    p->copy = malloc(size ? size : 1);
-    if (size) memcpy(p->copy, g2h(data), size);
     p->info = A(c, 0);
     p->data = data;
     p->size = size;
     p->release = A(c, 3);
-    p->provider = CGDataProviderCreateWithData(p, p->copy, size, provider_released);
     pthread_mutex_lock(&providers_lock);
-    p->next = providers;
-    providers = p;
+    if (!providers) providers = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    CFDictionarySetValue(providers, p->provider, p);
     pthread_mutex_unlock(&providers_lock);
     R32(c, created(p->provider));
 }
@@ -245,30 +264,35 @@ static void whole_released(void *info, const void *data, size_t size)
     CGDataProviderRelease(info);
 }
 
-/* A program may give a size that is too small for its image. Old systems read on past it; current macOS makes no image.
-   Returns a provider with the rest from the program's memory, or NULL when the given one will do. */
-static CGDataProviderRef whole_provider(CGDataProviderRef given, size_t width, size_t height, size_t pixel, size_t row)
+struct image_memory {
+    CGDataProviderRef provider; /* to make the image with, retained */
+    uint32_t data;              /* where the program has the rows, or 0 */
+    const void *copy;
+    size_t span;
+};
+
+/* A program may give a size that is too small for its image. Old systems read on past it; current macOS makes no image. */
+static struct image_memory memory_of_image(CGDataProviderRef given, size_t width, size_t height, size_t pixel, size_t row)
 {
+    struct provider_data p;
+    struct image_memory m = {CGDataProviderRetain(given), 0, NULL, 0};
     uint64_t whole = (uint64_t)row * height, least = whole - row + (width * pixel + 7) / 8;
-    if (!given || !width || !height || least > whole || whole > 1u << 30) return NULL;
-    uint32_t data = 0, size = 0;
-    pthread_mutex_lock(&providers_lock);
-    for (struct provider_data *p = providers; p; p = p->next) {
-        if (p->provider != given || p->size >= least) continue;
-        data = p->data;
-        size = p->size;
-        break;
-    }
-    pthread_mutex_unlock(&providers_lock);
-    char *copy = data && size ? calloc(1, whole) : NULL;
-    if (!copy) return NULL;
-    for (uint64_t at = 0, part; at < whole; at += part) {
-        part = GMEM_PAGE - ((data + at) & (GMEM_PAGE - 1));
-        if (part > whole - at) part = whole - at;
-        if (data + at + part > UINT32_MAX || !gmem_is_mapped((uint32_t)(data + at), (uint32_t)part)) break;
-        memcpy(copy + at, g2h((uint32_t)(data + at)), part);
-    }
-    return CGDataProviderCreateWithData((void *)CGDataProviderRetain(given), copy, whole, whole_released);
+    if (!width || !height || least > whole || whole > 1u << 30 || !provider_known(given, &p)) return m;
+    m = (struct image_memory){m.provider, p.data, p.copy, (size_t)least};
+    if (p.size >= least) return m;
+    void *copy = copy_of_memory(p.data, (size_t)least);
+    CGDataProviderRef provider = copy ? CGDataProviderCreateWithData((void *)given, copy, (size_t)least, whole_released) : NULL;
+    if (provider) return (struct image_memory){provider, p.data, copy, (size_t)least};
+    free(copy);
+    m.data = 0;
+    return m;
+}
+
+static void give_image(struct gcall *c, CGImageRef image, struct image_memory *m, CGDataProviderRef given)
+{
+    if (image && m->data) s32_image_reads(image, given, m->data, m->copy, m->span);
+    CGDataProviderRelease(m->provider);
+    R32(c, created(image));
 }
 
 BRIDGE(b_CGDataProviderCreateWithCFData) { R32(c, created(CGDataProviderCreateWithCFData((CFDataRef)obj(c, 0)))); }
@@ -277,7 +301,10 @@ BRIDGE(b_CGDataProviderCreateWithFilename) { R32(c, created(CGDataProviderCreate
 BRIDGE(b_CGDataProviderCopyData)
 {
     CGDataProviderRef provider = (CGDataProviderRef)obj(c, 0);
-    CFDataRef data = provider ? CGDataProviderCopyData(provider) : NULL;
+    struct provider_data p;
+    CFDataRef data = NULL;
+    if (provider_known(provider, &p) && s32_readable(p.data, p.size) == p.size) data = CFDataCreate(NULL, g2h(p.data), (CFIndex)p.size);
+    else if (provider) data = CGDataProviderCopyData(provider);
     R32(c, created(data || !provider ? data : CFDataCreate(NULL, NULL, 0)));
 }
 
@@ -312,22 +339,22 @@ BRIDGE(b_CGImageCreate)
     CGBitmapInfo info = with_spare_byte((CGBitmapInfo)A(c, 6), A(c, 2), A(c, 3), space);
     CGFloat decode[16];
     int pairs = (space ? (int)CGColorSpaceGetNumberOfComponents(space) : 1) + has_alpha(info);
-    CGDataProviderRef given = (CGDataProviderRef)obj(c, 7), whole = whole_provider(given, A(c, 0), A(c, 1), A(c, 3), A(c, 4));
+    CGDataProviderRef given = (CGDataProviderRef)obj(c, 7);
+    struct image_memory m = memory_of_image(given, A(c, 0), A(c, 1), A(c, 3), A(c, 4));
     CGImageRef image = CGImageCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), space, info,
-                                     whole ? whole : given, decode_arg(A(c, 8), pairs, decode),
+                                     m.provider, decode_arg(A(c, 8), pairs, decode),
                                      (bool)(A(c, 9) & 0xff), (CGColorRenderingIntent)A(c, 10));
-    CGDataProviderRelease(whole);
-    R32(c, created(image));
+    give_image(c, image, &m, given);
 }
 
 BRIDGE(b_CGImageMaskCreate)
 {
     CGFloat decode[2];
-    CGDataProviderRef given = (CGDataProviderRef)obj(c, 5), whole = whole_provider(given, A(c, 0), A(c, 1), A(c, 3), A(c, 4));
-    CGImageRef image = CGImageMaskCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), whole ? whole : given,
+    CGDataProviderRef given = (CGDataProviderRef)obj(c, 5);
+    struct image_memory m = memory_of_image(given, A(c, 0), A(c, 1), A(c, 3), A(c, 4));
+    CGImageRef image = CGImageMaskCreate(A(c, 0), A(c, 1), A(c, 2), A(c, 3), A(c, 4), m.provider,
                                          decode_arg(A(c, 6), 1, decode), (bool)(A(c, 7) & 0xff));
-    CGDataProviderRelease(whole);
-    R32(c, created(image));
+    give_image(c, image, &m, given);
 }
 
 BRIDGE(b_CGImageCreateWithPNGDataProvider)
@@ -344,12 +371,22 @@ BRIDGE(b_CGImageCreateWithJPEGDataProvider)
                                                      (bool)(A(c, 2) & 0xff), (CGColorRenderingIntent)A(c, 3))));
 }
 
-BRIDGE(b_CGImageCreateWithImageInRect) { R32(c, created(CGImageCreateWithImageInRect((CGImageRef)obj(c, 0), rect_arg(c, 1)))); }
-BRIDGE(b_CGImageCreateCopy) { R32(c, created(CGImageCreateCopy((CGImageRef)obj(c, 0)))); }
-BRIDGE(b_CGImageCreateWithMask) { R32(c, created(CGImageCreateWithMask((CGImageRef)obj(c, 0), (CGImageRef)obj(c, 1)))); }
+static CGImageRef image_now(struct gcall *c, unsigned i) { return s32_image_now((CGImageRef)obj(c, i), 0, SIZE_MAX); }
+
+BRIDGE(b_CGImageCreateWithImageInRect) { R32(c, created(s32_image_part((CGImageRef)obj(c, 0), rect_arg(c, 1)))); }
+BRIDGE(b_CGImageCreateCopy) { R32(c, created(s32_image_part((CGImageRef)obj(c, 0), CGRectNull))); }
+BRIDGE(b_CGImageCreateWithMask)
+{
+    CGImageRef image = image_now(c, 0), mask = image_now(c, 1);
+    R32(c, created(CGImageCreateWithMask(image, mask)));
+    CGImageRelease(mask);
+    CGImageRelease(image);
+}
 BRIDGE(b_CGImageCreateCopyWithColorSpace)
 {
-    R32(c, created(CGImageCreateCopyWithColorSpace((CGImageRef)obj(c, 0), (CGColorSpaceRef)obj(c, 1))));
+    CGImageRef image = image_now(c, 0);
+    R32(c, created(CGImageCreateCopyWithColorSpace(image, (CGColorSpaceRef)obj(c, 1))));
+    CGImageRelease(image);
 }
 
 int s32_image_packs(CGImageRef image);
@@ -390,6 +427,7 @@ BRIDGE(b_CGImageGetDataProvider)
 {
     CGImageRef image = (CGImageRef)obj(c, 0);
     CGDataProviderRef packed = s32_image_packs(image) || s32_image_pads(image) ? s32_image_packed_provider(image) : NULL;
+    if (!packed) packed = s32_image_given_provider(image);
     R32(c, created(packed ? packed : CGImageGetDataProvider(image)));
 }
 
@@ -603,7 +641,31 @@ BRIDGE(b_CGContextDrawImage)
 {
     CONTEXT_OR_RETURN(g);
     CGImageRef image = (CGImageRef)obj(c, 5);
-    if (image) CGContextDrawImage(g, rect_arg(c, 1), image);
+    if (image) s32_draw_image(g, rect_arg(c, 1), image);
+}
+
+BRIDGE(b_CGContextDrawTiledImage)
+{
+    CONTEXT_OR_RETURN(g);
+    CGImageRef image = image_now(c, 5);
+    if (image) CGContextDrawTiledImage(g, rect_arg(c, 1), image);
+    CGImageRelease(image);
+}
+
+BRIDGE(b_CGContextClipToMask)
+{
+    CONTEXT_OR_RETURN(g);
+    CGImageRef mask = image_now(c, 5);
+    if (mask) CGContextClipToMask(g, rect_arg(c, 1), mask);
+    CGImageRelease(mask);
+}
+
+BRIDGE(b_CGImageDestinationAddImage)
+{
+    CGImageRef image = image_now(c, 1);
+    CGImageDestinationRef destination = (CGImageDestinationRef)obj(c, 0);
+    if (destination && image) CGImageDestinationAddImage(destination, image, (CFDictionaryRef)obj(c, 2));
+    CGImageRelease(image);
 }
 
 struct gif {
@@ -1092,6 +1154,9 @@ static const struct bridge_def cgimage_defs[] = {
     BFN("_CGContextFlush", b_CGContextFlush),
     BFN("_CGContextSynchronize", b_CGContextSynchronize),
     BFN("_CGContextDrawImage", b_CGContextDrawImage),
+    BFN("_CGContextDrawTiledImage", b_CGContextDrawTiledImage),
+    BFN("_CGContextClipToMask", b_CGContextClipToMask),
+    BFN("_CGImageDestinationAddImage", b_CGImageDestinationAddImage),
     BFN("_CGImageSourceCreateWithURL", b_CGImageSourceCreateWithURL),
     BFN("_CGImageSourceCreateWithData", b_CGImageSourceCreateWithData),
     BFN("_CGImageSourceCreateWithDataProvider", b_CGImageSourceCreateWithDataProvider),
