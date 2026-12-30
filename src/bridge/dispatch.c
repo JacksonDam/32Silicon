@@ -336,167 +336,37 @@ SOURCE_TYPE(T_DATA_ADD) SOURCE_TYPE(T_DATA_OR) SOURCE_TYPE(T_MACH_SEND) SOURCE_T
 SOURCE_TYPE(T_PROC) SOURCE_TYPE(T_READ) SOURCE_TYPE(T_SIGNAL) SOURCE_TYPE(T_TIMER) SOURCE_TYPE(T_VNODE)
 SOURCE_TYPE(T_WRITE) SOURCE_TYPE(T_MEMORY) SOURCE_TYPE(T_REPLACE)
 
-/* Work items. The program gets a block that stands for the host's, found again by its address. */
-struct work_item {
-    uint32_t guest;
-    dispatch_block_t host;
-    struct work_item *next;
-};
-
-static struct work_item *items;
-static pthread_mutex_t items_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static dispatch_block_t item_host(uint32_t guest)
-{
-    if (!guest || !__atomic_load_n(&items, __ATOMIC_ACQUIRE)) return NULL;
-    pthread_mutex_lock(&items_lock);
-    struct work_item *i = items;
-    while (i && i->guest != guest) i = i->next;
-    dispatch_block_t host = i ? i->host : NULL;
-    pthread_mutex_unlock(&items_lock);
-    return host;
-}
-
-BRIDGE(b_item_invoke)
-{
-    dispatch_block_t host = item_host(A(c, 0));
-    if (host) host();
-}
-
-BRIDGE(b_item_copy) { (void)c; }
-
-BRIDGE(b_item_dispose)
-{
-    pthread_mutex_lock(&items_lock);
-    struct work_item **link = &items;
-    while (*link && (*link)->guest != A(c, 0)) link = &(*link)->next;
-    struct work_item *i = *link;
-    if (i) *link = i->next;
-    pthread_mutex_unlock(&items_lock);
-    if (i) Block_release(i->host);
-    free(i);
-}
-
-/* consumes the host block */
-static uint32_t item_guest(dispatch_block_t host)
-{
-    static uint32_t descriptor, invoke, isa;
-    if (!host) return 0;
-    pthread_mutex_lock(&items_lock);
-    if (!descriptor) {
-        isa = loader_lookup_global("__NSConcreteStackBlock");
-        invoke = bridge_callback(b_item_invoke, "dispatch_block invoke");
-        const uint32_t layout[4] = {0, 20, bridge_callback(b_item_copy, "dispatch_block copy"),
-                                    bridge_callback(b_item_dispose, "dispatch_block dispose")};
-        descriptor = gmemdup(layout, sizeof(layout));
-    }
-    pthread_mutex_unlock(&items_lock);
-    const uint32_t block[5] = {isa, 1u << 25, 0, invoke, descriptor};
-    const uint32_t made = gmemdup(block, sizeof(block));
-    struct work_item *i = calloc(1, sizeof(*i));
-    i->host = host;
-    i->guest = block_copy(made);
-    gfree(made);
-    pthread_mutex_lock(&items_lock);
-    i->next = items;
-    __atomic_store_n(&items, i, __ATOMIC_RELEASE);
-    pthread_mutex_unlock(&items_lock);
-    return i->guest;
-}
-
-static dispatch_block_t inner_block(uint32_t block)
-{
-    dispatch_block_t host = item_host(block);
-    if (host) return Block_copy(host);
-    return s32_host_block(block, run_host_block);
-}
-
-BRIDGE(b_dispatch_block_create)
-{
-    dispatch_block_t inner = inner_block(A(c, 1));
-    R32(c, item_guest(dispatch_block_create(A(c, 0), inner)));
-    Block_release(inner);
-}
-BRIDGE(b_dispatch_block_create_with_qos_class)
-{
-    dispatch_block_t inner = inner_block(A(c, 3));
-    R32(c, item_guest(dispatch_block_create_with_qos_class(A(c, 0), A(c, 1), (int)A(c, 2), inner)));
-    Block_release(inner);
-}
-BRIDGE(b_dispatch_block_perform)
-{
-    dispatch_block_t inner = inner_block(A(c, 1));
-    dispatch_block_perform(A(c, 0), inner);
-    Block_release(inner);
-}
-BRIDGE(b_dispatch_block_cancel)
-{
-    dispatch_block_t host = item_host(A(c, 0));
-    if (host) dispatch_block_cancel(host);
-}
-BRIDGE(b_dispatch_block_testcancel)
-{
-    dispatch_block_t host = item_host(A(c, 0));
-    R32(c, host ? (uint32_t)dispatch_block_testcancel(host) : 0);
-}
-BRIDGE(b_dispatch_block_wait)
-{
-    dispatch_block_t host = item_host(A(c, 0));
-    R32(c, host ? (uint32_t)dispatch_block_wait(host, (dispatch_time_t)AQ(c, 1)) : 0);
-}
-BRIDGE(b_dispatch_block_notify)
-{
-    dispatch_block_t host = item_host(A(c, 0)), then = host ? inner_block(A(c, 2)) : NULL;
-    if (!host) return;
-    dispatch_block_notify(host, from_guest(A(c, 1)), then);
-    Block_release(then);
-}
-
-BRIDGE(b_dispatch_async)
-{
-    dispatch_block_t item = item_host(A(c, 1));
-    if (item) dispatch_async(from_guest(A(c, 0)), item);
-    else dispatch_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work);
-}
+BRIDGE(b_dispatch_async) { dispatch_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work); }
 BRIDGE(b_dispatch_async_f) { dispatch_async_f(from_guest(A(c, 0)), async_function(A(c, 1), A(c, 2)), run_work); }
 BRIDGE(b_dispatch_barrier_async)
 {
-    dispatch_block_t item = item_host(A(c, 1));
-    if (item) dispatch_barrier_async(from_guest(A(c, 0)), item);
-    else dispatch_barrier_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work);
+    dispatch_barrier_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work);
 }
 BRIDGE(b_dispatch_barrier_async_f)
 {
     dispatch_barrier_async_f(from_guest(A(c, 0)), async_function(A(c, 1), A(c, 2)), run_work);
 }
 
-static void sync_block(struct gcall *c, void (*submit)(dispatch_queue_t, dispatch_block_t),
-                       void (*submit_f)(dispatch_queue_t, void *, dispatch_function_t))
+BRIDGE(b_dispatch_sync)
 {
-    dispatch_block_t item = item_host(A(c, 1));
     struct work w = {0, 0, A(c, 1), pthread_main_np()};
-    if (item) submit(from_guest(A(c, 0)), item);
-    else submit_f(from_guest(A(c, 0)), &w, run_work_sync);
+    dispatch_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
-
-static void sync_function(struct gcall *c, void (*submit_f)(dispatch_queue_t, void *, dispatch_function_t))
+BRIDGE(b_dispatch_sync_f)
 {
     struct work w = {A(c, 2), A(c, 1), 0, pthread_main_np()};
-    submit_f(from_guest(A(c, 0)), &w, run_work_sync);
+    dispatch_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
-
-static void call_sync(dispatch_queue_t queue, dispatch_block_t block) { dispatch_sync(queue, block); }
-static void call_barrier_sync(dispatch_queue_t queue, dispatch_block_t block) { dispatch_barrier_sync(queue, block); }
-BRIDGE(b_dispatch_sync) { sync_block(c, call_sync, dispatch_sync_f); }
-BRIDGE(b_dispatch_sync_f) { sync_function(c, dispatch_sync_f); }
-BRIDGE(b_dispatch_barrier_sync) { sync_block(c, call_barrier_sync, dispatch_barrier_sync_f); }
-BRIDGE(b_dispatch_barrier_sync_f) { sync_function(c, dispatch_barrier_sync_f); }
-static void call_wait(dispatch_queue_t queue, dispatch_block_t block) { dispatch_async_and_wait(queue, block); }
-static void call_barrier_wait(dispatch_queue_t queue, dispatch_block_t block) { dispatch_barrier_async_and_wait(queue, block); }
-BRIDGE(b_dispatch_async_and_wait) { sync_block(c, call_wait, dispatch_async_and_wait_f); }
-BRIDGE(b_dispatch_async_and_wait_f) { sync_function(c, dispatch_async_and_wait_f); }
-BRIDGE(b_dispatch_barrier_async_and_wait) { sync_block(c, call_barrier_wait, dispatch_barrier_async_and_wait_f); }
-BRIDGE(b_dispatch_barrier_async_and_wait_f) { sync_function(c, dispatch_barrier_async_and_wait_f); }
+BRIDGE(b_dispatch_barrier_sync)
+{
+    struct work w = {0, 0, A(c, 1), pthread_main_np()};
+    dispatch_barrier_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+}
+BRIDGE(b_dispatch_barrier_sync_f)
+{
+    struct work w = {A(c, 2), A(c, 1), 0, pthread_main_np()};
+    dispatch_barrier_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+}
 
 static void run_apply(void *opaque, size_t index)
 {
@@ -524,9 +394,7 @@ BRIDGE(b_dispatch_apply_f)
 
 BRIDGE(b_dispatch_after)
 {
-    dispatch_block_t item = item_host(A(c, 3));
-    if (item) dispatch_after((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), item);
-    else dispatch_after_f((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_block(A(c, 3)), run_work);
+    dispatch_after_f((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_block(A(c, 3)), run_work);
 }
 BRIDGE(b_dispatch_after_f)
 {
@@ -717,9 +585,7 @@ BRIDGE(b_dispatch_group_wait)
 }
 BRIDGE(b_dispatch_group_async)
 {
-    dispatch_block_t item = item_host(A(c, 2));
-    if (item) dispatch_group_async(from_guest(A(c, 0)), from_guest(A(c, 1)), item);
-    else dispatch_group_async_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
+    dispatch_group_async_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
 }
 BRIDGE(b_dispatch_group_async_f)
 {
@@ -727,9 +593,7 @@ BRIDGE(b_dispatch_group_async_f)
 }
 BRIDGE(b_dispatch_group_notify)
 {
-    dispatch_block_t item = item_host(A(c, 2));
-    if (item) dispatch_group_notify(from_guest(A(c, 0)), from_guest(A(c, 1)), item);
-    else dispatch_group_notify_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
+    dispatch_group_notify_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
 }
 BRIDGE(b_dispatch_group_notify_f)
 {
@@ -842,6 +706,144 @@ BRIDGE(b_dispatch_source_merge_data) { dispatch_source_merge_data(from_guest(A(c
 BRIDGE(b_dispatch_source_set_timer)
 {
     dispatch_source_set_timer(from_guest(A(c, 0)), (dispatch_time_t)AQ(c, 1), (uint64_t)AQ(c, 3), (uint64_t)AQ(c, 5));
+}
+
+BRIDGE(b_dispatch_async_and_wait)
+{
+    struct work w = {0, 0, A(c, 1)};
+    dispatch_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
+}
+BRIDGE(b_dispatch_async_and_wait_f)
+{
+    struct work w = {A(c, 2), A(c, 1), 0};
+    dispatch_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
+}
+BRIDGE(b_dispatch_barrier_async_and_wait)
+{
+    struct work w = {0, 0, A(c, 1)};
+    dispatch_barrier_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
+}
+BRIDGE(b_dispatch_barrier_async_and_wait_f)
+{
+    struct work w = {A(c, 2), A(c, 1), 0};
+    dispatch_barrier_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
+}
+
+/* Work items. The program gets a block that stands for the host's, found again by its address. Wherever
+   that block runs, on a queue or called, it runs the host's, which knows whether it was cancelled and who waits for it. */
+struct work_item {
+    uint32_t guest;
+    dispatch_block_t host;
+    struct work_item *next;
+};
+
+static struct work_item *items;
+static pthread_mutex_t items_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static dispatch_block_t item_host(uint32_t guest)
+{
+    if (!guest || !__atomic_load_n(&items, __ATOMIC_ACQUIRE)) return NULL;
+    pthread_mutex_lock(&items_lock);
+    struct work_item *i = items;
+    while (i && i->guest != guest) i = i->next;
+    dispatch_block_t host = i ? i->host : NULL;
+    pthread_mutex_unlock(&items_lock);
+    return host;
+}
+
+BRIDGE(b_item_invoke)
+{
+    dispatch_block_t host = item_host(A(c, 0));
+    if (host) host();
+}
+
+BRIDGE(b_item_copy) { (void)c; }
+
+BRIDGE(b_item_dispose)
+{
+    pthread_mutex_lock(&items_lock);
+    struct work_item **link = &items;
+    while (*link && (*link)->guest != A(c, 0)) link = &(*link)->next;
+    struct work_item *i = *link;
+    if (i) *link = i->next;
+    pthread_mutex_unlock(&items_lock);
+    if (i) Block_release(i->host);
+    free(i);
+}
+
+/* consumes the host block */
+static uint32_t item_guest(dispatch_block_t host)
+{
+    static uint32_t descriptor, invoke, isa;
+    if (!host) return 0;
+    pthread_mutex_lock(&items_lock);
+    if (!descriptor) {
+        isa = loader_lookup_global("__NSConcreteStackBlock");
+        invoke = bridge_callback(b_item_invoke, "dispatch_block invoke");
+        const uint32_t layout[4] = {0, 20, bridge_callback(b_item_copy, "dispatch_block copy"),
+                                    bridge_callback(b_item_dispose, "dispatch_block dispose")};
+        descriptor = gmemdup(layout, sizeof(layout));
+    }
+    pthread_mutex_unlock(&items_lock);
+    const uint32_t block[5] = {isa, 1u << 25, 0, invoke, descriptor};
+    const uint32_t made = gmemdup(block, sizeof(block));
+    struct work_item *i = calloc(1, sizeof(*i));
+    i->host = host;
+    i->guest = block_copy(made);
+    gfree(made);
+    pthread_mutex_lock(&items_lock);
+    i->next = items;
+    __atomic_store_n(&items, i, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&items_lock);
+    return i->guest;
+}
+
+static dispatch_block_t inner_block(uint32_t block)
+{
+    dispatch_block_t host = item_host(block);
+    if (host) return Block_copy(host);
+    return s32_host_block(block, run_host_block);
+}
+
+BRIDGE(b_dispatch_block_create)
+{
+    dispatch_block_t inner = inner_block(A(c, 1));
+    R32(c, item_guest(dispatch_block_create(A(c, 0), inner)));
+    Block_release(inner);
+}
+BRIDGE(b_dispatch_block_create_with_qos_class)
+{
+    dispatch_block_t inner = inner_block(A(c, 3));
+    R32(c, item_guest(dispatch_block_create_with_qos_class(A(c, 0), A(c, 1), (int)A(c, 2), inner)));
+    Block_release(inner);
+}
+BRIDGE(b_dispatch_block_perform)
+{
+    dispatch_block_t inner = inner_block(A(c, 1));
+    dispatch_block_perform(A(c, 0), inner);
+    Block_release(inner);
+}
+BRIDGE(b_dispatch_block_cancel)
+{
+    dispatch_block_t host = item_host(A(c, 0));
+    if (host) dispatch_block_cancel(host);
+}
+BRIDGE(b_dispatch_block_testcancel)
+{
+    dispatch_block_t host = item_host(A(c, 0));
+    R32(c, host ? (uint32_t)dispatch_block_testcancel(host) : 0);
+}
+BRIDGE(b_dispatch_block_wait)
+{
+    dispatch_block_t host = item_host(A(c, 0));
+    R32(c, host ? (uint32_t)dispatch_block_wait(host, (dispatch_time_t)AQ(c, 1)) : 0);
+}
+BRIDGE(b_dispatch_block_notify)
+{
+    dispatch_block_t host = item_host(A(c, 0)), then = host ? inner_block(A(c, 2)) : NULL;
+    if (!host) return;
+    dispatch_block_notify(host, from_guest(A(c, 1)), then);
+    Block_release(then);
 }
 
 /* Data objects. The program reads the bytes itself, so what it is handed lies in its memory. */
