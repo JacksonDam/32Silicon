@@ -1908,6 +1908,13 @@ static int pump_one(double wait)
     }
 }
 
+/* Takes everything that waits. A program that asks once a frame falls behind if it gets one event of the system's a time:
+   some mean nothing to it, like a trackpad's touches, and they keep the movements around them from being merged. */
+static void pump_all(double wait)
+{
+    for (int left = 256; left && pump_one(wait); --left) wait = 0;
+}
+
 void carbon_pump(double wait) { pump_one(wait); }
 
 static void (*dispatch_hooks[4])(void);
@@ -2027,7 +2034,7 @@ static int32_t wait_for_event(uint32_t count, uint32_t list, double timeout, int
         double remaining = deadline - now_seconds();
         if (remaining <= 0) {
             carbon_present_dirty();
-            pump_one(0);
+            pump_all(0);
             event = take_matching(count, list, pull);
             if (event) {
                 *out = event;
@@ -2040,7 +2047,7 @@ static int32_t wait_for_event(uint32_t count, uint32_t list, double timeout, int
         idle_menus();
         if (l->count != queued) continue;
         carbon_present_dirty();
-        pump_one(isinf(remaining) ? -1 : remaining);
+        pump_all(isinf(remaining) ? -1 : remaining);
     }
 }
 
@@ -2942,7 +2949,7 @@ static int wait_next_event(uint16_t mask, uint8_t record[16], double sleep, uint
 {
     ensure_dispatcher();
     double deadline = now_seconds() + sleep;
-    pump_one(0);
+    pump_all(0);
     for (;;) {
         run_dispatch_hooks();
         if (classic_take(mask, record, 1)) return 1;
@@ -2956,7 +2963,7 @@ static int wait_next_event(uint16_t mask, uint8_t record[16], double sleep, uint
         idle_menus();
         if (remaining <= 0) break;
         present();
-        pump_one(remaining);
+        pump_all(remaining);
     }
     carbon_classic_null(record);
     return 0;
@@ -2982,7 +2989,7 @@ BRIDGE(b_EventAvail)
 {
     uint8_t record[16];
     uint16_t mask = (uint16_t)A(c, 0);
-    pump_one(0);
+    pump_all(0);
     int got = classic_take(mask, record, 0);
     if (!got && carbon_pending_update()) got = classic_take(mask, record, 0);
     if (!got) carbon_classic_null(record);
@@ -3102,7 +3109,7 @@ int carbon_queue_cancel(int remove)
 
 BRIDGE(b_CheckEventQueueForUserCancel)
 {
-    pump_one(0);
+    pump_all(0);
     R32(c, (uint32_t)carbon_queue_cancel(1));
 }
 
