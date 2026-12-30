@@ -624,6 +624,7 @@ struct start_context {
     semaphore_t suspended; /* the new thread waits for it until it has been suspended */
     pthread_mutex_t lock;
     pthread_cond_t ready;
+    thread_t port;
     int started;
     int on_stack; /* the argument points into the stack of the thread that starts this one */
     int begun;
@@ -734,6 +735,7 @@ static void *thread_main(void *opaque)
         t->begun = thread_begun;
         t->begun_context = context;
         ++context->holders;
+        context->port = pthread_mach_thread_np(pthread_self());
     }
     context->started = 1;
     pthread_cond_signal(&context->ready);
@@ -751,20 +753,45 @@ static void *thread_main(void *opaque)
     return (void *)(uintptr_t)result;
 }
 
+#ifdef __x86_64__
+/* How long the processor has run a thread, in microseconds */
+static int64_t thread_ran(thread_t thread)
+{
+    struct thread_basic_info info;
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(thread, THREAD_BASIC_INFO, (thread_info_t)&info, &count) != KERN_SUCCESS) return INT64_MAX;
+    return (info.user_time.seconds + info.system_time.seconds) * (int64_t)USEC_PER_SEC + info.user_time.microseconds +
+           info.system_time.microseconds;
+}
+#endif
+
 /* A thread that gets the address of a local variable must read it before that function returns. On a Mac of the time it
-   does: it runs a few microseconds after pthread_create, and nobody translates its code first. */
+   does: it runs a few microseconds after pthread_create, and nobody translates its code first. An Intel processor runs the
+   code itself and tells nothing until the first call of a function of macOS, so there it has begun once it ran for a while. */
 static void wait_for_begin(struct start_context *context)
 {
-    enum { LONGEST = 50000000 };
-    uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + LONGEST, now;
-    while (!context->begun && (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) < until) {
-        struct timespec rest = {0, (long)(until - now)};
+    enum { LONGEST = 3000000, LOOK = 100000, ENOUGH = 500 };
+#ifdef __x86_64__
+    int64_t ran = -1;
+#endif
+    uint64_t until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + LONGEST;
+    pthread_mutex_lock(&context->lock);
+    while (!context->begun && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until) {
+#ifdef __x86_64__
+        int64_t now = thread_ran(context->port);
+        if (ran < 0) ran = now;
+        if (now - ran >= ENOUGH || now == INT64_MAX) break;
+#endif
+        struct timespec rest = {0, LOOK};
         pthread_cond_timedwait_relative_np(&context->ready, &context->lock, &rest);
     }
+    let_go(context);
 }
 
-static int start_thread(struct start_context *context, pthread_t *host)
+/* begins: what wait_for_begin wants if this thread has to wait, else NULL */
+static int start_thread(struct start_context *context, pthread_t *host, struct start_context **begins)
 {
+    *begins = NULL;
     s32_host_before_threads();
     context->holders = 1;
     pthread_mutex_init(&context->lock, NULL);
@@ -782,7 +809,9 @@ static int start_thread(struct start_context *context, pthread_t *host)
             thread_suspend(pthread_mach_thread_np(*host));
             semaphore_signal(context->suspended);
         } else if (context->on_stack) {
-            wait_for_begin(context);
+            *begins = context;
+            pthread_mutex_unlock(&context->lock);
+            return 0;
         }
     } else {
         if (context->suspended) semaphore_destroy(mach_task_self(), context->suspended);
@@ -830,12 +859,15 @@ static void create_thread(struct gcall *c, int suspended)
     context->id_at = A(c, 0);
     context->on_stack = !suspended && on_this_stack(context->argument);
     pthread_t host;
-    R32(c, (uint32_t)start_thread(context, &host));
+    struct start_context *begins;
+    R32(c, (uint32_t)start_thread(context, &host, &begins));
+    if (begins) wait_for_begin(begins);
 }
 
 int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *opaque, uint32_t argument, uint32_t stack_size,
-                     pthread_t *out)
+                     pthread_t *out, void **begins)
 {
+    struct start_context *wait;
     struct start_context *context = calloc(1, sizeof(*context));
     context->run = run;
     context->finished = finished;
@@ -843,7 +875,14 @@ int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *op
     context->stack_size = stack_size;
     context->detached = 1;
     context->on_stack = on_this_stack(argument);
-    return start_thread(context, out);
+    int r = start_thread(context, out, &wait);
+    *begins = wait;
+    return r;
+}
+
+void s32_thread_let_begin(void *begins)
+{
+    if (begins) wait_for_begin(begins);
 }
 
 static struct thread_record *find_thread(uint32_t guest)

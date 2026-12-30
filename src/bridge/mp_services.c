@@ -434,9 +434,11 @@ BRIDGE(b_MPCreateTask)
     pthread_mutex_lock(&task_lock);
     t->next = tasks;
     tasks = t;
-    int failed = s32_thread_start(task_run, task_finished, t, t->parameter, stack, &t->thread);
+    void *begins;
+    int failed = s32_thread_start(task_run, task_finished, t, t->parameter, stack, &t->thread, &begins);
     if (failed) tasks = t->next;
     pthread_mutex_unlock(&task_lock);
+    s32_thread_let_begin(begins);
     if (failed) {
         handle_drop(id);
         free(t);
