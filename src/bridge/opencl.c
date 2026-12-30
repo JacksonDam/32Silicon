@@ -124,6 +124,7 @@ static enum kind kind_of(cl_uint name)
     case CL_IMAGE_WIDTH: case CL_IMAGE_HEIGHT: case CL_IMAGE_DEPTH: case CL_IMAGE_ARRAY_SIZE: case CL_PROGRAM_BINARY_SIZES:
     case CL_PROGRAM_NUM_KERNELS: case CL_KERNEL_WORK_GROUP_SIZE: case CL_KERNEL_COMPILE_WORK_GROUP_SIZE:
     case CL_KERNEL_PREFERRED_WORK_GROUP_SIZE_MULTIPLE: case CL_KERNEL_GLOBAL_WORK_SIZE:
+    case CL_DEVICE_PARTITION_PROPERTIES: case CL_DEVICE_PARTITION_TYPE:
         return SIZE;
     case CL_DEVICE_PLATFORM: case CL_DEVICE_PARENT_DEVICE: case CL_CONTEXT_DEVICES: case CL_QUEUE_CONTEXT: case CL_QUEUE_DEVICE:
     case CL_MEM_CONTEXT: case CL_MEM_ASSOCIATED_MEMOBJECT: case CL_IMAGE_BUFFER: case CL_SAMPLER_CONTEXT: case CL_PROGRAM_CONTEXT:
@@ -356,6 +357,22 @@ BRIDGE(b_clCreateContextFromType)
     CREATED(c, 5, CL(clCreateContextFromType)(A(c, 0) ? properties : NULL, AQ(c, 1), n ? context_message : NULL, n, &error));
 }
 
+BRIDGE(b_clRetainDevice) { R32(c, (uint32_t)CL(clRetainDevice)(OBJECT(c, 0))); }
+BRIDGE(b_clReleaseDevice) { R32(c, (uint32_t)CL(clReleaseDevice)(OBJECT(c, 0))); }
+
+BRIDGE(b_clCreateSubDevices)
+{
+    cl_device_partition_property properties[64] = {0};
+    for (int k = 0; A(c, 1) && k < 63 && gr32(A(c, 1) + 4 * k); ++k) properties[k] = (int32_t)gr32(A(c, 1) + 4 * k);
+    cl_uint made = 0, most = A(c, 2);
+    cl_device_id *list = A(c, 3) && most ? calloc(most, sizeof(*list)) : NULL;
+    cl_int error = CL(clCreateSubDevices)(OBJECT(c, 0), A(c, 1) ? properties : NULL, most, list, &made);
+    if (!error) objects_out(A(c, 3), (void **)list, list ? (made < most ? made : most) : 0);
+    if (!error && A(c, 4)) gw32(A(c, 4), made);
+    free(list);
+    R32(c, (uint32_t)error);
+}
+
 BRIDGE(b_clCreateCommandQueue)
 {
     CREATED(c, 4, CL(clCreateCommandQueue)(OBJECT(c, 0), OBJECT(c, 1), AQ(c, 2), &error));
@@ -394,6 +411,29 @@ BRIDGE(b_clCreateImage2D)
 BRIDGE(b_clCreateImage3D)
 {
     CREATED(c, 10, CL(clCreateImage3D)(OBJECT(c, 0), AQ(c, 1), gp(A(c, 3)), A(c, 4), A(c, 5), A(c, 6), A(c, 7), A(c, 8), gp(A(c, 9)), &error));
+}
+
+struct __attribute__((packed, aligned(4))) guest_image_desc {
+    uint32_t type, width, height, depth, array_size, row_pitch, slice_pitch, mip_levels, samples, buffer;
+};
+
+BRIDGE(b_clCreateImage)
+{
+    cl_image_desc desc = {0};
+    if (A(c, 4)) {
+        const struct guest_image_desc *g = AP(c, 4);
+        desc.image_type = g->type;
+        desc.image_width = g->width;
+        desc.image_height = g->height;
+        desc.image_depth = g->depth;
+        desc.image_array_size = g->array_size;
+        desc.image_row_pitch = g->row_pitch;
+        desc.image_slice_pitch = g->slice_pitch;
+        desc.num_mip_levels = g->mip_levels;
+        desc.num_samples = g->samples;
+        desc.buffer = object(g->buffer);
+    }
+    CREATED(c, 6, CL(clCreateImage)(OBJECT(c, 0), AQ(c, 1), gp(A(c, 3)), A(c, 4) ? &desc : NULL, gp(A(c, 5)), &error));
 }
 
 BRIDGE(b_clGetSupportedImageFormats)
@@ -500,6 +540,56 @@ BRIDGE(b_clBuildProgram)
     R32(c, (uint32_t)error);
 }
 
+BRIDGE(b_clCompileProgram)
+{
+#if defined(__arm64__)
+    /* this one stops the process on Apple silicon, for native programs too */
+    R32(c, (uint32_t)CL_COMPILER_NOT_AVAILABLE);
+    return;
+#endif
+    const uint32_t count = A(c, 4);
+    void **devices = objects_in(A(c, 2), A(c, 1)), **headers = objects_in(A(c, 5), count);
+    const char **names = A(c, 6) && count ? calloc(count, sizeof(*names)) : NULL;
+    for (uint32_t k = 0; names && k < count; ++k) names[k] = gp(gr32(A(c, 6) + 4 * k));
+    struct notice *n = notice(A(c, 7), A(c, 8), A(c, 0));
+    cl_int error = CL(clCompileProgram)(OBJECT(c, 0), A(c, 1), (cl_device_id *)devices, AS(c, 3), count, (cl_program *)headers, names,
+                                        n ? program_built : NULL, n);
+    free(devices);
+    free(headers);
+    free(names);
+    R32(c, (uint32_t)error);
+}
+
+/* the program that the notice is about does not exist yet when the linking starts */
+static void program_linked(cl_program program, void *user)
+{
+    struct notice *n = user;
+    n->object = program ? handle_for_opaque(program) : 0;
+    program_built(program, n);
+}
+
+BRIDGE(b_clLinkProgram)
+{
+    void **devices = objects_in(A(c, 2), A(c, 1)), **inputs = objects_in(A(c, 5), A(c, 4));
+    struct notice *n = notice(A(c, 6), A(c, 7), 0);
+    cl_int error = CL_SUCCESS;
+    cl_program made = CL(clLinkProgram)(OBJECT(c, 0), A(c, 1), (cl_device_id *)devices, AS(c, 3), A(c, 4), (cl_program *)inputs,
+                                        n ? program_linked : NULL, n, &error);
+    give_error(A(c, 8), error);
+    R32(c, made ? handle_for_opaque(made) : 0);
+    free(devices);
+    free(inputs);
+}
+
+BRIDGE(b_clCreateProgramWithBuiltInKernels)
+{
+    void **devices = objects_in(A(c, 2), A(c, 1));
+    CREATED(c, 4, CL(clCreateProgramWithBuiltInKernels)(OBJECT(c, 0), A(c, 1), (cl_device_id *)devices, AS(c, 3), &error));
+    free(devices);
+}
+
+BRIDGE(b_clUnloadPlatformCompiler) { R32(c, (uint32_t)CL(clUnloadPlatformCompiler)(OBJECT(c, 0))); }
+
 BRIDGE(b_clUnloadCompiler)
 {
     (void)c;
@@ -562,6 +652,34 @@ BRIDGE(b_clEnqueueCopyBuffer)
     struct waits w;
     waits_in(&w, c, 6);
     R32(c, waits_done(&w, CL(clEnqueueCopyBuffer)(OBJECT(c, 0), OBJECT(c, 1), OBJECT(c, 2), A(c, 3), A(c, 4), A(c, 5), WAITS(&w))));
+}
+
+BRIDGE(b_clEnqueueFillBuffer)
+{
+    struct waits w;
+    waits_in(&w, c, 6);
+    /* without an event, OpenCL on Apple silicon fills the buffer with whatever is on its stack */
+    cl_int error = CL(clEnqueueFillBuffer)(OBJECT(c, 0), OBJECT(c, 1), gp(A(c, 2)), A(c, 3), A(c, 4), A(c, 5), w.count, w.list, &w.made);
+    if (!w.out && !error && w.made) CL(clReleaseEvent)(w.made);
+    R32(c, waits_done(&w, error));
+}
+
+BRIDGE(b_clEnqueueFillImage)
+{
+    struct waits w;
+    size_t origin[3], region[3];
+    waits_in(&w, c, 5);
+    R32(c, waits_done(&w, CL(clEnqueueFillImage)(OBJECT(c, 0), OBJECT(c, 1), gp(A(c, 2)), sizes_in(A(c, 3), 3, origin),
+                                                 sizes_in(A(c, 4), 3, region), WAITS(&w))));
+}
+
+BRIDGE(b_clEnqueueMigrateMemObjects)
+{
+    struct waits w;
+    waits_in(&w, c, 5);
+    void **list = objects_in(A(c, 2), A(c, 1));
+    R32(c, waits_done(&w, CL(clEnqueueMigrateMemObjects)(OBJECT(c, 0), A(c, 1), (cl_mem *)list, AQ(c, 3), WAITS(&w))));
+    free(list);
 }
 
 BRIDGE(b_clEnqueueReadBufferRect)
@@ -759,6 +877,20 @@ BRIDGE(b_clEnqueueMarker)
     R32(c, (uint32_t)error);
 }
 
+BRIDGE(b_clEnqueueMarkerWithWaitList)
+{
+    struct waits w;
+    waits_in(&w, c, 1);
+    R32(c, waits_done(&w, CL(clEnqueueMarkerWithWaitList)(OBJECT(c, 0), WAITS(&w))));
+}
+
+BRIDGE(b_clEnqueueBarrierWithWaitList)
+{
+    struct waits w;
+    waits_in(&w, c, 1);
+    R32(c, waits_done(&w, CL(clEnqueueBarrierWithWaitList)(OBJECT(c, 0), WAITS(&w))));
+}
+
 BRIDGE(b_clEnqueueWaitForEvents)
 {
     void **list = objects_in(A(c, 2), A(c, 1));
@@ -852,18 +984,21 @@ BRIDGE(b_clLogMessagesToSystemLogAPPLE) { syslog(LOG_ERR, "%s", A(c, 0) ? AS(c, 
 BRIDGE(b_clLogMessagesToStdoutAPPLE) { printf("%s\n", A(c, 0) ? AS(c, 0) : ""); }
 BRIDGE(b_clLogMessagesToStderrAPPLE) { fprintf(stderr, "%s\n", A(c, 0) ? AS(c, 0) : ""); }
 
-BRIDGE(b_clGetExtensionFunctionAddress)
+static uint32_t extension(const char *wanted)
 {
     static const char *const known[] = {"clSetMemObjectDestructorAPPLE", "clLogMessagesToSystemLogAPPLE", "clLogMessagesToStdoutAPPLE",
                                         "clLogMessagesToStderrAPPLE", "clGetGLContextInfoAPPLE"};
     char name[64];
-    R32(c, 0);
-    for (size_t k = 0; A(c, 0) && k < sizeof(known) / sizeof(known[0]); ++k)
-        if (!strcmp(known[k], AS(c, 0))) {
+    for (size_t k = 0; wanted && k < sizeof(known) / sizeof(known[0]); ++k)
+        if (!strcmp(known[k], wanted)) {
             snprintf(name, sizeof(name), "_%s", known[k]);
-            R32(c, bridge_lookup(name));
+            return bridge_lookup(name);
         }
+    return 0;
 }
+
+BRIDGE(b_clGetExtensionFunctionAddress) { R32(c, extension(AS(c, 0))); }
+BRIDGE(b_clGetExtensionFunctionAddressForPlatform) { R32(c, extension(AS(c, 1))); }
 
 #define E(name) BFN("_" #name, b_##name)
 
@@ -887,6 +1022,10 @@ static const struct bridge_def defs[] = {
     /* OpenCL 1.1, in Mac OS X 10.7 */
     E(clCreateSubBuffer), E(clCreateUserEvent), E(clEnqueueCopyBufferRect), E(clEnqueueReadBufferRect), E(clEnqueueWriteBufferRect),
     E(clSetMemObjectDestructorCallback), E(clSetUserEventStatus),
+    /* OpenCL 1.2, in OS X 10.9 */
+    E(clCompileProgram), E(clCreateImage), E(clCreateProgramWithBuiltInKernels), E(clCreateSubDevices), E(clEnqueueBarrierWithWaitList),
+    E(clEnqueueFillBuffer), E(clEnqueueFillImage), E(clEnqueueMarkerWithWaitList), E(clEnqueueMigrateMemObjects),
+    E(clGetExtensionFunctionAddressForPlatform), E(clLinkProgram), E(clReleaseDevice), E(clRetainDevice), E(clUnloadPlatformCompiler),
 };
 
 void bridge_opencl_register(void) { bridge_register(defs, sizeof(defs) / sizeof(defs[0])); }
