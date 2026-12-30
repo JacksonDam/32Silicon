@@ -1624,11 +1624,6 @@ BRIDGE(b_mach_msg_destroy)
     if (A(c, 0) && message_is_portable(A(c, 0), gr32(A(c, 0) + 4))) mach_msg_destroy(g2h(A(c, 0)));
 }
 
-static void init_bootstrap_port(uint32_t address)
-{
-    gw32(address, bootstrap_port);
-}
-
 static const struct bridge_def defs[] = {
     BFN("_mmap", b_mmap),
     BFN("_map_fd", b_map_fd),
@@ -1733,7 +1728,6 @@ static const struct bridge_def defs[] = {
     BFN("_vm_region", b_vm_region),
     BFN("_vm_region_64", b_vm_region),
     BFN("_mach_vm_region", b_mach_vm_region),
-    BDATA("_bootstrap_port", 4, init_bootstrap_port),
     BFN("_bootstrap_look_up", b_bootstrap_look_up),
     BFN("_bootstrap_check_in", b_bootstrap_check_in),
     BFN("_mach_msg", b_mach_msg),

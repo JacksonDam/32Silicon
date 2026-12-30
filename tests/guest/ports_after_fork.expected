@@ -1,0 +1,13 @@
+parent: look up 0, found 1
+parent: new port 0
+parent: asked 0, same 1
+child: look up 0, found 1
+child: new port 0
+child: asked 0, same 1
+grandchild: look up 0, found 1
+grandchild: new port 0
+grandchild: asked 0, same 1
+exit 6
+parent again: look up 0, found 1
+parent again: new port 0
+parent again: asked 0, same 1

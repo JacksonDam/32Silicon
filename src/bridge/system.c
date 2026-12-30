@@ -211,10 +211,25 @@ static void init_argv(uint32_t address) { gw32(address, loader_process.argv); }
 static void init_environ(uint32_t address) { gw32(address, loader_process.envp); }
 static void init_progname(uint32_t address) { gw32(address, gr32(loader_process.progname_cell)); }
 
-static void init_task_self(uint32_t address)
+static uint32_t task_self_cell, bootstrap_port_cell;
+
+static void ports_after_fork(void)
 {
-    gw32(address, mach_task_self());
+    if (task_self_cell) gw32(task_self_cell, mach_task_self());
+    if (bootstrap_port_cell) gw32(bootstrap_port_cell, bootstrap_port);
 }
+
+static void init_port(uint32_t *cell, uint32_t address)
+{
+    static int registered;
+    if (!registered) pthread_atfork(NULL, NULL, ports_after_fork);
+    registered = 1;
+    *cell = address;
+    ports_after_fork();
+}
+
+static void init_task_self(uint32_t address) { init_port(&task_self_cell, address); }
+static void init_bootstrap_port(uint32_t address) { init_port(&bootstrap_port_cell, address); }
 
 BRIDGE(b_error) { R32(c, guest_errno_address()); }
 
@@ -2585,6 +2600,7 @@ static const struct bridge_def defs[] = {
     BFN("___stack_chk_fail", b_stack_chk_fail),
     BDATA("___stack_chk_guard", 4, init_stack_guard),
     BDATA("_mach_task_self_", 4, init_task_self),
+    BDATA("_bootstrap_port", 4, init_bootstrap_port),
     BDATA("_mach_init_routine", 4, init_nothing),
     BDATA("__cthread_init_routine", 4, init_nothing),
     BDATA("_errno", 4, init_zero),
