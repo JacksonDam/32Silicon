@@ -326,6 +326,10 @@ enum SteamPatcher {
         progress("Copying the game…")
         try Shell.copy(source, to: staging)
         let contents = staging.appendingPathComponent("Contents")
+        if var copied = BundleInfo(staging)?.plist, copied["CFBundleExecutable"] == nil {
+            copied["CFBundleExecutable"] = executableName
+            try BundleInfo.write(copied, to: staging)
+        }
         if case .macProtect(_, let inner) = treatment { try Guest.mergeMacProtectInner(inner, into: staging) }
         try Guest.wrapPrograms(in: staging, progress: progress)
         try Guest.wrapHelpers(in: staging, progress: progress)

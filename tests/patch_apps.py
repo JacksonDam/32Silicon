@@ -629,6 +629,18 @@ def check_log(shop):
     print('log of a program that closes its descriptor passed')
 
 
+def check_nameless(shop):
+    """Without CFBundleExecutable the program has the app's name, as in Wolfenstein: Enemy Territory."""
+    contents = shop.app('Name Less', shop.build('nameless', 'int main(void) { return 0; }\n'))
+    (contents / 'MacOS/Game').rename(contents / 'MacOS/Name Less')
+    info = plistlib.loads((contents / 'Info.plist').read_bytes())
+    del info['CFBundleExecutable']
+    (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
+    shop.run(TOOL, '--patch', contents.parent)
+    shop.run(contents / 'MacOS/Name Less')
+    print('app without a program name passed')
+
+
 ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
 #include <signal.h>
@@ -1061,7 +1073,7 @@ def check_launch_folder(shop):
 
 
 def main():
-    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
