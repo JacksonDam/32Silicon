@@ -2716,10 +2716,8 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         if (sel == @selector(setNeedsDisplayInRect:) || sel == @selector(setNeedsDisplay:)) return 0;
         /* fall through */
     case SP_DISPLAY:
-        if (!pthread_main_np()) {
-            s32_redraw_wanted(target);
-            return 0;
-        }
+        s32_redraw_wanted(target);
+        if (!pthread_main_np()) return 0;
         {
             const char *name = sel_getName(sel);
             NSRect area = NSZeroRect;

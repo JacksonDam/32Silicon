@@ -54,14 +54,21 @@ static void make_all(void)
 
 void s32_redraw_wanted(id target)
 {
-    NSView *top = [target isKindOfClass:[NSWindow class]] ? [target contentView] : target;
+    pthread_mutex_lock(&lock);
+    int none = !requests;
+    pthread_mutex_unlock(&lock);
+    if (none) return;
+    NSView *top = target;
+    if ([target isKindOfClass:[NSWindow class]])
+        for (top = [target contentView]; [top superview];) top = [top superview];
+    if (![top isKindOfClass:[NSView class]]) return;
     struct request *mine = NULL;
     @autoreleasepool {
         pthread_mutex_lock(&lock);
         for (struct request **p = &requests; *p;) {
             struct request *r = *p;
             NSView *view = [objc_loadWeakRetained(&r->weak) autorelease];
-            if (![view isDescendantOf:top]) {
+            if (![view isDescendantOf:top] || s32_nsopengl_is_displaying(view)) {
                 p = &r->next;
                 continue;
             }
@@ -80,7 +87,7 @@ void s32_redraw_wanted(id target)
 
 int s32_redraw_later(id view, const NSRect *rect)
 {
-    if ((pthread_main_np() && !s32_nsopengl_is_displaying()) || ![view isKindOfClass:[NSView class]]) return 0;
+    if ((pthread_main_np() && !s32_nsopengl_is_displaying(nil)) || ![view isKindOfClass:[NSView class]]) return 0;
     if (![view allowsWeakReference]) return 1;
     pthread_mutex_lock(&lock);
     struct request *r = requests;

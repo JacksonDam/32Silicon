@@ -671,9 +671,18 @@ static id replacement_view_context(id self, SEL _cmd)
    displayed inside a commit, where no other window appears. */
 static char attaching;
 static char drawn;
-static int asked_to_display, displaying;
+static int asked_to_display;
 
-int s32_nsopengl_is_displaying(void) { return displaying && pthread_main_np(); }
+static NSView *displayed[8]; /* only to compare with */
+static int displaying;
+
+int s32_nsopengl_is_displaying(NSView *view)
+{
+    if (!displaying || !pthread_main_np()) return 0;
+    for (int k = 0; view && k < displaying && k < 8; ++k)
+        if (displayed[k] == view) return 1;
+    return !view;
+}
 
 static int is_attached(NSOpenGLView *view)
 {
@@ -816,11 +825,13 @@ static void replacement_layer_display(CALayer *self, SEL _cmd)
         original_layer_display(self, _cmd);
         return;
     }
-    ++displaying;
+    int outer = displaying;
+    if (outer < 8) displayed[outer] = view;
+    displaying = outer + 1;
     @try {
         original_layer_display(self, _cmd);
     } @finally {
-        --displaying;
+        displaying = outer;
     }
     if ([view isHiddenOrHasHiddenAncestor]) return;
     if (!objc_getAssociatedObject(view, &drawn)) objc_setAssociatedObject(view, &drawn, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
