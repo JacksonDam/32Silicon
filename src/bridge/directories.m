@@ -1,9 +1,11 @@
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #include "directories.h"
 
 #import <Foundation/Foundation.h>
 
 #include "bridge.h"
 #include "cf.h"
+#include "shown_folder.h"
 
 #include <string.h>
 #include <sys/stat.h>
@@ -78,6 +80,28 @@ static NSArray *names_in(NSString *path)
     return names;
 }
 
+static NSString *behind_link(NSString *path)
+{
+    const char *folder = getenv("S32_GUEST_FOLDER");
+    return folder && [path length] && s32_is_shown_folder([path fileSystemRepresentation])
+               ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:folder length:strlen(folder)]
+               : path;
+}
+
+static NSArray *urls_in(NSFileManager *files, NSURL *url, NSArray *keys, NSDirectoryEnumerationOptions options, NSError **error)
+{
+    NSString *path = [url isFileURL] ? [url path] : nil, *folder = behind_link(path);
+    if (folder != path) url = [NSURL fileURLWithPath:folder isDirectory:YES];
+    NSArray *items = [files contentsOfDirectoryAtURL:url includingPropertiesForKeys:keys options:options error:error];
+    const char *link = getenv("S32_SHOWN_FOLDER");
+    if (!link || ![items count] || ![[path stringByAppendingString:@"/"] hasPrefix:[@(link) stringByAppendingString:@"/"]]) return items;
+    NSMutableArray *shown = [NSMutableArray arrayWithCapacity:[items count]];
+    for (NSURL *item in items)
+        [shown addObject:[NSURL fileURLWithPath:[path stringByAppendingPathComponent:[item lastPathComponent]]
+                                    isDirectory:CFURLHasDirectoryPath((CFURLRef)item)]];
+    return shown;
+}
+
 typedef BOOL (^url_error_handler)(NSURL *url, NSError *error);
 
 /* Enumerates paths relative to a root path, or URLs below a root URL. */
@@ -115,10 +139,7 @@ typedef BOOL (^url_error_handler)(NSURL *url, NSError *error);
 - (void)pushURL:(NSURL *)url
 {
     NSError *error = nil;
-    NSArray *items = [[NSFileManager defaultManager] contentsOfDirectoryAtURL:url
-                                                   includingPropertiesForKeys:keys
-                                                                      options:options & NSDirectoryEnumerationSkipsHiddenFiles
-                                                                        error:&error];
+    NSArray *items = urls_in([NSFileManager defaultManager], url, keys, options & NSDirectoryEnumerationSkipsHiddenFiles, &error);
     if (items) [self push:folder_order(items)];
     else if (handler && !handler(url, error)) [levels removeAllObjects];
 }
@@ -179,7 +200,7 @@ typedef BOOL (^url_error_handler)(NSURL *url, NSError *error);
 
 - (NSDictionary *)directoryAttributes
 {
-    return root ? [[NSFileManager defaultManager] attributesOfItemAtPath:root error:NULL] : nil;
+    return root ? [[NSFileManager defaultManager] attributesOfItemAtPath:behind_link(root) error:NULL] : nil;
 }
 @end
 
@@ -198,7 +219,7 @@ static S32DirectoryEnumerator *url_enumerator(NSURL *url, NSArray *keys, NSDirec
                                               url_error_handler handler)
 {
     struct stat st;
-    if (![url isFileURL] || lstat([[url path] fileSystemRepresentation], &st) != 0 || !S_ISDIR(st.st_mode)) return nil;
+    if (![url isFileURL] || s32_lstat([[url path] fileSystemRepresentation], &st) != 0 || !S_ISDIR(st.st_mode)) return nil;
     S32DirectoryEnumerator *e = [[[S32DirectoryEnumerator alloc] init] autorelease];
     e->levels = [[NSMutableArray alloc] init];
     e->keys = [keys copy];
@@ -241,7 +262,27 @@ static S32DirectoryEnumerator *url_enumerator(NSURL *url, NSArray *keys, NSDirec
                                   options:(NSDirectoryEnumerationOptions)options
                                     error:(NSError **)error
 {
-    return folder_order([self contentsOfDirectoryAtURL:url includingPropertiesForKeys:keys options:options error:error]);
+    return folder_order(urls_in(self, url, keys, options, error));
+}
+
+- (NSDictionary *)s32_attributesOfItemAtPath:(NSString *)path error:(NSError **)error
+{
+    return [self attributesOfItemAtPath:behind_link(path) error:error];
+}
+
+- (NSDictionary *)s32_fileAttributesAtPath:(NSString *)path traverseLink:(BOOL)traverse
+{
+    return [self fileAttributesAtPath:behind_link(path) traverseLink:traverse];
+}
+
+- (NSString *)s32_destinationOfSymbolicLinkAtPath:(NSString *)path error:(NSError **)error
+{
+    return [self destinationOfSymbolicLinkAtPath:behind_link(path) error:error];
+}
+
+- (NSString *)s32_pathContentOfSymbolicLinkAtPath:(NSString *)path
+{
+    return [self pathContentOfSymbolicLinkAtPath:behind_link(path)];
 }
 
 - (NSDirectoryEnumerator *)s32_enumeratorAtURL:(NSURL *)url

@@ -1,6 +1,7 @@
 #include "directories.h"
 
 #include "bridge.h"
+#include "shown_folder.h"
 #include "../host.h"
 
 #include <errno.h>
@@ -379,17 +380,18 @@ static void open_walk(struct gcall *c, int wide, int block)
     while (gr32(A(c, 0) + 4 * (uint32_t)count)) ++count;
     struct walk *w = calloc(1, sizeof(*w));
     w->roots = calloc(count + 1, sizeof(*w->roots));
-    int empty = 0;
+    int empty = 0, follow = 0;
     for (size_t k = 0; k < count; ++k) {
         w->roots[k] = strdup(g2h(gr32(A(c, 0) + 4 * (uint32_t)k)));
         empty |= !*w->roots[k];
+        if (s32_is_shown_folder(w->roots[k])) follow = FTS_COMFOLLOW;
     }
     w->compare = A(c, 2);
     w->block = block;
     w->wide = wide;
     struct walk *outer = sorting;
     sorting = w;
-    w->host = empty ? (errno = ENOENT, NULL) : fts_open(w->roots, options, walk_order);
+    w->host = empty ? (errno = ENOENT, NULL) : fts_open(w->roots, options | follow, walk_order);
     sorting = outer;
     if (!w->host) {
         guest_set_errno(errno);

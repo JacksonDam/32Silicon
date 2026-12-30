@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "directories.h"
 #include "gabi.h"
+#include "shown_folder.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -214,6 +215,16 @@ static int request(uint32_t list_guest, struct attrlist *list, uint32_t *masks, 
     return 0;
 }
 
+static uint32_t show_name(uint8_t *host, uint32_t length, const char *path)
+{
+    const char *name = strrchr(path, '/') + 1;
+    uint32_t at = 4 + sizeof(attribute_set_t), data = align4(length), size = (uint32_t)strlen(name) + 1;
+    attrreference_t ref = {(int32_t)(data - at), size};
+    memcpy(host + at, &ref, sizeof(ref));
+    memcpy(host + data, name, size);
+    return data + size;
+}
+
 static void get_common(struct gcall *c, int fd, const char *path, uint32_t list_guest, uint32_t buffer, uint32_t size,
                        uint32_t options)
 {
@@ -226,7 +237,9 @@ static void get_common(struct gcall *c, int fd, const char *path, uint32_t list_
         return;
     }
     size_t host_size = (size_t)size * 2 + 4096;
-    uint8_t *host = calloc(1, host_size);
+    uint8_t *host = calloc(1, host_size + PATH_MAX);
+    int shown = s32_is_shown_folder(path);
+    if (shown) options &= ~(uint32_t)FSOPT_NOFOLLOW;
     int r = path ? getattrlist(path, &list, host, host_size, options | FSOPT_PACK_INVAL_ATTRS)
                  : fgetattrlist(fd, &list, host, host_size, options | FSOPT_PACK_INVAL_ATTRS);
     if (r != 0) {
@@ -238,6 +251,7 @@ static void get_common(struct gcall *c, int fd, const char *path, uint32_t list_
     uint32_t host_length;
     memcpy(&host_length, host, 4);
     if (host_length > host_size) host_length = (uint32_t)host_size;
+    if (shown && (masks[0] & ATTR_CMN_NAME)) host_length = show_name(host, host_length, path);
     uint32_t total = to_guest_entry(host, host_length, buffer ? g2h(buffer) : NULL, buffer ? size : 0, masks, 1,
                                     (options & FSOPT_PACK_INVAL_ATTRS) != 0, returned);
     if (buffer && size >= 4 && !(options & FSOPT_REPORT_FULLSIZE) && total > size) gw32(buffer, size);

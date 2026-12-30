@@ -1,0 +1,24 @@
+a folder
+  lstat folder, readlink none
+  getattrlist folder, name Folder
+  attributes folder, folder
+  destination none, error 256 22, none
+  FSIsAliasFile folder, LSCopyItemInfoForRef folder, LSCopyItemInfoForURL folder
+  fts folder, 6 entries, 6 below the path
+  URLs in it 2, 2 below the path; all 3, 3
+the folder of an exported app
+  lstat folder, readlink none
+  getattrlist folder, name 1a2b3c4d
+  attributes folder, folder
+  destination none, error 256 22, none
+  FSIsAliasFile folder, LSCopyItemInfoForRef folder, LSCopyItemInfoForURL folder
+  fts folder, 6 entries, 6 below the path
+  URLs in it 2, 2 below the path; all 3, 3
+another link
+  lstat link, readlink found
+  getattrlist link, name other
+  attributes link, link
+  destination found, error 0 0, found
+  FSIsAliasFile link, LSCopyItemInfoForRef link, LSCopyItemInfoForURL link
+  fts link, 1 entries, 1 below the path
+  URLs in it 0, 0 below the path; all 0, 0

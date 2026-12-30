@@ -24,6 +24,13 @@ static inline int s32_is_shown_folder(const char *path)
     return shown && !strcmp(path, shown);
 }
 
+/* For functions that would show the link: the folder itself. */
+static inline const char *s32_behind_link(const char *path)
+{
+    const char *folder = s32_is_shown_folder(path) ? getenv("S32_GUEST_FOLDER") : NULL;
+    return folder ? folder : path;
+}
+
 static inline int s32_lstat(const char *path, struct stat *st) { return s32_is_shown_folder(path) ? stat(path, st) : lstat(path, st); }
 
 #endif

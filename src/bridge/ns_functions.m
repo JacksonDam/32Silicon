@@ -5,6 +5,7 @@
 #include "objc_internal.h"
 #include "carbon_files.h"
 #include "handles.h"
+#include "shown_folder.h"
 #include "../log.h"
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -37,7 +38,12 @@ static OSStatus item_info(CFURLRef url, uint32_t which, uint32_t out)
 {
     LSItemInfoRecord info;
     memset(&info, 0, sizeof(info));
+    char path[PATH_MAX];
+    int shown = url && CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)) && s32_is_shown_folder(path);
+    const char *folder = shown ? s32_behind_link(path) : NULL;
+    if (shown) url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)folder, (CFIndex)strlen(folder), true);
     OSStatus s = url ? LSCopyItemInfoForURL(url, (LSRequestedInfo)which, &info) : (OSStatus)fnfErr;
+    if (shown && url) CFRelease(url);
     if (out) {
         memset(g2h(out), 0, 24);
         gw32(out, info.flags);
