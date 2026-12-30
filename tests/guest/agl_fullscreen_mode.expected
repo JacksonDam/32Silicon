@@ -7,3 +7,19 @@ no drawable: as before
 again: 640x480
 in a window: as before
 no context: as before
+a drawable that is none 0
+still: 640x480
+a view without a window 0
+still: 640x480
+a level that the buffer lacks 0
+still: 640x480
+a buffer 1
+in a buffer: as before
+a second context: 640x480
+the first is gone: 640x480
+viewport 640x480
+both are gone: as before
+a second context: 800x600
+the first is gone: 800x600
+viewport 800x600
+both are gone: as before

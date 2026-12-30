@@ -121,8 +121,8 @@ struct agl_ctx {
     int buffer_rect_enabled, swap_unlimited;
     int buffer_rect[4];
     int fullscreen;
+    int fills_screen;
     uint32_t hiview;
-    uint32_t mode_before[3], mode_set[3];
     struct agl_ctx *next;
 };
 
@@ -144,6 +144,7 @@ static void fail(GLenum error)
 
 static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct agl_ctx *contexts;
+static uint32_t mode_before[3], mode_set[3];
 
 static struct agl_ctx *agl_arg(uint32_t handle)
 {
@@ -338,16 +339,22 @@ BRIDGE(b_aglCreateContext)
 
 static void drawable_changed(uint32_t window_ref, void *context);
 
-/* The display goes back to its mode with the end of the full screen that aglSetFullScreen changed it for */
+/* The mode that aglSetFullScreen changed the display to lasts until the last context leaves the full screen */
 static void end_fullscreen(struct agl_ctx *ctx)
 {
-    if (!ctx->mode_set[0]) return;
+    if (!ctx->fills_screen) return;
+    pthread_mutex_lock(&contexts_lock);
+    ctx->fills_screen = 0;
+    struct agl_ctx *other = contexts;
+    while (other && !other->fills_screen) other = other->next;
+    pthread_mutex_unlock(&contexts_lock);
+    if (other || !mode_set[0]) return;
     uint32_t now[3];
     s32_display_mode(&now[0], &now[1], &now[2]);
-    int still = !memcmp(now, ctx->mode_set, sizeof(now));
-    ctx->mode_set[0] = 0;
-    s32_cgl_detach(ctx->cgl);
-    if (still) s32_display_switch(ctx->mode_before[0], ctx->mode_before[1], ctx->mode_before[2]);
+    int still = !memcmp(now, mode_set, sizeof(now));
+    mode_set[0] = 0;
+    if (s32_cgl_is_fullscreen(s32_cgl_host(ctx->cgl))) s32_cgl_detach(ctx->cgl);
+    if (still) s32_display_switch(mode_before[0], mode_before[1], mode_before[2]);
 }
 
 BRIDGE(b_aglDestroyContext)
@@ -473,9 +480,15 @@ BRIDGE(b_aglSetHIViewRef)
         R32(c, GL_FALSE);
         return;
     }
+    uint32_t view = A(c, 1);
+    if (view && !call_guest("_HIViewGetWindow", &view, 1)) {
+        fail(AGL_BAD_DRAWABLE);
+        R32(c, GL_FALSE);
+        return;
+    }
     end_fullscreen(ctx);
-    ctx->hiview = A(c, 1);
-    if (!ctx->hiview) {
+    ctx->hiview = view;
+    if (!view) {
         ctx->window = 0;
         ctx->port = 0;
         ctx->buffer_rect_enabled = 0;
@@ -483,12 +496,7 @@ BRIDGE(b_aglSetHIViewRef)
         R32(c, GL_TRUE);
         return;
     }
-    if (!attach_view(ctx)) {
-        ctx->hiview = 0;
-        fail(AGL_BAD_DRAWABLE);
-        R32(c, GL_FALSE);
-        return;
-    }
+    attach_view(ctx);
     R32(c, GL_TRUE);
 }
 
@@ -591,13 +599,17 @@ BRIDGE(b_aglSetPBuffer)
         R32(c, GL_FALSE);
         return;
     }
+    int error = s32_pbuffer_attach(ctx->cgl, pb, A(c, 2), (int)A(c, 3), (int)A(c, 4));
+    if (error) {
+        fail(agl_code(error));
+        R32(c, GL_FALSE);
+        return;
+    }
+    end_fullscreen(ctx);
     ctx->window = 0;
     ctx->port = 0;
     ctx->hiview = 0;
-    end_fullscreen(ctx);
-    int error = s32_pbuffer_attach(ctx->cgl, pb, A(c, 2), (int)A(c, 3), (int)A(c, 4));
-    if (error) fail(agl_code(error));
-    R32(c, error ? GL_FALSE : GL_TRUE);
+    R32(c, GL_TRUE);
 }
 
 BRIDGE(b_aglGetPBuffer)
@@ -638,26 +650,24 @@ BRIDGE(b_aglSetDrawable)
         R32(c, GL_FALSE);
         return;
     }
-    end_fullscreen(ctx);
-    ctx->port = A(c, 1);
-    if (!ctx->port) {
-        ctx->window = 0;
-        s32_cgl_detach(ctx->cgl);
-        R32(c, GL_TRUE);
-        return;
-    }
-    ctx->window = s32_window_for_port(ctx->port);
-    if (!ctx->window && s32_port_is_display(ctx->port)) {
-        s32_cgl_attach_fullscreen(ctx->cgl, NULL);
-        R32(c, GL_TRUE);
-        return;
-    }
-    if (!ctx->window) {
+    uint32_t port = A(c, 1), window = port ? s32_window_for_port(port) : 0;
+    int display = port && !window && s32_port_is_display(port);
+    if (port && !window && !display) {
         fail(AGL_BAD_DRAWABLE);
         R32(c, GL_FALSE);
         return;
     }
-    attach_window(ctx);
+    if (!display) end_fullscreen(ctx);
+    ctx->port = port;
+    ctx->window = window;
+    if (display) {
+        ctx->fills_screen = 1;
+        s32_cgl_attach_fullscreen(ctx->cgl, NULL);
+    } else if (window) {
+        attach_window(ctx);
+    } else {
+        s32_cgl_detach(ctx->cgl);
+    }
     R32(c, GL_TRUE);
 }
 
@@ -702,10 +712,11 @@ BRIDGE(b_aglSetFullScreen)
         s32_display_switch((uint32_t)width, (uint32_t)height, 32);
         s32_display_mode(&after[0], &after[1], &after[2]);
         if (memcmp(before, after, sizeof(after))) {
-            if (!ctx->mode_set[0]) memcpy(ctx->mode_before, before, sizeof(before));
-            memcpy(ctx->mode_set, after, sizeof(after));
+            if (memcmp(before, mode_set, sizeof(before))) memcpy(mode_before, before, sizeof(before));
+            memcpy(mode_set, after, sizeof(after));
         }
     }
+    ctx->fills_screen = 1;
     ctx->window = 0;
     ctx->port = 0;
     s32_cgl_attach_fullscreen(ctx->cgl, NULL);
