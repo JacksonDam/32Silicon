@@ -22,6 +22,9 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_age_of_wonders_3, &fix_age_of_wonders_3_debug,
                                                &fix_deus_ex_command_tab, &fix_duke_nukem_forever_focus};
 
+static const struct windows_fix *const windows_fixes[] = {&fix_max_payne_3_film, &fix_max_payne_3_memory};
+static int enabled;
+
 uint32_t fixes_code_hash(uint32_t address, uint32_t length)
 {
     if (!gmem_is_mapped(address, length)) return 0;
@@ -93,9 +96,17 @@ static void observe(struct gimage *image)
     }
 }
 
+void fixes_executable(uint32_t address, uint32_t length)
+{
+    for (size_t k = 0; enabled && k < sizeof(windows_fixes) / sizeof(windows_fixes[0]); ++k) {
+        if (windows_fixes[k]->code - address < length) windows_fixes[k]->apply();
+    }
+}
+
 void fixes_init(void)
 {
     const char *setting = getenv("S32_GAME_FIXES");
     if (setting && !strcmp(setting, "0")) return;
+    enabled = 1;
     loader_add_image_observer(observe);
 }

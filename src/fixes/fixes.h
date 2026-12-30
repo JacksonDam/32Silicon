@@ -13,7 +13,15 @@ struct game_fix {
     void (*apply)(struct gimage *image);
 };
 
+/* The same for a Windows program, which comes without an image: applied when the code at that address becomes executable. */
+struct windows_fix {
+    const char *game;
+    uint32_t code;
+    void (*apply)(void);
+};
+
 void fixes_init(void);
+void fixes_executable(uint32_t address, uint32_t length);
 uint32_t fixes_code_hash(uint32_t address, uint32_t length);
 int fixes_patch(uint32_t address, const void *bytes, uint32_t length);
 int fixes_jump(uint32_t from, uint32_t to);
@@ -50,5 +58,7 @@ extern const struct game_fix fix_age_of_wonders_3;
 extern const struct game_fix fix_age_of_wonders_3_debug;
 extern const struct game_fix fix_deus_ex_command_tab;
 extern const struct game_fix fix_duke_nukem_forever_focus;
+extern const struct windows_fix fix_max_payne_3_film;
+extern const struct windows_fix fix_max_payne_3_memory;
 
 #endif

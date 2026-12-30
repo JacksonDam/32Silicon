@@ -4,6 +4,7 @@
 #include "format.h"
 #include "handles.h"
 #include "longtail.h"
+#include "../fixes/fixes.h"
 #include "../footprint.h"
 #include "../log.h"
 
@@ -384,7 +385,9 @@ BRIDGE(b_mprotect)
         R32(c, (uint32_t)-1);
         return;
     }
-    fail(c, gmem_protect(address, A(c, 1), (int)A(c, 2) & GPROT_RWX));
+    int prot = (int)A(c, 2) & GPROT_RWX, result = gmem_protect(address, A(c, 1), prot);
+    if (!result && prot & GPROT_X) fixes_executable(address, A(c, 1));
+    fail(c, result);
 }
 
 BRIDGE(b_msync)
