@@ -76,7 +76,7 @@ static void step(struct mgl_ctx *ctx, struct accum_step *s)
     s->x1 = (uint32_t)w;
     s->y1 = (uint32_t)h;
     if (ctx->scissor_test) {
-        int x1 = ctx->scissor[0] + ctx->scissor[2], y1 = ctx->scissor[1] + ctx->scissor[3];
+        int x1 = mgl_scissor_end(ctx, 0), y1 = mgl_scissor_end(ctx, 1);
         s->x0 = (uint32_t)(ctx->scissor[0] > 0 ? ctx->scissor[0] : 0);
         s->y0 = (uint32_t)(ctx->scissor[1] > 0 ? ctx->scissor[1] : 0);
         s->x1 = (uint32_t)(x1 < 0 ? 0 : x1 < (int)w ? x1 : (int)w);

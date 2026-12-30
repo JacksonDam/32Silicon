@@ -1,0 +1,12 @@
+clear: 120 of 120 inside, 0 of 136 outside, error 0
+rectangle: 120 of 120 inside, 0 of 136 outside, error 0
+pixels: 120 of 120 inside, 0 of 136 outside, error 0
+blit 0 with 0 samples: 120 of 120 inside, 0 of 136 outside, error 0
+blit 1 with 0 samples: 120 of 120 inside, 0 of 136 outside, error 0
+blit 2 with 0 samples: 120 of 120 inside, 0 of 136 outside, error 0
+blit 3 with 0 samples: 120 of 120 inside, 0 of 136 outside, error 0
+blit 4 with 0 samples: 0 of 120 inside, 0 of 136 outside, error 0
+blit 5 with 0 samples: 0 of 120 inside, 0 of 136 outside, error 0
+blit 0 with 4 samples: 120 of 120 inside, 0 of 136 outside, error 0
+from outside: 120 of 120 inside, 136 of 136 outside, error 0
+beside it: 0 of 120 inside, 0 of 136 outside, error 0

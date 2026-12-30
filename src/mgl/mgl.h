@@ -677,6 +677,13 @@ static inline void mgl_error(struct mgl_ctx *ctx, GLenum error)
     if (!ctx->error) ctx->error = error;
 }
 
+/* where the scissor ends: at the largest number for one that reaches past it */
+static inline int mgl_scissor_end(const struct mgl_ctx *ctx, int axis)
+{
+    int64_t end = (int64_t)ctx->scissor[axis] + ctx->scissor[axis + 2];
+    return end > INT32_MAX ? INT32_MAX : (int)end;
+}
+
 int mgl_list_call(struct mgl_ctx *ctx, void (^call)(void));
 void mgl_share_lists_release(struct mgl_share *share);
 

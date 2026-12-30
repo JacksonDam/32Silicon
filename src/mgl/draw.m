@@ -1431,8 +1431,8 @@ static int scissor_of(struct mgl_ctx *ctx, MTLScissorRect *r)
     if (ctx->scissor_test) {
         if (ctx->scissor[0] > x0) x0 = ctx->scissor[0];
         if (ctx->scissor[1] > y0) y0 = ctx->scissor[1];
-        if (ctx->scissor[0] + ctx->scissor[2] < x1) x1 = ctx->scissor[0] + ctx->scissor[2];
-        if (ctx->scissor[1] + ctx->scissor[3] < y1) y1 = ctx->scissor[1] + ctx->scissor[3];
+        if (mgl_scissor_end(ctx, 0) < x1) x1 = mgl_scissor_end(ctx, 0);
+        if (mgl_scissor_end(ctx, 1) < y1) y1 = mgl_scissor_end(ctx, 1);
     }
     if (x1 <= x0 || y1 <= y0) return 0;
     r->x = (NSUInteger)x0;
@@ -2337,8 +2337,7 @@ static void clear_with_quad(struct mgl_ctx *ctx, const struct clear_request *r) 
 static int covers_all(struct mgl_ctx *ctx)
 {
     if (!ctx->scissor_test) return 1;
-    return ctx->scissor[0] <= 0 && ctx->scissor[1] <= 0 && ctx->scissor[0] + ctx->scissor[2] >= ctx->pass_width &&
-           ctx->scissor[1] + ctx->scissor[3] >= ctx->pass_height;
+    return ctx->scissor[0] <= 0 && ctx->scissor[1] <= 0 && mgl_scissor_end(ctx, 0) >= ctx->pass_width && mgl_scissor_end(ctx, 1) >= ctx->pass_height;
 }
 
 static void flush_tail(struct mgl_ctx *ctx)
@@ -2720,7 +2719,7 @@ static void draw_blit(struct mgl_ctx *ctx, id<MTLTexture> src, int src_level, in
                {(float)src_level, 0, 0, 0}};
         GLint vx0 = dx0 < dx1 ? dx0 : dx1, vx1 = dx0 < dx1 ? dx1 : dx0;
         GLint vy0 = dy0 < dy1 ? dy0 : dy1, vy1 = dy0 < dy1 ? dy1 : dy0;
-        MTLViewport vp = {(double)vx0, (double)vy0, (double)(vx1 - vx0), (double)(vy1 - vy0), 0, 1};
+        MTLViewport vp = {(double)vx0, (double)vy0, (double)vx1 - vx0, (double)vy1 - vy0, 0, 1};
         [e setRenderPipelineState:state];
         [e setViewport:vp];
         if (cut) [e setScissorRect:*cut];
@@ -3056,21 +3055,21 @@ static void blit_values(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int 
 /* the part of the destination a blit reaches: 0 for none of it */
 static int blit_reaches(struct mgl_ctx *ctx, const GLint *s, const GLint *d, const int *ssize, const int *dsize, MTLScissorRect *cut)
 {
-    int low[2], high[2];
+    int64_t low[2], high[2];
     for (int k = 0; k < 2; ++k) {
-        int a = s[k] < s[k + 2] ? s[k] : s[k + 2], b = s[k] < s[k + 2] ? s[k + 2] : s[k];
+        int64_t a = s[k] < s[k + 2] ? s[k] : s[k + 2], b = s[k] < s[k + 2] ? s[k + 2] : s[k];
         int turned = (s[k] > s[k + 2]) != (d[k] > d[k + 2]);
         low[k] = d[k] < d[k + 2] ? d[k] : d[k + 2];
         high[k] = d[k] < d[k + 2] ? d[k + 2] : d[k];
         if (a >= b || low[k] >= high[k]) return 0;
-        double scale = (double)(high[k] - low[k]) / (b - a);
-        int before = a < 0 ? (int)ceil(-a * scale - 0.5) : 0, after = b > ssize[k] ? (int)ceil((b - ssize[k]) * scale - 0.5) : 0;
+        double scale = (double)(high[k] - low[k]) / (double)(b - a);
+        int64_t before = a < 0 ? (int64_t)ceil((double)-a * scale - 0.5) : 0, after = b > ssize[k] ? (int64_t)ceil((double)(b - ssize[k]) * scale - 0.5) : 0;
         low[k] += turned ? after : before;
         high[k] -= turned ? before : after;
         if (low[k] < 0) low[k] = 0;
         if (high[k] > dsize[k]) high[k] = dsize[k];
         if (ctx->scissor_test && ctx->scissor[k] > low[k]) low[k] = ctx->scissor[k];
-        if (ctx->scissor_test && ctx->scissor[k] + ctx->scissor[k + 2] < high[k]) high[k] = ctx->scissor[k] + ctx->scissor[k + 2];
+        if (ctx->scissor_test && mgl_scissor_end(ctx, k) < high[k]) high[k] = mgl_scissor_end(ctx, k);
         if (low[k] >= high[k]) return 0;
     }
     *cut = (MTLScissorRect){(NSUInteger)low[0], (NSUInteger)low[1], (NSUInteger)(high[0] - low[0]), (NSUInteger)(high[1] - low[1])};
@@ -3080,7 +3079,7 @@ static int blit_reaches(struct mgl_ctx *ctx, const GLint *s, const GLint *d, con
 static int scissor_cuts(struct mgl_ctx *ctx, GLint x0, GLint y0, GLint x1, GLint y1)
 {
     const GLint *s = ctx->scissor;
-    return ctx->scissor_test && (s[0] > (x0 < x1 ? x0 : x1) || s[1] > (y0 < y1 ? y0 : y1) || s[0] + s[2] < (x0 < x1 ? x1 : x0) || s[1] + s[3] < (y0 < y1 ? y1 : y0));
+    return ctx->scissor_test && (s[0] > (x0 < x1 ? x0 : x1) || s[1] > (y0 < y1 ? y0 : y1) || mgl_scissor_end(ctx, 0) < (x0 < x1 ? x1 : x0) || mgl_scissor_end(ctx, 1) < (y0 < y1 ? y1 : y0));
 }
 
 void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0, GLint dy0, GLint dx1, GLint dy1,
@@ -3104,7 +3103,7 @@ void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0
     if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
     if (!scissored && mip_chain(ctx, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1, mask, filter)) return;
     const GLint from[4] = {sx0, sy0, sx1, sy1}, into[4] = {dx0, dy0, dx1, dy1};
-    int same_amount = abs(sx1 - sx0) == abs(dx1 - dx0) && abs(sy1 - sy0) == abs(dy1 - dy0);
+    int same_amount = llabs((long long)sx1 - sx0) == llabs((long long)dx1 - dx0) && llabs((long long)sy1 - sy0) == llabs((long long)dy1 - dy0);
     int same_size = same_amount && (sx1 > sx0) == (dx1 > dx0) && (sy1 > sy0) == (dy1 > dy0);
     for (int pass = 0; pass < 2; ++pass) {
         GLbitfield parts = mask & (GLbitfield)(pass == 0 ? GL_COLOR_BUFFER_BIT : BOTH_VALUES);
