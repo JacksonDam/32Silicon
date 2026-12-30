@@ -7,6 +7,7 @@
 #include <OpenGL/gl3.h>
 #include <OpenGL/gl3ext.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdint.h>
 
 #include "shader.h"
@@ -650,7 +651,13 @@ int mgl_w_pack_ok(void);
 int mgl_w_unpack_ok(uint32_t pointer);
 size_t mgl_w_texels(struct mgl_ctx *ctx, uint32_t w, uint32_t h, uint32_t format, uint32_t type, uint32_t pointer);
 void mgl_w_note_store(uint32_t pname, int32_t value);
-void mgl_w_others(struct mgl_ctx *ctx);
+void mgl_w_take_updates(struct mgl_ctx *ctx, struct mgl_ctx *next);
+/* on the program's threads only: before a call uses a texture that another context of the group may still have to update */
+static inline void mgl_w_others(struct mgl_ctx *ctx)
+{
+    struct mgl_ctx *other = ctx ? atomic_load_explicit(&ctx->share->updating, memory_order_acquire) : NULL;
+    if (__builtin_expect(other && other != ctx, 0)) mgl_w_take_updates(ctx, NULL);
+}
 void mgl_w_updated(struct mgl_ctx *ctx);
 void mgl_w_leaves(struct mgl_ctx *ctx);
 void mgl_w_note_vao(uint32_t name);

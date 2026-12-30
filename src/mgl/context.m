@@ -264,6 +264,7 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
 {
     if (!ctx) return;
     mgl_w_drain(ctx);
+    mgl_w_others(ctx);
     mgl_w_leaves(ctx);
     if (ctx->imm_pending) mgl_imm_flush(ctx);
     mgl_finish(ctx);

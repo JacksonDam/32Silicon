@@ -666,6 +666,7 @@ void mgl_imm_flush(struct mgl_ctx *ctx)
 {
     int waiting = ctx->imm_pending;
     ctx->imm_pending = 0;
+    if (!ctx->worker || ctx->worker_off) mgl_w_others(ctx);
     struct mgl_ffp *f = ctx->ffp;
     if (!f) return;
     if (waiting >= MGL_PENDING_JOINED) {

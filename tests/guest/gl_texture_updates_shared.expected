@@ -3,6 +3,13 @@ the engine in the first context
   drawn after glFlush: right in one thread, right in two
   read without it, most of the time: right in one thread, right in two
   drawn without it: done
+  still bound and read, most of the time: right in one thread, right in two
+  still bound and updated: right in one thread, right in two
+  still bound and defined again: right in one thread, right in two
+  still bound and drawn: done
+  another size, still bound and drawn: done
+  another size, still bound and defined again: right in one thread, right in two
+  another size, still bound and copied: right in one thread, right in two
   deleted without it: done
   larger ones deleted without it: done
   larger ones deleted after glFlush: right in one thread, right in two
@@ -11,6 +18,13 @@ the engine in both
   drawn after glFlush: right in one thread, right in two
   read without it, most of the time: right in one thread, right in two
   drawn without it: done
+  still bound and read, most of the time: right in one thread, right in two
+  still bound and updated: right in one thread, right in two
+  still bound and defined again: right in one thread, right in two
+  still bound and drawn: done
+  another size, still bound and drawn: done
+  another size, still bound and defined again: right in one thread, right in two
+  another size, still bound and copied: right in one thread, right in two
   deleted without it: done
   larger ones deleted without it: done
   larger ones deleted after glFlush: right in one thread, right in two

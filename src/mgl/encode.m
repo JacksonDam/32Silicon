@@ -854,7 +854,7 @@ struct mgl_buffer *mgl_w_buffer(struct mgl_ctx *ctx, uint32_t target)
 
 /* A program may use a texture in another context as soon as the call that updated it returns. One context of a group at a time has
    updates in its queue, and the others wait for its worker before they go on with textures. */
-static void take_updates(struct mgl_ctx *ctx, struct mgl_ctx *next)
+void mgl_w_take_updates(struct mgl_ctx *ctx, struct mgl_ctx *next)
 {
     static char taking;
     struct mgl_share *s = ctx->share;
@@ -868,15 +868,9 @@ static void take_updates(struct mgl_ctx *ctx, struct mgl_ctx *next)
     pthread_mutex_unlock(&s->updates);
 }
 
-void mgl_w_others(struct mgl_ctx *ctx)
-{
-    struct mgl_ctx *other = ctx ? atomic_load(&ctx->share->updating) : NULL;
-    if (__builtin_expect(other && other != ctx, 0)) take_updates(ctx, NULL);
-}
-
 void mgl_w_updated(struct mgl_ctx *ctx)
 {
-    if (atomic_load(&ctx->share->updating) != ctx) take_updates(ctx, ctx);
+    if (atomic_load(&ctx->share->updating) != ctx) mgl_w_take_updates(ctx, ctx);
 }
 
 void mgl_w_leaves(struct mgl_ctx *ctx)
@@ -890,7 +884,6 @@ void mgl_w_leaves(struct mgl_ctx *ctx)
 static int wait_unless(int ok)
 {
     if (!ok) {
-        mgl_w_others(mgl_current);
         mgl_exec_drain(mgl_current->worker);
         ++mgl_current->sh_syncs;
     }
@@ -898,11 +891,7 @@ static int wait_unless(int ok)
 }
 
 int mgl_w_pack_ok(void) { return wait_unless(mgl_current->sh_pack != 0); }
-int mgl_w_unpack_ok(uint32_t pointer)
-{
-    mgl_w_others(mgl_current);
-    return wait_unless(mgl_current->sh_unpack != 0 || !pointer);
-}
+int mgl_w_unpack_ok(uint32_t pointer) { return wait_unless(mgl_current->sh_unpack != 0 || !pointer); }
 
 /* How much of the program's memory a texture update reads from its pointer on, if the queue is to take that along: the
    program may change its pixels as soon as the call returns, and would have to wait for the worker otherwise. 0 where
@@ -918,9 +907,7 @@ size_t mgl_w_texels(struct mgl_ctx *ctx, uint32_t w, uint32_t h, uint32_t format
         return 0;
     size_t bytes = ((size_t)row * (size_t)texel + (size_t)align - 1) / (size_t)align * (size_t)align;
     size_t size = ((size_t)ctx->sh_skip_rows + h - 1) * bytes + ((size_t)ctx->sh_skip_pixels + w) * (size_t)texel;
-    if (size > BYTES_MOST) return 0;
-    mgl_w_others(ctx);
-    return size;
+    return size > BYTES_MOST ? 0 : size;
 }
 
 /* the worker starts on what is there, however little */

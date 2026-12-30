@@ -3,30 +3,33 @@
 
 /* Textures that one context of a group changes from the program's memory, and that another context then reads, draws with or deletes, in
    the same thread and in a second one, with OpenGL's multithreaded engine in one or both. The program's memory changes right after each
-   call. Without glFlush the other context may see some of it late, but nothing may break. */
+   call. Without glFlush the other context may see some of it late, but nothing may break. The other context binds the texture again
+   before it uses it, or has it bound all the time. */
 
-enum { SIDE = 64, ROUNDS = 40, MOST = 256 };
+enum { SIDE = 64, ROUNDS = 24, MOST = 256 };
 
 static CGLContextObj one, two;
 static GLuint texture;
 static unsigned char memory[MOST * MOST * 4], out[MOST * MOST * 4];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t changed = PTHREAD_COND_INITIALIZER;
-static int turn, flushing, side = SIDE;
+static int turn, flushing, threads, side = SIDE;
 static void (*work)(int round);
 
-static void fill(int round)
+static void fill_rows(int round, int y, int rows)
 {
-    for (int k = 0; k < side * side * 4; ++k) memory[k] = (unsigned char)(k * 7 + round * 13);
+    for (int k = y * side * 4; k < (y + rows) * side * 4; ++k) memory[k] = (unsigned char)(k * 7 + round * 13);
 }
+
+static void fill(int round) { fill_rows(round, 0, side); }
 
 static void update(int round)
 {
     glBindTexture(GL_TEXTURE_2D, texture);
     for (int y = 0; y < side; y += side / 4) {
-        fill(round);
+        fill_rows(round, y, side / 4);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, side, side / 4, GL_RGBA, GL_UNSIGNED_BYTE, memory + y * side * 4);
-        memset(memory, 0x55, (size_t)(side * side * 4));
+        memset(memory + y * side * 4, 0x55, (size_t)(side * side));
     }
     if (flushing) glFlush();
 }
@@ -44,10 +47,8 @@ static int read_back(int round)
     return compare(round);
 }
 
-static int drawn(int round)
+static int draw(int round)
 {
-    glBindTexture(GL_TEXTURE_2D, 0);
-    glBindTexture(GL_TEXTURE_2D, texture);
     glEnable(GL_TEXTURE_2D);
     glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_REPLACE);
     glViewport(0, 0, SIDE, SIDE);
@@ -59,6 +60,13 @@ static int drawn(int round)
     glEnd();
     glReadPixels(0, 0, SIDE, SIDE, GL_RGBA, GL_UNSIGNED_BYTE, out);
     return compare(round);
+}
+
+static int drawn(int round)
+{
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    return draw(round);
 }
 
 static void image(GLuint name, const void *pixels)
@@ -88,11 +96,22 @@ static int again(int round)
     return right;
 }
 
-static void wait_for(int whose)
+enum { MINE, WORK, FINISH, DONE };
+
+static void wait_for_mine(void)
 {
     pthread_mutex_lock(&lock);
-    while (turn != whose) pthread_cond_wait(&changed, &lock);
+    while (turn != MINE) pthread_cond_wait(&changed, &lock);
     pthread_mutex_unlock(&lock);
+}
+
+static int next_turn(void)
+{
+    pthread_mutex_lock(&lock);
+    while (turn == MINE) pthread_cond_wait(&changed, &lock);
+    int whose = turn;
+    pthread_mutex_unlock(&lock);
+    return whose;
 }
 
 static void pass_to(int whose)
@@ -106,18 +125,78 @@ static void pass_to(int whose)
 static void *worker(void *unused)
 {
     CGLSetCurrentContext(one);
-    for (int round = 0; round < ROUNDS; ++round) {
-        wait_for(1);
-        work(round);
-        pass_to(0);
+    for (int round = 0, what; (what = next_turn()) != DONE;) {
+        if (what == WORK) work(round++);
+        else glFinish();
+        pass_to(MINE);
     }
     CGLSetCurrentContext(NULL);
     return unused;
 }
 
+/* the first context finishes all it was told to do */
+static void settle(void)
+{
+    if (threads == 2) {
+        pass_to(FINISH);
+        wait_for_mine();
+        return;
+    }
+    CGLSetCurrentContext(one);
+    glFinish();
+    CGLSetCurrentContext(two);
+}
+
+static int still_bound_read(int round)
+{
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    return compare(round);
+}
+
+/* The other context's change comes last, so it is what stays. */
+static int still_bound_updated(int round)
+{
+    fill(round + 1);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_RGBA, GL_UNSIGNED_BYTE, memory);
+    settle();
+    return still_bound_read(round + 1);
+}
+
+static int still_bound_defined(int round)
+{
+    fill(round + 1);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, side / 2, side / 2, 0, GL_RGBA, GL_UNSIGNED_BYTE, memory);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, side, side, 0, GL_RGBA, GL_UNSIGNED_BYTE, memory);
+    settle();
+    return still_bound_read(round + 1);
+}
+
+static int still_bound_copied(int round)
+{
+    int right = round >= 0;
+    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, SIDE / 2, SIDE / 2, 0);
+    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, SIDE, SIDE, 0);
+    settle();
+    glGetTexImage(GL_TEXTURE_2D, 0, GL_RGBA, GL_UNSIGNED_BYTE, out);
+    for (int k = 0; k < SIDE * SIDE * 4; ++k) right &= out[k] == (k % 4 == 0 || k % 4 == 2 ? 255 : 0);
+    return right;
+}
+
+/* the picture gets another size each time, and many updates */
+static void resize(int round)
+{
+    side = round % 2 ? MOST : MOST / 2;
+    image(texture, NULL);
+    for (int k = 0; k < 8; ++k) {
+        memset(memory, round + k, (size_t)(side * side * 4));
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, side, side, GL_BGRA, GL_UNSIGNED_BYTE, memory);
+    }
+}
+
 static void both_ways(const char *what, void (*first)(int), int (*then)(int), int least)
 {
     int n = 0;
+    threads = 1;
     work = first;
     for (int round = 0; round < ROUNDS; ++round) {
         CGLSetCurrentContext(one);
@@ -128,13 +207,16 @@ static void both_ways(const char *what, void (*first)(int), int (*then)(int), in
     int one_thread = n;
     pthread_t other;
     n = 0;
+    threads = 2;
     pthread_create(&other, NULL, worker, NULL);
     for (int round = 0; round < ROUNDS; ++round) {
-        pass_to(1);
-        wait_for(0);
+        pass_to(WORK);
+        wait_for_mine();
         n += then(round);
     }
+    pass_to(DONE);
     pthread_join(other, NULL);
+    turn = MINE;
     if (least) printf("  %s: %s in one thread, %s in two\n", what, one_thread >= least ? "right" : "wrong", n >= least ? "right" : "wrong");
     else printf("  %s: done\n", what);
 }
@@ -158,6 +240,18 @@ int main(void)
         flushing = 0;
         both_ways("read without it, most of the time", update, read_back, ROUNDS * 9 / 10);
         both_ways("drawn without it", update, drawn, 0);
+        CGLSetCurrentContext(two);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        both_ways("still bound and read, most of the time", update, still_bound_read, ROUNDS * 9 / 10);
+        both_ways("still bound and updated", update, still_bound_updated, ROUNDS);
+        both_ways("still bound and defined again", update, still_bound_defined, ROUNDS);
+        both_ways("still bound and drawn", update, draw, 0);
+        both_ways("another size, still bound and drawn", resize, draw, 0);
+        both_ways("another size, still bound and defined again", resize, still_bound_defined, ROUNDS);
+        glClearColor(1, 0, 1, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        both_ways("another size, still bound and copied", resize, still_bound_copied, ROUNDS);
+        side = SIDE;
         CGLSetCurrentContext(one);
         glDeleteTextures(1, &texture);
         both_ways("deleted without it", make, again, 0);

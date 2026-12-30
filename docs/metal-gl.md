@@ -93,7 +93,8 @@ nobody either; waiting for one waits until the worker and then the GPU have reac
 Names for new buffers and textures are found on the game's thread as well, and buffers are
 deleted by the worker when it comes to that call. Until then a program that uses the name again waits.
 `glTexSubImage2D` from the program's memory takes up to 256 KB of pixels along in the queue.
-A context that shares textures with it waits for those updates before it binds, attaches or deletes one.
+Another context of its group waits for those updates before every call that uses a texture's
+picture (`USES` in `tools/gen_mgl_bridges.py`), whether it binds the texture again or not.
 A call waits for the worker only if it returns something, or takes more data or data of
 unknown size. A game that waits too often for the worker to be worth it (more than a few
 times a frame, for example while it loads) gets its calls run directly for 32 frames,

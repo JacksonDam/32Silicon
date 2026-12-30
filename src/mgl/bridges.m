@@ -1035,6 +1035,7 @@ void s32_mgl_tex_image(void *opaque, GLenum target, int level, GLenum internal, 
                        const void *data)
 {
     struct mgl_ctx *previous = mgl_current, *ctx = opaque;
+    mgl_w_others(ctx);
     mgl_w_drain(ctx);
     mgl_current = ctx;
     GLint alignment = ctx->unpack_alignment, row = ctx->unpack_row_length, rows = ctx->unpack_skip_rows,
@@ -1088,6 +1089,7 @@ int mgl_surface_image(struct mgl_ctx *ctx, GLenum target, GLenum internal, GLsiz
 int s32_mgl_surface_image(void *opaque, GLenum target, GLenum internal, int width, int height, IOSurfaceRef surface, GLuint plane)
 {
     struct mgl_ctx *previous = mgl_current, *ctx = opaque;
+    mgl_w_others(ctx);
     mgl_w_drain(ctx);
     mgl_current = ctx;
     mgl_imm_sync();
