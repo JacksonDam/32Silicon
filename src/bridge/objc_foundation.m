@@ -1893,6 +1893,7 @@ static NSWindow *front_shown(BOOL key)
 
 static void mark_shown(id window, BOOL visible)
 {
+    if (visible) s32_nsopengl_window_appears(window);
     if (!headless_shown) {
         headless_shown = [[NSHashTable weakObjectsHashTable] retain];
         headless_order = [[NSPointerArray weakObjectsPointerArray] retain];
@@ -2017,8 +2018,16 @@ static BOOL headless_is_visible(id self, SEL _cmd)
 static void display_shown_windows(void)
 {
     static CFAbsoluteTime last;
+    static int waiting;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (now - last < 1.0 / 30) return;
+    if (now - last < 1.0 / 30) {
+        if (waiting) return;
+        waiting = 1;
+        CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, last + 1.0 / 30, 0, 0, 0, ^(CFRunLoopTimerRef t) { waiting = 0; });
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+        CFRelease(timer);
+        return;
+    }
     last = now;
     for (NSWindow *window in [headless_shown allObjects]) {
         if ([window viewsNeedDisplay]) [window displayIfNeeded];
@@ -2327,9 +2336,30 @@ static void activate_on_screen(id self, SEL _cmd, BOOL ignoring)
     ((void (*)(id, SEL, BOOL))original_activate)(self, _cmd, ignoring);
 }
 
+static IMP original_order_front, original_order_regardless, original_order_on_screen;
+
+static void order_front_on_screen(id self, SEL _cmd, id sender)
+{
+    s32_nsopengl_window_appears(self);
+    ((void (*)(id, SEL, id))original_order_front)(self, _cmd, sender);
+}
+
+static void order_regardless_on_screen(id self, SEL _cmd)
+{
+    s32_nsopengl_window_appears(self);
+    ((void (*)(id, SEL))original_order_regardless)(self, _cmd);
+}
+
+static void order_on_screen(id self, SEL _cmd, NSWindowOrderingMode place, NSInteger other)
+{
+    if (place != NSWindowOut) s32_nsopengl_window_appears(self);
+    ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))original_order_on_screen)(self, _cmd, place, other);
+}
+
 static void make_key_front_on_screen(id self, SEL _cmd, id sender)
 {
     if (is_in_front(self)) return;
+    s32_nsopengl_window_appears(self);
     ((void (*)(id, SEL, id))original_make_key_front)(self, _cmd, sender);
     if (app_was_active || [NSApp isActive]) return;
     [self orderFrontRegardless];
@@ -2447,6 +2477,10 @@ static void install_on_screen(void)
                                                   }];
     original_make_key_front = replace(objc_getClass("NSWindow"), @selector(makeKeyAndOrderFront:),
                                       (IMP)make_key_front_on_screen);
+    Class window = objc_getClass("NSWindow");
+    original_order_front = replace(window, @selector(orderFront:), (IMP)order_front_on_screen);
+    original_order_regardless = replace(window, @selector(orderFrontRegardless), (IMP)order_regardless_on_screen);
+    original_order_on_screen = replace(window, @selector(orderWindow:relativeTo:), (IMP)order_on_screen);
     original_activate = replace(objc_getClass("NSApplication"), @selector(activateIgnoringOtherApps:), (IMP)activate_on_screen);
     [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification object:nil
                                                        queue:nil

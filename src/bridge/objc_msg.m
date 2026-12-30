@@ -52,6 +52,7 @@ enum {
     SP_CODE_VALUES,
     SP_PERFORM,
     SP_REDRAW,
+    SP_DISPLAY,
     SP_UNCOVER,
     SP_PREDICATE,
     SP_KEYED,
@@ -286,6 +287,11 @@ static const struct special specials[] = {
     {"setNeedsDisplayInRect:", SP_REDRAW, 0, -1, NULL},
     {"display", SP_REDRAW, 0, -1, NULL},
     {"displayRect:", SP_REDRAW, 0, -1, NULL},
+    {"displayIfNeeded", SP_DISPLAY, 0, -1, NULL},
+    {"displayIfNeededInRect:", SP_DISPLAY, 0, -1, NULL},
+    {"displayIfNeededIgnoringOpacity", SP_DISPLAY, 0, -1, NULL},
+    {"displayIfNeededInRectIgnoringOpacity:", SP_DISPLAY, 0, -1, NULL},
+    {"displayRectIgnoringOpacity:", SP_DISPLAY, 0, -1, NULL},
     {"setHidden:", SP_UNCOVER, 0, -1, NULL},
     {"removeFromSuperview", SP_UNCOVER, 0, -1, NULL},
     {"setContentView:", SP_UNCOVER, 0, -1, NULL},
@@ -2188,7 +2194,12 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         } else if (sel != @selector(setNeedsDisplay:) || (uint8_t)gr32(args)) {
             surface_redraw(target, NULL);
         }
-        return 0;
+        if (sel == @selector(setNeedsDisplayInRect:) || sel == @selector(setNeedsDisplay:)) return 0;
+        /* fall through */
+    case SP_DISPLAY:
+        if (!pthread_main_np()) return 0;
+        s32_nsopengl_display(target, ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
+        return 1;
     case SP_PLACE:
     case SP_PLACE_ORDER:
         if (!s32_display_mode_switched() || !pthread_main_np() || !is_window(target)) return 0;

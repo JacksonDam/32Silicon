@@ -1,5 +1,6 @@
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 #import <AppKit/AppKit.h>
+#import <QuartzCore/CALayer.h>
 #import <objc/runtime.h>
 #include <pthread.h>
 
@@ -427,6 +428,114 @@ static id replacement_view_context(id self, SEL _cmd)
     return context;
 }
 
+/* A program may start all of itself in prepareOpenGL, event loop included. Up to 10.13 a window displayed its views as it was
+   ordered in, or in a run loop observer of its alone. Now they are displayed inside a commit, where no other window appears. */
+static char attaching;
+static int asked_to_display;
+
+static int prepares(id view)
+{
+    SEL sel = @selector(prepareOpenGL);
+    return [view isKindOfClass:[NSOpenGLView class]] &&
+           class_getMethodImplementation(object_getClass(view), sel) != class_getMethodImplementation([NSOpenGLView class], sel);
+}
+
+static int is_attached(NSOpenGLView *view)
+{
+    NSOpenGLContext *context = [view openGLContext];
+    return !context || [context view] == view || s32_cgl_is_fullscreen([context CGLContextObj]);
+}
+
+static void attach(NSOpenGLView *view)
+{
+    if (is_attached(view)) return;
+    int asked = asked_to_display;
+    asked_to_display = 0;
+    objc_setAssociatedObject(view, &attaching, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    @try {
+        [[view openGLContext] setView:view];
+        [view setNeedsDisplay:YES];
+    } @finally {
+        objc_setAssociatedObject(view, &attaching, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        asked_to_display = asked;
+    }
+}
+
+static void attach_below(NSView *view)
+{
+    if ([view isHidden]) return;
+    if (prepares(view) && !objc_getAssociatedObject(view, &attaching) && !NSIsEmptyRect([view visibleRect]))
+        attach((NSOpenGLView *)view);
+    for (NSView *below in [[[view subviews] copy] autorelease])
+        if ([below superview] == view) attach_below(below);
+}
+
+static void attach_in(NSWindow *window)
+{
+    NSView *top = [window contentView];
+    while ([top superview]) top = [top superview];
+    [window retain];
+    [top retain];
+    @autoreleasepool {
+        attach_below(top);
+    }
+    [top release];
+    [window release];
+}
+
+void s32_nsopengl_window_appears(NSWindow *window)
+{
+    if (pthread_main_np() && ![window isVisible]) attach_in(window);
+}
+
+void s32_nsopengl_display(id target, void (^display)(void))
+{
+    if ([target isKindOfClass:[NSWindow class]]) {
+        if ([target isVisible]) attach_in(target);
+    } else if ([target isKindOfClass:[NSView class]] && [[target window] isVisible] && ![target isHiddenOrHasHiddenAncestor]) {
+        attach_below(target);
+    }
+    ++asked_to_display;
+    @try {
+        display();
+    } @finally {
+        --asked_to_display;
+    }
+}
+
+static void attach_soon(NSOpenGLView *view)
+{
+    objc_setAssociatedObject(view, &attaching, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, 0, 0, 0, 0, ^(CFRunLoopTimerRef t) {
+        (void)t;
+        @autoreleasepool {
+            objc_setAssociatedObject(view, &attaching, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if ([view window]) attach(view);
+        }
+    });
+    CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+    CFRelease(timer);
+}
+
+static void (*original_layer_display)(id, SEL);
+
+static void replacement_layer_display(CALayer *self, SEL _cmd)
+{
+    id view = [self delegate];
+    if (pthread_main_np() && prepares(view)) {
+        if (objc_getAssociatedObject(view, &attaching)) {
+            if (!asked_to_display) return;
+        } else if (!is_attached(view)) {
+            if (!asked_to_display) {
+                attach_soon(view);
+                return;
+            }
+            attach(view);
+        }
+    }
+    original_layer_display(self, _cmd);
+}
+
 static void swap_method(Class cls, SEL selector, IMP replacement, void *original)
 {
     Method method = class_getInstanceMethod(cls, selector);
@@ -453,6 +562,8 @@ __attribute__((constructor)) static void install_nsopengl_hooks(void)
     swap_method(cls, @selector(setValues:forParameter:), (IMP)replacement_set_values, &original_set_values);
     swap_method(objc_getClass("NSOpenGLView"), @selector(openGLContext), (IMP)replacement_view_context,
                 &original_view_context);
+    Class backing = objc_getClass("_NSOpenGLViewBackingLayer");
+    if (backing) swap_method(backing, @selector(display), (IMP)replacement_layer_display, &original_layer_display);
     swap_method(objc_getClass("NSView"), @selector(setWantsBestResolutionOpenGLSurface:), (IMP)replacement_set_best,
                 &original_set_best);
 }

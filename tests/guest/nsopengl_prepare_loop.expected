@@ -1,0 +1,34 @@
+orderFront:
+  added: nothing
+  ready once ordered in: yes
+makeKeyAndOrderFront:
+  added: nothing
+  ready once ordered in: yes
+orderFrontRegardless
+  added: nothing
+  ready once ordered in: yes
+orderWindow:relativeTo:
+  added: nothing
+  ready once ordered in: yes
+hidden view
+  ready once ordered in: no
+  shown later: prepare reshape draw
+displayed in a visible window
+  added: nothing
+  ready once displayed: yes
+  displayed: prepare reshape draw
+run loop
+  ready once ordered in: yes
+  ordered in: prepare inner settings-painted shown reshape draw
+in a visible window
+  added: prepare inner settings-painted shown reshape draw
+NSApp run
+  ready once ordered in: yes
+  ordered in: prepare inner settings-painted shown reshape draw
+in a visible window
+  added: prepare inner settings-painted shown reshape draw
+events by hand
+  ready once ordered in: yes
+  ordered in: prepare inner settings-painted shown reshape draw
+in a visible window
+  added: prepare inner settings-painted shown reshape draw
