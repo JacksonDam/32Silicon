@@ -20,6 +20,11 @@ not started 11 listed 1 destroy 1
 still there 12
   removed a bundle 1
 unlink 1
+its memory is kept 1, the next one is elsewhere 1
+  parts end at 11, holding nothing
+  removed a bundle 1
+unlink 1
+destroy 1
 memory of both
 next 12 key 0
   parts leave at 12

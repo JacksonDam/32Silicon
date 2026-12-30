@@ -89,6 +89,15 @@ int main(void)
     printf("without a program: load %d", [none loadAndReturnError:&error]);
     printf(" error %s %d\n", [[error domain] UTF8String], (int)[error code]);
     printf("preflight %d loaded %d\n", [none preflightAndReturnError:NULL], [none isLoaded]);
+
+    NSBundle *needs = make(@"Needs", @"../plug_unload/top", nil);
+    NSData *base = [NSData dataWithContentsOfFile:@"plug_unload/base.dylib"];
+    [[base subdataWithRange:NSMakeRange(0, 600)] writeToFile:[[needs bundlePath] stringByAppendingPathComponent:@"Contents/MacOS/base.dylib"] atomically:NO];
+    for (int round = 0; round < 2; ++round) {
+        error = nil;
+        printf("a damaged library: load %d", [needs loadAndReturnError:&error]);
+        printf(" error %s %d loaded %d\n", [[error domain] UTF8String], (int)[error code], [needs isLoaded]);
+    }
     [[NSFileManager defaultManager] removeItemAtPath:root error:NULL];
     [pool drain];
     return 0;

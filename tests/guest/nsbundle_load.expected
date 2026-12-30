@@ -44,3 +44,5 @@ unload 1
 loaded 0
 without a program: load 0 error NSCocoaErrorDomain 4
 preflight 0 loaded 0
+a damaged library: load 0 error NSCocoaErrorDomain 3588 loaded 0
+a damaged library: load 0 error NSCocoaErrorDomain 3588 loaded 0

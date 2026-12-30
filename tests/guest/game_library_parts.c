@@ -88,7 +88,17 @@ int main(void)
     printf("not started %d", next(first));
     printf(" listed %d destroy %d\n", listed("a part"), NSDestroyObjectFileImage(object));
     printf("still there %d\n", next(first));
+    const char *code = (const char *)find(first, "_parts_next");
+    char before[8];
+    memcpy(before, code, sizeof(before));
     printf("unlink %d\n", NSUnLinkModule(first, NSUNLINKMODULE_OPTION_KEEP_MEMORY_MAPPED));
+    vm_allocate(mach_task_self(), (vm_address_t *)&copy, (vm_size_t)file_size, VM_FLAGS_ANYWHERE);
+    memcpy(copy, file, (size_t)file_size);
+    if (NSCreateObjectFileImageFromMemory(copy, (size_t)file_size, &object) != NSObjectFileImageSuccess) return 1;
+    first = NSLinkModule(object, "a part", NSLINKMODULE_OPTION_NONE);
+    printf("its memory is kept %d, the next one is elsewhere %d\n", !memcmp(before, code, sizeof(before)), (const char *)find(first, "_parts_next") != code);
+    printf("unlink %d\n", NSUnLinkModule(first, NSUNLINKMODULE_OPTION_NONE));
+    printf("destroy %d\n", NSDestroyObjectFileImage(object));
 
     printf("memory of both\n");
     void *handle = dlopen(program, RTLD_NOW);
