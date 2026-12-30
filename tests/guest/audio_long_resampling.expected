@@ -1,0 +1,7 @@
+complex 38404 Hz: 400 of 400 buffers full, 0 frames off, read as much as needed
+complex 27668 Hz: 400 of 400 buffers full, 0 frames off, read as much as needed
+simple 35293 Hz: 400 of 400 buffers full, 0 frames off, read as much as needed
+complex 16538 Hz: 2700 of 2700 buffers full, 0 frames off, read as much as needed
+complex 22050 Hz: 400 of 400 buffers full, 0 frames off, read as much as needed
+unit 38404 Hz: 400 of 400 renders
+unit 22050 Hz: 100 of 100 renders

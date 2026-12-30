@@ -1,4 +1,5 @@
 #include "audio.h"
+#include "audio_fill.h"
 #include "carbon_files.h"
 #include "cf.h"
 #include "handles.h"
@@ -33,6 +34,7 @@ struct converter {
     uint32_t pending_data;
     uint32_t pending_size;
     OSStatus pending_status;
+    struct audio_ahead ahead;
     struct converter *next;
 };
 
@@ -47,6 +49,7 @@ static struct converter *converter_of(uint32_t handle)
 
 static void refresh_formats(struct converter *k)
 {
+    audio_ahead_drop(&k->ahead);
     UInt32 size = sizeof(k->in);
     AudioConverterGetProperty(k->host, kAudioConverterCurrentInputStreamDescription, &size, &k->in);
     size = sizeof(k->out);
@@ -89,6 +92,7 @@ static void unwrap_converter(struct converter *k)
     pthread_mutex_unlock(&converters_lock);
     handle_drop(k->handle);
     k->magic = 0;
+    audio_ahead_drop(&k->ahead);
     gabl_free(&k->input);
     gfree(k->cells);
     free(k);
@@ -146,6 +150,7 @@ BRIDGE(b_AudioConverterReset)
     if (k) {
         k->pending_size = 0;
         k->pending_data = 0;
+        audio_ahead_drop(&k->ahead);
     }
     R32(c, k ? (uint32_t)AudioConverterReset(k->host) : (uint32_t)kAudio_ParamError);
 }
@@ -308,7 +313,7 @@ BRIDGE(b_AudioConverterFillComplexBuffer)
     UInt32 packets = gr32(A(c, 3));
     struct habl out;
     AudioBufferList *hout = habl_from_guest(&out, A(c, 4));
-    OSStatus s = AudioConverterFillComplexBuffer(k->host, complex_input, k, &packets, hout, AP(c, 5));
+    OSStatus s = audio_fill(k->host, &k->ahead, complex_input, k, &packets, hout, AP(c, 5));
     habl_to_guest(&out, A(c, 4), NULL);
     habl_free(&out);
     gw32(A(c, 3), packets);
@@ -374,7 +379,7 @@ BRIDGE(b_AudioConverterFillBuffer)
     uint32_t per = k->out.mBytesPerPacket ? k->out.mBytesPerPacket : 1;
     UInt32 packets = bytes / per;
     AudioBufferList out = {1, {{k->out.mChannelsPerFrame, packets * per, AP(c, 4)}}};
-    OSStatus s = AudioConverterFillComplexBuffer(k->host, simple_input, k, &packets, &out, NULL);
+    OSStatus s = audio_fill(k->host, &k->ahead, simple_input, k, &packets, &out, NULL);
     if (s == k->pending_status) s = k->pending_status;
     k->pending_status = noErr;
     gw32(A(c, 3), packets * per);

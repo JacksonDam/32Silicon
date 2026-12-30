@@ -38,6 +38,7 @@ struct callback {
     AudioUnitScope scope;
     AudioUnitElement element;
     uint32_t cells;
+    UInt32 singles;
     struct gabl abl;
     struct callback *next;
 };
@@ -142,10 +143,24 @@ static void call_guest_render(struct callback *cb, AudioUnitRenderActionFlags *f
     if (status) *status = s;
 }
 
+/* Apple's converter unit can ask for one more frame without an end; an empty answer ends its request */
+static int stalls(struct callback *cb, UInt32 frames, AudioBufferList *io)
+{
+    if (frames != 1) {
+        cb->singles = 1;
+        return 0;
+    }
+    if (!cb->singles || ++cb->singles < 10 || !io) return 0;
+    cb->singles = 0;
+    for (UInt32 k = 0; k < io->mNumberBuffers; ++k) io->mBuffers[k].mDataByteSize = 0;
+    return 1;
+}
+
 static OSStatus render_trampoline(void *refcon, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time,
                                   UInt32 bus, UInt32 frames, AudioBufferList *io)
 {
     OSStatus status = noErr;
+    if (stalls(refcon, frames, io)) return noErr;
     call_guest_render(refcon, flags, time, bus, frames, io, &status);
     return status;
 }
@@ -156,7 +171,7 @@ static OSStatus v1_trampoline(void *refcon, AudioUnitRenderActionFlags *flags, c
     struct callback *cb = refcon;
     uint64_t target = atomic_load_explicit(&cb->target, memory_order_acquire);
     uint32_t proc = (uint32_t)target, guest_refcon = (uint32_t)(target >> 32);
-    if (!io || !io->mNumberBuffers) return noErr;
+    if (!io || !io->mNumberBuffers || stalls(cb, frames, io)) return noErr;
     for (UInt32 k = 1; k < io->mNumberBuffers; ++k) {
         if (io->mBuffers[k].mData) memset(io->mBuffers[k].mData, 0, io->mBuffers[k].mDataByteSize);
     }

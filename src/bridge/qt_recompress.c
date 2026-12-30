@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include "audio_fill.h"
 #include "qt_movie.h"
 
 enum {
@@ -425,6 +426,7 @@ static int32_t add_sound(struct qt_movie *m, struct qt_track *only, struct qt_mo
         if (converter) {
             resampled = calloc((size_t)out_frames * (size_t)channels + 1, 2);
             struct pcm_feed f = {pcm, frames, 0, channels};
+            struct audio_ahead ahead = {0};
             uint32_t done = 0;
             while (done < out_frames) {
                 UInt32 n = out_frames - done;
@@ -433,9 +435,10 @@ static int32_t add_sound(struct qt_movie *m, struct qt_track *only, struct qt_mo
                 list.mBuffers[0].mNumberChannels = (UInt32)channels;
                 list.mBuffers[0].mDataByteSize = n * 2 * (UInt32)channels;
                 list.mBuffers[0].mData = resampled + (size_t)done * (size_t)channels;
-                if (AudioConverterFillComplexBuffer(converter, feed_pcm, &f, &n, &list, NULL) || !n) break;
+                if (audio_fill(converter, &ahead, feed_pcm, &f, &n, &list, NULL) || !n) break;
                 done += n;
             }
+            audio_ahead_drop(&ahead);
             AudioConverterDispose(converter);
         } else {
             out_frames = frames;

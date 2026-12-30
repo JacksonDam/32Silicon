@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdlib.h>
 
+#include "audio_fill.h"
 #include "qt_rest.h"
 
 enum {
@@ -27,6 +28,7 @@ struct source {
     struct qt_sound *decoder;
     int64_t position;
     AudioConverterRef converter;
+    struct audio_ahead ahead;
     float *buffer;
     uint32_t buffer_frames;
     float gain;
@@ -161,6 +163,7 @@ static void prepare_converter(struct session *x, struct source *s)
 {
     if (s->converter) {
         AudioConverterDispose(s->converter);
+        audio_ahead_drop(&s->ahead);
         s->converter = NULL;
     }
     if (s->rate <= 0 || fabs(s->rate - x->rate) < 1e-9) return;
@@ -188,6 +191,7 @@ static void seek_sources(struct session *x)
         struct source *s = &x->sources[k];
         s->position = s->rate > 0 ? (int64_t)llround((double)x->frame * s->rate / x->rate) : 0;
         if (s->converter) AudioConverterReset(s->converter);
+        audio_ahead_drop(&s->ahead);
     }
 }
 
@@ -209,7 +213,7 @@ static void render_source(struct session *x, struct source *s, uint32_t frames, 
     list.mBuffers[0].mData = out;
     UInt32 n = frames;
     memset(out, 0, sizeof(float) * frames * (size_t)s->channels);
-    AudioConverterFillComplexBuffer(s->converter, feed, s, &n, &list, NULL);
+    audio_fill(s->converter, &s->ahead, feed, s, &n, &list, NULL);
 }
 
 static void default_layout(struct session *x)
@@ -258,6 +262,7 @@ static void destroy(void *self)
     for (int k = 0; k < x->nsources; ++k) {
         struct source *s = &x->sources[k];
         if (s->converter) AudioConverterDispose(s->converter);
+        audio_ahead_drop(&s->ahead);
         qt_sound_close(s->decoder);
         free(s->buffer);
     }

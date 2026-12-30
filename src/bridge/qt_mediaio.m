@@ -10,6 +10,7 @@
 #include <sys/xattr.h>
 #include <unistd.h>
 
+#include "audio_fill.h"
 #include "carbon_files.h"
 #include "qt_movie.h"
 #include "qt_dv.h"
@@ -1646,6 +1647,7 @@ int16_t *qt_render_audio48(struct qt_movie *m, struct qt_track *only, int64_t st
         UInt32 quality = kAudioConverterQuality_High;
         AudioConverterSetProperty(converter, kAudioConverterSampleRateConverterQuality, sizeof(quality), &quality);
         struct feed f = {stereo, a.frames, 0};
+        struct audio_ahead ahead = {0};
         uint32_t done = 0;
         while (done < frames) {
             UInt32 n = frames - done;
@@ -1654,9 +1656,10 @@ int16_t *qt_render_audio48(struct qt_movie *m, struct qt_track *only, int64_t st
             list.mBuffers[0].mNumberChannels = 2;
             list.mBuffers[0].mDataByteSize = n * 4;
             list.mBuffers[0].mData = out + 2 * (size_t)done;
-            if (AudioConverterFillComplexBuffer(converter, feed_input, &f, &n, &list, NULL) || !n) break;
+            if (audio_fill(converter, &ahead, feed_input, &f, &n, &list, NULL) || !n) break;
             done += n;
         }
+        audio_ahead_drop(&ahead);
         AudioConverterDispose(converter);
     }
     free(stereo);
