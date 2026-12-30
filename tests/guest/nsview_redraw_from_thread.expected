@@ -1,0 +1,7 @@
+a thread: drawn again and again
+a thread, a part: drawn again and again, a part of it
+a thread that displays it too: drawn again and again
+a thread that displays the window: drawn again and again
+a view that passes the request on: drawn again and again
+a display link: drawn again and again
+a view gone before the main thread looks: fine

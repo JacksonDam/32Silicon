@@ -2708,13 +2708,18 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             memcpy(r, g2h(args), sizeof(r));
             NSRect rect = NSMakeRect(r[0], r[1], r[2], r[3]);
             surface_redraw(target, &rect);
+            if (sel == @selector(setNeedsDisplayInRect:) && s32_redraw_later(target, &rect)) return 1;
         } else if (sel != @selector(setNeedsDisplay:) || (uint8_t)gr32(args)) {
             surface_redraw(target, NULL);
+            if (sel == @selector(setNeedsDisplay:) && s32_redraw_later(target, NULL)) return 1;
         }
         if (sel == @selector(setNeedsDisplayInRect:) || sel == @selector(setNeedsDisplay:)) return 0;
         /* fall through */
     case SP_DISPLAY:
-        if (!pthread_main_np()) return 0;
+        if (!pthread_main_np()) {
+            s32_redraw_wanted(target);
+            return 0;
+        }
         {
             const char *name = sel_getName(sel);
             NSRect area = NSZeroRect;
