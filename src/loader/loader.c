@@ -2101,6 +2101,38 @@ static uint32_t steam_displaced_initializer(const struct gimage *image, const st
     return 0;
 }
 
+/* The wrapper scrambles four bytes of the program and puts them back once Steam has said that the player owns the game.
+   When they hold an address, binding has changed them in between, and what the wrapper puts back is wrong. */
+struct steam_word {
+    uint32_t address, file, bound;
+};
+
+static struct steam_word steam_scrambled_address(const struct gimage *image)
+{
+    const struct gsection *data = loader_section(image, "__STEAM", "__data");
+    const struct dysymtab_command *d = image->dysymtab;
+    if (!data || data->size < 4 || !d) return (struct steam_word){0};
+    uint32_t key = gr32(data->addr), base = image->segments[0].vmaddr + image->slide;
+    const struct relocation_info *relocs = (const void *)(image->file + d->extreloff);
+    for (uint32_t k = 0; k < d->nextrel; ++k) {
+        uint32_t address = (uint32_t)relocs[k].r_address + base, file;
+        for (unsigned n = 0; n < image->nsegments && !relocs[k].r_pcrel; ++n) {
+            const struct gsegment *s = &image->segments[n];
+            uint32_t offset = address - s->vmaddr - image->slide;
+            if (offset >= s->filesize || s->filesize - offset < 4) continue;
+            memcpy(&file, image->file + s->fileoff + offset, 4);
+            if (file >> 16 && file >> 16 == key >> 16) return (struct steam_word){address, file, gr32(address)};
+        }
+    }
+    return (struct steam_word){0};
+}
+
+static void steam_bind_again(const struct steam_word *word)
+{
+    uint32_t now = gr32(word->address);
+    if (now != word->bound) gw32(word->address, (word->file ^ word->bound ^ now) + (word->bound - word->file));
+}
+
 static void run_section_functions(struct gimage *image, uint32_t type)
 {
     const struct gsegment *steam = steam_segment(image);
@@ -2109,14 +2141,18 @@ static void run_section_functions(struct gimage *image, uint32_t type)
         if ((s->flags & SECTION_TYPE) != type) continue;
         for (uint32_t offset = 0; offset + 4 <= s->size; offset += 4) {
             uint32_t function = gr32(s->addr + offset);
+            struct steam_word word = {0};
             if (!function) continue;
             if (steam && type == S_MOD_INIT_FUNC_POINTERS && function >= steam->vmaddr + image->slide &&
                 function < steam->vmaddr + image->slide + steam->vmsize) {
-                uint32_t displaced = steam_displaced_initializer(image, steam);
-                s32_debug("loader: skipping the Steam ownership stub at 0x%08x, running 0x%08x instead",
-                          function, displaced);
-                if (!displaced) continue;
-                function = displaced;
+                word = steam_scrambled_address(image);
+                if (!word.address) {
+                    uint32_t displaced = steam_displaced_initializer(image, steam);
+                    s32_debug("loader: skipping the Steam ownership stub at 0x%08x, running 0x%08x instead",
+                              function, displaced);
+                    if (!displaced) continue;
+                    function = displaced;
+                }
             }
             if (type == S_MOD_TERM_FUNC_POINTERS) {
                 struct term_func *t = malloc(sizeof(*t));
@@ -2131,6 +2167,7 @@ static void run_section_functions(struct gimage *image, uint32_t type)
             };
             s32_debug("loader: initializer 0x%08x in %s", function, image->path);
             cpu_call(function, args, 5);
+            if (word.address) steam_bind_again(&word);
         }
     }
 }
