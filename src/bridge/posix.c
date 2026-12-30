@@ -1532,8 +1532,16 @@ BRIDGE(b_thread_info)
 
 BRIDGE(b_thread_policy_set)
 {
-    R32(c, (uint32_t)thread_policy_set((thread_act_t)A(c, 0), (thread_policy_flavor_t)A(c, 1),
-                                       (thread_policy_t)AP(c, 2), A(c, 3)));
+    thread_policy_t policy = AP(c, 2);
+    thread_time_constraint_policy_data_t host;
+    if (A(c, 1) == THREAD_TIME_CONSTRAINT_POLICY && policy && A(c, 3) >= THREAD_TIME_CONSTRAINT_POLICY_COUNT) {
+        memcpy(&host, policy, sizeof(host));
+        host.period = (uint32_t)s32_time_to_host(host.period);
+        host.computation = (uint32_t)s32_time_to_host(host.computation);
+        host.constraint = (uint32_t)s32_time_to_host(host.constraint);
+        policy = (thread_policy_t)&host;
+    }
+    R32(c, (uint32_t)thread_policy_set((thread_act_t)A(c, 0), (thread_policy_flavor_t)A(c, 1), policy, A(c, 3)));
 }
 
 BRIDGE(b_thread_policy_get)
@@ -1542,6 +1550,8 @@ BRIDGE(b_thread_policy_get)
     boolean_t get_default = A(c, 4) ? (boolean_t)gr32(A(c, 4)) : 0;
     kern_return_t r = thread_policy_get((thread_act_t)A(c, 0), (thread_policy_flavor_t)A(c, 1),
                                         (thread_policy_t)AP(c, 2), &count, &get_default);
+    if (!r && A(c, 1) == THREAD_TIME_CONSTRAINT_POLICY && count >= THREAD_TIME_CONSTRAINT_POLICY_COUNT)
+        for (int k = 0; k < 3; ++k) gw32(A(c, 2) + k * 4, (uint32_t)s32_time_to_guest(gr32(A(c, 2) + k * 4)));
     if (A(c, 3)) gw32(A(c, 3), count);
     if (A(c, 4)) gw32(A(c, 4), (uint32_t)get_default);
     R32(c, (uint32_t)r);

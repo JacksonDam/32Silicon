@@ -1,0 +1,11 @@
+GenuineIntel, first leaf enough 1
+cpuid tsc 1 cmov 1 mmx 1 fxsr 1 sse 1 sse2 1 sse3 1
+sysctl mmx 1 sse 1 sse2 1 sse3 1
+gestalt 0 0 0, clock 1, system 10.4 or later 1
+mask has daz 1, tiny * 1 1, with ftz and daz 0 0, again 1
+round robin 0 1 1
+time constraint 0, read back 0 0: 10.00 8.00 ms
+statistics 0 count 1 page 4096, pages 1
+memory 0, 256 MB or more 1
+device 0 format 0 pcm 1 float 1 bytes 1 unload 0
+process 0 0 same 0 1 foreground 0 0 place 0
