@@ -55,6 +55,9 @@ void cf_append_format(CFMutableStringRef out, CFStringRef format, uint32_t args,
 
 CFBundleRef cf_main_bundle(void);
 void cf_bundle_releasing(const void *object);
+struct gimage *cf_bundle_image(CFBundleRef bundle);
+struct gimage *cf_bundle_load(CFBundleRef bundle);
+void cf_bundle_unload(CFBundleRef bundle);
 CFURLRef cf_copy_system_file_url(CFURLRef url);
 CFStringRef cf_current_application(void);
 

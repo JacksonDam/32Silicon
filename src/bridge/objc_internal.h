@@ -185,6 +185,7 @@ uint32_t objc_bitmap_planes(id rep);
 uint32_t objc_new_planes(size_t length, id *holder);
 void objc_keep_planes(id rep, id holder);
 void objc_memory_install(void);
+void objc_bundles_install(void);
 id objc_old_exception(id exception);
 id objc_full_screen_content_view(id window);
 id objc_lost_content_view(id window);

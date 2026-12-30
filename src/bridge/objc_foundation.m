@@ -3175,6 +3175,7 @@ void objc_foundation_register(void)
     install_window_frames();
     objc_defaults_install();
     objc_memory_install();
+    objc_bundles_install();
     if (s32_headless()) install_headless();
     else install_on_screen();
     if (s32_headless() || s32_muted()) {

@@ -17,7 +17,7 @@ Sources in tests/guest/:
   host_NAME/      a host dylib (arm64 and x86_64) built from every host_NAME/*.c into
                   build/guest/NAME/NAME.dylib, for programs that load a host library
                   through a bridge
-  plug_NAME/      i386 dylibs, build/guest/plug_NAME/X.dylib from each plug_NAME/X.c, for programs that load
+  plug_NAME/      i386 dylibs, build/guest/plug_NAME/X.dylib from each plug_NAME/X.c or X.m, for programs that load
                   them; a first line `// needs: Y` links X to Y.dylib
   NAME.expected   expected stdout of NAME (every variant prints the same)
 
@@ -301,7 +301,7 @@ def build_plugs():
     count = 0
     for folder in sorted(glob.glob(os.path.join(GUEST, 'plug_*', ''))):
         name = os.path.basename(folder.rstrip('/'))
-        for src in sorted(glob.glob(os.path.join(folder, '*.c'))):
+        for src in sorted(glob.glob(os.path.join(folder, '*.c')) + glob.glob(os.path.join(folder, '*.m'))):
             plug = os.path.splitext(os.path.basename(src))[0]
             objects = compile_sources([src], os.path.join(OUT, 'obj', name), [])
             first = open(src).readline().split()

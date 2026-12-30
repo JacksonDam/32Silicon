@@ -1,0 +1,40 @@
+main bundle loaded 1 load 1
+loaded 0
+  first loads
+  starts
+  loaded Plug.bundle with classes PlugFirst PlugSecond
+class PlugSecond
+loaded 1 again 1 principal PlugSecond
+answer 42 plugged 103
+its bundle Plug.bundle
+another library's class none
+  first loads
+  starts
+  loaded Wrong.bundle with classes OtherFirst OtherSecond
+principal OtherFirst
+preflight 1 loaded 0
+  plain starts at 0
+  loaded Plain.bundle with classes 
+load 1
+loaded 1 error 0
+  plain ends at 1
+unload 1
+loaded 0
+preflight 1 loaded 0
+  plain starts at 0
+  loaded Plain.bundle with classes 
+load 1
+loaded 1 error 0
+  plain ends at 1
+unload 1
+loaded 0
+preflight 1 loaded 0
+  plain starts at 0
+  loaded Plain.bundle with classes 
+load 1
+loaded 1 error 0
+  plain ends at 1
+unload 1
+loaded 0
+without a program: load 0 error NSCocoaErrorDomain 4
+preflight 0 loaded 0

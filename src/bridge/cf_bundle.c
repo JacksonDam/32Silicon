@@ -111,7 +111,7 @@ static int executable_path(CFBundleRef b, char *out, size_t size)
     return ok;
 }
 
-static struct gimage *bundle_image(CFBundleRef b)
+struct gimage *cf_bundle_image(CFBundleRef b)
 {
     char path[PATH_MAX];
     if (b == cf_main_bundle()) return loader_main;
@@ -123,11 +123,11 @@ static struct gimage *bundle_image(CFBundleRef b)
 
 static int bundles_loaded;
 
-static struct gimage *load_bundle_image(CFBundleRef b)
+struct gimage *cf_bundle_load(CFBundleRef b)
 {
     char path[PATH_MAX];
     loader_lock();
-    struct gimage *image = bundle_image(b);
+    struct gimage *image = cf_bundle_image(b);
     int created = 0;
     if (!image && executable_path(b, path, sizeof(path))) image = loader_dlopen(path, loader_main, &created);
     if (!image && bundle_path(b, path, sizeof(path))) image = image_in(path);
@@ -145,11 +145,11 @@ static struct gimage *load_bundle_image(CFBundleRef b)
 }
 
 /* CoreFoundation unloads libraries, unlike what is a bundle by its file type, only for programs made for 10.5 or later. */
-static void unload_bundle_image(CFBundleRef b)
+void cf_bundle_unload(CFBundleRef b)
 {
     enum { LEOPARD_SYSTEM = 111 << 16 };
     loader_lock();
-    struct gimage *image = bundle_image(b);
+    struct gimage *image = cf_bundle_image(b);
     if (image && image->by_bundle && (image->filetype != MH_DYLIB || s32_linked_version(loader_main, "System") >= LEOPARD_SYSTEM)) {
         image->by_bundle = 0;
         __atomic_sub_fetch(&bundles_loaded, 1, __ATOMIC_RELAXED);
@@ -181,7 +181,7 @@ void cf_bundle_releasing(const void *object)
 {
     if (!__atomic_load_n(&bundles_loaded, __ATOMIC_RELAXED) || CFGetTypeID(object) != CFBundleGetTypeID()) return;
     CFBundleRef b = (CFBundleRef)(uintptr_t)object;
-    if (last_reference(b)) unload_bundle_image(b);
+    if (last_reference(b)) cf_bundle_unload(b);
 }
 
 static int is_system_bundle(CFBundleRef b)
@@ -498,19 +498,19 @@ BRIDGE(b_CFBundleIsExecutableLoaded)
         RBOOL(c, 0);
         return;
     }
-    RBOOL(c, is_system_bundle(b) || bundle_image(b));
+    RBOOL(c, is_system_bundle(b) || cf_bundle_image(b));
 }
 
 BRIDGE(b_CFBundleLoadExecutable)
 {
     CFBundleRef b = BUNDLE(0);
-    RBOOL(c, b && (is_system_bundle(b) || load_bundle_image(b)));
+    RBOOL(c, b && (is_system_bundle(b) || cf_bundle_load(b)));
 }
 
 BRIDGE(b_CFBundleLoadExecutableAndReturnError)
 {
     CFBundleRef b = BUNDLE(0);
-    int ok = b && (is_system_bundle(b) || load_bundle_image(b));
+    int ok = b && (is_system_bundle(b) || cf_bundle_load(b));
     if (A(c, 1)) {
         CFErrorRef error = ok ? NULL : CFErrorCreate(cf_guest_allocator(), kCFErrorDomainCocoa, 3587, NULL);
         gw32(A(c, 1), s32_cf_to_guest(error));
@@ -521,7 +521,7 @@ BRIDGE(b_CFBundleLoadExecutableAndReturnError)
 BRIDGE(b_CFBundleUnloadExecutable)
 {
     CFBundleRef b = BUNDLE(0);
-    if (b) unload_bundle_image(b);
+    if (b) cf_bundle_unload(b);
 }
 
 static uint32_t symbol_in(CFBundleRef b, CFStringRef name, int data)
@@ -539,7 +539,7 @@ static uint32_t symbol_in(CFBundleRef b, CFStringRef name, int data)
         if (!bundle_path(b, path, sizeof(path))) path[0] = '\0';
         return bridge_resolve(symbol, path, 0);
     }
-    struct gimage *image = load_bundle_image(b);
+    struct gimage *image = cf_bundle_load(b);
     return image ? loader_lookup(image, symbol) : 0;
 }
 
