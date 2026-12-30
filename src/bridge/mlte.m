@@ -713,6 +713,7 @@ static int32_t set_data_bytes(struct txn *t, uint32_t type, const void *bytes, u
     }
     if (with.len || s != e) replace_data(t, s, e, &with, e);
     span_free(&with);
+    if (t->owner) clear_undo(t);
     txn_after_change(t);
     return noErr;
 }
@@ -2575,6 +2576,9 @@ struct ctl_txn_backend {
     void (*draw)(struct hiobject *v, uint32_t txn, CGContextRef cg);
     int32_t (*handle)(struct hiobject *v, uint32_t txn, uint32_t event, uint32_t kind);
     void (*focus)(struct hiobject *v, uint32_t txn, int focused);
+    CFStringRef (*copy_text)(uint32_t txn, int selected);
+    int32_t (*put_text)(uint32_t txn, CFStringRef text, int selected);
+    int (*selection)(uint32_t txn, int32_t sel[2], int set);
 };
 
 void ctl_set_txn_backend(const struct ctl_txn_backend *backend);
@@ -2631,7 +2635,39 @@ static void view_focus(struct hiobject *v, uint32_t ref, int focused)
     if (t) txn_focus(t, focused);
 }
 
-static const struct ctl_txn_backend view_backend = {view_create, view_dispose, view_draw, view_handle, view_focus};
+static CFStringRef view_copy_text(uint32_t ref, int selected)
+{
+    struct txn *t = txn_of(ref);
+    if (!t) return NULL;
+    uint32_t from = selected ? t->sel[0] : 0, to = selected ? t->sel[1] : t->len;
+    return CFStringCreateWithCharacters(NULL, t->text + from, (CFIndex)(to - from));
+}
+
+static int32_t view_put_text(uint32_t ref, CFStringRef text, int selected)
+{
+    struct txn *t = txn_of(ref);
+    if (!t) return paramErr;
+    CFIndex n = CFStringGetLength(text);
+    UniChar *chars = malloc((size_t)(n + 1) * sizeof(*chars));
+    if (!chars) return memFullErr;
+    CFStringGetCharacters(text, CFRangeMake(0, n), chars);
+    int32_t status = set_data_bytes(t, X_UTXT, chars, (uint32_t)n * 2, selected ? t->sel[0] : 0, selected ? t->sel[1] : t->len);
+    free(chars);
+    return status;
+}
+
+static int view_selection(uint32_t ref, int32_t sel[2], int set)
+{
+    struct txn *t = txn_of(ref);
+    if (!t) return 0;
+    if (set) set_selection(t, (uint32_t)(sel[0] < 0 ? 0 : sel[0]), (uint32_t)(sel[1] < 0 ? 0 : sel[1]), 1);
+    sel[0] = (int32_t)t->sel[0];
+    sel[1] = (int32_t)t->sel[1];
+    return 1;
+}
+
+static const struct ctl_txn_backend view_backend = {view_create, view_dispose,   view_draw,     view_handle,
+                                                    view_focus,  view_copy_text, view_put_text, view_selection};
 
 BRIDGE(b_TXNInitTextension)
 {
@@ -2777,6 +2813,10 @@ BRIDGE(b_TXNFlattenObjectToCFDataRef)
         return;
     }
     CFDataRef d = NULL;
+    if (!t->len && (A(c, 1) == X_TEXT || A(c, 1) == X_UTXT)) {
+        R32(c, noErr);
+        return;
+    }
     switch (A(c, 1)) {
     case X_TEXT: {
         uint32_t n = 0;

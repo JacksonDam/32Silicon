@@ -613,6 +613,9 @@ struct ctl_txn_backend {
     void (*draw)(struct hiobject *v, uint32_t txn, CGContextRef cg);
     int32_t (*handle)(struct hiobject *v, uint32_t txn, uint32_t event, uint32_t kind);
     void (*focus)(struct hiobject *v, uint32_t txn, int focused);
+    CFStringRef (*copy_text)(uint32_t txn, int selected);
+    int32_t (*put_text)(uint32_t txn, CFStringRef text, int selected);
+    int (*selection)(uint32_t txn, int32_t sel[2], int set);
 };
 
 static const struct ctl_txn_backend *txn_backend;
@@ -674,6 +677,41 @@ static int16_t textview_focus(struct hiobject *v, int16_t part, int everything)
 
 static int32_t textview_data(struct hiobject *v, struct ctl_data_req *r)
 {
+    struct textview_data *d = textview_of(v);
+    int selected = r->tag == kControlEditTextInsertCFStringRefTag;
+    if (d->txn && txn_backend && txn_backend->copy_text) switch (r->tag) {
+    case kControlEditTextCharCount:
+    case kControlEditTextCFStringTag:
+    case kControlEditTextInsertCFStringRefTag: {
+        CFStringRef s = NULL;
+        int32_t status;
+        if (r->tag == kControlEditTextCharCount && !r->get) return errDataNotSupported;
+        if (r->get) {
+            s = txn_backend->copy_text(d->txn, selected);
+            uint32_t count = s ? (uint32_t)CFStringGetLength(s) : 0;
+            status = r->tag == kControlEditTextCharCount ? ctl_data_u32(r, &count) : ctl_data_cfstring(r, &s, 0);
+        } else {
+            status = ctl_data_cfstring(r, &s, 1);
+            if (status == noErr) status = txn_backend->put_text(d->txn, s ? s : CFSTR(""), selected);
+        }
+        if (s) CFRelease(s);
+        return status;
+    }
+    case kControlEditTextSelectionTag: {
+        int32_t now[2] = {0, 0};
+        struct cwindow *w = ctl_window(v);
+        int focused = w && ctl_focus_of(w) == v;
+        if (focused) txn_backend->selection(d->txn, now, 0);
+        int16_t sel[2] = {(int16_t)now[0], (int16_t)now[1]};
+        int32_t status = ctl_data_fixed(r, sel, 4);
+        if (!r->get && status == noErr && focused) {
+            now[0] = sel[0];
+            now[1] = sel[1];
+            txn_backend->selection(d->txn, now, 1);
+        }
+        return status;
+    }
+    }
     switch (r->tag) {
     case kControlEditTextCharCount:
     case kControlEditTextSelectionTag:
