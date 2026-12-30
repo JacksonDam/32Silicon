@@ -10,7 +10,8 @@ Sources in tests/guest/:
                   get -Itests/guest/libdemo
   NAME.xib        an interface file compiled to build/guest/NAME.nib with ibtool
   app_NAME/       a program run from build/guest/app_NAME.app; its resources.txt
-                  becomes Contents/Resources/app_NAME.rsrc, one resource per line:
+                  becomes Contents/Resources/app_NAME.rsrc, its localized.txt
+                  English.lproj/Localized.rsrc, one resource per line:
                   TYPE ID [name]: hex bytes. Each app_NAME/FW.framework/ (sources and a
                   Resources folder) becomes Contents/Frameworks/FW.framework, linked by the app
                   A main.applescript is compiled to Contents/Resources/Scripts/main.scpt
@@ -244,10 +245,12 @@ def build_apps(count):
             f.write('<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict>'
                     '<key>CFBundleExecutable</key><string>%s</string>'
                     '<key>CFBundleIdentifier</key><string>com.example.s32.%s</string>%s</dict></plist>\n' % (name, name, more))
-        spec = os.path.join(path, 'resources.txt')
-        if os.path.exists(spec):
-            with open(os.path.join(bundle, 'Resources', name + '.rsrc'), 'wb') as f:
-                f.write(resource_file(spec))
+        for spec, made in (('resources.txt', name + '.rsrc'), ('localized.txt', 'English.lproj/Localized.rsrc')):
+            spec, made = os.path.join(path, spec), os.path.join(bundle, 'Resources', made)
+            if os.path.exists(spec):
+                os.makedirs(os.path.dirname(made), exist_ok=True)
+                with open(made, 'wb') as f:
+                    f.write(resource_file(spec))
         if os.path.exists(os.path.join(path, 'main.applescript')):
             os.makedirs(os.path.join(bundle, 'Resources', 'Scripts'), exist_ok=True)
             script, source = os.path.join(bundle, 'Resources', 'Scripts', 'main.scpt'), os.path.join(path, 'main.applescript')

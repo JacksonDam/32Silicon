@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "carbon_files.h"
+#include "cf.h"
 #include "objc.h"
 #include "../loader/loader.h"
 #include "../log.h"
@@ -37,6 +38,7 @@ struct rentry {
     int changed;
     int resized;
     uint32_t new_length;
+    int localized;
 };
 
 struct rmap {
@@ -53,6 +55,7 @@ struct rmap {
     struct rmap *below;
     int detached;
     struct rmap *next_detached;
+    int16_t localized;
 };
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
@@ -148,7 +151,7 @@ static void parse_map(struct rmap *m)
 static struct rmap *find_map(int16_t refnum)
 {
     struct rmap *m = top;
-    while (m && m->refnum != refnum) m = m->below;
+    while (m && m->refnum != refnum && (!refnum || m->localized != refnum)) m = m->below;
     for (struct rmap *d = detached_maps; !m && d; d = d->next_detached) {
         if (d->refnum == refnum) m = d;
     }
@@ -224,31 +227,71 @@ static int16_t open_map(const char *path, int resource, int8_t permission, struc
     return noErr;
 }
 
-static void open_application_maps(void)
+static void open_application_maps(void);
+static void ensure_open(void) { pthread_once(&once, open_application_maps); }
+
+/* A bundle's localized resources stand before its plain ones and replace those of the same type and ID; the two files count as one. */
+static void join_maps(struct rmap *m, struct rmap *localized)
 {
-    const char *bundle = s32_guest_bundle_path();
-    const char *exe = loader_process.executable_path;
-    const char *base = exe ? strrchr(exe, '/') : NULL;
-    if (!bundle || !base) return;
-    char path[PATH_MAX];
-    struct rmap *m = NULL;
-    pthread_mutex_lock(&lock);
-    snprintf(path, sizeof(path), "%s/Contents/Resources/%s.rsrc", bundle, base + 1);
-    if (open_map(path, 0, fsRdPerm, &m) == noErr) current = m;
-    if (current) application_refnum = current->refnum;
-    static const char *const localizations[] = {"English", "en", "Base"};
-    for (size_t k = 0; k < sizeof(localizations) / sizeof(localizations[0]); ++k) {
-        snprintf(path, sizeof(path), "%s/Contents/Resources/%s.lproj/%s.rsrc", bundle, localizations[k], base + 1);
-        if (open_map(path, 0, fsRdPerm, &m) == noErr) {
-            current = m;
-            if (!application_refnum) application_refnum = m->refnum;
-            break;
-        }
+    unlink_map(localized);
+    m->bytes = realloc(m->bytes, m->size + localized->size);
+    memcpy(m->bytes + m->size, localized->bytes, localized->size);
+    for (size_t k = 0; k < localized->count; ++k) {
+        localized->entries[k]->offset += (uint32_t)m->size;
+        localized->entries[k]->localized = 1;
     }
-    pthread_mutex_unlock(&lock);
+    size_t changed = localized->count;
+    for (size_t k = 0; k < m->count; ++k) {
+        struct rentry *e = m->entries[k];
+        size_t j = 0;
+        while (j < changed && (localized->entries[j]->type != e->type || localized->entries[j]->id != e->id)) ++j;
+        if (j < changed) free(e);
+        else add_entry(localized, e);
+    }
+    free(m->entries);
+    m->entries = localized->entries;
+    m->count = localized->count;
+    m->room = localized->room;
+    m->size += localized->size;
+    m->localized = localized->refnum;
+    free(localized->bytes);
+    free(localized);
 }
 
-static void ensure_open(void) { pthread_once(&once, open_application_maps); }
+static struct rmap *open_bundle_map(CFBundleRef bundle, struct rmap **localized)
+{
+    char path[PATH_MAX], other[PATH_MAX];
+    int have = cf_bundle_resource_file(bundle, 0, path, sizeof(path)), have_other = cf_bundle_resource_file(bundle, 1, other, sizeof(other));
+    struct rmap *m = NULL, *l = NULL;
+    if (have && open_map(path, 0, fsRdPerm, &m) != noErr) m = NULL;
+    if (have_other && open_map(other, 0, fsRdPerm, &l) != noErr) l = NULL;
+    if (localized) *localized = l;
+    else if (m && l) join_maps(m, l);
+    else if (l) m = l;
+    if (m || l) current = localized && l ? l : m;
+    return m;
+}
+
+int16_t s32_bundle_resources_open(CFBundleRef bundle, int16_t *localized)
+{
+    ensure_open();
+    pthread_mutex_lock(&lock);
+    struct rmap *l = NULL, *m = open_bundle_map(bundle, localized ? &l : NULL);
+    if (localized) *localized = l ? l->refnum : -1;
+    int16_t refnum = m ? m->refnum : -1;
+    pthread_mutex_unlock(&lock);
+    return refnum;
+}
+
+static void open_application_maps(void)
+{
+    CFBundleRef bundle = s32_guest_bundle_path() ? cf_main_bundle() : NULL;
+    if (!bundle) return;
+    pthread_mutex_lock(&lock);
+    struct rmap *m = open_bundle_map(bundle, NULL);
+    if (m) application_refnum = m->refnum;
+    pthread_mutex_unlock(&lock);
+}
 
 const char *s32_resource_map_path(int16_t refnum)
 {
@@ -1028,6 +1071,7 @@ static int16_t close_map(int16_t refnum)
     free(m->entries);
     free(m->bytes);
     s32_fork_close(m->refnum);
+    if (m->localized) s32_fork_close(m->localized);
     free(m);
     return err;
 }
@@ -1139,7 +1183,7 @@ BRIDGE(b_HomeResFile)
     struct rmap *m = NULL;
     struct rentry *e = entry_for_handle(A(c, 0), &m);
     res_error = e ? noErr : resNotFound;
-    R32(c, e ? (uint32_t)(int32_t)m->refnum : (uint32_t)-1);
+    R32(c, e ? (uint32_t)(int32_t)(e->localized ? m->localized : m->refnum) : (uint32_t)-1);
     pthread_mutex_unlock(&lock);
 }
 

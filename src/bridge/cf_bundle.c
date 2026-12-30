@@ -1,3 +1,4 @@
+#include "carbon_files.h"
 #include "cf.h"
 #include "directories.h"
 #include "../loader/loader.h"
@@ -561,14 +562,41 @@ BRIDGE(b_CFBundleGetDataPointerForName) { R32(c, symbol_in(BUNDLE(0), obj(c, 1),
 BRIDGE(b_CFBundleGetFunctionPointersForNames) { symbols_in(c, 0); }
 BRIDGE(b_CFBundleGetDataPointersForNames) { symbols_in(c, 1); }
 
-BRIDGE(b_CFBundleOpenBundleResourceMap) { (void)c; R32(c, (uint32_t)-1); }
-BRIDGE(b_CFBundleCloseBundleResourceMap) { (void)c; }
+/* The plain resource file has the name of the bundle's program, the localized one is Localized.rsrc. */
+int cf_bundle_resource_file(CFBundleRef b, int localized, char *path, size_t size)
+{
+    CFStringRef name = localized ? CFSTR("Localized") : CFBundleGetValueForInfoDictionaryKey(b, kCFBundleExecutableKey);
+    CFURLRef bundle = CFBundleCopyBundleURL(b), url = NULL;
+    CFURLRef stem = name || !bundle ? NULL : CFURLCreateCopyDeletingPathExtension(NULL, bundle);
+    CFStringRef stem_name = stem ? CFURLCopyLastPathComponent(stem) : NULL;
+    if (!name) name = stem_name;
+    if (name && CFGetTypeID(name) == CFStringGetTypeID()) url = CFBundleCopyResourceURL(b, name, CFSTR("rsrc"), NULL);
+    int found = url && CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, (CFIndex)size);
+    if (url) CFRelease(url);
+    if (stem_name) CFRelease(stem_name);
+    if (stem) CFRelease(stem);
+    if (bundle) CFRelease(bundle);
+    return found;
+}
+
+BRIDGE(b_CFBundleOpenBundleResourceMap)
+{
+    CFBundleRef b = BUNDLE(0);
+    R32(c, (uint32_t)(int32_t)(b ? s32_bundle_resources_open(b, NULL) : -1));
+}
+
+BRIDGE(b_CFBundleCloseBundleResourceMap)
+{
+    if ((int16_t)A(c, 1) > 0) s32_resource_file_close((int16_t)A(c, 1));
+}
 
 BRIDGE(b_CFBundleOpenBundleResourceFiles)
 {
-    if (A(c, 1)) gw16(A(c, 1), (uint16_t)-1);
-    if (A(c, 2)) gw16(A(c, 2), (uint16_t)-1);
-    R32(c, (uint32_t)-193);
+    CFBundleRef b = BUNDLE(0);
+    int16_t localized = -1, plain = b ? s32_bundle_resources_open(b, &localized) : -1;
+    if (A(c, 1)) gw16(A(c, 1), (uint16_t)plain);
+    if (A(c, 2)) gw16(A(c, 2), (uint16_t)localized);
+    R32(c, plain < 0 && localized < 0 ? (uint32_t)-193 : 0);
 }
 
 #define CONST_OBJECT(sym) \

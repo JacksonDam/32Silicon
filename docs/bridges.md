@@ -54,7 +54,7 @@ To give a host API a callback that lands in guest code, pass a host trampoline t
 
 - **Guest test programs** go in `tests/guest/`. A C program is `NAME.c`; C++ is `NAME.cc`, built against the guest libstdc++. Each has its expected stdout in `NAME.expected`, and `make test` runs every program on every CPU backend.
 - **Audio:** the runner sets `S32_MUTE=1` and a per-run `S32_AUDIO_CAPTURE`. `tests/guest/audio_check.h` reads the capture back to check what the guest rendered, and the `.stats` file to check that only zeros reached the device.
-- **Bundled programs:** a directory `tests/guest/app_NAME/` is built into `build/guest/app_NAME.app`, for APIs that read from the main bundle. Its `resources.txt` becomes the bundle's `app_NAME.rsrc` resource file, one resource per line: `TYPE ID [name]: hex bytes`, written as stored on disk (big-endian).
+- **Bundled programs:** a directory `tests/guest/app_NAME/` is built into `build/guest/app_NAME.app`, for APIs that read from the main bundle. Its `resources.txt` becomes the bundle's `app_NAME.rsrc` resource file, its `localized.txt` `English.lproj/Localized.rsrc`, one resource per line: `TYPE ID [name]: hex bytes`, written as stored on disk (big-endian).
 - **Prerequisites:** a test whose `NAME.requires` lists bridged names the runtime lacks is reported as skipped, not failed.
 - **Declarations:** modern SDK headers may not declare 32-bit-only APIs; declare the prototypes yourself in the test.
 - **Linking:** the linker binds unknown imports to libSystem. The runtime resolves bridges by name, so that is fine.

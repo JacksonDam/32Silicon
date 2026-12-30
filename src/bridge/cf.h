@@ -59,6 +59,8 @@ void cf_bundle_releasing(const void *object);
 struct gimage *cf_bundle_image(CFBundleRef bundle);
 struct gimage *cf_bundle_load(CFBundleRef bundle);
 void cf_bundle_unload(CFBundleRef bundle);
+int cf_bundle_resource_file(CFBundleRef b, int localized, char *path, size_t size);
+int16_t s32_bundle_resources_open(CFBundleRef bundle, int16_t *localized);
 CFURLRef cf_copy_system_file_url(CFURLRef url);
 CFStringRef cf_current_application(void);
 
