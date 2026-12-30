@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -816,8 +817,73 @@ def check_restore(shop):
     print('restore passed')
 
 
+def app_info(apps):
+    """a file as in Steam's appcache/appinfo"""
+    names, entries, settings = [], b'', b''
+
+    def group(values):
+        data = b''
+        for key, value in values.items():
+            if key not in names:
+                names.append(key)
+            number = struct.pack('<I', names.index(key))
+            if isinstance(value, dict):
+                data += b'\0' + number + group(value)
+            elif isinstance(value, int):
+                data += b'\2' + number + struct.pack('<i', value)
+            else:
+                data += b'\1' + number + value.encode() + b'\0'
+        return data + b'\x08'
+
+    for id, info in apps.items():
+        data = bytes(20) + group({'appinfo': dict(appid=id, **info)})
+        entries += struct.pack('<3I', id, len(settings), len(data)) + bytes(68)
+        settings += data
+    text = b''.join(name.encode() + b'\0' for name in names)
+    header = struct.pack('<9I', 0x0756442a, 1, 0, 256, len(apps), len(entries), len(names), len(text), len(settings))
+    return header + bytes(8) + entries + text + settings
+
+
+def check_launch_folder(shop):
+    """the folder Steam starts a game in is there after patching"""
+    program = shop.build('launch', 'int main(void) { return 0; }\n', room='400')
+    store = shop.root / 'steam/appcache/appinfo'
+    store.mkdir(parents=True)
+
+    def launch(program, folder, system='macos'):
+        return dict(executable=program, workingdir=folder, config=dict(oslist=system))
+
+    def patch(name, id, launches, whole=True):
+        app = shop.app(name, program).parent
+        (app.parents[2] / f'appmanifest_{id}.acf').write_text(
+            f'"AppState"\n{{\n\t"appid"\t\t"{id}"\n\t"name"\t\t"{name}"\n\t"installdir"\t\t"{name}"\n}}\n')
+        config = dict(launch={str(n): entry for n, entry in enumerate(launches)})
+        data = app_info({id + 1: dict(common=dict(name='Another')), id: dict(common=dict(name=name), config=config)})
+        (store / f'appinfo_{id % 256:02x}.vdf').write_bytes(data if whole else data[:-40])
+        (app.parent / 'Kept').mkdir()
+        (app.parent / 'Kept/file.txt').write_text('kept')
+        shop.run(TOOL, '--patch', app)
+        if (app.parent / 'Kept/file.txt').read_text() != 'kept':
+            raise SystemExit('a folder that was there changed')
+        return sorted(str(f.relative_to(app.parent)) for f in app.parent.rglob('*')
+                      if f.is_dir() and '.app' not in str(f.relative_to(app.parent)) and f.name != 'Kept')
+
+    game = 'Contents/MacOS/Game'
+    found = patch('Folders', 700, [
+        launch('Game\\Game.exe', 'Windows', 'windows'), launch('/Folders.app/' + game, 'Start'),
+        launch('./Folders.app', 'Deep\\Inside/'), launch('Folders.app/' + game, 'Kept'), launch('Folders.app', './'),
+        launch('Other.app/' + game, 'Elsewhere'), launch('Folders.app', '../Outside'),
+        launch('Folders.app', 'Missing.app/Contents/MacOS'), dict(executable='Folders.app', config=dict(oslist='macos'))])
+    if found != ['Deep', 'Deep/Inside', 'Start'] or (shop.common / 'Outside').exists() or (shop.common / 'Folders/Missing.app').exists():
+        raise SystemExit(f'folders after patching: {found}')
+    found = patch('Damaged', 900, [launch('Damaged.app/' + game, 'Start')], whole=False)
+    if found:
+        raise SystemExit(f'folders from a damaged file: {found}')
+    print('launch folder passed')
+
+
 def main():
-    checks = [check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_settings, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_settings, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

@@ -165,6 +165,16 @@ enum SteamLibrary {
         return games
     }
 
+    static func appIDs(installedIn folder: String, of steamapps: URL) -> [UInt32] {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: steamapps.path)) ?? []
+        return names.sorted().compactMap { name in
+            guard name.hasPrefix("appmanifest_"), name.hasSuffix(".acf"),
+                  let text = try? String(contentsOf: steamapps.appendingPathComponent(name), encoding: .utf8),
+                  value("installdir", in: text) == folder else { return nil }
+            return value("appid", in: text).flatMap { UInt32($0) }
+        }
+    }
+
     /// Half-Life, Half-Life 2 and the games made from them share a folder.
     private static func title(of folder: String, holding titles: [String]) -> String {
         guard titles.count > 1 else { return titles.first ?? folder }
@@ -360,6 +370,11 @@ enum SteamPatcher {
                     progress("Settings were not carried over: \(error.localizedDescription)")
                 }
             }
+        }
+        do {
+            try SteamLaunchSettings.addMissingFolders(for: app)
+        } catch {
+            progress("Could not add the folder Steam starts the game in: \(error.localizedDescription)")
         }
     }
 
