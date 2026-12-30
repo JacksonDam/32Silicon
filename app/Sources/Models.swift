@@ -23,13 +23,7 @@ final class AppsModel: ObservableObject {
     }
 
     var verdictText: String {
-        switch verdict {
-        case .ready(let treatment)?: return treatment.summary
-        case .native?: return "This app already runs on your Mac, so it doesn't need 32Silicon."
-        case .powerPC?: return "This is a PowerPC app. 32Silicon runs 32-bit Intel apps only."
-        case .unreadable(let reason)?: return reason
-        case nil: return ""
-        }
+        verdict?.text ?? ""
     }
 
     func load(_ url: URL) {

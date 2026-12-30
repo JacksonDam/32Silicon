@@ -24,9 +24,8 @@ enum Exporter {
         try Runtime.check()
         let fileManager = FileManager.default
         guard let info = package.mainInfo else { throw ToolError("\(package.main.lastPathComponent) can't be read.") }
-        guard case .ready(let treatment) = Guest.verdict(for: package.main) else {
-            throw ToolError("\(info.name) doesn't need 32Silicon, or can't run with it.")
-        }
+        let verdict = Guest.verdict(for: package.main)
+        guard case .ready(let treatment) = verdict else { throw ToolError("\(info.name) can't be exported. \(verdict.text)") }
         let staging = output.deletingLastPathComponent()
             .appendingPathComponent(".\(output.deletingPathExtension().lastPathComponent).32silicon-export.app")
         if fileManager.fileExists(atPath: staging.path) { try fileManager.removeItem(at: staging) }

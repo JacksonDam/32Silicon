@@ -37,9 +37,39 @@ enum Verdict: Equatable {
     case native
     case powerPC
     case unreadable(String)
+
+    var text: String {
+        switch self {
+        case .ready(let treatment): return treatment.summary
+        case .native: return "This app already runs on your Mac, so it doesn't need 32Silicon."
+        case .powerPC: return "This is a PowerPC app. 32Silicon runs 32-bit Intel apps only."
+        case .unreadable(let reason): return reason
+        }
+    }
 }
 
 enum Guest {
+    static func otherCode(_ machO: MachOInfo) -> String {
+        machO.architectures.contains(.x86_64)
+            ? "This is a 64-bit Intel app, which Rosetta runs. 32Silicon runs 32-bit Intel apps only."
+            : "It has no 32-bit Intel code."
+    }
+
+    /// Programs and libraries inside an app that were made for PowerPC Macs only, by their paths in the app.
+    static func powerPCParts(of bundle: URL) -> [String] {
+        guard let files = FileManager.default.enumerator(at: bundle, includingPropertiesForKeys: [.isRegularFileKey, .isExecutableKey]) else { return [] }
+        let base = bundle.standardizedFileURL.path + "/"
+        var found: [String] = [], looked = 0
+        for case let file as URL in files where looked < 5000 && found.count < 20 {
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .isExecutableKey]), values.isRegularFile == true,
+                  values.isExecutable == true || file.pathExtension == "dylib" else { continue }
+            looked += 1
+            let path = file.standardizedFileURL.path
+            if MachOFile.isPowerPCOnly(file) { found.append(path.hasPrefix(base) ? String(path.dropFirst(base.count)) : file.lastPathComponent) }
+        }
+        return found.sorted()
+    }
+
     static func verdict(for bundle: URL) -> Verdict {
         guard let info = BundleInfo(bundle) else { return .unreadable("This isn't an app bundle.") }
         if let payload = macProtectPayload(in: bundle) {
@@ -58,7 +88,7 @@ enum Guest {
         }
         if machO.isPowerPCOnly { return .powerPC }
         if machO.runsNatively { return .native }
-        guard machO.isLegacyIntel else { return .unreadable("It has no 32-bit Intel code.") }
+        guard machO.isLegacyIntel else { return .unreadable(otherCode(machO)) }
         if machO.hasValveDRM { return .ready(.valveDRM) }
         if machO.hasSteamStub { return .ready(.steamStub) }
         return .ready(.plain)

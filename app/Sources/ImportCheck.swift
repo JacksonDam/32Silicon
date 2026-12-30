@@ -23,12 +23,20 @@ struct ImportReport {
         let error: String
         let counts: Counts
         let missing: [Missing]
+        let libraries_not_found: [Library]?
+    }
+
+    struct Library: Decodable {
+        let name: String
+        let weak: Bool
     }
 
     var programs: [String] = []
     var bridged = 0
     var missing: [Missing] = []
     var failure: String?
+    var absent: [String] = []
+    var powerPC: [String] = []
 
     var strong: [Missing] { missing.filter { !$0.weak } }
     var weak: [Missing] { missing.filter { $0.weak } }
@@ -47,6 +55,7 @@ struct ImportReport {
                 missing.append(item)
             }
         }
+        for library in result.libraries_not_found ?? [] where !library.weak && !absent.contains(library.name) { absent.append(library.name) }
         missing.sort { ($0.weak ? 1 : 0, $0.name) < ($1.weak ? 1 : 0, $1.name) }
     }
 
@@ -63,6 +72,16 @@ struct ImportReport {
         return "No missing functions"
     }
 
+    /// What the check found besides functions.
+    var remarks: [String] {
+        var text: [String] = []
+        if !absent.isEmpty { text.append("Needs \(absent.count == 1 ? "a library that isn't" : "libraries that aren't") there: " + absent.joined(separator: ", ")) }
+        if !powerPC.isEmpty {
+            text.append("PowerPC only, so the app can't use \(powerPC.count == 1 ? "it" : "them"): " + powerPC.joined(separator: ", "))
+        }
+        return text
+    }
+
     var lines: [String] {
         var text = [headline]
         if checked { text.append("\(Self.count(bridged, "imported function")) provided by 32Silicon") }
@@ -74,7 +93,7 @@ struct ImportReport {
             text.append("\(Self.count(weak.count, "optional function")) not available (weak imports; apps check for these):")
             text += weak.map { "  \($0.name)\($0.kind == "class" ? " (class)" : "")  \($0.libraryName)" }
         }
-        return text
+        return text + remarks
     }
 }
 
@@ -108,6 +127,7 @@ enum ImportChecker {
         } catch {
             report.failure = error.localizedDescription
         }
+        report.powerPC = Guest.powerPCParts(of: bundle)
         return report
     }
 

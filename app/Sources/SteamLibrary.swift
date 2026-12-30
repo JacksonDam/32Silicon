@@ -212,7 +212,7 @@ enum SteamLibrary {
         let saved = FileManager.default.fileExists(atPath: guestImage(for: executable).path)
         if machO.runsNatively { return saved ? .patched : .native }
         if machO.isPowerPCOnly { return .powerPC }
-        guard machO.isLegacyIntel else { return .unsupported("It has no 32-bit Intel code.") }
+        guard machO.isLegacyIntel else { return .unsupported(Guest.otherCode(machO)) }
         if let script = StartScript.find(for: executable, patched: true),
            FileManager.default.isExecutableFile(atPath: script.runtime.path) { return .patched }
         if machO.hasValveDRM { return .unsupported("Uses Steam's DRM outside an app bundle, which 32Silicon can't patch yet") }

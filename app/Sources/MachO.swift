@@ -32,6 +32,8 @@ enum MachOFile {
     private static let cpuARM64: UInt32 = 0x0100_000c
     private static let cpuPPC: UInt32 = 18
     private static let cpuPPC64: UInt32 = 0x0100_0012
+    /// How programs made for Mac OS 9 and early Mac OS X start (CFM, "PEF").
+    private static let codeFragmentStart = Data("Joy!peffpwpc".utf8)
     private static let valveDRMMarker = Data("/src/drm/mach-o/".utf8)
 
     static func inspect(_ url: URL) -> MachOInfo? {
@@ -42,6 +44,10 @@ enum MachOFile {
     static func inspect(_ data: Data) -> MachOInfo? {
         guard data.count >= 28 else { return nil }
         var info = MachOInfo()
+        if data.starts(with: codeFragmentStart) {
+            info.architectures = [.ppc]
+            return info
+        }
         if read32(data, 0, bigEndian: true) == fatMagic {
             let count = Int(read32(data, 4, bigEndian: true))
             guard count > 0, count <= 32, 8 + count * 20 <= data.count else { return nil }
@@ -111,6 +117,20 @@ enum MachOFile {
         let head = handle.readData(ofLength: 4)
         return [fatMagic, magic32, magic64].contains(read32(head, 0, bigEndian: true))
             || [magic32, magic64].contains(read32(head, 0, bigEndian: false))
+    }
+
+    /// The architecture alone: `inspect` reads through a whole program.
+    static func isPowerPCOnly(_ url: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+        defer { handle.closeFile() }
+        let head = handle.readData(ofLength: 4096)
+        guard head.count >= 28, read32(head, 0, bigEndian: false) != magic32 else { return false }
+        if read32(head, 0, bigEndian: true) == fatMagic {
+            let count = Int(read32(head, 4, bigEndian: true))
+            guard count > 0, count <= 32 else { return false }
+            return (0..<count).allSatisfy { [cpuPPC, cpuPPC64].contains(read32(head, 8 + $0 * 20, bigEndian: true)) }
+        }
+        return inspect(head)?.isPowerPCOnly == true
     }
 
     static func hasRoomForSignature(_ slice: Data) -> Bool {

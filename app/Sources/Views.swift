@@ -206,6 +206,12 @@ struct ImportSummary: View {
                 }
                 .font(.caption)
             }
+            ForEach(report.remarks, id: \.self) { remark in
+                Text(remark)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 

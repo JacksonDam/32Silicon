@@ -61,6 +61,10 @@ enum CommandLineTool {
                 var directory: ObjCBool = false
                 if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue,
                    !AppSource.isArchive(url) {
+                    if let machO = MachOFile.inspect(url), !machO.isLegacyIntel {
+                        print("\(url.lastPathComponent): not checked (\(machO.isPowerPCOnly ? "powerpc" : "unreadable: \(Guest.otherCode(machO))"))")
+                        return 0
+                    }
                     print("\(url.lastPathComponent): program")
                     ImportChecker.report(forProgram: url).lines.forEach { print($0) }
                     return 0

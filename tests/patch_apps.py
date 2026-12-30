@@ -932,6 +932,70 @@ def check_missing_names(shop):
     print('names that the check calls missing passed')
 
 
+def check_other_processors(shop):
+    """An app without code for 32-bit Intel Macs is refused with the reason, and PowerPC parts of one that has some are named."""
+    def thin(cpu, kind, order='>', magic=0xfeedface):
+        return struct.pack(order + '7I', magic, cpu, 0, kind, 0, 0, 0).ljust(4096, b'\0')
+
+    def fat(*slices):
+        head = struct.pack('>2I', 0xcafebabe, len(slices))
+        for k, (cpu, data) in enumerate(slices):
+            head += struct.pack('>5I', cpu, 0, 4096 * (k + 1), len(data), 12)
+        return head.ljust(4096, b'\0') + b''.join(data for _, data in slices)
+
+    power, power64, intel64 = 18, 0x01000012, 0x01000007
+    fragment = b'Joy!peffpwpc' + struct.pack('>7I', 1, 0, 0, 0, 0, 0, 0)
+    powerpc = 'This is a PowerPC app. 32Silicon runs 32-bit Intel apps only.'
+    rosetta = 'This is a 64-bit Intel app, which Rosetta runs. 32Silicon runs 32-bit Intel apps only.'
+    programs = {
+        'Panther': (thin(power, 2), 'powerpc', powerpc),
+        'Tiger': (fat((power, thin(power, 2)), (power64, thin(power64, 2, magic=0xfeedfacf))), 'powerpc', powerpc),
+        'Classic': (fragment, 'powerpc', powerpc),
+        'Leopard': (fat((power, thin(power, 2)), (intel64, thin(intel64, 2, '<', 0xfeedfacf))), 'unreadable: ' + rosetta, rosetta),
+        'Text': (b'nothing that runs, only some words', "unreadable: Its program file is missing or isn't a Mac program.",
+                 "Its program file is missing or isn't a Mac program."),
+    }
+    if os.uname().machine != 'arm64':
+        del programs['Leopard']
+    wrong = []
+
+    def expect(what, got, wanted):
+        if got != wanted:
+            wrong.append(f'{what}: {got!r} instead of {wanted!r}')
+
+    for name, (data, verdict, text) in programs.items():
+        program = shop.root / ('program ' + name)
+        program.write_bytes(data)
+        program.chmod(0o755)
+        bundle = shop.app(name, program).parent
+        expect(name, shop.run(TOOL, '--check-app', bundle).strip(), f'{name}.app: not checked ({verdict})')
+        result = subprocess.run([TOOL, '--export', bundle, shop.root / 'Exported.app'], env=shop.env, capture_output=True, text=True)
+        expect(name + ' exported', (result.returncode, result.stderr.strip()), (1, f"{name} can't be exported. {text}"))
+        shutil.rmtree(shop.common / name)
+    loose = shop.root / 'program Classic'
+    result = subprocess.run([TOOL, '--open-archive', loose], env=shop.env, capture_output=True, text=True)
+    expect('loose', (result.returncode, result.stderr.strip()),
+           (1, 'program Classic is a PowerPC program. 32Silicon runs 32-bit Intel apps only.'))
+    expect('loose program', shop.run(TOOL, '--check-app', loose).strip(), 'program Classic: not checked (powerpc)')
+
+    library = shop.build('libmixed.dylib', ANSWER, install_name='@executable_path/../Frameworks/libmixed.dylib')
+    contents = shop.app('Mixed', shop.build('mixed', HELLO, library))
+    for path, data in (('Frameworks/libmixed.dylib', thin(power, 6)), ('Resources/Setup.app/Contents/MacOS/Setup', fragment),
+                       ('Resources/both', fat((power, thin(power, 2)), (7, thin(7, 2, '<'))))):
+        (contents / path).parent.mkdir(parents=True, exist_ok=True)
+        (contents / path).write_bytes(data)
+        (contents / path).chmod(0o755)
+    lines = shop.run(TOOL, '--check-app', contents.parent).splitlines()
+    expect('missing library', [line for line in lines if line.startswith('Needs')],
+           ["Needs a library that isn't there: @executable_path/../Frameworks/libmixed.dylib"])
+    expect('PowerPC parts', lines[-1], "PowerPC only, so the app can't use them: "
+           'Contents/Frameworks/libmixed.dylib, Contents/Resources/Setup.app/Contents/MacOS/Setup')
+    shutil.rmtree(shop.common / 'Mixed')
+    if wrong:
+        raise SystemExit('\n'.join(wrong))
+    print('apps for other processors passed')
+
+
 def check_restore(shop):
     """what a game saves in its patched app, or Steam downloads into it, is in the original after a restore"""
     program = shop.build('restore', 'int main(void) { return 0; }\n', room='400')
@@ -1152,7 +1216,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_installer, check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
