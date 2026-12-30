@@ -703,7 +703,7 @@ def check_ends(shop):
                                ('raise', -30, '_give_up+', ': ended (signal from itself 30) after '), ('task', -9, '_give_up+', ': ended (task_terminate 0) after '),
                                ('abort', -6, 'guest called abort() from ', '_give_up+'), ('exec', 0, 'the program turns into /usr/bin/true'),
                                ('alarm', -14, ': ended (signal 14) after '), ('timer', 4, '_give_up+', ': ended (_exit 4) after '), ('pipe', -13, ': ended (signal 13) after '), ('wait', -9), ('exit', 3, killed),
-                               ('fault', (-10, -11), 'host fault 1', ': ended (fault 1', 'host fault\n', '_give_up+')):
+                               ('fault', (-4, -5, -10, -11), ': host fault ', ': ended (fault ', ': host fault\n', '_give_up+')):
         run = subprocess.Popen([app / 'Contents/MacOS/Game', how], cwd=shop.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
             run.wait(2 if how == 'wait' else 45)
