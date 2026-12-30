@@ -770,7 +770,8 @@ static NSWindow *largest_window(void)
 static void place_bars(NSWindow *game)
 {
     NSRect all = main_display_frame(), p = picture_frame();
-    int on = shield_on && switched && game && (s32_mode_window_spills(game) || (natural_size && !NSContainsRect([game frame], all)));
+    int title = s32_display_strip() > 0 && game && [game styleMask] & NSWindowStyleMaskTitled && NSMaxY([game frame]) > NSMaxY(p) + 0.5; /* beside the camera */
+    int on = shield_on && switched && game && (s32_mode_window_spills(game) || title || (natural_size && !NSContainsRect([game frame], all)));
     NSRect sides[4] = {
         {{NSMinX(all), NSMaxY(p)}, {NSWidth(all), NSMaxY(all) - NSMaxY(p)}},
         {{NSMinX(all), NSMinY(all)}, {NSWidth(all), NSMinY(p) - NSMinY(all)}},
