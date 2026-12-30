@@ -415,7 +415,7 @@ static void main_display_changed(CGDirectDisplayID display, CGDisplayChangeSumma
 {
     __atomic_store_n(&main_display_until, 0, __ATOMIC_RELEASE);
     if (!(flags & kCGDisplayBeginConfigurationFlag) && !s32_headless())
-        dispatch_async(dispatch_get_main_queue(), ^{ read_native_again(); });
+        s32_main_turn(^{ read_native_again(); });
 }
 
 uint32_t s32_main_display_id(void)
@@ -622,7 +622,7 @@ BRIDGE(b_CGDisplaySwitchToMode)
 @implementation S32MenuBarWatch
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context
 {
-    dispatch_async(dispatch_get_main_queue(), ^{ s32_display_check_cover(); });
+    s32_main_turn(^{ s32_display_check_cover(); });
 }
 @end
 

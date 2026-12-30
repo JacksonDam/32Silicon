@@ -5293,7 +5293,7 @@ static void notice_end(struct notice *n)
 {
     NSInteger attention = n->attention;
     free(n);
-    if (attention) dispatch_async(dispatch_get_main_queue(), ^{ [NSApp cancelUserAttentionRequest:attention]; });
+    if (attention) s32_main_turn(^{ [NSApp cancelUserAttentionRequest:attention]; });
 }
 
 static void notice_show(uint32_t rec)
