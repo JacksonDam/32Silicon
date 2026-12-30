@@ -336,11 +336,21 @@ SOURCE_TYPE(T_DATA_ADD) SOURCE_TYPE(T_DATA_OR) SOURCE_TYPE(T_MACH_SEND) SOURCE_T
 SOURCE_TYPE(T_PROC) SOURCE_TYPE(T_READ) SOURCE_TYPE(T_SIGNAL) SOURCE_TYPE(T_TIMER) SOURCE_TYPE(T_VNODE)
 SOURCE_TYPE(T_WRITE) SOURCE_TYPE(T_MEMORY) SOURCE_TYPE(T_REPLACE)
 
-BRIDGE(b_dispatch_async) { dispatch_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work); }
+/* A work item goes to a queue as the block that the system made, which carries what it was made with: a barrier, a class. */
+static dispatch_block_t item_host(uint32_t guest);
+
+BRIDGE(b_dispatch_async)
+{
+    dispatch_block_t item = item_host(A(c, 1));
+    if (item) dispatch_async(from_guest(A(c, 0)), item);
+    else dispatch_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work);
+}
 BRIDGE(b_dispatch_async_f) { dispatch_async_f(from_guest(A(c, 0)), async_function(A(c, 1), A(c, 2)), run_work); }
 BRIDGE(b_dispatch_barrier_async)
 {
-    dispatch_barrier_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work);
+    dispatch_block_t item = item_host(A(c, 1));
+    if (item) dispatch_barrier_async(from_guest(A(c, 0)), item);
+    else dispatch_barrier_async_f(from_guest(A(c, 0)), async_block(A(c, 1)), run_work);
 }
 BRIDGE(b_dispatch_barrier_async_f)
 {
@@ -349,8 +359,10 @@ BRIDGE(b_dispatch_barrier_async_f)
 
 BRIDGE(b_dispatch_sync)
 {
+    dispatch_block_t item = item_host(A(c, 1));
     struct work w = {0, 0, A(c, 1), pthread_main_np()};
-    dispatch_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+    if (item) dispatch_sync(from_guest(A(c, 0)), item);
+    else dispatch_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 BRIDGE(b_dispatch_sync_f)
 {
@@ -359,8 +371,10 @@ BRIDGE(b_dispatch_sync_f)
 }
 BRIDGE(b_dispatch_barrier_sync)
 {
+    dispatch_block_t item = item_host(A(c, 1));
     struct work w = {0, 0, A(c, 1), pthread_main_np()};
-    dispatch_barrier_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
+    if (item) dispatch_barrier_sync(from_guest(A(c, 0)), item);
+    else dispatch_barrier_sync_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 BRIDGE(b_dispatch_barrier_sync_f)
 {
@@ -394,7 +408,9 @@ BRIDGE(b_dispatch_apply_f)
 
 BRIDGE(b_dispatch_after)
 {
-    dispatch_after_f((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_block(A(c, 3)), run_work);
+    dispatch_block_t item = item_host(A(c, 3));
+    if (item) dispatch_after((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), item);
+    else dispatch_after_f((dispatch_time_t)AQ(c, 0), from_guest(A(c, 2)), async_block(A(c, 3)), run_work);
 }
 BRIDGE(b_dispatch_after_f)
 {
@@ -585,7 +601,9 @@ BRIDGE(b_dispatch_group_wait)
 }
 BRIDGE(b_dispatch_group_async)
 {
-    dispatch_group_async_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
+    dispatch_block_t item = item_host(A(c, 2));
+    if (item) dispatch_group_async(from_guest(A(c, 0)), from_guest(A(c, 1)), item);
+    else dispatch_group_async_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
 }
 BRIDGE(b_dispatch_group_async_f)
 {
@@ -593,7 +611,9 @@ BRIDGE(b_dispatch_group_async_f)
 }
 BRIDGE(b_dispatch_group_notify)
 {
-    dispatch_group_notify_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
+    dispatch_block_t item = item_host(A(c, 2));
+    if (item) dispatch_group_notify(from_guest(A(c, 0)), from_guest(A(c, 1)), item);
+    else dispatch_group_notify_f(from_guest(A(c, 0)), from_guest(A(c, 1)), async_block(A(c, 2)), run_work);
 }
 BRIDGE(b_dispatch_group_notify_f)
 {
@@ -728,8 +748,10 @@ BRIDGE(b_dispatch_source_set_timer)
 
 BRIDGE(b_dispatch_async_and_wait)
 {
+    dispatch_block_t item = item_host(A(c, 1));
     struct work w = {0, 0, A(c, 1), pthread_main_np()};
-    dispatch_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
+    if (item) dispatch_async_and_wait(from_guest(A(c, 0)), item);
+    else dispatch_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 BRIDGE(b_dispatch_async_and_wait_f)
 {
@@ -738,8 +760,10 @@ BRIDGE(b_dispatch_async_and_wait_f)
 }
 BRIDGE(b_dispatch_barrier_async_and_wait)
 {
+    dispatch_block_t item = item_host(A(c, 1));
     struct work w = {0, 0, A(c, 1), pthread_main_np()};
-    dispatch_barrier_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
+    if (item) dispatch_barrier_async_and_wait(from_guest(A(c, 0)), item);
+    else dispatch_barrier_async_and_wait_f(from_guest(A(c, 0)), &w, run_work_sync);
 }
 BRIDGE(b_dispatch_barrier_async_and_wait_f)
 {
@@ -748,7 +772,7 @@ BRIDGE(b_dispatch_barrier_async_and_wait_f)
 }
 
 /* Work items. The program gets a block that stands for the host's, found again by its address. Wherever
-   that block runs, on a queue or called, it runs the host's, which knows whether it was cancelled and who waits for it. */
+   that block is called, it runs the host's, which knows whether it was cancelled and who waits for it. */
 struct work_item {
     uint32_t guest;
     dispatch_block_t host;

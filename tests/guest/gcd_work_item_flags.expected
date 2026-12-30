@@ -1,0 +1,8 @@
+dispatch_async: ran 2, alone 1
+dispatch_sync: ran 2, alone 1
+dispatch_after: ran 2, alone 1
+dispatch_group_async: ran 2, alone 1
+dispatch_group_notify: ran 2, alone 1
+dispatch_barrier_async: ran 2, alone 1
+class kept 1
+released before it ran: 1
