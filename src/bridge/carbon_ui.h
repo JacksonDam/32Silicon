@@ -407,6 +407,7 @@ struct live_input {
 int s32_input_held(struct live_input *out);
 uint32_t carbon_live_buttons(void);
 uint32_t carbon_live_modifiers(void);
+void carbon_live_keys(uint8_t keys[16]);
 int carbon_hot_key(uint32_t code, int down, uint32_t modifiers);
 void carbon_input_note_event(uint32_t event);
 int carbon_is_input_event(uint32_t event);

@@ -15,11 +15,6 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 
-static const void *host_cf(uint32_t guest)
-{
-    return guest ? s32_cf_from_guest(guest) : NULL;
-}
-
 static uint32_t guest_cf(const void *host)
 {
     return host ? s32_cf_to_guest(host) : 0;
@@ -105,172 +100,6 @@ BRIDGE(b_IOBSDNameMatching)
     R32(c, guest_cf(dictionary));
 }
 
-static CFDictionaryRef consumed_dictionary(uint32_t guest)
-{
-    CFDictionaryRef dictionary = host_cf(guest);
-    if (dictionary) CFRetain(dictionary);
-    return dictionary;
-}
-
-BRIDGE(b_IOServiceGetMatchingServices)
-{
-    io_iterator_t iterator = 0;
-    kern_return_t r = IOServiceGetMatchingServices(A(c, 0), consumed_dictionary(A(c, 1)), &iterator);
-    if (A(c, 2)) gw32(A(c, 2), iterator);
-    R32(c, (uint32_t)r);
-}
-
-BRIDGE(b_IOServiceGetMatchingService) { R32(c, IOServiceGetMatchingService(A(c, 0), consumed_dictionary(A(c, 1)))); }
-BRIDGE(b_IOIteratorNext) { R32(c, IOIteratorNext(A(c, 0))); }
-BRIDGE(b_IOIteratorReset) { IOIteratorReset(A(c, 0)); }
-BRIDGE(b_IOIteratorIsValid) { R32(c, (uint32_t)IOIteratorIsValid(A(c, 0))); }
-enum { VIRTUAL_DISPLAY = 0x5332d003, VIRTUAL_GPU = 0x5332d103 };
-
-static int virtual_entry(uint32_t object) { return object == VIRTUAL_DISPLAY || object == VIRTUAL_GPU; }
-
-static int virtual_display_wanted(void)
-{
-    static int wanted = -1;
-    if (wanted < 0) {
-        const char *vendor = getenv("S32_GPU_VENDOR");
-        wanted = !vendor || strcmp(vendor, "none") != 0;
-    }
-    return wanted;
-}
-
-uint32_t iokit_display_service(uint32_t display)
-{
-    (void)display;
-    return virtual_display_wanted() ? VIRTUAL_DISPLAY : 0;
-}
-
-static CFDataRef data32(uint32_t value) { return CFDataCreate(NULL, (const UInt8 *)&value, 4); }
-
-static CFDictionaryRef virtual_display, virtual_gpu;
-static pthread_once_t virtual_once = PTHREAD_ONCE_INIT;
-
-static void build_virtual(void)
-{
-    CFMutableDictionaryRef d = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    CFDictionarySetValue(d, CFSTR("IOProviderClass"), CFSTR("IODisplayConnect"));
-    int32_t framebuffer = 1024 * 1024 * 1024;
-    CFNumberRef memory = CFNumberCreate(NULL, kCFNumberSInt32Type, &framebuffer);
-    CFDictionarySetValue(d, CFSTR("IOFBMemorySize"), memory);
-    CFRelease(memory);
-    virtual_display = d;
-    CFMutableDictionaryRef g = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    const char model[] = "AMD Radeon HD 6970M";
-    CFDataRef values[] = {data32(0x030000), data32(0x1002), data32(0x6720), data32(0), data32(0x00b6106b), data32(0x106b),
-                          CFDataCreate(NULL, (const UInt8 *)model, sizeof(model))};
-    CFStringRef keys[] = {CFSTR("class-code"), CFSTR("vendor-id"), CFSTR("device-id"), CFSTR("revision-id"),
-                          CFSTR("subsystem-id"), CFSTR("subsystem-vendor-id"), CFSTR("model")};
-    for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); ++k) {
-        CFDictionarySetValue(g, keys[k], values[k]);
-        CFRelease(values[k]);
-    }
-    int megabytes = 1024;
-    CFNumberRef vram = CFNumberCreate(NULL, kCFNumberIntType, &megabytes);
-    CFDictionarySetValue(g, CFSTR("VRAM,totalMB"), vram);
-    CFRelease(vram);
-    virtual_gpu = g;
-}
-
-static CFDictionaryRef virtual_properties(uint32_t object)
-{
-    pthread_once(&virtual_once, build_virtual);
-    return object == VIRTUAL_GPU ? virtual_gpu : virtual_display;
-}
-
-static const void *virtual_property(uint32_t object, CFStringRef key, int parents)
-{
-    for (; virtual_entry(object); object = object == VIRTUAL_DISPLAY && parents ? VIRTUAL_GPU : 0) {
-        const void *value = CFDictionaryGetValue(virtual_properties(object), key);
-        if (value) return CFRetain(value);
-        if (!parents) break;
-    }
-    return NULL;
-}
-
-BRIDGE(b_IOObjectRelease) { R32(c, virtual_entry(A(c, 0)) ? KERN_SUCCESS : (uint32_t)IOObjectRelease(A(c, 0))); }
-BRIDGE(b_IOObjectRetain) { R32(c, virtual_entry(A(c, 0)) ? KERN_SUCCESS : (uint32_t)IOObjectRetain(A(c, 0))); }
-static const char *virtual_class(uint32_t object) { return object == VIRTUAL_GPU ? "IOPCIDevice" : "IODisplayConnect"; }
-
-BRIDGE(b_IOObjectConformsTo)
-{
-    if (virtual_entry(A(c, 0))) {
-        const char *name = AS(c, 1);
-        R32(c, name && (!strcmp(name, virtual_class(A(c, 0))) || !strcmp(name, "IOService") ||
-                        !strcmp(name, "IORegistryEntry")));
-        return;
-    }
-    R32(c, (uint32_t)IOObjectConformsTo(A(c, 0), AS(c, 1)));
-}
-
-BRIDGE(b_IOObjectGetClass)
-{
-    io_name_t name = "";
-    kern_return_t r = virtual_entry(A(c, 0)) ? KERN_SUCCESS : IOObjectGetClass(A(c, 0), name);
-    if (virtual_entry(A(c, 0))) strlcpy(name, virtual_class(A(c, 0)), sizeof(name));
-    if (A(c, 1)) strlcpy(g2h(A(c, 1)), name, sizeof(io_name_t));
-    R32(c, (uint32_t)r);
-}
-
-BRIDGE(b_IORegistryEntryGetName)
-{
-    io_name_t name = "";
-    kern_return_t r = virtual_entry(A(c, 0)) ? KERN_SUCCESS : IORegistryEntryGetName(A(c, 0), name);
-    if (virtual_entry(A(c, 0))) strlcpy(name, A(c, 0) == VIRTUAL_GPU ? "GFX0" : "display0", sizeof(name));
-    if (A(c, 1)) strlcpy(g2h(A(c, 1)), name, sizeof(io_name_t));
-    R32(c, (uint32_t)r);
-}
-
-BRIDGE(b_IORegistryEntryCreateCFProperty)
-{
-    CFStringRef key = host_cf(A(c, 1));
-    if (virtual_entry(A(c, 0))) {
-        R32(c, key ? guest_cf(virtual_property(A(c, 0), key, 0)) : 0);
-        return;
-    }
-    R32(c, key ? guest_cf(IORegistryEntryCreateCFProperty(A(c, 0), key, kCFAllocatorDefault, A(c, 3))) : 0);
-}
-
-BRIDGE(b_IORegistryEntryCreateCFProperties)
-{
-    CFMutableDictionaryRef properties = NULL;
-    kern_return_t r = virtual_entry(A(c, 0)) ? KERN_SUCCESS
-                                             : IORegistryEntryCreateCFProperties(A(c, 0), &properties, kCFAllocatorDefault, A(c, 3));
-    if (virtual_entry(A(c, 0))) properties = CFDictionaryCreateMutableCopy(NULL, 0, virtual_properties(A(c, 0)));
-    if (A(c, 1)) gw32(A(c, 1), r == KERN_SUCCESS ? guest_cf(properties) : 0);
-    R32(c, (uint32_t)r);
-}
-
-BRIDGE(b_IORegistryEntrySearchCFProperty)
-{
-    CFStringRef key = host_cf(A(c, 2));
-    if (virtual_entry(A(c, 0))) {
-        R32(c, key ? guest_cf(virtual_property(A(c, 0), key, (A(c, 4) & kIORegistryIterateParents) != 0)) : 0);
-        return;
-    }
-    R32(c, key ? guest_cf(IORegistryEntrySearchCFProperty(A(c, 0), AS(c, 1), key, kCFAllocatorDefault, A(c, 4))) : 0);
-}
-
-BRIDGE(b_IORegistryEntryGetParentEntry)
-{
-    io_registry_entry_t parent = 0;
-    kern_return_t r;
-    if (virtual_entry(A(c, 0))) {
-        parent = A(c, 0) == VIRTUAL_DISPLAY
-                     ? VIRTUAL_GPU
-                     : IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("IOPlatformExpertDevice"));
-        r = parent ? KERN_SUCCESS : kIOReturnNoDevice;
-    } else {
-        r = IORegistryEntryGetParentEntry(A(c, 0), AS(c, 1), &parent);
-    }
-    if (A(c, 2)) gw32(A(c, 2), parent);
-    R32(c, (uint32_t)r);
-}
-
-
 struct power_registration {
     uint32_t callback;
     uint32_t refcon;
@@ -351,20 +180,6 @@ static const struct bridge_def defs[] = {
     BFN("_IOServiceMatching", b_IOServiceMatching),
     BFN("_IOServiceNameMatching", b_IOServiceNameMatching),
     BFN("_IOBSDNameMatching", b_IOBSDNameMatching),
-    BFN("_IOServiceGetMatchingServices", b_IOServiceGetMatchingServices),
-    BFN("_IOServiceGetMatchingService", b_IOServiceGetMatchingService),
-    BFN("_IOIteratorNext", b_IOIteratorNext),
-    BFN("_IOIteratorReset", b_IOIteratorReset),
-    BFN("_IOIteratorIsValid", b_IOIteratorIsValid),
-    BFN("_IOObjectRelease", b_IOObjectRelease),
-    BFN("_IOObjectRetain", b_IOObjectRetain),
-    BFN("_IOObjectConformsTo", b_IOObjectConformsTo),
-    BFN("_IOObjectGetClass", b_IOObjectGetClass),
-    BFN("_IORegistryEntryGetName", b_IORegistryEntryGetName),
-    BFN("_IORegistryEntryCreateCFProperty", b_IORegistryEntryCreateCFProperty),
-    BFN("_IORegistryEntryCreateCFProperties", b_IORegistryEntryCreateCFProperties),
-    BFN("_IORegistryEntrySearchCFProperty", b_IORegistryEntrySearchCFProperty),
-    BFN("_IORegistryEntryGetParentEntry", b_IORegistryEntryGetParentEntry),
     BFN("_IORegisterForSystemPower", b_IORegisterForSystemPower),
     BFN("_IODeregisterForSystemPower", b_IODeregisterForSystemPower),
     BFN("_IOAllowPowerChange", b_IOAllowPowerChange),
@@ -381,6 +196,7 @@ static const struct bridge_def defs[] = {
 void bridge_iokit_register(void)
 {
     bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
+    bridge_iokit_registry_register();
     bridge_iohid_register();
     bridge_iohid_plugin_register();
     bridge_forcefeedback_register();

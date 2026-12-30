@@ -4,7 +4,7 @@ open 0
 open: A 2, the button 2, the space bar 2, the mouse by itself 2
 unscheduled from a mode it is not in: A 2, the button 2, the space bar 2, the mouse by itself 2
 unscheduled: A 0, the button 0, the space bar 0, the mouse by itself 0
-scheduled again: A 2, the button 2, the space bar 2, the mouse by itself 0
+scheduled again: A 2, the button 2, the space bar 2, the mouse by itself 2
 close 0
 closed: A 0, the button 0, the space bar 0, the mouse by itself 0
 another manager: A 2, the button 2, the space bar 2, the mouse by itself 0

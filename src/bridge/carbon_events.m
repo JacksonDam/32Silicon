@@ -1756,6 +1756,7 @@ static uint64_t poll_interval = 1;
 
 int s32_event_poll_skip(void)
 {
+    s32_hid_events_taken();
     uint64_t until = __atomic_load_n(&poll_quiet_until, __ATOMIC_RELAXED);
     return until && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until;
 }
@@ -3783,7 +3784,7 @@ BRIDGE(b_GetGlobalMouse)
     }
 }
 
-BRIDGE(b_GetKeys)
+void carbon_live_keys(uint8_t keys[16])
 {
     struct live_input now;
     if (!s32_input_held(&now)) {
@@ -3801,8 +3802,16 @@ BRIDGE(b_GetKeys)
         for (int k = 0; k < 16; ++k) now.keys[k] |= works && k != 6 && k != 7 ? 0 : input.keys[k];
         memcpy(input.keys, noted, sizeof(noted));
     }
-    if (A(c, 0)) memcpy(AP(c, 0), now.keys, 16);
+    memcpy(keys, now.keys, sizeof(now.keys));
 }
+
+BRIDGE(b_GetKeys)
+{
+    uint8_t keys[16];
+    carbon_live_keys(keys);
+    if (A(c, 0)) memcpy(AP(c, 0), keys, sizeof(keys));
+}
+
 BRIDGE(b_RegisterEventHotKey)
 {
     if (!A(c, 6) || !target_for(A(c, 4))) {

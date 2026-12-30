@@ -10,6 +10,7 @@ struct iokit_target {
     uint32_t function;
     uint32_t context;
     struct iokit_target *next;
+    void (*host)(struct iokit_target *target, int kind, CFIndex length); /* instead of the function */
 };
 
 struct iokit_target *iokit_target(uint32_t function, uint32_t context);
@@ -19,14 +20,19 @@ uint32_t iokit_alias(uint64_t host, uint64_t size, uint32_t want, int fixed, int
 void iokit_alias_release(uint32_t start, uint32_t span);
 void iokit_connect_closed(uint32_t connect);
 CFDataRef iokit_serialize(CFTypeRef value);
-int s32_hid_command_tab(uint32_t value); /* whether a value of IOHIDManager is a Tab pressed while Command is down */
 
-int s32_hid_fed_kind(IOHIDDeviceRef device);
-int s32_hid_made_for(IOHIDDeviceRef device, uint32_t page);
-void s32_hid_follow(int on);
-int32_t s32_hid_state(uint32_t page, uint32_t usage, uint64_t *time);
-void s32_iohid_feed(uint32_t page, uint32_t usage, int32_t value);
+/* Entries of the I/O Registry that the runtime makes. */
+struct pad;
+int iokit_made(uint32_t name);
+uint32_t iokit_add_device(struct pad *pad, CFDictionaryRef identity);
+void iokit_device_came(uint32_t service);
+void iokit_device_gone(uint32_t service);
+int iokit_device_is_gone(uint32_t service);
+struct pad *iokit_device_pad(uint32_t service);
+uint32_t iokit_made_interest(uint32_t service, struct iokit_target *target, uint32_t *notification);
+void iokit_post(mach_port_t port);
 
+void bridge_iokit_registry_register(void);
 void bridge_iohid_register(void);
 void bridge_iohid_plugin_register(void);
 void bridge_forcefeedback_register(void);

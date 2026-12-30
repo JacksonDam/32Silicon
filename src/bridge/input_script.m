@@ -392,7 +392,7 @@ void s32_input_hold_button(uint32_t button, int down)
     if (down) held.buttons |= 1u << (button - 1);
     else held.buttons &= ~(1u << (button - 1));
     pthread_mutex_unlock(&held_lock);
-    s32_hid_feed(kHIDPage_Button, button, down != 0);
+    s32_hid_feed_button(button, down != 0);
 }
 
 void s32_input_hold_key(uint32_t code, int down)
@@ -457,8 +457,7 @@ void s32_input_post_mouse(uint32_t kind, uint32_t button, uint32_t modifiers, ui
     delta_h += dx;
     delta_v += dy;
     pthread_mutex_unlock(&delta_lock);
-    if (dx) s32_hid_feed(kHIDPage_GenericDesktop, kHIDUsage_GD_X, (int32_t)dx);
-    if (dy) s32_hid_feed(kHIDPage_GenericDesktop, kHIDUsage_GD_Y, (int32_t)dy);
+    if (dx || dy) s32_hid_feed_moved(dx, dy);
     NSWindow *window = window_under_pointer();
     if (window ? !carbon_target(window) : (s32_cocoa_loop || [NSApp isRunning]) && s32_cgl_fullscreen_contexts()) {
         static const NSEventType types[3][4] = {
@@ -743,9 +742,9 @@ static void perform(const char *action, const char *argument)
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ queue_key(code, 1); });
     } else if (!strcmp(action, "hidkey")) {
         uint32_t usage = (uint32_t)strtoul(argument, NULL, 0);
-        int delivered = s32_iohid_key(usage, 1);
+        int delivered = s32_hid_feed_usage(usage, 1);
         s32_debug("input script: hidkey 0x%x reached %d HID listener%s", usage, delivered, delivered == 1 ? "" : "s");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 12), dispatch_get_main_queue(), ^{ s32_iohid_key(usage, 0); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 12), dispatch_get_main_queue(), ^{ s32_hid_feed_usage(usage, 0); });
     } else if (!strcmp(action, "pad")) {
         char what[32];
         const char *comma = strchr(argument, ',');

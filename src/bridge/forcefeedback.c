@@ -157,7 +157,7 @@ static FFEffectObjectReference effect_arg(struct gcall *c, unsigned i)
 
 BRIDGE(b_FFCreateDevice)
 {
-    if (A(c, 0) && iokit_refuses_devices()) {
+    if (iokit_made(A(c, 0)) || (A(c, 0) && iokit_refuses_devices())) {
         R32(c, (uint32_t)FFERR_NOINTERFACE);
         return;
     }
@@ -175,7 +175,7 @@ BRIDGE(b_FFReleaseDevice)
     R32(c, (uint32_t)r);
 }
 
-BRIDGE(b_FFIsForceFeedback) { R32(c, (uint32_t)FFIsForceFeedback(A(c, 0))); }
+BRIDGE(b_FFIsForceFeedback) { R32(c, (uint32_t)(iokit_made(A(c, 0)) ? FFERR_NOINTERFACE : FFIsForceFeedback(A(c, 0)))); }
 
 BRIDGE(b_FFDeviceCreateEffect)
 {

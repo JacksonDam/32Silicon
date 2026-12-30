@@ -13,10 +13,13 @@
 #include <objc/runtime.h>
 #include <pthread.h>
 
-/* The programs that run here know pads by vendor and product, from tables that end around 2014, and a pad that is not in the
+/* The input devices the runtime makes for programs: a mouse, a keyboard (hid_input.m) and game pads.
+
+   The programs that run here know pads by vendor and product, from tables that end around 2014, and a pad that is not in the
    table does nothing in most of them. A pad made later is therefore shown to every program as the wired Xbox 360 controller of
    the 360Controller driver, which was how Macs had an Xbox pad then: same identity, elements and reports. */
 
+enum { RELATIVE = 4 };
 enum { MOST_PADS = 32, MOST_ELEMENTS = 256, MOST_EVENTS = 1024, MOST_REPORTS = 64, LONGEST_REPORT = 512 };
 
 struct layout {
@@ -52,6 +55,8 @@ struct pad {
     uint8_t host_report[LONGEST_REPORT];
     const struct test_pad *test;
     struct pad_state pressed;
+    int input;
+    uint32_t service;
 };
 
 /* What a program has registered with a manager, with a device or with a queue. As in IOKit, two managers have different devices for
@@ -74,10 +79,10 @@ struct pad_client {
     uint32_t buffer;
     CFIndex buffer_size, depth;
     uint8_t wanted[MOST_ELEMENTS];
+    mach_port_t port;
 };
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
-static pthread_cond_t arrived = PTHREAD_COND_INITIALIZER;
 static struct pad *pads[MOST_PADS];
 static int pad_count;
 static struct pad_client *clients;
@@ -85,10 +90,11 @@ int pads_managers;
 
 static void free_client(struct pad_client *c);
 
-@interface S32PadDevice : NSObject { @public struct pad *pad; struct pad_client *client; NSMutableDictionary *properties; NSObject **elements, **shown; } @end
+@interface S32PadDevice : NSObject { @public struct pad *pad; uint32_t service; struct pad_client *client; NSMutableDictionary *properties; NSObject **elements, **shown; } @end
 @interface S32PadElement : NSObject { @public struct pad_element *element; S32PadDevice *device; NSMutableDictionary *properties; } @end
 @interface S32PadValue : NSObject { @public S32PadElement *element; uint64_t time; NSData *bytes; } @end
 @interface S32PadQueue : NSObject { @public struct pad_client *client; S32PadDevice *device; } @end
+@interface S32PadTransaction : NSObject { @public S32PadDevice *device; uint32_t direction; NSMutableDictionary *values, *defaults; } @end
 
 @implementation S32PadDevice
 - (void)dealloc
@@ -123,6 +129,10 @@ static void free_client(struct pad_client *c);
 }
 @end
 
+@implementation S32PadTransaction
+- (void)dealloc { [device release]; [values release]; [defaults release]; [super dealloc]; }
+@end
+
 static id pad_kind(const void *object, Class kind)
 {
     return object && !cf_is_tagged(object) && [(id)object isKindOfClass:kind] ? (id)object : nil;
@@ -148,6 +158,7 @@ uint32_t pad_type_id(const void *object)
     if (kind == [S32PadElement class]) return (uint32_t)IOHIDElementGetTypeID();
     if (kind == [S32PadValue class]) return (uint32_t)IOHIDValueGetTypeID();
     if (kind == [S32PadQueue class]) return (uint32_t)IOHIDQueueGetTypeID();
+    if (kind == [S32PadTransaction class]) return (uint32_t)IOHIDTransactionGetTypeID();
     return 0;
 }
 
@@ -271,9 +282,11 @@ static uint32_t bits_at(const uint8_t *bytes, uint32_t offset, uint32_t size)
     return v;
 }
 
+static int is_input(const struct pad_element *e) { return e->type <= kIOHIDElementTypeInput_ScanCodes; }
+
 static int in_report(const struct layout *l, const struct pad_element *e, const uint8_t *report, CFIndex length)
 {
-    if (e->type > kIOHIDElementTypeInput_ScanCodes) return 0;
+    if (!is_input(e)) return 0;
     if (l->numbered && report[0] != e->report) return 0;
     return (CFIndex)((e->offset + e->size * e->count + 7) / 8) + (l->numbered != 0) <= length;
 }
@@ -296,13 +309,24 @@ static NSNumber *number(CFTypeRef value)
     return value && CFGetTypeID(value) == CFNumberGetTypeID() ? (NSNumber *)value : nil;
 }
 
+static int gives_usage(const struct pad_element *e)
+{
+    return e->type == kIOHIDElementTypeCollection &&
+           (e->collection == kIOHIDElementCollectionTypeApplication || e->collection == kIOHIDElementCollectionTypePhysical);
+}
+
 static NSDictionary *complete(NSDictionary *identity, const struct layout *l)
 {
     NSMutableDictionary *all = [identity mutableCopy];
     const struct pad_element *top = &l->elements[0];
+    NSMutableArray *pairs = [NSMutableArray array];
+    for (int k = 0; k < l->count; ++k) {
+        NSDictionary *pair = @{ @kIOHIDDeviceUsagePageKey : @(l->elements[k].page), @kIOHIDDeviceUsageKey : @(l->elements[k].usage) };
+        if (gives_usage(&l->elements[k]) && ![pairs containsObject:pair]) [pairs addObject:pair];
+    }
     all[@kIOHIDPrimaryUsagePageKey] = @(top->page);
     all[@kIOHIDPrimaryUsageKey] = @(top->usage);
-    all[@kIOHIDDeviceUsagePairsKey] = @[ @{ @kIOHIDDeviceUsagePageKey : @(top->page), @kIOHIDDeviceUsageKey : @(top->usage) } ];
+    all[@kIOHIDDeviceUsagePairsKey] = pairs;
     all[@kIOHIDMaxInputReportSizeKey] = @(l->longest[0]);
     all[@kIOHIDMaxOutputReportSizeKey] = @(l->longest[1]);
     all[@kIOHIDMaxFeatureReportSizeKey] = @(l->longest[2]);
@@ -490,11 +514,13 @@ static int device_matches(const struct pad *p, NSDictionary *match)
     NSArray *pairs = match[@kIOHIDDeviceUsagePairsKey];
     if (!pairs) pairs = @[ match ];
     if (![pairs isKindOfClass:[NSArray class]]) return 0;
-    const struct pad_element *top = &p->layout.elements[0];
     for (NSDictionary *pair in pairs) {
-        if ([pair isKindOfClass:[NSDictionary class]] && !number_differs(pair, @kIOHIDDeviceUsagePageKey, top->page) &&
-            !number_differs(pair, @kIOHIDDeviceUsageKey, top->usage))
-            return 1;
+        if (![pair isKindOfClass:[NSDictionary class]]) continue;
+        for (NSDictionary *has in p->properties[@kIOHIDDeviceUsagePairsKey]) {
+            if (!number_differs(pair, @kIOHIDDeviceUsagePageKey, [has[@kIOHIDDeviceUsagePageKey] unsignedIntValue]) &&
+                !number_differs(pair, @kIOHIDDeviceUsageKey, [has[@kIOHIDDeviceUsageKey] unsignedIntValue]))
+                return 1;
+        }
     }
     return 0;
 }
@@ -538,6 +564,7 @@ static struct pad_client *new_client(enum pad_client_kind kind, const void *owne
 
 static void signal_client(struct pad_client *c)
 {
+    if (c && c->port) iokit_post(c->port);
     if (!c || !c->source) return;
     CFRunLoopSourceSignal(c->source);
     CFRunLoopWakeUp(c->loop);
@@ -670,15 +697,12 @@ static int manager_wants(const struct pad_client *c, const struct pad *p)
     return 0;
 }
 
-static void add_device(struct pad_client *m, struct pad *p)
+static S32PadDevice *new_device(struct pad *p)
 {
-    if (!manager_wants(m, p)) return;
-    for (S32PadDevice *d in m->devices) {
-        if (d->pad == p && !d->client->gone) return;
-    }
     S32PadDevice *d = [[S32PadDevice alloc] init];
     size_t count = (size_t)p->layout.count;
     d->pad = p;
+    d->service = p->service;
     d->properties = [p->properties mutableCopy];
     d->elements = calloc(count, sizeof(*d->elements));
     d->shown = calloc(count, sizeof(*d->shown));
@@ -689,6 +713,17 @@ static void add_device(struct pad_client *m, struct pad *p)
         d->elements[k] = e;
     }
     d->client = new_client(PAD_DEVICE, d, p);
+    d->client->gone = p->gone;
+    return d;
+}
+
+static void add_device(struct pad_client *m, struct pad *p)
+{
+    if (!manager_wants(m, p)) return;
+    for (S32PadDevice *d in m->devices) {
+        if (d->pad == p && !d->client->gone) return;
+    }
+    S32PadDevice *d = new_device(p);
     d->client->of = m;
     d->client->open = m->open;
     replace_array(&d->client->match_values, m->match_values);
@@ -745,10 +780,13 @@ static void report_came(struct pad *p, const uint8_t *report, CFIndex length)
 {
     if (length <= 0 || length > LONGEST_REPORT) return;
     uint64_t now = mach_absolute_time();
-    NSData *r = [[NSData alloc] initWithBytes:report length:(NSUInteger)length];
+    NSData *r = nil;
     pthread_mutex_lock(&lock);
+    int heard = 0;
     for (struct pad_client *c = clients; c; c = c->next) {
+        heard |= listens(c, p, PAD_VALUE);
         if (!listens(c, p, PAD_REPORT)) continue;
+        if (!r) r = [[NSData alloc] initWithBytes:report length:(NSUInteger)length];
         if ([c->reports count] >= MOST_REPORTS) [c->reports removeObjectAtIndex:0];
         [c->reports addObject:r];
         signal_client(c);
@@ -757,10 +795,10 @@ static void report_came(struct pad *p, const uint8_t *report, CFIndex length)
         struct pad_element *e = &p->layout.elements[k];
         if (!in_report(&p->layout, e, report, length) || e->size * e->count > 32) continue;
         int32_t v = field_value(&p->layout, e, report);
-        if (v == p->values[k]) continue;
+        if (v == p->values[k] && !(v && (e->flags & RELATIVE))) continue;
         p->values[k] = v;
         p->times[k] = now;
-        for (struct pad_client *c = clients; c; c = c->next) {
+        for (struct pad_client *c = heard ? clients : NULL; c; c = c->next) {
             if (!listens(c, p, PAD_VALUE) || !client_wants(c, e)) continue;
             S32PadDevice *d = (S32PadDevice *)(c->kind == PAD_QUEUE ? c->of : c)->owner;
             S32PadValue *value = new_value(d->elements[k], now, (const uint8_t *)&v, element_length(e));
@@ -771,7 +809,6 @@ static void report_came(struct pad *p, const uint8_t *report, CFIndex length)
     }
     memcpy(p->last, report, (size_t)length);
     p->last_length = length;
-    pthread_cond_broadcast(&arrived);
     pthread_mutex_unlock(&lock);
     [r release];
 }
@@ -794,6 +831,9 @@ static void raw_report(struct pad *p, const uint8_t *report, CFIndex length)
 
 static void connect_pad(struct pad *p, int connected)
 {
+    uint32_t left = p->service;
+    if (connected) p->service = iokit_add_device(p, (CFDictionaryRef)p->properties);
+    else iokit_device_gone(left);
     pthread_mutex_lock(&lock);
     p->gone = !connected;
     memset(&p->state, 0, sizeof(p->state));
@@ -806,6 +846,7 @@ static void connect_pad(struct pad *p, int connected)
         signal_client(c->of);
     }
     pthread_mutex_unlock(&lock);
+    if (connected) iokit_device_came(p->service);
 }
 
 static void add_pad(struct pad *p)
@@ -1016,7 +1057,7 @@ CFSetRef pads_copy_devices(struct pad_client *c, CFSetRef host)
 {
     NSMutableSet *all = [[NSMutableSet alloc] init];
     for (id d in (NSSet *)host) {
-        if (!pads_replace((IOHIDDeviceRef)d)) [all addObject:d];
+        if (!pads_hide((IOHIDDeviceRef)d)) [all addObject:d];
     }
     pthread_mutex_lock(&lock);
     for (S32PadDevice *d in c->devices) {
@@ -1049,8 +1090,11 @@ void pad_set_property(const void *device, CFStringRef key, CFTypeRef value)
 
 int pad_conforms(const void *device, uint32_t page, uint32_t usage)
 {
-    const struct pad_element *top = &pad_behind(device)->layout.elements[0];
-    return top->page == page && top->usage == usage;
+    const struct layout *l = &pad_behind(device)->layout;
+    for (int k = 0; k < l->count; ++k) {
+        if (gives_usage(&l->elements[k]) && l->elements[k].page == page && l->elements[k].usage == usage) return 1;
+    }
+    return 0;
 }
 
 CFArrayRef pad_copy_elements(const void *device, CFDictionaryRef matching)
@@ -1077,12 +1121,19 @@ IOReturn pad_get_report(const void *device, uint32_t type, uint32_t report, uint
     return r;
 }
 
+static int belongs(S32PadDevice *d, const void *element)
+{
+    const struct pad_element *e = pad_element_info(element);
+    return ((S32PadElement *)element)->device == d && e->type != kIOHIDElementTypeCollection && e->size * e->count <= 32;
+}
+
 /* Stays valid until the element has another value, as IOKit's does. */
 const void *pad_current_value(const void *device, const void *element)
 {
     S32PadDevice *d = (S32PadDevice *)device;
     const struct pad_element *e = pad_element_info(element);
-    if (((S32PadElement *)element)->device != d || e->type > kIOHIDElementTypeInput_ScanCodes || e->size * e->count > 32) return NULL;
+    if (!belongs(d, element)) return NULL;
+    if (d->pad->input) hid_input_poll();
     pthread_mutex_lock(&lock);
     int k = (int)e->cookie - 1;
     S32PadValue *old = (S32PadValue *)d->shown[k], *now = old;
@@ -1095,6 +1146,27 @@ const void *pad_current_value(const void *device, const void *element)
     pthread_mutex_unlock(&lock);
     [old release];
     return now;
+}
+
+/* The runtime's keyboard has lights to set, which nobody sees. */
+IOReturn pad_set_value(const void *device, const void *element, const void *value)
+{
+    S32PadDevice *d = (S32PadDevice *)device;
+    const struct pad_element *e = pad_element_info(element);
+    if (!d->client->open) return kIOReturnNotOpen;
+    if (!belongs(d, element) || is_input(e)) return kIOReturnBadArgument;
+    if (!d->pad->input) return kIOReturnUnsupported;
+    pthread_mutex_lock(&lock);
+    d->pad->values[e->cookie - 1] = pad_value_integer(value);
+    d->pad->times[e->cookie - 1] = mach_absolute_time();
+    pthread_mutex_unlock(&lock);
+    return kIOReturnSuccess;
+}
+
+const void *pad_element_with(const void *device, uint32_t cookie)
+{
+    S32PadDevice *d = (S32PadDevice *)device;
+    return cookie && cookie <= (uint32_t)d->pad->layout.count ? d->elements[cookie - 1] : NULL;
 }
 
 const void *pad_element_device(const void *element) { return ((S32PadElement *)element)->device; }
@@ -1190,6 +1262,151 @@ double pad_value_scaled(const void *value, uint32_t scale)
     return step ? step * (double)llround(result / step) : result;
 }
 
+static NSDictionary *describe(const struct pad_element *e)
+{
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithDictionary:@{
+        @kIOHIDElementCookieKey : @(e->cookie), @kIOHIDElementTypeKey : @(e->type), @kIOHIDElementUsagePageKey : @(e->page),
+        @kIOHIDElementUsageKey : @(e->usage), @kIOHIDElementReportIDKey : @(e->report)}];
+    if (e->type == kIOHIDElementTypeCollection) {
+        d[@kIOHIDElementCollectionTypeKey] = @(e->collection);
+        return d;
+    }
+    [d addEntriesFromDictionary:@{
+        @kIOHIDElementMinKey : @(e->logical_min), @kIOHIDElementMaxKey : @(e->logical_max),
+        @kIOHIDElementScaledMinKey : @(e->physical_min), @kIOHIDElementScaledMaxKey : @(e->physical_max),
+        @kIOHIDElementSizeKey : @(e->size * e->count), @kIOHIDElementReportSizeKey : @(e->size),
+        @kIOHIDElementReportCountKey : @(e->count), @kIOHIDElementUnitKey : @(e->unit), @kIOHIDElementUnitExponentKey : @(e->unit_exponent),
+        @kIOHIDElementIsArrayKey : @NO, @kIOHIDElementIsRelativeKey : @((BOOL)((e->flags & RELATIVE) != 0)),
+        @kIOHIDElementIsWrappingKey : @((BOOL)(e->flags >> 3 & 1)), @kIOHIDElementIsNonLinearKey : @((BOOL)(e->flags >> 4 & 1)),
+        @kIOHIDElementHasPreferredStateKey : @((BOOL)!(e->flags >> 5 & 1)), @kIOHIDElementHasNullStateKey : @((BOOL)(e->flags >> 6 & 1))}];
+    return d;
+}
+
+CFDictionaryRef pad_element_copy_description(const void *element)
+{
+    return (CFDictionaryRef)[describe(pad_element_info(element)) retain];
+}
+
+static NSArray *described_below(const struct layout *l, int parent)
+{
+    NSMutableArray *all = [NSMutableArray array];
+    for (int k = 0; k < l->count; ++k) {
+        if (l->elements[k].parent != parent) continue;
+        NSMutableDictionary *d = (NSMutableDictionary *)describe(&l->elements[k]);
+        if (l->elements[k].type == kIOHIDElementTypeCollection) d[@kIOHIDElementKey] = described_below(l, k);
+        [all addObject:d];
+    }
+    return all;
+}
+
+/* What the I/O Registry says of the device, its elements in one another among it. */
+CFDictionaryRef pad_copy_registry_properties(struct pad *p)
+{
+    @autoreleasepool {
+        NSMutableDictionary *all = [p->properties mutableCopy];
+        all[@kIOHIDElementKey] = described_below(&p->layout, -1);
+        all[@"HIDDefaultBehavior"] = @"";
+        return (CFDictionaryRef)all;
+    }
+}
+
+/* Transactions */
+
+const void *pad_transaction(const void *object) { return pad_kind(object, [S32PadTransaction class]); }
+
+const void *pad_transaction_create(const void *device, uint32_t direction)
+{
+    S32PadTransaction *t = [[S32PadTransaction alloc] init];
+    t->device = [(S32PadDevice *)device retain];
+    t->direction = direction;
+    t->values = [[NSMutableDictionary alloc] init];
+    t->defaults = [[NSMutableDictionary alloc] init];
+    return t;
+}
+
+const void *pad_transaction_device(const void *transaction) { return ((S32PadTransaction *)transaction)->device; }
+
+uint32_t pad_transaction_direction(const void *transaction, int64_t set)
+{
+    S32PadTransaction *t = (S32PadTransaction *)transaction;
+    if (set >= 0) t->direction = (uint32_t)set;
+    return t->direction;
+}
+
+static NSNumber *in_transaction(S32PadTransaction *t, const void *element)
+{
+    return element && ((S32PadElement *)element)->device == t->device ? @(pad_element_info(element)->cookie) : nil;
+}
+
+void pad_transaction_element(const void *transaction, const void *element, int add)
+{
+    S32PadTransaction *t = (S32PadTransaction *)transaction;
+    NSNumber *cookie = in_transaction(t, element);
+    if (!cookie) return;
+    if (!add) {
+        [t->values removeObjectForKey:cookie];
+        [t->defaults removeObjectForKey:cookie];
+    } else if (!t->values[cookie]) {
+        t->values[cookie] = [NSNull null];
+    }
+}
+
+int pad_transaction_contains(const void *transaction, const void *element)
+{
+    S32PadTransaction *t = (S32PadTransaction *)transaction;
+    NSNumber *cookie = in_transaction(t, element);
+    return cookie && t->values[cookie];
+}
+
+void pad_transaction_set(const void *transaction, const void *element, const void *value, uint32_t options)
+{
+    S32PadTransaction *t = (S32PadTransaction *)transaction;
+    NSNumber *cookie = in_transaction(t, element);
+    if (!cookie || !t->values[cookie]) return;
+    if (options & kIOHIDTransactionOptionDefaultOutputValue) {
+        t->defaults[cookie] = (id)value;
+        return;
+    }
+    const S32PadValue *v = value;
+    S32PadValue *copy = new_value(v->element, v->time, [v->bytes bytes], [v->bytes length]);
+    t->values[cookie] = copy;
+    [copy release];
+}
+
+const void *pad_transaction_get(const void *transaction, const void *element, uint32_t options)
+{
+    S32PadTransaction *t = (S32PadTransaction *)transaction;
+    NSNumber *cookie = in_transaction(t, element);
+    id value = cookie ? (options & kIOHIDTransactionOptionDefaultOutputValue ? t->defaults : t->values)[cookie] : nil;
+    return value == [NSNull null] ? nil : value;
+}
+
+void pad_transaction_clear(const void *transaction)
+{
+    [((S32PadTransaction *)transaction)->values removeAllObjects];
+    [((S32PadTransaction *)transaction)->defaults removeAllObjects];
+}
+
+IOReturn pad_transaction_commit(const void *transaction)
+{
+    S32PadTransaction *t = (S32PadTransaction *)transaction;
+    IOReturn result = kIOReturnSuccess;
+    for (NSNumber *cookie in [t->values allKeys]) {
+        const void *element = pad_element_with(t->device, [cookie unsignedIntValue]);
+        if (t->direction == kIOHIDTransactionDirectionTypeInput) {
+            const void *now = pad_current_value(t->device, element);
+            if (now) t->values[cookie] = (id)now;
+            continue;
+        }
+        id value = t->values[cookie];
+        if (value == [NSNull null]) value = t->defaults[cookie];
+        IOReturn r = value ? pad_set_value(t->device, element, value) : kIOReturnSuccess;
+        if (result == kIOReturnSuccess) result = r;
+    }
+    if (t->direction == kIOHIDTransactionDirectionTypeOutput) pad_transaction_clear(t);
+    return result;
+}
+
 /* Queues */
 
 const void *pad_queue_create(const void *device, CFIndex depth)
@@ -1229,20 +1446,22 @@ void pad_queue_element(struct pad_client *q, const void *element, int add)
     pthread_mutex_unlock(&lock);
 }
 
+void pads_client_port(struct pad_client *c, mach_port_t port)
+{
+    pthread_mutex_lock(&lock);
+    c->port = port;
+    pthread_mutex_unlock(&lock);
+}
+
 int pad_queue_contains(struct pad_client *q, const void *element)
 {
     return of_pad(q, element) && q->wanted[pad_element_info(element)->cookie - 1];
 }
 
-const void *pad_queue_copy_next(struct pad_client *q, double timeout)
+const void *pad_queue_copy_next(struct pad_client *q)
 {
+    if (q->pad->input) hid_input_poll();
     pthread_mutex_lock(&lock);
-    double end = CFAbsoluteTimeGetCurrent() + timeout, left = timeout;
-    while (left > 0 && ![q->values count]) {
-        struct timespec limit = {(time_t)fmin(left, 1e6), (long)(fmod(left, 1) * 1e9)};
-        pthread_cond_timedwait_relative_np(&arrived, &lock, &limit);
-        left = end - CFAbsoluteTimeGetCurrent();
-    }
     S32PadValue *v = take(q->values);
     pthread_mutex_unlock(&lock);
     return v;
@@ -1313,8 +1532,11 @@ static void add_test_pads(const char *names)
 
 static struct pad *test_pad_at(uint32_t index)
 {
+    struct pad *p = NULL;
     pthread_mutex_lock(&lock);
-    struct pad *p = index < (uint32_t)pad_count && pads[index]->test ? pads[index] : NULL;
+    for (int k = 0; k < pad_count && !p; ++k) {
+        if (pads[k]->test && !index--) p = pads[k];
+    }
     pthread_mutex_unlock(&lock);
     return p;
 }
@@ -1419,27 +1641,77 @@ int pads_test_press(const char *what, double seconds)
 
 /* The pads connected to this Mac */
 
-static const char replaced_key;
+static const char family_key, hidden_key;
+typedef id (^asked)(NSString *key);
 
-static int host_number(IOHIDDeviceRef d, const char *key)
+static int host_number(IOHIDDeviceRef d, const char *key) { return [number(IOHIDDeviceGetProperty(d, (CFStringRef)@(key))) intValue]; }
+
+static enum family family_by(asked ask)
 {
-    CFStringRef name = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
-    NSNumber *n = number(IOHIDDeviceGetProperty(d, name));
-    CFRelease(name);
-    return n ? [n intValue] : 0;
+    enum family f = family_of([number((CFTypeRef)ask(@kIOHIDVendorIDKey)) intValue], [number((CFTypeRef)ask(@kIOHIDProductIDKey)) intValue]);
+    return f && [ask(@kIOHIDReportDescriptorKey) isKindOfClass:[NSData class]] ? f : FAMILY_OTHER;
+}
+
+/* Asking IOKit for the elements of a mouse or keyboard brings up macOS's question about the Input Monitoring permission, which
+   the programs here do not need: theirs are the runtime's. So a device is judged by its properties alone. */
+static int guarded_by(asked ask)
+{
+    int typing = [ask(@"RequiresTCCAuthorization") isEqual:@YES], playing = 0;
+    id pairs = ask(@kIOHIDDeviceUsagePairsKey);
+    for (NSDictionary *pair in [pairs isKindOfClass:[NSArray class]] ? pairs : nil) {
+        if (![pair isKindOfClass:[NSDictionary class]] || [pair[@kIOHIDDeviceUsagePageKey] intValue] != kHIDPage_GenericDesktop) continue;
+        int usage = [pair[@kIOHIDDeviceUsageKey] intValue];
+        typing |= usage == kHIDUsage_GD_Mouse || usage == kHIDUsage_GD_Keyboard || usage == kHIDUsage_GD_Keypad;
+        playing |= usage == kHIDUsage_GD_Joystick || usage == kHIDUsage_GD_GamePad || usage == kHIDUsage_GD_MultiAxisController;
+    }
+    return typing && (!playing || iokit_refuses_devices());
+}
+
+static int remembered(IOHIDDeviceRef d, const void *key, int (^find)(asked))
+{
+    NSNumber *known = objc_getAssociatedObject((id)d, key);
+    if (!known) {
+        known = @(find(^(NSString *name) { return (id)IOHIDDeviceGetProperty(d, (CFStringRef)name); }));
+        objc_setAssociatedObject((id)d, key, known, OBJC_ASSOCIATION_RETAIN);
+    }
+    return [known intValue];
 }
 
 static enum family host_family(IOHIDDeviceRef d)
 {
-    NSNumber *known = objc_getAssociatedObject((id)d, &replaced_key);
-    if (!known) {
-        enum family f = family_of(host_number(d, kIOHIDVendorIDKey), host_number(d, kIOHIDProductIDKey));
-        CFTypeRef descriptor = f ? IOHIDDeviceGetProperty(d, CFSTR(kIOHIDReportDescriptorKey)) : NULL;
-        if (!descriptor || CFGetTypeID(descriptor) != CFDataGetTypeID()) f = FAMILY_OTHER;
-        known = @(f);
-        objc_setAssociatedObject((id)d, &replaced_key, known, OBJC_ASSOCIATION_RETAIN);
+    return (enum family)remembered(d, &family_key, ^(asked ask) { return (int)family_by(ask); });
+}
+
+static int translates(void) { return translating() && !iokit_refuses_devices(); }
+
+int pads_hide(IOHIDDeviceRef d)
+{
+    return pads_replace(d) || remembered(d, &hidden_key, ^(asked ask) { return guarded_by(ask); });
+}
+
+int pads_hide_service(io_service_t service)
+{
+    if (!IOObjectConformsTo(service, kIOHIDDeviceKey)) return 0;
+    @autoreleasepool {
+        asked ask = ^(NSString *name) {
+            return [(id)IORegistryEntryCreateCFProperty(service, (CFStringRef)name, NULL, 0) autorelease];
+        };
+        return guarded_by(ask) || (translates() && family_by(ask) != FAMILY_OTHER);
     }
-    return (enum family)[known intValue];
+}
+
+/* A program that goes through the whole registry finds the Mac's devices there too. */
+struct pad *pads_in_place_of(io_service_t service)
+{
+    if (iokit_made(service)) return iokit_device_pad(service);
+    if (!pads_hide_service(service)) return NULL;
+    struct pad *found = NULL;
+    pthread_mutex_lock(&lock);
+    for (int k = 0; k < pad_count && !found; ++k) {
+        if (pads[k]->host && !pads[k]->gone && IOObjectIsEqualTo(IOHIDDeviceGetService(pads[k]->host), service)) found = pads[k];
+    }
+    pthread_mutex_unlock(&lock);
+    return found ? found : hid_input_in_place_of(service);
 }
 
 static void host_report(void *context, IOReturn result, void *sender, IOHIDReportType type, uint32_t report, uint8_t *bytes, CFIndex length)
@@ -1513,9 +1785,49 @@ static void *host_pads(void *manager)
     return NULL;
 }
 
+struct pad *pads_add(const uint8_t *descriptor, size_t length, CFDictionaryRef identity)
+{
+    struct pad *p = new_pad(descriptor, length, (NSDictionary *)identity, FAMILY_OTHER);
+    p->input = 1;
+    add_pad(p);
+    return p;
+}
+
+void pads_report(struct pad *p, const uint8_t *report, CFIndex length) { report_came(p, report, length); }
+
+int pads_listeners(struct pad *p)
+{
+    int n = 0;
+    pthread_mutex_lock(&lock);
+    for (struct pad_client *c = clients; c; c = c->next) n += listens(c, p, PAD_VALUE);
+    pthread_mutex_unlock(&lock);
+    return n;
+}
+
+const void *pad_create_device(struct pad *p)
+{
+    pthread_mutex_lock(&lock);
+    S32PadDevice *d = new_device(p);
+    pthread_mutex_unlock(&lock);
+    return d;
+}
+
+uint32_t pad_service(const void *device)
+{
+    pthread_mutex_lock(&lock);
+    uint32_t service = ((S32PadDevice *)device)->service;
+    pthread_mutex_unlock(&lock);
+    return service;
+}
+
+int pad_is_open(const void *device) { return ((S32PadDevice *)device)->client->open; }
+
+int pad_matches(struct pad *p, CFDictionaryRef match) { return device_matches(p, (NSDictionary *)match); }
+
 static void find_pads(void)
 {
     @autoreleasepool {
+        hid_input_start();
         const char *tests = getenv("S32_TEST_PADS");
         if (tests) add_test_pads(tests);
         if (iokit_refuses_devices() || !translating()) return;
@@ -1540,7 +1852,7 @@ void pads_start(void)
 
 int pads_replace(IOHIDDeviceRef device)
 {
-    return translating() && !iokit_refuses_devices() && host_family(device) != FAMILY_OTHER;
+    return translates() && host_family(device) != FAMILY_OTHER;
 }
 
 /* A program that seizes a pad would also take it from the runtime, which reads it for the program. */

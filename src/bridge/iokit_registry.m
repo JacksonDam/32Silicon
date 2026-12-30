@@ -1,0 +1,765 @@
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+#include "bridge.h"
+#include "cf.h"
+#include "handles.h"
+#include "hid_pads.h"
+#include "iokit.h"
+#include "../log.h"
+
+#import <Foundation/Foundation.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/IOMessage.h>
+#include <pthread.h>
+
+/* The I/O Registry: the host's, and beside it entries of the runtime's. Those are a display with an older graphics card, and the
+   input devices of hid_pads.m, which programs look for as they did for a USB mouse: a HID device whose parents are its USB
+   interface and the USB device. A name of theirs looks like a port's but is in a range where the kernel gives out none. */
+
+enum { FIRST_NAME = 0x53320003, NAME_STEP = 4, MOST_OBJECTS = 1 << 16, SEARCH_DEPTH = 64 };
+enum kind { NOTHING, ENTRY, ITERATOR, NOTIFICATION };
+
+struct object {
+    enum kind kind;
+    uint32_t name, refs;
+    /* an entry */
+    struct object *parent;
+    NSArray *classes;
+    NSString *title, *place;
+    NSDictionary *properties;
+    struct pad *pad;
+    int gone;
+    /* an iterator */
+    NSMutableArray *names;
+    NSUInteger at;
+    /* a notification: an iterator with a match, or a service somebody is interested in */
+    NSDictionary *match;
+    struct iokit_target *target;
+    struct object *service;
+    int leaving, armed;
+    io_iterator_t host;
+};
+
+static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
+static struct object **objects;
+static uint32_t object_count;
+static struct object *display;
+
+static struct object *new_object(enum kind kind)
+{
+    struct object *o = calloc(1, sizeof(*o));
+    uint32_t k = 0;
+    while (k < object_count && objects[k]) ++k;
+    if (k == object_count) {
+        if (k == MOST_OBJECTS || !(objects = realloc(objects, (k + 1) * sizeof(*objects)))) s32_fatal("too many I/O Registry objects");
+        ++object_count;
+    }
+    objects[k] = o;
+    o->kind = kind;
+    o->refs = 1;
+    o->name = FIRST_NAME + k * NAME_STEP;
+    return o;
+}
+
+static struct object *object_named(uint32_t name, enum kind kind)
+{
+    uint32_t k = (name - FIRST_NAME) / NAME_STEP;
+    if (name < FIRST_NAME || (name - FIRST_NAME) % NAME_STEP || k >= object_count || !objects[k]) return NULL;
+    return kind == NOTHING || objects[k]->kind == kind ? objects[k] : NULL;
+}
+
+static struct object *made(uint32_t name, enum kind kind)
+{
+    if (name < FIRST_NAME || name >= FIRST_NAME + (uint32_t)MOST_OBJECTS * NAME_STEP) return NULL;
+    pthread_mutex_lock(&lock);
+    struct object *o = object_named(name, kind);
+    pthread_mutex_unlock(&lock);
+    return o;
+}
+
+int iokit_made(uint32_t name) { return made(name, NOTHING) != NULL; }
+
+static void drop(uint32_t name)
+{
+    pthread_mutex_lock(&lock);
+    struct object *o = object_named(name, NOTHING);
+    if (!o) {
+        pthread_mutex_unlock(&lock);
+        IOObjectRelease(name);
+        return;
+    }
+    if (o->kind == ENTRY || --o->refs) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
+    objects[(name - FIRST_NAME) / NAME_STEP] = NULL;
+    pthread_mutex_unlock(&lock);
+    for (NSNumber *left in o->names) {
+        if ([left unsignedIntValue]) drop([left unsignedIntValue]);
+    }
+    if (o->host) IOObjectRelease(o->host);
+    [o->names release];
+    [o->match release];
+    free(o);
+}
+
+/* The entries */
+
+static struct object *new_entry(struct object *parent, NSString *classes, NSString *title, NSString *place, NSDictionary *properties)
+{
+    struct object *o = new_object(ENTRY);
+    o->parent = parent;
+    o->classes = [[[classes componentsSeparatedByString:@" "] arrayByAddingObjectsFromArray:@[ @"IOService", @"IORegistryEntry", @"OSObject" ]] retain];
+    o->title = [title retain];
+    o->place = [place retain];
+    o->properties = [properties retain];
+    return o;
+}
+
+static NSData *word(uint32_t value) { return [NSData dataWithBytes:&value length:4]; }
+
+static void make_display(void)
+{
+    @autoreleasepool {
+        const char model[] = "AMD Radeon HD 6970M";
+        pthread_mutex_lock(&lock);
+        struct object *card = new_entry(NULL, @"IOPCIDevice", @"GFX0", @"0", @{
+            @"class-code" : word(0x030000), @"vendor-id" : word(0x1002), @"device-id" : word(0x6720), @"revision-id" : word(0),
+            @"subsystem-id" : word(0x00b6106b), @"subsystem-vendor-id" : word(0x106b), @"model" : [NSData dataWithBytes:model length:sizeof(model)],
+            @"VRAM,totalMB" : @1024});
+        display = new_entry(card, @"IODisplayConnect", @"display0", @"0",
+                            @{@"IOProviderClass" : @"IODisplayConnect", @"IOFBMemorySize" : @(1024 * 1024 * 1024)});
+        pthread_mutex_unlock(&lock);
+    }
+}
+
+uint32_t iokit_display_service(uint32_t id)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    static int wanted = -1;
+    (void)id;
+    if (wanted < 0) {
+        const char *vendor = getenv("S32_GPU_VENDOR");
+        wanted = !vendor || strcmp(vendor, "none") != 0;
+    }
+    if (!wanted) return 0;
+    pthread_once(&once, make_display);
+    return display->name;
+}
+
+uint32_t iokit_add_device(struct pad *pad, CFDictionaryRef of)
+{
+    @autoreleasepool {
+        NSDictionary *d = (NSDictionary *)of;
+        NSNumber *vendor = d[@kIOHIDVendorIDKey], *product = d[@kIOHIDProductIDKey], *location = d[@kIOHIDLocationIDKey];
+        NSNumber *version = d[@kIOHIDVersionNumberKey] ?: @0;
+        NSString *title = d[@kIOHIDProductKey] ?: @"Device", *place = [NSString stringWithFormat:@"%x", [location unsignedIntValue]];
+        int usage = [d[@kIOHIDPrimaryUsageKey] intValue], boots = usage == kHIDUsage_GD_Mouse ? 2 : usage == kHIDUsage_GD_Keyboard ? 1 : 0;
+        pthread_mutex_lock(&lock);
+        struct object *device = new_entry(NULL, @"IOUSBDevice IOUSBNub", title, place, @{
+            @"idVendor" : vendor, @"idProduct" : product, @"bcdDevice" : version, @"locationID" : location, @"bNumConfigurations" : @1,
+            @"USB Product Name" : title, @"USB Vendor Name" : d[@kIOHIDManufacturerKey] ?: @"", @"Device Speed" : @0, @"USB Address" : @2,
+            @"bDeviceClass" : @0, @"bDeviceSubClass" : @0, @"bDeviceProtocol" : @0, @"bMaxPacketSize0" : @8});
+        struct object *interface = new_entry(device, @"IOUSBInterface IOUSBNub", @"IOUSBInterface", @"0", @{
+            @"idVendor" : vendor, @"idProduct" : product, @"bcdDevice" : version, @"locationID" : location, @"bConfigurationValue" : @1,
+            @"bInterfaceNumber" : @0, @"bAlternateSetting" : @0, @"bNumEndpoints" : @1, @"bInterfaceClass" : @3,
+            @"bInterfaceSubClass" : @(boots != 0), @"bInterfaceProtocol" : @(boots)});
+        struct object *service = new_entry(interface, @"IOUSBHIDDriver IOUSBHIDDevice IOHIDDevice", @"IOUSBHIDDriver", nil, nil);
+        service->pad = pad;
+        uint32_t name = service->name;
+        pthread_mutex_unlock(&lock);
+        return name;
+    }
+}
+
+struct pad *iokit_device_pad(uint32_t service)
+{
+    struct object *o = made(service, ENTRY);
+    return o ? o->pad : NULL;
+}
+
+int iokit_device_is_gone(uint32_t service)
+{
+    struct object *o = made(service, ENTRY);
+    return o && o->gone;
+}
+
+static NSDictionary *properties_of(struct object *o)
+{
+    if (o->properties || !o->pad) return o->properties;
+    NSDictionary *found = (NSDictionary *)pad_copy_registry_properties(o->pad);
+    NSMutableDictionary *all = [found mutableCopy];
+    all[@"IOClass"] = o->classes[0];
+    all[@"IOProviderClass"] = @"IOUSBInterface";
+    [found release];
+    pthread_mutex_lock(&lock);
+    if (o->properties) [all release];
+    else o->properties = all;
+    pthread_mutex_unlock(&lock);
+    return o->properties;
+}
+
+static CFTypeRef copy_property(struct object *o, CFStringRef key, int parents)
+{
+    for (; o; o = parents ? o->parent : NULL) {
+        CFTypeRef value = (CFTypeRef)properties_of(o)[(NSString *)key];
+        if (value) return CFRetain(value);
+    }
+    return NULL;
+}
+
+/* Matching */
+
+static int is_about_hid(NSDictionary *match)
+{
+    NSString *class = [match isKindOfClass:[NSDictionary class]] ? match[@kIOProviderClassKey] : nil;
+    return [class isKindOfClass:[NSString class]] && [@[ @"IOHIDDevice", @"IOUSBHIDDevice", @"IOUSBHIDDriver" ] containsObject:class];
+}
+
+static int entry_matches(struct object *o, NSDictionary *match)
+{
+    if (!o->pad || o->gone || ![o->classes containsObject:match[@kIOProviderClassKey]]) return 0;
+    if (match[@"IONameMatch"] || match[@"IOParentMatch"] || match[@"IOLocationMatch"] || match[@"IOPathMatch"]) return 0;
+    if (!pad_matches(o->pad, (CFDictionaryRef)match)) return 0;
+    id wanted = match[@kIOPropertyMatchKey];
+    if ([wanted isKindOfClass:[NSDictionary class]]) wanted = @[ wanted ];
+    if (![wanted isKindOfClass:[NSArray class]]) return 1;
+    for (NSDictionary *one in wanted) {
+        NSDictionary *has = properties_of(o);
+        int all = 1;
+        for (NSString *key in one) all &= [has[key] isEqual:one[key]];
+        if (all) return 1;
+    }
+    return 0;
+}
+
+/* Takes what is left of a host iterator and leaves out what macOS keeps for programs with a permission. */
+static int take_from(NSMutableArray *names, io_iterator_t host)
+{
+    int more = 0;
+    for (io_object_t s; (s = IOIteratorNext(host));) {
+        if (pads_hide_service(s)) {
+            IOObjectRelease(s);
+            continue;
+        }
+        [names addObject:@(s)];
+        ++more;
+    }
+    return more;
+}
+
+static void add_matching(NSMutableArray *names, NSDictionary *match)
+{
+    for (uint32_t k = 0; k < object_count; ++k) {
+        if (objects[k] && objects[k]->kind == ENTRY && entry_matches(objects[k], match)) [names addObject:@(objects[k]->name)];
+    }
+}
+
+static struct object *new_iterator(NSMutableArray *names)
+{
+    pthread_mutex_lock(&lock);
+    struct object *o = new_object(ITERATOR);
+    o->names = [names retain];
+    pthread_mutex_unlock(&lock);
+    return o;
+}
+
+static CFDictionaryRef consumed(uint32_t guest)
+{
+    CFDictionaryRef dictionary = guest ? s32_cf_from_guest(guest) : NULL;
+    if (dictionary) CFRetain(dictionary);
+    return dictionary;
+}
+
+static kern_return_t matching_services(mach_port_t port, CFDictionaryRef match, uint32_t *iterator)
+{
+    if (!is_about_hid((NSDictionary *)match)) return IOServiceGetMatchingServices(port, match, iterator);
+    @autoreleasepool {
+        pads_start();
+        NSMutableArray *names = [NSMutableArray array];
+        pthread_mutex_lock(&lock);
+        add_matching(names, (NSDictionary *)match);
+        pthread_mutex_unlock(&lock);
+        io_iterator_t host = 0;
+        kern_return_t r = IOServiceGetMatchingServices(port, match, &host);
+        if (host) {
+            take_from(names, host);
+            IOObjectRelease(host);
+        }
+        if (r != KERN_SUCCESS && ![names count]) return r;
+        *iterator = new_iterator(names)->name;
+        return KERN_SUCCESS;
+    }
+}
+
+static uint32_t next_of(uint32_t iterator)
+{
+    pthread_mutex_lock(&lock);
+    struct object *o = object_named(iterator, NOTHING);
+    if (!o) {
+        pthread_mutex_unlock(&lock);
+        return IOIteratorNext(iterator);
+    }
+    uint32_t next = o->at < [o->names count] ? [o->names[o->at] unsignedIntValue] : 0;
+    if (next) ++o->at;
+    else o->armed = 1;
+    pthread_mutex_unlock(&lock);
+    if (next && !iokit_made(next)) IOObjectRetain(next);
+    return next;
+}
+
+BRIDGE(b_IOServiceGetMatchingServices)
+{
+    uint32_t iterator = 0;
+    kern_return_t r = matching_services(A(c, 0), consumed(A(c, 1)), &iterator);
+    if (A(c, 2)) gw32(A(c, 2), iterator);
+    R32(c, (uint32_t)r);
+}
+
+BRIDGE(b_IOServiceGetMatchingService)
+{
+    CFDictionaryRef match = consumed(A(c, 1));
+    if (!is_about_hid((NSDictionary *)match)) {
+        R32(c, IOServiceGetMatchingService(A(c, 0), match));
+        return;
+    }
+    uint32_t iterator = 0, first = 0;
+    if (matching_services(A(c, 0), match, &iterator) == KERN_SUCCESS) {
+        first = next_of(iterator);
+        drop(iterator);
+    }
+    R32(c, first);
+}
+
+BRIDGE(b_IOIteratorNext) { R32(c, next_of(A(c, 0))); }
+
+BRIDGE(b_IOIteratorReset)
+{
+    struct object *o = made(A(c, 0), NOTHING);
+    if (o) o->at = 0;
+    else IOIteratorReset(A(c, 0));
+}
+
+BRIDGE(b_IOIteratorIsValid) { R32(c, made(A(c, 0), NOTHING) ? 1 : (uint32_t)IOIteratorIsValid(A(c, 0))); }
+
+/* Notifications of the runtime's devices come on the main run loop. */
+
+static void call_matched(uint32_t name)
+{
+    pthread_mutex_lock(&lock);
+    struct object *o = object_named(name, NOTIFICATION);
+    struct iokit_target *t = o && o->armed && o->at < [o->names count] ? o->target : NULL;
+    if (t) o->armed = 0;
+    pthread_mutex_unlock(&lock);
+    if (!t) return;
+    const uint32_t args[2] = {t->context, name};
+    cpu_call(t->function, args, 2);
+}
+
+static void host_matched(void *refcon, io_iterator_t iterator)
+{
+    uint32_t name = (uint32_t)(uintptr_t)refcon;
+    NSMutableArray *names = [NSMutableArray array];
+    take_from(names, iterator);
+    pthread_mutex_lock(&lock);
+    struct object *o = object_named(name, NOTIFICATION);
+    if (o) [o->names addObjectsFromArray:names];
+    pthread_mutex_unlock(&lock);
+    if (o) call_matched(name);
+    else
+        for (NSNumber *n in names) IOObjectRelease([n unsignedIntValue]);
+}
+
+static void matched(void *refcon, io_iterator_t iterator)
+{
+    const struct iokit_target *t = refcon;
+    const uint32_t args[2] = {t->context, iterator};
+    cpu_call(t->function, args, 2);
+}
+
+static void on_main(void (^what)(void))
+{
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, what);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+static void tell(struct object *service, int leaving)
+{
+    uint32_t name = service->name;
+    pthread_mutex_lock(&lock);
+    for (uint32_t k = 0; k < object_count; ++k) {
+        struct object *o = objects[k];
+        if (!o || o->kind != NOTIFICATION) continue;
+        uint32_t to = o->name;
+        struct iokit_target *t = o->target;
+        if (o->service == service && leaving) {
+            on_main(^{
+                const uint32_t args[4] = {t->context, name, kIOMessageServiceIsTerminated, 0};
+                if (made(to, NOTIFICATION)) cpu_call(t->function, args, 4);
+            });
+        } else if (o->match && o->leaving == leaving && entry_matches(service, o->match)) {
+            [o->names addObject:@(name)];
+            on_main(^{ call_matched(to); });
+        }
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+void iokit_device_came(uint32_t name)
+{
+    @autoreleasepool {
+        struct object *o = made(name, ENTRY);
+        if (o) tell(o, 0);
+    }
+}
+
+void iokit_device_gone(uint32_t name)
+{
+    @autoreleasepool {
+        struct object *o = made(name, ENTRY);
+        if (!o || o->gone) return;
+        tell(o, 1);
+        o->gone = 1;
+    }
+}
+
+uint32_t iokit_made_interest(uint32_t service, struct iokit_target *target, uint32_t *notification)
+{
+    struct object *of = made(service, ENTRY);
+    if (!of) return (uint32_t)kIOReturnBadArgument;
+    pthread_mutex_lock(&lock);
+    struct object *o = new_object(NOTIFICATION);
+    o->service = of;
+    o->target = target;
+    *notification = o->name;
+    pthread_mutex_unlock(&lock);
+    return KERN_SUCCESS;
+}
+
+BRIDGE(b_IOServiceAddMatchingNotification)
+{
+    IONotificationPortRef port = A(c, 0) ? handle_host(A(c, 0)) : NULL;
+    struct iokit_target *t = iokit_target(A(c, 3), A(c, 4));
+    CFDictionaryRef match = consumed(A(c, 2));
+    if (!port || !A(c, 1) || !match) {
+        if (match) CFRelease(match);
+        R32(c, (uint32_t)kIOReturnBadArgument);
+        return;
+    }
+    if (!is_about_hid((NSDictionary *)match)) {
+        io_iterator_t iterator = 0;
+        kern_return_t r = IOServiceAddMatchingNotification(port, AS(c, 1), match, t ? matched : NULL, t, &iterator);
+        if (A(c, 5)) gw32(A(c, 5), iterator);
+        R32(c, (uint32_t)r);
+        return;
+    }
+    @autoreleasepool {
+        pads_start();
+        pthread_mutex_lock(&lock);
+        struct object *o = new_object(NOTIFICATION);
+        o->names = [[NSMutableArray alloc] init];
+        o->match = [(NSDictionary *)match copy];
+        o->target = t;
+        o->leaving = !strcmp(AS(c, 1), kIOTerminatedNotification);
+        uint32_t name = o->name;
+        if (!o->leaving) add_matching(o->names, o->match);
+        pthread_mutex_unlock(&lock);
+        io_iterator_t host = 0;
+        kern_return_t r = IOServiceAddMatchingNotification(port, AS(c, 1), match, host_matched, (void *)(uintptr_t)name, &host);
+        if (r != KERN_SUCCESS) {
+            drop(name);
+            name = 0;
+        } else {
+            NSMutableArray *names = [NSMutableArray array];
+            take_from(names, host);
+            pthread_mutex_lock(&lock);
+            o->host = host;
+            [o->names addObjectsFromArray:names];
+            pthread_mutex_unlock(&lock);
+        }
+        if (A(c, 5)) gw32(A(c, 5), name);
+        R32(c, (uint32_t)r);
+    }
+}
+
+/* Objects and entries */
+
+BRIDGE(b_IOObjectRelease)
+{
+    if (made(A(c, 0), NOTHING)) {
+        drop(A(c, 0));
+        R32(c, KERN_SUCCESS);
+        return;
+    }
+    R32(c, (uint32_t)IOObjectRelease(A(c, 0)));
+}
+
+BRIDGE(b_IOObjectRetain)
+{
+    struct object *o = made(A(c, 0), NOTHING);
+    if (o) __atomic_add_fetch(&o->refs, 1, __ATOMIC_RELAXED);
+    R32(c, o ? KERN_SUCCESS : (uint32_t)IOObjectRetain(A(c, 0)));
+}
+
+BRIDGE(b_IOObjectGetRetainCount)
+{
+    struct object *o = made(A(c, 0), NOTHING);
+    R32(c, o ? o->refs : IOObjectGetRetainCount(A(c, 0)));
+}
+
+BRIDGE(b_IOObjectGetUserRetainCount)
+{
+    struct object *o = made(A(c, 0), NOTHING);
+    R32(c, o ? o->refs : IOObjectGetUserRetainCount(A(c, 0)));
+}
+
+BRIDGE(b_IOObjectIsEqualTo)
+{
+    int ours = made(A(c, 0), NOTHING) || made(A(c, 1), NOTHING);
+    R32(c, ours ? A(c, 0) == A(c, 1) : (uint32_t)IOObjectIsEqualTo(A(c, 0), A(c, 1)));
+}
+
+static NSString *class_of(struct object *o)
+{
+    return o->kind == ENTRY ? o->classes[0] : o->names ? @"IOUserIterator" : @"IOServiceMessageUserNotification";
+}
+
+BRIDGE(b_IOObjectConformsTo)
+{
+    struct object *o = made(A(c, 0), NOTHING);
+    if (o) R32(c, A(c, 1) && (o->kind == ENTRY ? [o->classes containsObject:@(AS(c, 1))] : [class_of(o) isEqual:@(AS(c, 1))]));
+    else R32(c, (uint32_t)IOObjectConformsTo(A(c, 0), AS(c, 1)));
+}
+
+static void put_name(struct gcall *c, unsigned to, kern_return_t result, const char *name)
+{
+    if (A(c, to)) strlcpy(g2h(A(c, to)), name, sizeof(io_name_t));
+    R32(c, (uint32_t)result);
+}
+
+BRIDGE(b_IOObjectGetClass)
+{
+    struct object *o = made(A(c, 0), NOTHING);
+    io_name_t name = "";
+    kern_return_t r = o ? KERN_SUCCESS : IOObjectGetClass(A(c, 0), name);
+    put_name(c, 1, r, o ? [class_of(o) UTF8String] : name);
+}
+
+BRIDGE(b_IOObjectCopyClass)
+{
+    struct object *o = made(A(c, 0), NOTHING);
+    R32(c, cf_give(o ? CFRetain((CFStringRef)class_of(o)) : IOObjectCopyClass(A(c, 0))));
+}
+
+BRIDGE(b_IORegistryEntryGetName)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    io_name_t name = "";
+    kern_return_t r = o ? KERN_SUCCESS : IORegistryEntryGetName(A(c, 0), name);
+    put_name(c, 1, r, o ? [o->title UTF8String] : name);
+}
+
+BRIDGE(b_IORegistryEntryGetNameInPlane)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    io_name_t name = "";
+    kern_return_t r = o ? KERN_SUCCESS : IORegistryEntryGetNameInPlane(A(c, 0), AS(c, 1), name);
+    put_name(c, 2, r, o ? [o->title UTF8String] : name);
+}
+
+BRIDGE(b_IORegistryEntryGetLocationInPlane)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    io_name_t name = "";
+    kern_return_t r = !o ? IORegistryEntryGetLocationInPlane(A(c, 0), AS(c, 1), name) : o->place ? KERN_SUCCESS : kIOReturnNotFound;
+    put_name(c, 2, r, o && o->place ? [o->place UTF8String] : name);
+}
+
+static int in_plane(struct gcall *c) { return !A(c, 1) || !strcmp(AS(c, 1), kIOServicePlane); }
+
+static NSString *path_of(struct object *o)
+{
+    NSString *above = o->parent ? path_of(o->parent) : @"IOService:/IOResources/AppleUSBEHCI";
+    return [above stringByAppendingFormat:o->place ? @"/%@@%@" : @"/%@", o->title, o->place];
+}
+
+BRIDGE(b_IORegistryEntryGetPath)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    io_string_t path = "";
+    kern_return_t r = o ? (in_plane(c) ? KERN_SUCCESS : kIOReturnBadArgument) : IORegistryEntryGetPath(A(c, 0), AS(c, 1), path);
+    if (o && in_plane(c)) strlcpy(path, [path_of(o) UTF8String], sizeof(path));
+    if (A(c, 2)) memcpy(AP(c, 2), path, sizeof(path));
+    R32(c, (uint32_t)r);
+}
+
+BRIDGE(b_IORegistryEntryCopyPath)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    R32(c, cf_give(o ? (in_plane(c) ? CFRetain((CFStringRef)path_of(o)) : NULL) : IORegistryEntryCopyPath(A(c, 0), AS(c, 1))));
+}
+
+BRIDGE(b_IORegistryEntryGetRegistryEntryID)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    uint64_t id = o ? UINT64_C(0x100000000) + o->name : 0;
+    kern_return_t r = o ? KERN_SUCCESS : IORegistryEntryGetRegistryEntryID(A(c, 0), &id);
+    if (A(c, 1)) gw64(A(c, 1), id);
+    R32(c, (uint32_t)r);
+}
+
+static CFStringRef key_arg(struct gcall *c, unsigned i) { return A(c, i) ? s32_cf_from_guest(A(c, i)) : NULL; }
+
+BRIDGE(b_IORegistryEntryCreateCFProperty)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    CFStringRef key = key_arg(c, 1);
+    R32(c, !key ? 0 : cf_give(o ? copy_property(o, key, 0) : IORegistryEntryCreateCFProperty(A(c, 0), key, kCFAllocatorDefault, A(c, 3))));
+}
+
+BRIDGE(b_IORegistryEntryCreateCFProperties)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    CFMutableDictionaryRef properties = NULL;
+    kern_return_t r = o ? KERN_SUCCESS : IORegistryEntryCreateCFProperties(A(c, 0), &properties, kCFAllocatorDefault, A(c, 3));
+    if (o) properties = CFDictionaryCreateMutableCopy(NULL, 0, (CFDictionaryRef)properties_of(o));
+    if (A(c, 1)) gw32(A(c, 1), r == KERN_SUCCESS ? cf_give(properties) : 0);
+    R32(c, (uint32_t)r);
+}
+
+BRIDGE(b_IORegistryEntryGetProperty)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    if (!o) {
+        R32(c, (uint32_t)IORegistryEntryGetProperty(A(c, 0), AS(c, 1), AP(c, 2), AP(c, 3)));
+        return;
+    }
+    id value = A(c, 1) ? properties_of(o)[@(AS(c, 1))] : nil;
+    uint32_t number = [value isKindOfClass:[NSNumber class]] ? [value unsignedIntValue] : 0;
+    NSData *bytes = [value isKindOfClass:[NSData class]] ? value : [value isKindOfClass:[NSNumber class]] ? [NSData dataWithBytes:&number length:4] :
+                    [value isKindOfClass:[NSString class]] ? [NSData dataWithBytes:[value UTF8String] length:strlen([value UTF8String]) + 1] : nil;
+    uint32_t room = A(c, 3) ? gr32(A(c, 3)) : 0;
+    if (!bytes || !A(c, 2) || !A(c, 3)) {
+        R32(c, (uint32_t)kIOReturnNotFound);
+        return;
+    }
+    gw32(A(c, 3), (uint32_t)[bytes length]);
+    if ([bytes length] <= room) memcpy(AP(c, 2), [bytes bytes], [bytes length]);
+    R32(c, (uint32_t)([bytes length] <= room ? kIOReturnSuccess : kIOReturnOverrun));
+}
+
+BRIDGE(b_IORegistryEntrySearchCFProperty)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    CFStringRef key = key_arg(c, 2);
+    int parents = (A(c, 4) & kIORegistryIterateParents) != 0;
+    R32(c, !key ? 0 : cf_give(o ? copy_property(o, key, parents)
+                                : IORegistryEntrySearchCFProperty(A(c, 0), AS(c, 1), key, kCFAllocatorDefault, A(c, 4))));
+}
+
+static io_registry_entry_t platform(void) { return IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("IOPlatformExpertDevice")); }
+
+static NSMutableArray *relatives(struct object *o, int parents, int all)
+{
+    NSMutableArray *names = [NSMutableArray array];
+    for (uint32_t k = 0; !parents && k < object_count; ++k) {
+        if (!objects[k] || objects[k]->kind != ENTRY || objects[k]->parent != o) continue;
+        [names addObject:@(objects[k]->name)];
+        if (all) [names addObjectsFromArray:relatives(objects[k], 0, 1)];
+    }
+    for (int depth = 0; parents && o && depth < SEARCH_DEPTH && (all || !depth); ++depth, o = o->parent)
+        [names addObject:@(o->parent ? o->parent->name : platform())];
+    return names;
+}
+
+static void one_relative(struct gcall *c, int parents)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    io_registry_entry_t found = 0;
+    kern_return_t r;
+    if (o) {
+        pthread_mutex_lock(&lock);
+        NSArray *names = in_plane(c) ? relatives(o, parents, 0) : nil;
+        pthread_mutex_unlock(&lock);
+        found = [[names firstObject] unsignedIntValue];
+        r = found ? KERN_SUCCESS : in_plane(c) ? kIOReturnNoDevice : kIOReturnBadArgument;
+    } else {
+        r = parents ? IORegistryEntryGetParentEntry(A(c, 0), AS(c, 1), &found) : IORegistryEntryGetChildEntry(A(c, 0), AS(c, 1), &found);
+    }
+    if (A(c, 2)) gw32(A(c, 2), found);
+    R32(c, (uint32_t)r);
+}
+
+BRIDGE(b_IORegistryEntryGetParentEntry) { one_relative(c, 1); }
+BRIDGE(b_IORegistryEntryGetChildEntry) { one_relative(c, 0); }
+
+static void iterate(struct gcall *c, unsigned out, int parents, int all)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    pthread_mutex_lock(&lock);
+    uint32_t name = o && in_plane(c) ? new_iterator(relatives(o, parents, all))->name : 0;
+    pthread_mutex_unlock(&lock);
+    if (A(c, out)) gw32(A(c, out), name);
+    R32(c, name ? KERN_SUCCESS : (uint32_t)kIOReturnBadArgument);
+}
+
+BRIDGE(b_IORegistryEntryGetParentIterator)
+{
+    if (made(A(c, 0), ENTRY)) iterate(c, 2, 1, 0);
+    else R32(c, (uint32_t)IORegistryEntryGetParentIterator(A(c, 0), AS(c, 1), AP(c, 2)));
+}
+
+BRIDGE(b_IORegistryEntryGetChildIterator)
+{
+    if (made(A(c, 0), ENTRY)) iterate(c, 2, 0, 0);
+    else R32(c, (uint32_t)IORegistryEntryGetChildIterator(A(c, 0), AS(c, 1), AP(c, 2)));
+}
+
+BRIDGE(b_IORegistryEntryCreateIterator)
+{
+    if (made(A(c, 0), ENTRY)) iterate(c, 3, (A(c, 2) & kIORegistryIterateParents) != 0, (A(c, 2) & kIORegistryIterateRecursively) != 0);
+    else R32(c, (uint32_t)IORegistryEntryCreateIterator(A(c, 0), AS(c, 1), A(c, 2), AP(c, 3)));
+}
+
+BRIDGE(b_IORegistryEntryInPlane)
+{
+    R32(c, made(A(c, 0), ENTRY) ? (uint32_t)in_plane(c) : (uint32_t)IORegistryEntryInPlane(A(c, 0), AS(c, 1)));
+}
+
+BRIDGE(b_IOServiceGetBusyState)
+{
+    if (!made(A(c, 0), ENTRY)) {
+        R32(c, (uint32_t)IOServiceGetBusyState(A(c, 0), AP(c, 1)));
+        return;
+    }
+    if (A(c, 1)) gw32(A(c, 1), 0);
+    R32(c, KERN_SUCCESS);
+}
+
+BRIDGE(b_IOServiceWaitQuiet) { R32(c, made(A(c, 0), ENTRY) ? KERN_SUCCESS : (uint32_t)IOServiceWaitQuiet(A(c, 0), AP(c, 1))); }
+
+BRIDGE(b_IOServiceMatchPropertyTable)
+{
+    struct object *o = made(A(c, 0), ENTRY);
+    CFDictionaryRef match = (CFDictionaryRef)key_arg(c, 1);
+    boolean_t matches = 0;
+    kern_return_t r = o ? KERN_SUCCESS : IOServiceMatchPropertyTable(A(c, 0), match, &matches);
+    if (o) matches = is_about_hid((NSDictionary *)match) && entry_matches(o, (NSDictionary *)match);
+    if (A(c, 2)) gw32(A(c, 2), matches);
+    R32(c, (uint32_t)r);
+}
+
+#define D(name) BFN("_" #name, b_##name)
+
+static const struct bridge_def defs[] = {
+    D(IOServiceGetMatchingServices), D(IOServiceGetMatchingService), D(IOServiceAddMatchingNotification), D(IOServiceMatchPropertyTable),
+    D(IOServiceGetBusyState), D(IOServiceWaitQuiet), D(IOIteratorNext), D(IOIteratorReset), D(IOIteratorIsValid), D(IOObjectRelease),
+    D(IOObjectRetain), D(IOObjectGetRetainCount), D(IOObjectGetUserRetainCount), D(IOObjectIsEqualTo), D(IOObjectConformsTo),
+    D(IOObjectGetClass), D(IOObjectCopyClass), D(IORegistryEntryGetName), D(IORegistryEntryGetNameInPlane), D(IORegistryEntryGetLocationInPlane),
+    D(IORegistryEntryGetPath), D(IORegistryEntryCopyPath), D(IORegistryEntryGetRegistryEntryID), D(IORegistryEntryCreateCFProperty),
+    D(IORegistryEntryCreateCFProperties), D(IORegistryEntryGetProperty), D(IORegistryEntrySearchCFProperty), D(IORegistryEntryGetParentEntry),
+    D(IORegistryEntryGetChildEntry), D(IORegistryEntryGetParentIterator), D(IORegistryEntryGetChildIterator), D(IORegistryEntryCreateIterator),
+    D(IORegistryEntryInPlane),
+};
+
+void bridge_iokit_registry_register(void) { bridge_register(defs, sizeof(defs) / sizeof(defs[0])); }

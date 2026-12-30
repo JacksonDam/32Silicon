@@ -33,6 +33,10 @@ BRIDGE(b_not_privileged) { R32(c, (uint32_t)kIOReturnNotPrivileged); }
 
 BRIDGE(b_IOServiceOpen)
 {
+    if (iokit_made(A(c, 0))) {
+        R32(c, (uint32_t)kIOReturnUnsupported);
+        return;
+    }
     if (A(c, 0) && iokit_refuses_devices()) {
         R32(c, (uint32_t)kIOReturnNotPermitted);
         return;
@@ -45,6 +49,10 @@ BRIDGE(b_IOServiceOpen)
 
 BRIDGE(b_IOServiceRequestProbe)
 {
+    if (iokit_made(A(c, 0))) {
+        R32(c, (uint32_t)kIOReturnUnsupported);
+        return;
+    }
     if (A(c, 0) && iokit_refuses_devices()) {
         R32(c, (uint32_t)kIOReturnNotPermitted);
         return;
@@ -392,6 +400,12 @@ BRIDGE(b_IOServiceAddInterestNotification)
     struct iokit_target *t = iokit_target(A(c, 3), A(c, 4));
     if (!port || !t || !A(c, 2)) {
         R32(c, (uint32_t)kIOReturnBadArgument);
+        return;
+    }
+    if (iokit_made(A(c, 1))) {
+        uint32_t made = 0;
+        R32(c, iokit_made_interest(A(c, 1), t, &made));
+        if (A(c, 5)) gw32(A(c, 5), made);
         return;
     }
     io_object_t notification = MACH_PORT_NULL;

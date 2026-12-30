@@ -13,7 +13,7 @@ enum { PAD, MOUSE, KEYBOARD, KINDS };
 static const int usages[KINDS] = {kHIDUsage_GD_GamePad, kHIDUsage_GD_Mouse, kHIDUsage_GD_Keyboard};
 #define OTHER_MODE CFSTR("another mode")
 
-struct record { int devices, found[KINDS], values[KINDS], device_values, let_go; IOHIDDeviceRef mouse; };
+struct record { int devices, found[KINDS], values[KINDS], device_values, let_go; IOHIDDeviceRef mouse; IOHIDManagerRef manager; };
 
 static void device_value(void *context, IOReturn result, void *sender, IOHIDValueRef v) { ++((struct record *)context)->device_values; }
 
@@ -36,7 +36,7 @@ static void value(void *context, IOReturn result, void *sender, IOHIDValueRef v)
     int pad = IOHIDDeviceConformsTo(IOHIDElementGetDevice(e), kHIDPage_GenericDesktop, kHIDUsage_GD_GamePad);
     if (page == kHIDPage_Button && usage == 1) ++r->values[pad ? PAD : MOUSE];
     if (page == kHIDPage_KeyboardOrKeypad && usage == kHIDUsage_KeyboardSpacebar) ++r->values[KEYBOARD];
-    if (r->let_go && r->let_go-- == 1) CFRelease(sender);
+    if (r->let_go && r->let_go-- == 1) CFRelease(r->manager);
 }
 
 static void run(void)
@@ -81,7 +81,7 @@ static CFDictionaryRef kind(int usage)
 static IOHIDManagerRef manager(struct record *r)
 {
     const void *kinds[KINDS] = {kind(usages[PAD]), kind(usages[MOUSE]), kind(usages[KEYBOARD])};
-    IOHIDManagerRef m = IOHIDManagerCreate(NULL, 0);
+    IOHIDManagerRef m = r->manager = IOHIDManagerCreate(NULL, 0);
     IOHIDManagerSetDeviceMatchingMultiple(m, CFArrayCreate(NULL, kinds, KINDS, &kCFTypeArrayCallBacks));
     IOHIDManagerRegisterDeviceMatchingCallback(m, found, r);
     IOHIDManagerRegisterInputValueCallback(m, value, r);

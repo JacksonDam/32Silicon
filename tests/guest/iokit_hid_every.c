@@ -174,6 +174,7 @@ int main(void)
     mouse(kCGEventLeftMouseDown, 140, 100);
     mouse(kCGEventLeftMouseUp, 140, 100);
     printf("a click through a manager: %d from the right device, %d from others\n", told[0], told[1]);
+    IOHIDManagerRegisterInputValueCallback(m, NULL, (void *)kHIDUsage_GD_Mouse);
     IOHIDManagerUnscheduleFromRunLoop(m, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode);
     IOHIDManagerClose(m, 0);
     told[0] = told[1] = 0;

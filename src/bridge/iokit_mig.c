@@ -59,7 +59,7 @@ BRIDGE(m_not_privileged) { R32(c, (uint32_t)kIOReturnNotPrivileged); }
 static int alive(uint32_t port)
 {
     mach_port_type_t type = 0;
-    return port == iokit_display_service(0) || (port && mach_port_type(mach_task_self(), port, &type) == KERN_SUCCESS);
+    return iokit_made(port) || (port && mach_port_type(mach_task_self(), port, &type) == KERN_SUCCESS);
 }
 
 #define NEEDS_PORT(c)                      \
@@ -85,27 +85,27 @@ BRIDGE(m_object_conforms_to)
 BRIDGE(m_object_get_retain_count)
 {
     NEEDS_PORT(c)
-    if (A(c, 1)) gw32(A(c, 1), IOObjectGetRetainCount(A(c, 0)));
+    if (A(c, 1)) gw32(A(c, 1), call("_IOObjectGetRetainCount", c->args, 1));
     R32(c, KERN_SUCCESS);
 }
 
 BRIDGE(m_iterator_next)
 {
     NEEDS_PORT(c)
-    answer(c, 1, IOIteratorNext(A(c, 0)), kIOReturnNoDevice);
+    answer(c, 1, call("_IOIteratorNext", c->args, 1), kIOReturnNoDevice);
 }
 
 BRIDGE(m_iterator_reset)
 {
     NEEDS_PORT(c)
-    IOIteratorReset(A(c, 0));
+    call("_IOIteratorReset", c->args, 1);
     R32(c, KERN_SUCCESS);
 }
 
 BRIDGE(m_iterator_is_valid)
 {
     NEEDS_PORT(c)
-    if (A(c, 1)) gw32(A(c, 1), IOIteratorIsValid(A(c, 0)));
+    if (A(c, 1)) gw32(A(c, 1), call("_IOIteratorIsValid", c->args, 1));
     R32(c, KERN_SUCCESS);
 }
 
@@ -115,7 +115,7 @@ BRIDGE(m_registry_get_root_entry) { answer(c, 1, IORegistryGetRootEntry(A(c, 0))
 BRIDGE(m_registry_entry_in_plane)
 {
     NEEDS_PORT(c)
-    if (A(c, 2)) gw32(A(c, 2), IORegistryEntryInPlane(A(c, 0), AS(c, 1)));
+    if (A(c, 2)) gw32(A(c, 2), call("_IORegistryEntryInPlane", c->args, 2));
     R32(c, KERN_SUCCESS);
 }
 

@@ -161,7 +161,6 @@ const struct s32_host s32_host_table = {
     .display_mode = s32_display_mode,
     .display_native = s32_display_native,
     .display_switch = s32_display_switch,
-    .hid_command_tab = s32_hid_command_tab,
     .gl_drawn = s32_gl_drawn,
     .gl_leaves = bridge_gl_leaves,
     .gl_leaf_count = &bridge_gl_leaf_count,
