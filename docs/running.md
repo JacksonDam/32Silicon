@@ -29,7 +29,7 @@ build/arm64/32silicon "Some App.app"                          # runs the bundle'
 | `S32_UNBRIDGE=name,name` | Treat these bridged functions (with their leading underscore) as unimplemented, so tests can exercise the fail-soft path |
 | `S32_TRACE=1` | Trace every instruction (interpreter only) |
 | `S32_GAME_FIXES=0` | Turn off the game fixes (see [Game fixes](game-fixes.md)) |
-| `S32_EXIT_BACKTRACE=1` | Print the guest backtrace when the program calls `_exit` with a nonzero status |
+| `S32_EXIT_BACKTRACE=1` | Print the guest backtrace when the program ends with a nonzero status, and a crash report for exceptions that go to its handler |
 | `S32_JIT=0` | Turn off the arm64 block translator and run all guest code on the interpreter. `S32_TRACE` turns it off too |
 | `S32_JIT_NATIVE_RET=0` | Translate guest calls and returns as plain branches through the return table instead of host `bl`/`ret` pairs |
 | `S32_ORDER=0` | Make translated guest loads and stores plain arm64 accesses, which other threads may see out of order; for measuring what x86's ordering costs |

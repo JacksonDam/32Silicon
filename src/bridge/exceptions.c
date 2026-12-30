@@ -1,6 +1,7 @@
 /* Mach exceptions. The program's ports hear of the faults of its 32-bit code, from here: the system would tell them about
    the translator's. */
 #include "bridge.h"
+#include "../cpu/backend.h"
 #include "../log.h"
 
 #include <mach/mach.h>
@@ -252,6 +253,7 @@ int s32_exception_raise(struct gthread *t, struct cpu_fault *f, struct cpu_state
     uint32_t codes[2];
     int type;
     if (!__atomic_load_n(&used, __ATOMIC_ACQUIRE) || !(type = kind_of(f, codes))) return 0;
+    if (getenv("S32_EXIT_BACKTRACE")) cpu_report_crash("exception", s->eip, s->regs, s->eflags, f->addr);
     struct port ports[2] = {{0}};
     pthread_mutex_lock(&lock);
     if (t->exception_ports) ports[0] = t->exception_ports->of[type];

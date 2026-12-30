@@ -66,6 +66,7 @@ static pthread_mutex_t exit_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
 static void note_exit(const char *how, int status)
 {
+    if (status && getenv("S32_EXIT_BACKTRACE")) cpu_report_current(how);
     s32_record_exit(how, status);
 }
 
@@ -108,7 +109,6 @@ BRIDGE(b_exit) { guest_exit((int)A(c, 0)); }
 
 BRIDGE(b__exit)
 {
-    if (A(c, 0) && getenv("S32_EXIT_BACKTRACE")) cpu_report_current("_exit()");
     note_exit("_exit", (int)A(c, 0));
     s32_record_write();
     _exit((int)A(c, 0));
