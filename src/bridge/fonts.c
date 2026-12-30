@@ -1217,6 +1217,21 @@ static CFDataRef copy_table(CTFontRef font, uint32_t tag)
     return old ? old : table;
 }
 
+BRIDGE(b_CTFontCopyTable)
+{
+    CTFontRef font = (CTFontRef)s32_cf_from_guest(A(c, 0));
+    R32(c, s32_cf_to_guest(!font ? NULL : A(c, 1) == 'cmap' ? copy_table(font, 'cmap') : CTFontCopyTable(font, A(c, 1), A(c, 2))));
+}
+
+BRIDGE(b_CGFontCopyTableForTag)
+{
+    CGFontRef font = (CGFontRef)s32_cf_from_guest(A(c, 0));
+    CFDataRef table = font ? CGFontCopyTableForTag(font, A(c, 1)) : NULL;
+    CFDataRef old = A(c, 1) == 'cmap' ? s32_old_cmap(table) : NULL;
+    if (old) CFRelease(table);
+    R32(c, s32_cf_to_guest(old ? old : table));
+}
+
 BRIDGE(b_FMGetFontTable)
 {
     uint32_t tag = A(c, 1), offset = A(c, 2), length = A(c, 3), buffer = A(c, 4), actual = A(c, 5);
@@ -1714,6 +1729,8 @@ static const struct bridge_def defs[] = {
     BFN("_FMDisposeFontFamilyInstanceIterator", b_FMDisposeFontFamilyInstanceIterator),
     BFN("_FMGetNextFontFamilyInstance", b_FMGetNextFontFamilyInstance),
     BFN("_FMGetFontFormat", b_FMGetFontFormat),
+    BFN("_CTFontCopyTable", b_CTFontCopyTable),
+    BFN("_CGFontCopyTableForTag", b_CGFontCopyTableForTag),
     BFN("_FMGetFontTable", b_FMGetFontTable),
     BFN("_FMGetFontTableDirectory", b_FMGetFontTableDirectory),
     BFN("_FMGetGeneration", b_FMGetGeneration),

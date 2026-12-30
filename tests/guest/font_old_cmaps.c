@@ -96,6 +96,11 @@ int main(void)
     unsigned char *cmap = calloc(1, size + 4);
     printf("table %d\n", (int)ATSFontGetTable(ats, 'cmap', 0, size, cmap, &size));
     check_cmap("the table", cmap, want);
+    CFDataRef table = CTFontCopyTable(font, 'cmap', kCTFontTableOptionNoOptions);
+    check_cmap("CTFontCopyTable", CFDataGetBytePtr(table), want);
+    CGFontRef graphics = CGFontCreateWithFontName(CFSTR("Geneva"));
+    table = CGFontCopyTableForTag(graphics, 'cmap');
+    check_cmap("CGFontCopyTableForTag", CFDataGetBytePtr(table), want);
     ByteCount all = 0;
     ATSFontGetTableDirectory(ats, 0, NULL, &all);
     unsigned char *directory = calloc(1, all);
