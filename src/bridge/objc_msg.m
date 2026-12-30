@@ -3082,7 +3082,7 @@ static int repeated_activation(SEL sel, uintptr_t note)
 static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
                                 uintptr_t a4, uintptr_t a5)
 {
-    if (repeated_activation(_cmd, a0)) return 0;
+    if (repeated_activation(_cmd, a0) || s32_nsopengl_hold(self, _cmd)) return 0;
     uint32_t gself = 0;
     struct gmethod *m = guest_method_for(self, _cmd, &gself);
     if (!m) {

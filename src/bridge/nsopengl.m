@@ -203,21 +203,15 @@ static void watch_view(NSOpenGLContext *context, NSView *view)
 
 /* What AppKit does inside setView: when a context reaches an OpenGL view: the view's prepareOpenGL, once for each context,
    and its reshape, both with that context current. */
-static void tell_view(NSOpenGLContext *context, NSView *view)
+static void tell(NSOpenGLContext *context, NSOpenGLView *view, int prepare, int reshape)
 {
-    if (objc_getAssociatedObject(context, &told_view) == view) return;
-    objc_setAssociatedObject(context, &told_view, view, OBJC_ASSOCIATION_ASSIGN);
-    if (![view isKindOfClass:[NSOpenGLView class]]) return;
     NSOpenGLContext *before = [[NSOpenGLContext currentContext] retain];
     CGLContextObj plain = before ? NULL : CGLGetCurrentContext();
     [context retain];
     [view retain];
     [context makeCurrentContext];
-    if (!objc_getAssociatedObject(context, &prepared)) {
-        objc_setAssociatedObject(context, &prepared, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [(NSOpenGLView *)view prepareOpenGL];
-    }
-    [(NSOpenGLView *)view reshape];
+    if (prepare) [view prepareOpenGL];
+    if (reshape) [view reshape];
     if (before) [before makeCurrentContext];
     else {
         s32_gl_changed();
@@ -228,6 +222,53 @@ static void tell_view(NSOpenGLContext *context, NSView *view)
     [before release];
     [view release];
     [context release];
+}
+
+static void tell_view(NSOpenGLContext *context, NSView *view)
+{
+    if (objc_getAssociatedObject(context, &told_view) == view) return;
+    objc_setAssociatedObject(context, &told_view, view, OBJC_ASSOCIATION_ASSIGN);
+    if (![view isKindOfClass:[NSOpenGLView class]]) return;
+    int first = !objc_getAssociatedObject(context, &prepared);
+    if (first) objc_setAssociatedObject(context, &prepared, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    tell(context, (NSOpenGLView *)view, first, 1);
+}
+
+/* A program may start all of itself in prepareOpenGL, event loop included. */
+static int prepares(id view)
+{
+    SEL sel = @selector(prepareOpenGL);
+    return [view isKindOfClass:[NSOpenGLView class]] &&
+           class_getMethodImplementation(object_getClass(view), sel) != class_getMethodImplementation([NSOpenGLView class], sel);
+}
+
+/* AppKit holds the screen while it is in its setView:, so no window of the program would appear. The view is told afterwards. */
+struct held {
+    NSView *view;
+    int prepare, reshape;
+};
+static struct held held;
+
+int s32_nsopengl_hold(id view, SEL sel)
+{
+    if (!held.view || view != held.view || !pthread_main_np()) return 0;
+    if (sel == @selector(prepareOpenGL)) held.prepare = 1;
+    else if (sel == @selector(reshape)) held.reshape = 1;
+    else return 0;
+    return 1;
+}
+
+static struct held set_view_quietly(id self, SEL _cmd, NSView *view)
+{
+    struct held outer = held, now;
+    held = (struct held){prepares(view) ? view : nil, 0, 0};
+    @try {
+        original_set_view(self, _cmd, view);
+    } @finally {
+        now = held;
+        held = outer;
+    }
+    return now;
 }
 
 static char contexts_in_view;
@@ -338,10 +379,11 @@ static void replacement_set_view(id self, SEL _cmd, NSView *view)
         on_main(^{
             NSView *before = original_view(self, @selector(view));
             default_resolution(view);
-            original_set_view(self, _cmd, view);
+            struct held told = set_view_quietly(self, _cmd, view);
             note_drawn_view(self, before, view);
             watch_view(self, s32_cgl_is_fullscreen([(NSOpenGLContext *)self CGLContextObj]) ? nil : view);
             note_view_size(self, view);
+            if (told.prepare || told.reshape) tell(self, (NSOpenGLView *)view, told.prepare, told.reshape);
         });
         return;
     }
@@ -428,17 +470,10 @@ static id replacement_view_context(id self, SEL _cmd)
     return context;
 }
 
-/* A program may start all of itself in prepareOpenGL, event loop included. Up to 10.13 a window displayed its views as it was
-   ordered in, or in a run loop observer of its alone. Now they are displayed inside a commit, where no other window appears. */
+/* Up to 10.13 a window displayed its views as it was ordered in, or in a run loop observer of its alone. Now they are
+   displayed inside a commit, where no other window appears. */
 static char attaching;
 static int asked_to_display;
-
-static int prepares(id view)
-{
-    SEL sel = @selector(prepareOpenGL);
-    return [view isKindOfClass:[NSOpenGLView class]] &&
-           class_getMethodImplementation(object_getClass(view), sel) != class_getMethodImplementation([NSOpenGLView class], sel);
-}
 
 static int is_attached(NSOpenGLView *view)
 {
