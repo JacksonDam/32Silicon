@@ -1,0 +1,10 @@
+NSView
+in its window, 320x200: 0 255 0 0 255 0, error 0
+larger window, 400x300: 0 255 0 0 255 0, error 0
+another window, 700x500: 0 255 0 0 255 0, error 0
+back again, 400x300: 0 255 0 0 255 0, error 0
+Stays
+in its window, 320x200: 0 255 0 0 255 0, error 0
+larger window, 400x300: 0 255 0 0 255 0, error 0
+another window, 700x500: 0 255 0 0 255 0, error 0
+back again, 400x300: 0 255 0 0 255 0, error 0

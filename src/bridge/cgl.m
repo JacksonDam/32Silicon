@@ -814,10 +814,22 @@ void s32_cgl_headless_whole(CGLContextObj host, NSView *view)
     measure_whole(ctx, [view window], [view bounds].size, ctx->vdf.width, ctx->vdf.height);
 }
 
+/* A program's view may leave its subviews as they are when it gets another size. */
+static void metal_fill(S32MetalSurface *surface)
+{
+    pthread_mutex_lock(&lock);
+    NSView *view = surface->placed && surface->fill ? [surface->view retain] : nil;
+    pthread_mutex_unlock(&lock);
+    NSView *parent = [view superview];
+    if (parent && !NSEqualRects([view frame], [parent bounds])) [view setFrame:[parent bounds]];
+    [view release];
+}
+
 static void metal_measure(struct cgl_ctx *ctx)
 {
     S32MetalSurface *surface = ctx->metal_surface;
     if (!surface) return;
+    if ([NSThread isMainThread]) metal_fill(surface);
     pthread_mutex_lock(&lock);
     NSView *view = [(surface->placed ? surface->view : surface->parent) retain];
     NSSize points = surface->frame.size;
