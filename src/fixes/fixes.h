@@ -58,6 +58,7 @@ extern const struct game_fix fix_age_of_wonders_3;
 extern const struct game_fix fix_age_of_wonders_3_debug;
 extern const struct game_fix fix_duke_nukem_forever_focus;
 extern const struct game_fix fix_civilization_iv_messages;
+extern const struct game_fix fix_civilization_iv_sizes;
 extern const struct game_fix fix_equilibrio_full_screen;
 extern const struct windows_fix fix_max_payne_3_film;
 extern const struct windows_fix fix_max_payne_3_memory;
