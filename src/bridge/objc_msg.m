@@ -1636,17 +1636,24 @@ static uintptr_t call_plain_block(S32GuestBlock *holder, const uintptr_t *in)
     return (uint32_t)cpu_call(gr32(holder->block + 12), words, 7);
 }
 
+static id known_host_block(uint32_t block, S32GuestBlock *otherwise)
+{
+    uint64_t v;
+    s32_rlock_lock(&objc_lock);
+    id known = umap_get(&holders, block, &v) ? objc_loadWeakRetained(&((S32GuestBlock *)(uintptr_t)v)->host) : nil;
+    if (!known && otherwise) umap_put(&holders, block, (uintptr_t)otherwise);
+    s32_rlock_unlock(&objc_lock);
+    return [known autorelease];
+}
+
 id objc_host_block(uint32_t value)
 {
     if (!guest_block(value) || !block_symbols[3]) return nil;
     const struct guest_block_head *head = g2h(value);
     if (host_block_invoke && (head->invoke == host_block_invoke || head->invoke == host_block_invoke_memory))
         return (id)(uintptr_t)head->host;
-    uint64_t v;
-    s32_rlock_lock(&objc_lock);
-    id known = umap_get(&holders, value, &v) ? objc_loadWeakRetained(&((S32GuestBlock *)(uintptr_t)v)->host) : nil;
-    s32_rlock_unlock(&objc_lock);
-    if (known) return [known autorelease];
+    id known = known_host_block(value, nil);
+    if (known) return known;
     S32GuestBlock *holder = [[S32GuestBlock alloc] init];
     holder->block = (uint32_t)cpu_call(block_symbols[3], &value, 1);
     uint32_t flags = gr32(value + 4), descriptor = gr32(value + 16), signature = 0;
@@ -1662,11 +1669,9 @@ id objc_host_block(uint32_t value)
     __atomic_store_n(&plain_invoke, made->invoke, __ATOMIC_RELEASE);
     if (shape && made->holder == holder) made->invoke = shape->code;
     objc_initWeak(&holder->host, copy);
-    s32_rlock_lock(&objc_lock);
-    umap_put(&holders, holder->block, (uintptr_t)holder);
-    s32_rlock_unlock(&objc_lock);
+    known = known_host_block(holder->block, holder);
     [holder release];
-    return copy;
+    return known ? known : copy;
 }
 
 static id host_block(uint32_t value)
