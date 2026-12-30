@@ -210,8 +210,16 @@ static void update_host(int sig);
 /* from: where the program sent it to itself, or 0 */
 static int note_end(int sig, uint32_t from)
 {
+    const uint32_t crashes = bit(SIGILL) | bit(SIGTRAP) | bit(SIGABRT) | bit(SIGFPE) | bit(SIGBUS) | bit(SIGSEGV) | bit(SIGSYS);
     if (ignored_by_default(sig) || sig == SIGSTOP || sig == SIGTSTP || sig == SIGTTIN || sig == SIGTTOU) return 0;
-    if (from) bridge_note_exit("signal from itself", sig, from);
+    if (from && bit(sig) & crashes) {
+        char where[512] = "", what[64];
+        cpu_describe(where, sizeof(where), from - 1);
+        snprintf(what, sizeof(what), "signal %d that the program sent itself", sig);
+        cpu_report_current(what);
+        s32_record_crash(what, where);
+        s32_record_exit_from("signal from itself", sig, where);
+    } else if (from) bridge_note_exit("signal from itself", sig, from);
     else s32_record_exit("signal", sig);
     s32_record_write();
     return 1;

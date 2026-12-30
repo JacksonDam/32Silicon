@@ -54,6 +54,27 @@ static __attribute__((noinline, noreturn)) void give_up(int status)
     exit(status);
 }
 
+static __attribute__((noinline)) void fall(int number, int by_kill)
+{
+    if (by_kill) kill(getpid(), number);
+    else raise(number);
+    printf("still there\n");
+}
+
+/* what a run leaves that could not write its end any more */
+static void leave_record(void)
+{
+    char path[1300];
+    pid_t gone = fork();
+    if (!gone) _exit(0);
+    waitpid(gone, NULL, 0);
+    snprintf(path, sizeof(path), "%s/Library/Logs/32Silicon/Quiet game.record.json", getenv("HOME"));
+    FILE *f = fopen(path, "w");
+    fprintf(f, "{\"program\": \"game\", \"duration\": 12.00, \"frames\": 40, \"windows\": 1, \"notes\": [], \"pid\": %d, \"crash\": \"\", "
+            "\"fatal\": \"\", \"exit\": \"running\", \"status\": 0}\n", (int)gone);
+    fclose(f);
+}
+
 static int act(const char *how)
 {
     if (!strcmp(how, "file")) {
@@ -73,9 +94,10 @@ static int act(const char *how)
         return (system(command) != 0) + (system("exit 4") != 0);
     }
     if (!strcmp(how, "instead")) execl(in("child"), "child", "status", NULL);
-    if (!strcmp(how, "kill")) kill(getpid(), SIGKILL);
-    if (!strcmp(how, "trap")) raise(SIGTRAP);
-    if (!strcmp(how, "segv")) raise(SIGSEGV);
+    if (!strcmp(how, "kill")) fall(SIGKILL, 1);
+    if (!strcmp(how, "trap")) fall(SIGTRAP, 0);
+    if (!strcmp(how, "segv")) fall(SIGSEGV, 0);
+    if (!strcmp(how, "bus")) fall(SIGBUS, 1);
     if (!strcmp(how, "handler")) {
         signal(SIGUSR1, stop);
         raise(SIGUSR1);
@@ -125,10 +147,11 @@ int main(int argc, char **argv)
     unsetenv("S32_NO_LOG_FILE");
     unsetenv("S32_RECORD");
     unsetenv("S32_RECORD_PID");
-    static const char *const ways[] = {"end", "file", "library", "helper", "child", "instead", "shell", "kill", "trap", "segv", "handler"};
+    static const char *const ways[] = {"end", "file", "library", "helper", "child", "instead", "shell", "kill", "trap", "segv", "bus", "handler", "after"};
     snprintf(base, sizeof(base), "%s/Library/Logs/32Silicon/Quiet game.log", getenv("HOME"));
     for (unsigned k = 0; k < sizeof(ways) / sizeof(ways[0]); ++k) {
         unlink(base);
+        if (!strcmp(ways[k], "after")) leave_record();
         snprintf(command, sizeof(command), "'%s/game' go %s >/dev/null 2>&1", folder, ways[k]);
         int status = system(command);
         printf("%s: %d\n", ways[k], WEXITSTATUS(status));

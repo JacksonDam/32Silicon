@@ -34,13 +34,20 @@ shell: 2
     earlier it ran exit 4, which ended with status 4
 kill: 137
   started game
-  ended (signal from itself 9) after  s with 0 windows and 0 frames
+  ended (signal from itself 9) after  s with 0 windows and 0 frames, from _fall
 trap: 133
   started game
-  ended (signal from itself 5) after  s with 0 windows and 0 frames
+  ended (signal from itself 5) after  s with 0 windows and 0 frames, from _fall
 segv: 139
   started game
-  ended (signal from itself 11) after  s with 0 windows and 0 frames
+  ended (signal from itself 11) after  s with 0 windows and 0 frames, from _fall
+bus: 138
+  started game
+  ended (signal from itself 10) after  s with 0 windows and 0 frames, from _fall
 handler: 0
   started game
   ended (_exit 0) after  s with 0 windows and 0 frames, from _stop
+after: 0
+  started game
+  the run before this one stopped without a word, 12 s after its start or up to 5 s later, with 1 windows and 40 frames: it was killed from outside, or it crashed in macOS, which then has a crash report
+  ended (exit 0) after  s with 0 windows and 0 frames, from the end of main
