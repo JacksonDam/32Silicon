@@ -198,6 +198,16 @@ void s32_mode_window_fill(NSWindow *window, NSView *view)
     place(window, [window frameRectForContentRect:guest], YES);
 }
 
+/* A window keeps its distance from the top of the display. */
+static void keep_top(NSWindow *window, NSSize before)
+{
+    if (!s32_display_mode_switched() || !is_program_window(window)) return;
+    NSRect frame = [window frame], content = [window contentRectForFrameRect:frame];
+    if (fills_mode(content) || fabs(NSMaxY(content) - before.height) > 1) return;
+    CGFloat down = mode_size().height - before.height;
+    if (fills_mode(NSOffsetRect(content, 0, down))) set_frame(window, NSOffsetRect(frame, 0, down));
+}
+
 static void mode_changed(void *unused)
 {
     (void)unused;
@@ -205,10 +215,19 @@ static void mode_changed(void *unused)
         dispatch_async(dispatch_get_main_queue(), ^{ mode_changed(NULL); });
         return;
     }
+    static NSSize last;
+    if (!last.height) {
+        uint32_t w = 0, h = 0;
+        s32_display_native(&w, &h);
+        last = NSMakeSize(w, h);
+    }
+    NSSize before = last;
+    last = mode_size();
     for (NSWindow *window in [NSApp windows]) {
         S32ModeWindow *state = state_of(window);
         NSView *full = state && state->full ? state->content : nil;
         s32_mode_window_leave(window);
+        keep_top(window, before);
         if (full && s32_display_mode_switched()) s32_mode_window_fill(window, full);
         else if (full) set_frame(window, [[window screen] ?: [[NSScreen screens] firstObject] frame]);
         else s32_mode_window_follow(window);

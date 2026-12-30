@@ -1824,6 +1824,7 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
     call_host(c, p, target, start, sel, args, hidden, stret, nil);
     if (sel == @selector(center)) s32_mode_window_centered(target);
     s32_mode_window_follow(target);
+    if (orders) s32_display_check_cover();
 }
 
 static void call_on_main(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
