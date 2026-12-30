@@ -183,7 +183,7 @@ static void place(NSWindow *window, NSRect guest, BOOL full)
     ++s32_mode_placed;
     objc_setAssociatedObject(window, &placed_key, state, OBJC_ASSOCIATION_RETAIN);
     move(window, [window frameRectForContentRect:to], content.size);
-    NSSize real = NATIVE(NSRect, state->content, @selector(frame))(state->content, @selector(frame)).size;
+    NSSize real = state->content ? NATIVE(NSRect, state->content, @selector(frame))(state->content, @selector(frame)).size : NSZeroSize;
     if (real.width > 0 && real.height > 0 && content.size.width > 0 && content.size.height > 0)
         state->scale = NSMakeSize(real.width / content.size.width, real.height / content.size.height);
     s32_debug("display: window %p of %.0fx%.0f is shown at %.0fx%.0f", (void *)window, guest.size.width, guest.size.height,
