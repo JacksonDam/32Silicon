@@ -2365,16 +2365,18 @@ static void copy_bits(uint32_t src_bits, uint32_t dst_bits, uint32_t sr_address,
                       uint32_t mask_rgn)
 {
     struct qt_pixels src, dst;
-    if (!sr_address || !dr_address || !qt_bitmap_pixels(src_bits, &src) || !qt_bitmap_pixels(dst_bits, &dst)) return;
+    if (!sr_address || !dr_address || !qt_bitmap_pixels(src_bits, &src)) return;
+    uint32_t current = qt_current_port();
+    struct qd_port *target = port_of_bitmap(dst_bits);
+    int to_current = target && target->ref == current;
+    if (!qt_bitmap_pixels(dst_bits, &dst) && !(to_current && qd_pic_recording(target->rec))) return;
     int16_t sr[4], dr[4];
     qd_read_rect(sr_address, sr);
     qd_read_rect(dr_address, dr);
     struct qrgn mask;
     qrgn_init(&mask);
     if (mask_rgn) qd_rgn_read(mask_rgn, &mask);
-    uint32_t current = qt_current_port();
-    struct qd_port *target = port_of_bitmap(dst_bits);
-    if (target && target->ref == current) {
+    if (to_current) {
         qd_do_bits(&src, src_bits, sr, dr, mode, mask_rgn ? &mask : NULL, mask_rgn);
     } else {
         struct qd_blit b = {&src, &dst, NULL, sr, dr, NULL, mode, mask_rgn ? &mask : NULL, 0, 1, current, 0};
