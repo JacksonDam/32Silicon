@@ -44,7 +44,9 @@ Other paths into GL:
   GL context is not seen.
 - Pbuffers, those of CGL, AGL and `NSOpenGLPixelBuffer`, are not the host's, which no longer makes
   any (`gl_more.c`). A context draws into a pbuffer as into a window of its size; the pixels go
-  through main memory when it leaves for another face, level or drawable and when they become a texture.
+  through main memory when it leaves for another face, level or drawable, when it or another context
+  comes back to draw on, and when they become a texture. Only the picture is kept: for a color pbuffer
+  not its depths, and for one that two contexts draw into, what the one attached last draws.
 
 A GL function that mgl has under its core, `EXT`, `ARB`, `APPLE` or `ATI` name answers to the
 others too. A function it does not have logs its name once and does nothing. All of OpenGL 2.1 and
@@ -187,7 +189,10 @@ the same numbers in GL and Metal, and only the front-face winding is swapped.
 The default framebuffer is flipped once, when it is presented.
 A window has the samples its pixel format asks for, and each pass ends with their
 resolve. The front buffer of a double-buffered window and the auxiliary buffers are
-made when a program first draws into or reads one. A program that draws into the
+made when a program first draws into or reads one. The front buffer starts with the
+picture on the screen, which without V-Sync is still at hand. With V-Sync, and where
+there is no window, it starts with what the back buffer holds: the same picture, unless
+the program has begun the next one. A program that draws into the
 front buffer sees that on the screen after `glFlush`; one that has not touched it for 120
 pictures no longer pays for the copy.
 A program that draws more pixels than its window has points and shrinks the
