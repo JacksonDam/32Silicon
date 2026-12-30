@@ -3957,6 +3957,23 @@ static void add_radio_titles(struct cwindow *w, struct hiobject *group, NSXMLEle
     if (hiobject_live(ref)) ctl_set_range(group, selected, 0, n);
 }
 
+/* A nib gives bounds (top, left, bottom, right) from the window's corner. In a compositing window a view is placed in the one
+   around it: its viewFrame (left, top, width, height) says where. */
+static void nib_view_rect(struct cwindow *w, NSXMLElement *e, NSXMLElement *around, int16_t r[4])
+{
+    int16_t f[4], outer[4] = {0, 0, 0, 0};
+    rect_named(e, @"bounds", r);
+    if (!compositing(w)) return;
+    if (rect_named(e, @"viewFrame", f)) {
+        r[0] = f[1];
+        r[1] = f[0];
+        r[2] = (int16_t)(f[1] + f[3]);
+        r[3] = (int16_t)(f[0] + f[2]);
+    } else if (rect_named(around, @"bounds", outer)) {
+        for (int k = 0; k < 4; ++k) r[k] = (int16_t)(r[k] - outer[k & 1]);
+    }
+}
+
 static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *container, NSXMLElement *element)
 {
     NSXMLElement *subviews = child_named(element, @"subviews");
@@ -3973,7 +3990,7 @@ static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *co
         }
         NSString *cls = [[e attributeForName:@"class"] stringValue];
         int16_t r[4] = {0, 0, 0, 0};
-        rect_named(e, @"bounds", r);
+        nib_view_rect(w, e, element, r);
         NSString *title = string_named(e, @"title");
         int nested = child_named(e, @"subviews") != nil;
         struct ctl_nib more = {0};
@@ -3991,7 +4008,10 @@ static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *co
         if (menu) menu_release(menu);
         free(tabs);
         if (!v) continue;
-        if ([cls isEqualToString:@"IBCarbonRadioGroup"]) add_radio_titles(w, v, e, r);
+        if ([cls isEqualToString:@"IBCarbonRadioGroup"]) {
+            int16_t cells[4] = {0, 0, (int16_t)(r[2] - r[0]), (int16_t)(r[3] - r[1])};
+            add_radio_titles(w, v, e, compositing(w) ? cells : r);
+        }
         if (nested) add_hiviews(nib, w, v, e);
         if (hiobject_live(v->ref)) created_from_archive(v->target, v->ref);
     }
