@@ -10,18 +10,21 @@
 #import <Foundation/Foundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOMessage.h>
+#include <IOKit/OSMessageNotification.h>
+#include <mach/mach.h>
 #include <pthread.h>
 
 /* The I/O Registry: the host's, and beside it entries of the runtime's. Those are a display with an older graphics card, and the
    input devices of hid_pads.m, which programs look for as they did for a USB mouse: a HID device whose parents are its USB
    interface and the USB device. A name of theirs looks like a port's but is in a range where the kernel gives out none. */
 
-enum { FIRST_NAME = 0x53320003, NAME_STEP = 4, MOST_OBJECTS = 1 << 16, SEARCH_DEPTH = 64 };
+enum { FIRST_NAME = 0x53320003, NAME_STEP = 4, MOST_OBJECTS = 1 << 20, FOR_ENTRIES = 1 << 10, SEARCH_DEPTH = 64 };
 enum kind { NOTHING, ENTRY, ITERATOR, NOTIFICATION };
 
 struct object {
     enum kind kind;
-    uint32_t name, refs;
+    uint32_t name, refs, serial;
+    struct object *next; /* of the entries or the notifications */
     /* an entry */
     struct object *parent;
     NSArray *classes;
@@ -37,27 +40,48 @@ struct object {
     struct iokit_target *target;
     struct object *service;
     int leaving, armed;
+    natural_t type;
+    mach_port_t port;
     io_iterator_t host;
 };
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 static struct object **objects;
-static uint32_t object_count;
+static uint32_t object_count, object_room, first_free;
+static struct object *entries, *last_entry, *notifications;
 static struct object *display;
 
+/* NULL when the program has let go of nothing for so long that no name is left. */
 static struct object *new_object(enum kind kind)
 {
-    struct object *o = calloc(1, sizeof(*o));
-    uint32_t k = 0;
+    static uint32_t made;
+    uint32_t k = first_free;
     while (k < object_count && objects[k]) ++k;
-    if (k == object_count) {
-        if (k == MOST_OBJECTS || !(objects = realloc(objects, (k + 1) * sizeof(*objects)))) s32_fatal("too many I/O Registry objects");
-        ++object_count;
+    if (k >= (kind == ENTRY ? MOST_OBJECTS : MOST_OBJECTS - FOR_ENTRIES)) return NULL;
+    if (k == object_room) {
+        uint32_t room = object_room ? 2 * object_room : 64;
+        struct object **more = realloc(objects, room * sizeof(*objects));
+        if (!more) return NULL;
+        objects = more;
+        object_room = room;
     }
+    struct object *o = calloc(1, sizeof(*o));
+    if (!o) return NULL;
+    if (k == object_count) ++object_count;
+    first_free = k + 1;
     objects[k] = o;
     o->kind = kind;
     o->refs = 1;
     o->name = FIRST_NAME + k * NAME_STEP;
+    o->serial = ++made;
+    if (kind == ENTRY) {
+        if (last_entry) last_entry->next = o;
+        else entries = o;
+        last_entry = o;
+    } else if (kind == NOTIFICATION) {
+        o->next = notifications;
+        notifications = o;
+    }
     return o;
 }
 
@@ -92,12 +116,18 @@ static void drop(uint32_t name)
         pthread_mutex_unlock(&lock);
         return;
     }
-    objects[(name - FIRST_NAME) / NAME_STEP] = NULL;
+    uint32_t k = (name - FIRST_NAME) / NAME_STEP;
+    objects[k] = NULL;
+    if (k < first_free) first_free = k;
+    struct object **at = &notifications;
+    while (o->kind == NOTIFICATION && *at != o) at = &(*at)->next;
+    if (o->kind == NOTIFICATION) *at = o->next;
     pthread_mutex_unlock(&lock);
     for (NSNumber *left in o->names) {
         if ([left unsignedIntValue]) drop([left unsignedIntValue]);
     }
     if (o->host) IOObjectRelease(o->host);
+    if (o->port) mach_port_deallocate(mach_task_self(), o->port);
     [o->names release];
     [o->match release];
     free(o);
@@ -108,6 +138,7 @@ static void drop(uint32_t name)
 static struct object *new_entry(struct object *parent, NSString *classes, NSString *title, NSString *place, NSDictionary *properties)
 {
     struct object *o = new_object(ENTRY);
+    if (!o) return NULL;
     o->parent = parent;
     o->classes = [[[classes componentsSeparatedByString:@" "] arrayByAddingObjectsFromArray:@[ @"IOService", @"IORegistryEntry", @"OSObject" ]] retain];
     o->title = [title retain];
@@ -144,7 +175,7 @@ uint32_t iokit_display_service(uint32_t id)
     }
     if (!wanted) return 0;
     pthread_once(&once, make_display);
-    return display->name;
+    return display ? display->name : 0;
 }
 
 uint32_t iokit_add_device(struct pad *pad, CFDictionaryRef of)
@@ -165,8 +196,8 @@ uint32_t iokit_add_device(struct pad *pad, CFDictionaryRef of)
             @"bInterfaceNumber" : @0, @"bAlternateSetting" : @0, @"bNumEndpoints" : @1, @"bInterfaceClass" : @3,
             @"bInterfaceSubClass" : @(boots != 0), @"bInterfaceProtocol" : @(boots)});
         struct object *service = new_entry(interface, @"IOUSBHIDDriver IOUSBHIDDevice IOHIDDevice", @"IOUSBHIDDriver", nil, nil);
-        service->pad = pad;
-        uint32_t name = service->name;
+        if (service) service->pad = pad;
+        uint32_t name = service ? service->name : 0;
         pthread_mutex_unlock(&lock);
         return name;
     }
@@ -250,18 +281,25 @@ static int take_from(NSMutableArray *names, io_iterator_t host)
 
 static void add_matching(NSMutableArray *names, NSDictionary *match)
 {
-    for (uint32_t k = 0; k < object_count; ++k) {
-        if (objects[k] && objects[k]->kind == ENTRY && entry_matches(objects[k], match)) [names addObject:@(objects[k]->name)];
+    for (struct object *o = entries; o; o = o->next) {
+        if (entry_matches(o, match)) [names addObject:@(o->name)];
     }
 }
 
-static struct object *new_iterator(NSMutableArray *names)
+static void drop_all(NSArray *names)
+{
+    for (NSNumber *name in names) drop([name unsignedIntValue]);
+}
+
+static kern_return_t new_iterator(NSMutableArray *names, uint32_t *iterator)
 {
     pthread_mutex_lock(&lock);
     struct object *o = new_object(ITERATOR);
-    o->names = [names retain];
+    if (o) o->names = [names retain];
+    *iterator = o ? o->name : 0;
     pthread_mutex_unlock(&lock);
-    return o;
+    if (!o) drop_all(names);
+    return o ? KERN_SUCCESS : kIOReturnNoResources;
 }
 
 static CFDictionaryRef consumed(uint32_t guest)
@@ -271,25 +309,20 @@ static CFDictionaryRef consumed(uint32_t guest)
     return dictionary;
 }
 
-static kern_return_t matching_services(mach_port_t port, CFDictionaryRef match, uint32_t *iterator)
+/* Consumes the dictionary, which is about HID. */
+static kern_return_t find_devices(mach_port_t port, CFDictionaryRef match, NSMutableArray *names)
 {
-    if (!is_about_hid((NSDictionary *)match)) return IOServiceGetMatchingServices(port, match, iterator);
-    @autoreleasepool {
-        pads_start();
-        NSMutableArray *names = [NSMutableArray array];
-        pthread_mutex_lock(&lock);
-        add_matching(names, (NSDictionary *)match);
-        pthread_mutex_unlock(&lock);
-        io_iterator_t host = 0;
-        kern_return_t r = IOServiceGetMatchingServices(port, match, &host);
-        if (host) {
-            take_from(names, host);
-            IOObjectRelease(host);
-        }
-        if (r != KERN_SUCCESS && ![names count]) return r;
-        *iterator = new_iterator(names)->name;
-        return KERN_SUCCESS;
+    pads_start();
+    pthread_mutex_lock(&lock);
+    add_matching(names, (NSDictionary *)match);
+    pthread_mutex_unlock(&lock);
+    io_iterator_t host = 0;
+    kern_return_t r = IOServiceGetMatchingServices(port, match, &host);
+    if (host) {
+        take_from(names, host);
+        IOObjectRelease(host);
     }
+    return [names count] ? KERN_SUCCESS : r;
 }
 
 static uint32_t next_of(uint32_t iterator)
@@ -310,8 +343,16 @@ static uint32_t next_of(uint32_t iterator)
 
 BRIDGE(b_IOServiceGetMatchingServices)
 {
+    CFDictionaryRef match = consumed(A(c, 1));
     uint32_t iterator = 0;
-    kern_return_t r = matching_services(A(c, 0), consumed(A(c, 1)), &iterator);
+    kern_return_t r;
+    if (!is_about_hid((NSDictionary *)match)) {
+        r = IOServiceGetMatchingServices(A(c, 0), match, &iterator);
+    } else @autoreleasepool {
+        NSMutableArray *names = [NSMutableArray array];
+        r = find_devices(A(c, 0), match, names);
+        if (r == KERN_SUCCESS) r = new_iterator(names, &iterator);
+    }
     if (A(c, 2)) gw32(A(c, 2), iterator);
     R32(c, (uint32_t)r);
 }
@@ -323,12 +364,14 @@ BRIDGE(b_IOServiceGetMatchingService)
         R32(c, IOServiceGetMatchingService(A(c, 0), match));
         return;
     }
-    uint32_t iterator = 0, first = 0;
-    if (matching_services(A(c, 0), match, &iterator) == KERN_SUCCESS) {
-        first = next_of(iterator);
-        drop(iterator);
+    @autoreleasepool {
+        NSMutableArray *names = [NSMutableArray array];
+        find_devices(A(c, 0), match, names);
+        uint32_t first = [[names firstObject] unsignedIntValue];
+        if (first) [names removeObjectAtIndex:0];
+        drop_all(names);
+        R32(c, first);
     }
-    R32(c, first);
 }
 
 BRIDGE(b_IOIteratorNext) { R32(c, next_of(A(c, 0))); }
@@ -342,32 +385,89 @@ BRIDGE(b_IOIteratorReset)
 
 BRIDGE(b_IOIteratorIsValid) { R32(c, made(A(c, 0), NOTHING) ? 1 : (uint32_t)IOIteratorIsValid(A(c, 0))); }
 
-/* Notifications of the runtime's devices come on the main run loop. */
+/* Notifications of the runtime's devices are messages to the program's notification port, as the kernel sends them. So they come where
+   the program listens to the port, wait while it doesn't, and end with the port. */
 
-static void call_matched(uint32_t name)
+static void *serial_of(const struct object *o) { return (void *)(uintptr_t)((uint64_t)o->serial << 32 | o->name); }
+
+static struct object *notification_of(void *serial)
+{
+    struct object *o = object_named((uint32_t)(uintptr_t)serial, NOTIFICATION);
+    return o && serial_of(o) == serial ? o : NULL;
+}
+
+static struct iokit_target *target_of(void *serial)
 {
     pthread_mutex_lock(&lock);
-    struct object *o = object_named(name, NOTIFICATION);
-    struct iokit_target *t = o && o->armed && o->at < [o->names count] ? o->target : NULL;
-    if (t) o->armed = 0;
+    struct object *o = notification_of(serial);
+    struct iokit_target *t = o ? o->target : NULL;
     pthread_mutex_unlock(&lock);
+    return t;
+}
+
+static void call_matched(void *serial, io_iterator_t none)
+{
+    (void)none;
+    struct iokit_target *t = target_of(serial);
     if (!t) return;
-    const uint32_t args[2] = {t->context, name};
+    const uint32_t args[2] = {t->context, (uint32_t)(uintptr_t)serial};
     cpu_call(t->function, args, 2);
 }
 
-static void host_matched(void *refcon, io_iterator_t iterator)
+static void call_interest(void *serial, io_service_t service, natural_t message, void *argument)
 {
-    uint32_t name = (uint32_t)(uintptr_t)refcon;
+    struct iokit_target *t = target_of(serial);
+    if (!t) return;
+    const uint32_t args[4] = {t->context, service, message, (uint32_t)(uintptr_t)argument};
+    cpu_call(t->function, args, 4);
+}
+
+/* The port with a right to send to it, so that its name is given to no other port when the program destroys it. */
+static mach_port_t port_to_tell(IONotificationPortRef from)
+{
+    mach_port_t port = IONotificationPortGetMachPort(from);
+    mach_port_limits_t limits = {MACH_PORT_QLIMIT_LARGE};
+    mach_port_set_attributes(mach_task_self(), port, MACH_PORT_LIMITS_INFO, (mach_port_info_t)&limits, MACH_PORT_LIMITS_INFO_COUNT);
+    return mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) == KERN_SUCCESS ? port : MACH_PORT_NULL;
+}
+
+static int post(const struct object *o, uint32_t service, natural_t message)
+{
+    struct {
+        mach_msg_header_t header;
+        _Alignas(8) uint8_t content[sizeof(struct OSNotificationHeader64) + sizeof(struct IOServiceInterestContent64)];
+    } m = {.header = {.msgh_bits = MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0), .msgh_remote_port = o->port, .msgh_id = kOSNotificationMessageID}};
+    struct OSNotificationHeader64 *about = (void *)m.content;
+    struct IOServiceInterestContent64 *interest = (void *)about->content;
+    m.header.msgh_size = sizeof(m.header) + sizeof(*about);
+    about->type = o->type;
+    about->reference[kIOMatchingCalloutRefconIndex] = (uintptr_t)serial_of(o);
+    if (o->type == kIOServiceMessageNotificationType) {
+        m.header.msgh_size += sizeof(*interest);
+        about->size = sizeof(*interest);
+        about->reference[kIOInterestCalloutFuncIndex] = (uintptr_t)call_interest;
+        about->reference[kIOInterestCalloutServiceIndex] = service;
+        interest->messageType = message;
+    } else {
+        about->reference[kIOMatchingCalloutFuncIndex] = (uintptr_t)call_matched;
+    }
+    return mach_msg(&m.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT, m.header.msgh_size, 0, MACH_PORT_NULL, 0, MACH_PORT_NULL) == KERN_SUCCESS;
+}
+
+static void host_matched(void *serial, io_iterator_t iterator)
+{
     NSMutableArray *names = [NSMutableArray array];
-    take_from(names, iterator);
+    int more = take_from(names, iterator), tells = 0;
     pthread_mutex_lock(&lock);
-    struct object *o = object_named(name, NOTIFICATION);
-    if (o) [o->names addObjectsFromArray:names];
+    struct object *o = notification_of(serial);
+    if (o) {
+        [o->names addObjectsFromArray:names];
+        tells = more && o->armed;
+        if (tells) o->armed = 0;
+    }
     pthread_mutex_unlock(&lock);
-    if (o) call_matched(name);
-    else
-        for (NSNumber *n in names) IOObjectRelease([n unsignedIntValue]);
+    if (!o) drop_all(names);
+    if (tells) call_matched(serial, 0);
 }
 
 static void matched(void *refcon, io_iterator_t iterator)
@@ -377,29 +477,15 @@ static void matched(void *refcon, io_iterator_t iterator)
     cpu_call(t->function, args, 2);
 }
 
-static void on_main(void (^what)(void))
-{
-    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, what);
-    CFRunLoopWakeUp(CFRunLoopGetMain());
-}
-
 static void tell(struct object *service, int leaving)
 {
-    uint32_t name = service->name;
     pthread_mutex_lock(&lock);
-    for (uint32_t k = 0; k < object_count; ++k) {
-        struct object *o = objects[k];
-        if (!o || o->kind != NOTIFICATION) continue;
-        uint32_t to = o->name;
-        struct iokit_target *t = o->target;
+    for (struct object *o = notifications; o; o = o->next) {
         if (o->service == service && leaving) {
-            on_main(^{
-                const uint32_t args[4] = {t->context, name, kIOMessageServiceIsTerminated, 0};
-                if (made(to, NOTIFICATION)) cpu_call(t->function, args, 4);
-            });
+            post(o, service->name, kIOMessageServiceIsTerminated);
         } else if (o->match && o->leaving == leaving && entry_matches(service, o->match)) {
-            [o->names addObject:@(name)];
-            on_main(^{ call_matched(to); });
+            [o->names addObject:@(service->name)];
+            if (o->armed && post(o, 0, 0)) o->armed = 0;
         }
     }
     pthread_mutex_unlock(&lock);
@@ -423,16 +509,56 @@ void iokit_device_gone(uint32_t name)
     }
 }
 
-uint32_t iokit_made_interest(uint32_t service, struct iokit_target *target, uint32_t *notification)
+uint32_t iokit_made_interest(uint32_t service, IONotificationPortRef port, struct iokit_target *target, uint32_t *notification)
 {
     struct object *of = made(service, ENTRY);
     if (!of) return (uint32_t)kIOReturnBadArgument;
     pthread_mutex_lock(&lock);
     struct object *o = new_object(NOTIFICATION);
-    o->service = of;
-    o->target = target;
-    *notification = o->name;
+    if (o) {
+        o->service = of;
+        o->target = target;
+        o->type = kIOServiceMessageNotificationType;
+        o->port = port_to_tell(port);
+        *notification = o->name;
+    }
     pthread_mutex_unlock(&lock);
+    return o ? KERN_SUCCESS : (uint32_t)kIOReturnNoResources;
+}
+
+static kern_return_t notify_of_devices(IONotificationPortRef port, const char *type, CFDictionaryRef match, struct iokit_target *t, uint32_t *notification)
+{
+    pads_start();
+    pthread_mutex_lock(&lock);
+    struct object *o = new_object(NOTIFICATION);
+    if (!o) {
+        pthread_mutex_unlock(&lock);
+        CFRelease(match);
+        return kIOReturnNoResources;
+    }
+    o->names = [[NSMutableArray alloc] init];
+    o->match = [(NSDictionary *)match copy];
+    o->target = t;
+    o->leaving = !strcmp(type, kIOTerminatedNotification);
+    o->type = o->leaving ? kIOServiceTerminatedNotificationType : strstr(type, "Publish") ? kIOServicePublishNotificationType : kIOServiceMatchedNotificationType;
+    o->port = port_to_tell(port);
+    uint32_t name = o->name;
+    void *serial = serial_of(o);
+    if (!o->leaving) add_matching(o->names, o->match);
+    pthread_mutex_unlock(&lock);
+    io_iterator_t host = 0;
+    kern_return_t r = IOServiceAddMatchingNotification(port, type, match, host_matched, serial, &host);
+    if (r != KERN_SUCCESS) {
+        drop(name);
+        return r;
+    }
+    NSMutableArray *names = [NSMutableArray array];
+    take_from(names, host);
+    pthread_mutex_lock(&lock);
+    o->host = host;
+    [o->names addObjectsFromArray:names];
+    pthread_mutex_unlock(&lock);
+    *notification = name;
     return KERN_SUCCESS;
 }
 
@@ -454,29 +580,8 @@ BRIDGE(b_IOServiceAddMatchingNotification)
         return;
     }
     @autoreleasepool {
-        pads_start();
-        pthread_mutex_lock(&lock);
-        struct object *o = new_object(NOTIFICATION);
-        o->names = [[NSMutableArray alloc] init];
-        o->match = [(NSDictionary *)match copy];
-        o->target = t;
-        o->leaving = !strcmp(AS(c, 1), kIOTerminatedNotification);
-        uint32_t name = o->name;
-        if (!o->leaving) add_matching(o->names, o->match);
-        pthread_mutex_unlock(&lock);
-        io_iterator_t host = 0;
-        kern_return_t r = IOServiceAddMatchingNotification(port, AS(c, 1), match, host_matched, (void *)(uintptr_t)name, &host);
-        if (r != KERN_SUCCESS) {
-            drop(name);
-            name = 0;
-        } else {
-            NSMutableArray *names = [NSMutableArray array];
-            take_from(names, host);
-            pthread_mutex_lock(&lock);
-            o->host = host;
-            [o->names addObjectsFromArray:names];
-            pthread_mutex_unlock(&lock);
-        }
+        uint32_t name = 0;
+        kern_return_t r = notify_of_devices(port, AS(c, 1), match, t, &name);
         if (A(c, 5)) gw32(A(c, 5), name);
         R32(c, (uint32_t)r);
     }
@@ -662,10 +767,10 @@ static io_registry_entry_t platform(void) { return IOServiceGetMatchingService(k
 static NSMutableArray *relatives(struct object *o, int parents, int all)
 {
     NSMutableArray *names = [NSMutableArray array];
-    for (uint32_t k = 0; !parents && k < object_count; ++k) {
-        if (!objects[k] || objects[k]->kind != ENTRY || objects[k]->parent != o) continue;
-        [names addObject:@(objects[k]->name)];
-        if (all) [names addObjectsFromArray:relatives(objects[k], 0, 1)];
+    for (struct object *below = parents ? NULL : entries; below; below = below->next) {
+        if (below->parent != o) continue;
+        [names addObject:@(below->name)];
+        if (all) [names addObjectsFromArray:relatives(below, 0, 1)];
     }
     for (int depth = 0; parents && o && depth < SEARCH_DEPTH && (all || !depth); ++depth, o = o->parent)
         [names addObject:@(o->parent ? o->parent->name : platform())];
@@ -696,11 +801,13 @@ BRIDGE(b_IORegistryEntryGetChildEntry) { one_relative(c, 0); }
 static void iterate(struct gcall *c, unsigned out, int parents, int all)
 {
     struct object *o = made(A(c, 0), ENTRY);
+    uint32_t name = 0;
+    kern_return_t r = kIOReturnBadArgument;
     pthread_mutex_lock(&lock);
-    uint32_t name = o && in_plane(c) ? new_iterator(relatives(o, parents, all))->name : 0;
+    if (o && in_plane(c)) r = new_iterator(relatives(o, parents, all), &name);
     pthread_mutex_unlock(&lock);
     if (A(c, out)) gw32(A(c, out), name);
-    R32(c, name ? KERN_SUCCESS : (uint32_t)kIOReturnBadArgument);
+    R32(c, (uint32_t)r);
 }
 
 BRIDGE(b_IORegistryEntryGetParentIterator)

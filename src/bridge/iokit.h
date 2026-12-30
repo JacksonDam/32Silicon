@@ -4,6 +4,7 @@
 #include "bridge.h"
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
 #include <IOKit/hid/IOHIDLib.h>
 
 struct iokit_target {
@@ -29,7 +30,7 @@ void iokit_device_came(uint32_t service);
 void iokit_device_gone(uint32_t service);
 int iokit_device_is_gone(uint32_t service);
 struct pad *iokit_device_pad(uint32_t service);
-uint32_t iokit_made_interest(uint32_t service, struct iokit_target *target, uint32_t *notification);
+uint32_t iokit_made_interest(uint32_t service, IONotificationPortRef port, struct iokit_target *target, uint32_t *notification);
 void iokit_post(mach_port_t port);
 
 void bridge_iokit_registry_register(void);

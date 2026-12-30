@@ -404,7 +404,7 @@ BRIDGE(b_IOServiceAddInterestNotification)
     }
     if (iokit_made(A(c, 1))) {
         uint32_t made = 0;
-        R32(c, iokit_made_interest(A(c, 1), t, &made));
+        R32(c, iokit_made_interest(A(c, 1), port, t, &made));
         if (A(c, 5)) gw32(A(c, 5), made);
         return;
     }
