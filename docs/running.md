@@ -150,6 +150,10 @@ What is different from a Mac:
 
 `/usr/lib/libsqlite3.dylib` of current macOS has no 32-bit part. `tools/build_runtime.py` builds SQLite 3.55.0 for i386, with the full-text search (FTS3), R*Tree and column metadata that Mac OS X's had. It reads and writes the files of every version since 3.0. A program that brings a copy in its bundle gets that copy.
 
+## libxml2
+
+`/usr/lib/libxml2.2.dylib` of current macOS has no 32-bit part either, and programs read its structures directly. `tools/build_runtime.py` builds libxml2 2.9.14 for i386, the same series that the last systems for 32-bit programs had, with all the parts that Mac OS X's had; only reading files packed with xz is left out. A program that brings a copy in its bundle gets that copy.
+
 ## Helper programs
 
 Apps can start 32-bit helpers with `posix_spawn`, `posix_spawnp` and the `exec` family. The same runtime runs each i386 helper, including helpers inside an exported app. The caller can set the helper's arguments, pass a custom environment and connect its input or output to a pipe. Native programs and scripts run through macOS. See [Processes and timers](bridges/libsystem.md#processes-and-timers-srcbridgeprocessc) for architecture selection and which settings reach a helper.

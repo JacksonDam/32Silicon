@@ -1254,6 +1254,7 @@ static const char *system_library(const char *name)
 {
     const char *base = strncmp(name, "/usr/lib/", 9) ? "" : name + 9;
     if (!strcmp(base, "libsqlite3.dylib") || !strcmp(base, "libsqlite3.0.dylib")) return "libsqlite3.0.dylib";
+    if (!strcmp(base, "libxml2.dylib") || !strcmp(base, "libxml2.2.dylib") || !strncmp(base, "libxml2.2.", 10)) return "libxml2.2.dylib";
     if (!strcmp(base, "libcrypto.dylib")) return "libcrypto.0.9.8.dylib";
     if (!strcmp(base, "libssl.dylib")) return "libssl.0.9.8.dylib";
     if (!strcmp(base, "libcrypto.0.9.dylib")) return "libcrypto.0.9.7.dylib";
@@ -1263,7 +1264,7 @@ static const char *system_library(const char *name)
 
 static int may_be_brought(const char *base)
 {
-    return !strncmp(base, "libcrypto.", 10) || !strncmp(base, "libssl.", 7) || !strncmp(base, "libsqlite3.", 11);
+    return !strncmp(base, "libcrypto.", 10) || !strncmp(base, "libssl.", 7) || !strncmp(base, "libsqlite3.", 11) || !strncmp(base, "libxml2.", 8);
 }
 
 static char *guest_library_override(const char *name)

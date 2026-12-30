@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Fetch the open-source projects that make up the guest runtime: Apple's and LLVM's C++ libraries, OpenSSL 0.9.7 and
-0.9.8, SQLite, and Python 2.3 and 2.7.
+0.9.8, SQLite, libxml2, and Python 2.3 and 2.7.
 
 They are built for i386 by tools/build_runtime.py and loaded as guest code in
 place of the system's libstdc++, libc++, libc++abi, libgcc_s/libunwind, libcrypto,
-libssl, libsqlite3 and Python framework. The sources are not part of this repository (each keeps its own licence);
+libssl, libsqlite3, libxml2 and Python framework. The sources are not part of this repository (each keeps its licence);
 they are cloned into vendor/ at fixed tags, or downloaded and checked against a fixed hash.
 """
 import hashlib
@@ -36,6 +36,8 @@ ARCHIVES = [
      'da3080e3b488f648a3d7a4560ddee895284c3380b11d6de75edb986526b9a814'),
     ('SQLite', 'https://sqlite.org/2026/sqlite-amalgamation-3550000.zip',
      'c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782'),
+    ('libxml2', 'https://download.gnome.org/sources/libxml2/2.9/libxml2-2.9.14.tar.xz',
+     '60d74a257d1ccec0475e749cba2f21559e48139efba6ff28224357c7c798dfee'),
 ]
 
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the guest runtime: i386 libgcc_s/libunwind, libc++abi, libc++, libstdc++, OpenSSL 0.9.7 and 0.9.8, SQLite,
-Python 2.3 and 2.7, and the start program for Team Fortress 2.
+libxml2, Python 2.3 and 2.7, and the start program for Team Fortress 2.
 
-The sources are Apple's, LLVM's, OpenSSL's, SQLite's and Python's open-source releases (fetched into vendor/ by
+The sources are Apple's, LLVM's, OpenSSL's, SQLite's, libxml2's and Python's open-source releases (fetched into vendor/ by
 tools/fetch_runtime_sources.py). Each library is compiled with clang for
 i386-apple-macos10.7 and linked by tools/i386ld.py into build/runtime/i386/ if anything in it changed,
 where the loader picks them up in place of the system libraries of the same
@@ -236,6 +236,17 @@ def openssl_licence(folder):
             f.write(source.read().strip() + '\n')
 
 
+LIBXML = os.path.join(VENDOR, 'libxml2')
+LIBXML_SOURCES = ('SAX entities encoding error parserInternals parser tree hash list xmlIO xmlmemory uri valid xlink HTMLparser HTMLtree '
+                  'debugXML xpath xpointer xinclude nanohttp nanoftp catalog globals threads c14n xmlstring buf xmlregexp xmlschemas '
+                  'xmlschemastypes xmlunicode xmlreader relaxng dict SAX2 xmlwriter legacy chvalid pattern xmlsave xmlmodule schematron '
+                  'DOCBparser')
+
+
+def libxml_licence(folder):
+    shutil.copyfile(os.path.join(LIBXML, 'Copyright'), os.path.join(folder, 'libxml2-licence.txt'))
+
+
 def libraries():
     unwind = os.path.join(VENDOR, 'libunwind')
     cxx = os.path.join(VENDOR, 'llvm', 'libcxx')
@@ -307,6 +318,15 @@ def libraries():
             'links': [],
         },
         {
+            'name': 'libxml2.2.dylib',
+            'install': '/usr/lib/libxml2.2.dylib',
+            'sources': [os.path.join(LIBXML, name + '.c') for name in LIBXML_SOURCES.split()],
+            'flags': ['-fno-strict-aliasing', '-I' + os.path.join(ROOT, 'runtime', 'libxml2'), '-I' + os.path.join(LIBXML, 'include')],
+            'cxxflags': [],
+            'links': [],
+            'extras': ('libxml2-licence.txt', libxml_licence),
+        },
+        {
             'name': 'source-start',
             'sources': [os.path.join(ROOT, 'runtime', 'source_start', 'main.c')],
             'flags': [],
@@ -371,7 +391,8 @@ def main():
     parser.add_argument('-v', '--verbose', action='store_true')
     parser.add_argument('only', nargs='*')
     options = parser.parse_args()
-    if not all(os.path.isdir(os.path.join(VENDOR, name)) for name in ('libstdcxx', 'Python', 'Python-2.7', 'OpenSSL-0.9.7', 'OpenSSL-0.9.8', 'SQLite')):
+    if not all(os.path.isdir(os.path.join(VENDOR, name)) for name in ('libstdcxx', 'Python', 'Python-2.7', 'OpenSSL-0.9.7', 'OpenSSL-0.9.8', 'SQLite',
+                                                                       'libxml2')):
         subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'fetch_runtime_sources.py')], check=True)
     record.verbose = options.verbose
     sysroot = os.path.realpath(sdk())

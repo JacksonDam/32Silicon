@@ -32,6 +32,7 @@ A C++ program (NAME.cc) uses libstdc++, or libc++ if its first line is `// stdli
 
 A line `// link: FLAGS` among a one-file program's first three passes FLAGS on to the linker, for
 example `-libsystem_version 125.2.11`, the version a program linked with the 10.6 SDK carries.
+$SDK in it is that SDK and $RUNTIME the folder of the guest libraries, build/runtime/i386.
 
 Every program is compiled with `clang -target i386-apple-macos10.6 -O1`, once
 as PIC (clang's default) and once with -mdynamic-no-pic, and linked by
@@ -103,7 +104,7 @@ def sdk_flags(src):
 def link_flags(src):
     with open(src, errors='replace') as f:
         lines = [f.readline() for _ in range(3)]
-    return [flag.replace('$SDK', SDK_10_6) for line in lines if line.startswith('// link: ')
+    return [flag.replace('$SDK', SDK_10_6).replace('$RUNTIME', RUNTIME) for line in lines if line.startswith('// link: ')
             for flag in line[len('// link: '):].split()]
 
 
