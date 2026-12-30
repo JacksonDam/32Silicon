@@ -37,7 +37,7 @@ std::vector<token> lex(const std::string &s, size_t start)
             continue;
         }
         if (c == '#') {
-            while (i < n && s[i] != '\n') ++i;
+            while (i < n && s[i] != '\n' && s[i] != '\r') ++i;
             continue;
         }
         size_t at = i;
@@ -987,11 +987,30 @@ void translator::declaration(const std::string &word)
     if (word == "ALIAS") {
         std::string n = name();
         expect("=");
-        std::string target = name();
-        auto it = syms_.find(target);
-        if (it == syms_.end()) fail("unknown alias target");
-        syms_[n] = it->second;
+        auto it = syms_.find(peek().text);
+        if (it != syms_.end() && peek(1).text == ";") {
+            syms_[n] = it->second;
+            p_ += 2;
+            return;
+        }
+        /* a name for a binding, a piece of an array or something that is declared further on */
+        std::vector<token> meaning;
+        while (peek().k != END && peek().text != ";") meaning.push_back(next());
+        if (meaning.empty()) fail("expected a name");
         expect(";");
+        std::vector<token> rest;
+        for (size_t k = p_; k < t_.size(); ++k) {
+            if (t_[k].k != IDENT || t_[k].text != n || t_[k - 1].text == ".") {
+                rest.push_back(t_[k]);
+                continue;
+            }
+            for (token part : meaning) {
+                part.at = t_[k].at;
+                rest.push_back(part);
+            }
+        }
+        t_.resize(p_);
+        t_.insert(t_.end(), rest.begin(), rest.end());
         return;
     }
     if (word == "PARAM") {
