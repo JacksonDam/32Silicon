@@ -1,6 +1,7 @@
 #include "carbon_files.h"
 #include "cf.h"
 #include "directories.h"
+#include "shown_folder.h"
 #include "../log.h"
 
 #include <limits.h>
@@ -51,6 +52,29 @@ CFArrayRef cf_path_urls(CFArrayRef urls)
     }
     CFRelease(urls);
     return local;
+}
+
+/* An HFS path names what a link points to, so it would lose the link that launch.c made for an exported app's folder, and get
+   longer than the 255 characters that old programs have room for. */
+CFStringRef cf_copy_file_system_path(CFURLRef url, CFURLPathStyle style)
+{
+    const char *shown = getenv("S32_SHOWN_FOLDER"), *name = shown ? strrchr(shown, '/') : NULL;
+    char path[PATH_MAX];
+    size_t length = shown ? strlen(shown) : 0;
+    if (style != kCFURLHFSPathStyle || !name || name == shown || CFURLGetBaseURL(url) ||
+        !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)))
+        return CFURLCopyFileSystemPath(url, style);
+    s32_show_folder(path, sizeof(path));
+    if (strncmp(path, shown, length) || (path[length] && path[length] != '/')) return CFURLCopyFileSystemPath(url, style);
+    CFURLRef parent = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)shown, name - shown, true);
+    CFStringRef start = parent ? CFURLCopyFileSystemPath(parent, style) : NULL;
+    for (char *p = path + (name - shown); *p; ++p) *p = *p == '/' ? ':' : *p == ':' ? '/' : *p;
+    CFStringRef rest = CFStringCreateWithFileSystemRepresentation(NULL, path + (name - shown));
+    CFStringRef text = start && rest ? CFStringCreateWithFormat(NULL, NULL, CFSTR("%@%@"), start, rest) : NULL;
+    if (parent) CFRelease(parent);
+    if (start) CFRelease(start);
+    if (rest) CFRelease(rest);
+    return text;
 }
 
 /* Until 10.13 everything after the first ; of a path was the URL's parameter string, not part of the path. */
@@ -269,7 +293,7 @@ BRIDGE(b_CFURLCopyFileSystemPath)
 {
     CFURLRef u = obj(c, 0);
     CFURLRef bare = u ? cf_url_without_parameters(u, NULL) : NULL;
-    RGIVE(c, u ? CFURLCopyFileSystemPath(bare ? bare : u, (CFURLPathStyle)A(c, 1)) : NULL);
+    RGIVE(c, u ? cf_copy_file_system_path(bare ? bare : u, (CFURLPathStyle)A(c, 1)) : NULL);
     if (bare) CFRelease(bare);
 }
 

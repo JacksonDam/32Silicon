@@ -1,5 +1,6 @@
 #include "qt_movie.h"
 #include "carbon_files.h"
+#include "cf.h"
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
@@ -289,7 +290,7 @@ static int32_t url_full_path(CFURLRef url, int style, uint32_t out)
     CFURLPathStyle path_style = style == kQTHFSPathStyle ? kCFURLHFSPathStyle
                                 : style == kQTWindowsPathStyle ? kCFURLWindowsPathStyle
                                                                : kCFURLPOSIXPathStyle;
-    CFStringRef text = CFURLCopyFileSystemPath(url, path_style);
+    CFStringRef text = cf_copy_file_system_path(url, path_style);
     if (out) gw32(out, text ? s32_cf_to_guest(text) : 0);
     else if (text) CFRelease(text);
     return text ? noErr : paramErr;

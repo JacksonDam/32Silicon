@@ -1,0 +1,20 @@
+the real path: 0, a directory 1
+  alias 0, a directory 1 (0)
+  resolved 0, a directory 1, was an alias 0
+  lstat says directory 1
+the link: 0, a directory 1
+  alias 0, a directory 1 (0)
+  resolved 0, a directory 1, was an alias 0
+  lstat says directory 1
+another link: 0, a directory 0
+  alias 1, a directory 0 (0)
+  resolved 0, a directory 1, was an alias 1
+  lstat says directory 0
+the folder ends in :link
+  and leads back 1
+the real folder ends in :link
+  and leads back 1
+a file ends in :link:a/b.txt
+  and leads back 1
+a neighbour ends in :link 2
+  and leads back 1
