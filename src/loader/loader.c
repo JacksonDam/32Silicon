@@ -1541,6 +1541,29 @@ static struct gimage *open_image(const char *path, struct gimage *parent, int is
     return image;
 }
 
+static void unwinder_wanted(const struct gimage *image, const char *name, const char *library, int weak, void *context)
+{
+    (void)image, (void)library, (void)weak;
+    if (!strncmp(name, "__Unwind_", 9) || !strncmp(name, "_unw_", 5) || !strcmp(name, "___register_frame") || !strcmp(name, "___deregister_frame"))
+        *(int *)context = 1;
+}
+
+static int load_dependencies(struct gimage *image);
+
+/* Since Mac OS X 10.6 libSystem has the unwinder, so a program need not name the library that holds it here. */
+static int load_unwinder(struct gimage *image)
+{
+    static struct gimage *unwinder;
+    int wanted = 0;
+    if (!unwinder) loader_each_undefined(image, unwinder_wanted, &wanted);
+    char *path = wanted ? guest_library_override("/usr/lib/libgcc_s.1.dylib") : NULL;
+    if (!path) return 0;
+    unwinder = find_loaded(path);
+    if (!unwinder) unwinder = open_image(path, image, 0);
+    free(path);
+    return unwinder ? load_dependencies(unwinder) : 0;
+}
+
 static int load_dependencies(struct gimage *image)
 {
     for (unsigned k = 0; k < image->ndeps; ++k) {
@@ -1570,7 +1593,7 @@ static int load_dependencies(struct gimage *image)
         free(path);
         dep->image = loaded;
     }
-    return 0;
+    return load_unwinder(image);
 }
 
 static int bind_image_now(struct gimage *image)
