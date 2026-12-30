@@ -17,3 +17,4 @@ destroy 1
 half the size 1
 libdemo constructor
 module 1
+destroy 1 keeps what it was not told of 1

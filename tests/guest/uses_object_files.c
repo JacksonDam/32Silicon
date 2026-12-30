@@ -20,6 +20,17 @@ int32_t NSVersionOfRunTimeLibrary(const char *);
 int32_t NSVersionOfLinkTimeLibrary(const char *);
 bool NSAddLibrary(const char *);
 
+static char *read_file(const char *path, size_t *length)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) exit(1);
+    char *bytes = mmap(0, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    *length = fread(bytes, 1, 1 << 20, f);
+    fclose(f);
+    ((struct mach_header *)bytes)->filetype = MH_BUNDLE;
+    return bytes;
+}
+
 int main(void)
 {
     char path[2048];
@@ -29,12 +40,8 @@ int main(void)
     printf("versions %d %d\n", (int)NSVersionOfRunTimeLibrary("demo") == (int)NSVersionOfLinkTimeLibrary("demo"),
            (int)NSVersionOfRunTimeLibrary("demo") != -1);
     printf("add %d\n", NSAddLibrary(path));
-    FILE *f = fopen(path, "rb");
-    if (!f) return 1;
-    char *bytes = mmap(0, 1 << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    size_t length = fread(bytes, 1, 1 << 20, f);
-    fclose(f);
-    ((struct mach_header *)bytes)->filetype = MH_BUNDLE;
+    size_t length;
+    char *bytes = read_file(path, &length);
 
     NSObjectFileImage image = 0;
     printf("create %d\n", NSCreateObjectFileImageFromMemory(bytes, length, &image));
@@ -71,7 +78,11 @@ int main(void)
     name = NSNameOfSymbol(symbol);
     printf("global name %s\n", name ? name : "(null)");
     printf("destroy %d\n", NSDestroyObjectFileImage(image));
+    bytes = read_file(path, &length); /* the memory went with the image */
+    char last = bytes[length - 1];
     printf("half the size %d\n", NSCreateObjectFileImageFromMemory(bytes, length / 2, &image));
     printf("module %d\n", NSLinkModule(image, "made here", NSLINKMODULE_OPTION_PRIVATE | NSLINKMODULE_OPTION_RETURN_ON_ERROR) != 0);
+    printf("destroy %d", NSDestroyObjectFileImage(image));
+    printf(" keeps what it was not told of %d\n", bytes[length - 1] == last);
     return 0;
 }

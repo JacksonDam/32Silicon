@@ -470,15 +470,15 @@ struct object_file_image {
     void *bytes;
     size_t size;
     char *path; /* NULL for one from memory, which is at given */
-    uint32_t given, guest, handle;
+    uint32_t given, given_size, guest, handle;
     struct object_file_image *next;
 };
 static struct object_file_image *object_files;
 
-static uint32_t new_object_file(void *bytes, size_t size, const char *path, uint32_t given)
+static uint32_t new_object_file(void *bytes, size_t size, const char *path, uint32_t given, uint32_t given_size)
 {
     struct object_file_image *file = calloc(1, sizeof(*file));
-    *file = (struct object_file_image){bytes, size, path ? strdup(path) : NULL, given, 0, gcalloc(1, 4), NULL};
+    *file = (struct object_file_image){bytes, size, path ? strdup(path) : NULL, given, given_size, 0, gcalloc(1, 4), NULL};
     loader_lock();
     file->next = object_files;
     object_files = file;
@@ -547,7 +547,7 @@ BRIDGE(b_ns_create_object_file_image_from_memory)
     if (result == 1) {
         void *copy = malloc(size);
         memcpy(copy, g2h(address), size);
-        uint32_t handle = new_object_file(copy, size, NULL, address);
+        uint32_t handle = new_object_file(copy, size, NULL, address, A(c, 1));
         if (A(c, 2)) gw32(A(c, 2), handle);
     }
     R32(c, (uint32_t)result);
@@ -568,7 +568,7 @@ BRIDGE(b_ns_create_object_file_image_from_file)
     close(fd);
     int result = got == st.st_size && object_file_ok(bytes, (size_t)st.st_size) == 1 ? 1 : 2;
     if (result == 1) {
-        uint32_t handle = new_object_file(bytes, (size_t)st.st_size, path, 0);
+        uint32_t handle = new_object_file(bytes, (size_t)st.st_size, path, 0, 0);
         if (A(c, 1)) gw32(A(c, 1), handle);
     } else {
         free(bytes);
@@ -588,7 +588,7 @@ BRIDGE(b_ns_destroy_object_file_image)
     if (!file) return;
     if (file->guest) gfree(file->guest);
     if (gmalloc_size(file->given)) gfree(file->given);
-    else if (file->given) gmem_unmap(file->given & ~(uint32_t)(GMEM_PAGE - 1), (uint32_t)file->size + (file->given & (GMEM_PAGE - 1)));
+    else if (file->given) gmem_unmap(file->given & ~(uint32_t)(GMEM_PAGE - 1), file->given_size + (file->given & (GMEM_PAGE - 1)));
     gfree(file->handle);
     free(file->bytes);
     free(file->path);
