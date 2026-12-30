@@ -296,6 +296,19 @@ static int remote_storage(struct gcall *c, const char *method, const char *sig, 
     return 1;
 }
 
+/* What would change the player's statistics, achievements or scores: a test run says it did */
+static int keep_stats(struct gcall *c, const char *method)
+{
+    static const char *const changes[] = {"SetStat", "UpdateAvgRateStat", "SetAchievement", "SetGroupAchievement", "ClearAchievement", "ClearGroupAchievement",
+                                          "IndicateAchievementProgress", "StoreStats", "ResetAllStats", "UploadLeaderboardScore"};
+    for (unsigned k = 0; k < sizeof(changes) / sizeof(changes[0]); ++k) {
+        if (strcmp(method, changes[k])) continue;
+        R64(c, !!strcmp(method, "UploadLeaderboardScore"));
+        return 1;
+    }
+    return 0;
+}
+
 static uint64_t host_strings(uint32_t guest, struct string_array *out)
 {
     *out = (struct string_array){0};
@@ -448,6 +461,7 @@ static void call_method(struct gcall *c)
     if (remote_dir() && !strncmp(ref.iface->version, "STEAMREMOTESTORAGE", 18) &&
         remote_storage(c, d->methods[ref.slot].name, sig, x))
         return;
+    if (remote_dir() && !strncmp(ref.iface->version, "STEAMUSERSTATS", 14) && keep_stats(c, d->methods[ref.slot].name)) return;
     void *host = proxies[index].host;
     void *fn = (*(void ***)host)[ref.slot];
     if (sig[0] == 'f' || sig[0] == 'd') {

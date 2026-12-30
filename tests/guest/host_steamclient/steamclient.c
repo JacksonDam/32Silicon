@@ -79,7 +79,7 @@ typedef struct {
 } strings_t;
 #pragma pack(pop)
 
-enum { UGC_SET_TAGS = 20, LEADERBOARD_ENTRY = 30, FILE_DETAILS = 23, PUBLISH = 27, VOICE = 10 };
+enum { UGC_SET_TAGS = 20, LEADERBOARD_ENTRY = 30, GET_ACHIEVEMENT = 6, SET_ACHIEVEMENT = 7, UPLOAD_SCORE = 31, FILE_DETAILS = 23, PUBLISH = 27, VOICE = 10 };
 
 static bool query_result(void *self, uint64_t query, uint32_t index, details_t *d)
 {
@@ -254,6 +254,26 @@ bool Steam_BGetCallback(int pipe, message_t *message)
 
 bool Steam_FreeLastCallback(int pipe) { return true; }
 
+static bool set_achievement(void *self, const char *name)
+{
+    printf("Steam unlocks %s\n", name);
+    fflush(stdout);
+    return true;
+}
+
+static bool get_achievement(void *self, const char *name, bool *has)
+{
+    *has = !strcmp(name, "FIRST");
+    return true;
+}
+
+static uint64_t upload_score(void *self, uint64_t board, int method, int score, const int *details, int count)
+{
+    printf("Steam takes the score %d\n", score);
+    fflush(stdout);
+    return 5;
+}
+
 static uint32_t subscribed(void *self) { return 2; }
 
 static uint32_t subscribed_items(void *self, uint64_t *items, uint32_t room)
@@ -272,6 +292,9 @@ static void *workshop(const char *version)
     ugc_methods[3] = query_result;
     ugc_methods[UGC_SET_TAGS] = set_tags;
     stats_methods[LEADERBOARD_ENTRY] = leaderboard_entry;
+    stats_methods[GET_ACHIEVEMENT] = get_achievement;
+    stats_methods[SET_ACHIEVEMENT] = set_achievement;
+    stats_methods[UPLOAD_SCORE] = upload_score;
     storage_methods[FILE_DETAILS] = file_details;
     storage_methods[PUBLISH] = publish;
     user_methods[VOICE] = voice;
