@@ -168,8 +168,8 @@ static NSGraphicsContext *context_for(NSWindow *window, NSView *view)
     if (view) {
         NSPoint o = [view convertPoint:NSZeroPoint toView:nil], x = [view convertPoint:NSMakePoint(1, 0) toView:nil],
                 y = [view convertPoint:NSMakePoint(0, 1) toView:nil];
-        double scale = 1 / s32_mode_scale(window);
-        CGContextScaleCTM(d->context, scale, scale);
+        NSSize scale = s32_mode_scale(window);
+        CGContextScaleCTM(d->context, 1 / scale.width, 1 / scale.height);
         CGContextConcatCTM(d->context, CGAffineTransformMake(x.x - o.x, x.y - o.y, y.x - o.x, y.y - o.y, o.x, o.y));
         CGContextClipToRect(d->context, [view visibleRect]);
     }
@@ -284,7 +284,7 @@ static void present(S32WindowSurface *s)
         (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host, provider, NULL, false, kCGRenderingIntentDefault);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    BOOL larger = s32_mode_scale(s->window) != 1;
+    BOOL larger = s32_mode_scaled(s->window);
     [s->layer setContentsGravity:larger ? kCAGravityResize : kCAGravityBottomLeft];
     [s->layer setMagnificationFilter:larger && !s32_display_sharp() ? kCAFilterLinear : kCAFilterNearest];
     [s->layer setContents:(id)image];
@@ -342,9 +342,9 @@ BOOL s32_window_has_surface(NSWindow *window)
 static NSRect in_window(NSView *view, NSRect r)
 {
     r = [view convertRect:NSIntersectionRect(r, [view visibleRect]) toView:nil];
-    double scale = s32_mode_scale([view window]);
-    if (scale != 1) /* 240 / 2.4 is a little more than 100 */
-        r = NSInsetRect(NSMakeRect(r.origin.x / scale, r.origin.y / scale, r.size.width / scale, r.size.height / scale), .001, .001);
+    NSSize scale = s32_mode_scale([view window]);
+    if (s32_mode_scaled([view window])) /* 240 / 2.4 is a little more than 100 */
+        r = NSInsetRect(NSMakeRect(r.origin.x / scale.width, r.origin.y / scale.height, r.size.width / scale.width, r.size.height / scale.height), .001, .001);
     return NSIntegralRect(r);
 }
 
@@ -450,7 +450,7 @@ void s32_drawing_begin(struct s32_drawing *d, NSView *view)
     NSGraphicsContext *context = [NSGraphicsContext currentContext];
     *d = (struct s32_drawing){view, context, [context CGContext], CGAffineTransformIdentity, 0, 0, 0, 0, drawing};
     if (d->cg) d->base = CGContextGetCTM(d->cg);
-    if (s32_display_sharp() && s32_mode_scale([view window]) != 1) [context setImageInterpolation:NSImageInterpolationNone];
+    if (s32_display_sharp() && s32_mode_scaled([view window])) [context setImageInterpolation:NSImageInterpolationNone];
     d->counts = objc_getAssociatedObject(view, &refocuses_key) != nil;
     drawing = d;
 }

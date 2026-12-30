@@ -122,7 +122,7 @@ static void composite(NSView *view, uint32_t port)
     NSRect b = [view bounds];
     CGRect target = CGRectMake(NSMinX(b), [view isFlipped] ? NSMinY(b) : NSMaxY(b) - height, width, height);
     CGContextSaveGState(context);
-    int smooth = s32_mode_scale([view window]) != 1 && !s32_display_sharp();
+    int smooth = s32_mode_scaled([view window]) && !s32_display_sharp();
     CGContextSetInterpolationQuality(context, smooth ? kCGInterpolationDefault : kCGInterpolationNone);
     if ([view isFlipped]) {
         CGContextTranslateCTM(context, 0, target.origin.y + target.size.height);
