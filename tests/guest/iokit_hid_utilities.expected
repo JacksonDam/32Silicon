@@ -1,0 +1,17 @@
+mouse: conforms 1 0, transport 1, product 1, id 1, parents 1 1
+  USB: product name 1 1, vendor 1, product 1
+  path 1, elements nested 1, inputs 1, lights 0, incomplete 0, the first a collection for the same use 1
+  plug-in 0, interface 1, open 0
+left button 0 1, the other 0, let go 0
+queue: 0 0 the same source 1 0 0 0
+  the run loop told 21, rightly 1
+a queue with a port: 0 1 0 0 0
+  a message 0, after a click 1 with 0 1, again 1 with 0 0, then e00002e7
+reports: 0 size 1, 0, one came 1 1, and another 1
+close 0, value then e00002cd
+keyboard: conforms 1 0, transport 1, product 1, id 1, parents 1 1
+  USB: product name 1 1, vendor 1, product 1
+  path 1, elements nested 1, inputs 1, lights 1, incomplete 0, the first a collection for the same use 1
+  plug-in 0, interface 1, open 0
+lights 1 1, on 0 0 1, off 0 0 0
+transaction 1 0 0 0 has 1 1 set 0 0 before 0 commit 0 after 1 1 dispose 0 left 0
