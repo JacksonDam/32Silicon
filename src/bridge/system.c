@@ -2409,21 +2409,23 @@ static int guest_sysctl_value(const char *name, int *mib, unsigned mib_length, u
 {
     size_t guest_length = old_length_guest ? gr32(old_length_guest) : 0;
     void *out = old_guest ? g2h(old_guest) : NULL;
-    if (name && sysctl_override(name, out, &guest_length)) {
-        if (old_length_guest) gw32(old_length_guest, (uint32_t)guest_length);
-        return 0;
+    uint8_t answer[512], *buffer = answer;
+    size_t host_length = sizeof(answer);
+    int r = 0, known = name && sysctl_override(name, answer, &host_length);
+    if (!known) {
+        /* not every number has a name that the system takes */
+        host_length = 0;
+        r = mib_length ? sysctl(mib, mib_length, NULL, &host_length, NULL, 0) : sysctlbyname(name, NULL, &host_length, NULL, 0);
+        if (r != 0) return r;
+        size_t capacity = host_length > guest_length ? host_length : guest_length;
+        if (capacity < 16) capacity = 16;
+        buffer = calloc(1, capacity);
+        host_length = capacity;
+        r = mib_length ? sysctl(mib, mib_length, out ? buffer : NULL, &host_length, new_value, new_length) :
+                         sysctlbyname(name, out ? buffer : NULL, &host_length, new_value, new_length);
+        if (r == 0 && name) host_length = narrow_sysctl(name, buffer, host_length);
     }
-    size_t host_length = 0;
-    int r = name ? sysctlbyname(name, NULL, &host_length, NULL, 0) : sysctl(mib, mib_length, NULL, &host_length, NULL, 0);
-    if (r != 0) return r;
-    size_t capacity = host_length > guest_length ? host_length : guest_length;
-    if (capacity < 16) capacity = 16;
-    uint8_t *buffer = calloc(1, capacity);
-    host_length = capacity;
-    r = name ? sysctlbyname(name, out ? buffer : NULL, &host_length, new_value, new_length) :
-               sysctl(mib, mib_length, out ? buffer : NULL, &host_length, new_value, new_length);
     if (r == 0) {
-        if (name) host_length = narrow_sysctl(name, buffer, host_length);
         if (out && guest_length == 4 && host_length == 8) {
             uint64_t wide;
             memcpy(&wide, buffer, 8);
@@ -2431,18 +2433,16 @@ static int guest_sysctl_value(const char *name, int *mib, unsigned mib_length, u
             memcpy(buffer, &narrow, 4);
             host_length = 4;
         }
-        if (out) {
-            if (host_length > guest_length) {
-                memcpy(out, buffer, guest_length);
-                errno = ENOMEM;
-                r = -1;
-            } else {
-                memcpy(out, buffer, host_length);
-            }
+        if (out && host_length <= guest_length) {
+            memcpy(out, buffer, host_length);
+        } else if (out) {
+            host_length = known ? 0 : guest_length;
+            errno = ENOMEM;
+            r = known ? -1 : mib_length ? sysctl(mib, mib_length, out, &host_length, NULL, 0) : sysctlbyname(name, out, &host_length, NULL, 0);
         }
         if (old_length_guest) gw32(old_length_guest, (uint32_t)host_length);
     }
-    free(buffer);
+    if (buffer != answer) free(buffer);
     return r;
 }
 

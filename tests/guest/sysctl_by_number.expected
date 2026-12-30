@@ -1,0 +1,17 @@
+interfaces: ok, ok, some 1, to the end 1, loopback 1
+interfaces with wide counters: ok, ok, some 1, to the end 1, loopback 1
+routes: ok, ok, to the end 1, this Mac 1
+neighbours: ok, ok, to the end 1
+user path: ok, like confstr 1
+POSIX.2 version: ok, size 4, right 1
+bc base: ok, size 4, right 1
+line: ok, size 4, right 1
+streams: ok, size 4, right 1
+processes: ok, by name the same 1
+no such number: ENOENT
+hw.machine in 3 bytes: ENOMEM, gave 0, untouched 1
+kern.osrelease in 3 bytes: ENOMEM, gave 0, untouched 1
+kern.version in 3 bytes: ENOMEM, gave 0, untouched 1
+hw.ncpu in 3 bytes: ENOMEM, gave 0, untouched 1
+hw.memsize in 3 bytes: ENOMEM, gave 0, untouched 1
+kern.boottime in 3 bytes: ENOMEM, gave 0, untouched 1
