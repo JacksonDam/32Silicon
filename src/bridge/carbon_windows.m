@@ -1011,6 +1011,10 @@ static void erase_local(struct cwindow *w, struct qrgn *local)
 
 static void invalidate_local(struct cwindow *w, struct qrgn *local)
 {
+    if (compositing(w)) {
+        if (w->content_view) ctl_mark_region(w->content_view, local, 1);
+        return;
+    }
     int16_t r[4];
     content_local_rect(w, r);
     struct qrgn *add = wm_rgn_new();
@@ -3126,10 +3130,6 @@ static struct cwindow *window_of_port_or_window(uint32_t ref)
 
 static void inval_region(struct cwindow *w, struct qrgn *local, int add)
 {
-    if (compositing(w)) {
-        if (add && w->content_view) ctl_mark_region(w->content_view, local, 1);
-        return;
-    }
     if (add) invalidate_local(w, local);
     else wm_rgn_diff(w->update, local);
 }
