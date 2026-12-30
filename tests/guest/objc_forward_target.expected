@@ -7,3 +7,5 @@ range 2 4
 twice 21
 raised Tired
 refused NSInvalidArgumentException
+asked for the signature of count
+proxy NSInvalidArgumentException

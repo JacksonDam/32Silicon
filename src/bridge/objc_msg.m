@@ -2556,7 +2556,7 @@ static int send_on(struct gcall *c, id target, SEL sel, uint32_t gsel, unsigned 
 {
     id other = nil;
     @try {
-        other = [target respondsToSelector:@selector(forwardingTargetForSelector:)] ? [target forwardingTargetForSelector:sel] : nil;
+        other = class_respondsToSelector(object_getClass(target), @selector(forwardingTargetForSelector:)) ? [target forwardingTargetForSelector:sel] : nil;
     } @catch (id exception) {
         objc_throw_to_guest(c, exception);
         return 1;

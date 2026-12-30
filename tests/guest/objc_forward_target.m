@@ -50,6 +50,18 @@ typedef struct { int a, b, c, d; } four;
 - (id)forwardingTargetForSelector:(SEL)sel { return [[[Front alloc] init] autorelease]; }
 @end
 
+/* a proxy that knows no signature is asked for one, and for nothing else */
+@interface Unknown : NSProxy
+@end
+@implementation Unknown
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)sel
+{
+    printf("asked for the signature of %s\n", sel_getName(sel));
+    return nil;
+}
+- (void)forwardInvocation:(NSInvocation *)invocation { printf("forwarded %s\n", sel_getName([invocation selector])); }
+@end
+
 int main(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -72,6 +84,11 @@ int main(void)
         [front performSelector:@selector(nobodyHasThis)];
     } @catch (NSException *e) {
         printf("refused %s\n", [[e name] UTF8String]);
+    }
+    @try {
+        [(id)[Unknown alloc] count];
+    } @catch (NSException *e) {
+        printf("proxy %s\n", [[e name] UTF8String]);
     }
     [front release];
     [pool drain];
