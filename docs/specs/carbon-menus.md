@@ -116,7 +116,7 @@ Each item has these fields; the defaults are those of `AppendMenuItemTextWithCFS
   | `NSF16FunctionKey` 0xF713 … `NSF19FunctionKey` 0xF716 | 0x8F … 0x92 |
 
   `SetMenuItemCommandKey(m, i, true, k)` sets the virtual key code and adds `kMenuItemAttrUseVirtualKey`. `GetMenuItemCommandKey(m, i, virtual, &k)` returns the character or the virtual key code, whatever the attribute says ("zero is a valid virtual keycode").
-- **The matching key** of an item is: its virtual key code when it has `kMenuItemAttrUseVirtualKey`; else its command key character; else, when it has a glyph, the character the table above maps to that glyph (the first row's character for glyphs with several), since "a menu item's glyph code is used for command key matching if the menu item does not have a command key character or virtual keycode". An item with none of these has no key.
+- **The matching key** of an item is: its virtual key code when it has `kMenuItemAttrUseVirtualKey`; else its command key character; else, when it has a glyph, the virtual key code the table above gives for that glyph, whatever character the event carries, or the character for Help and Forward Delete, which have no key code there (macOS 27), since "a menu item's glyph code is used for command key matching if the menu item does not have a command key character or virtual keycode". An item with none of these has no key.
 
 ### Submenus
 

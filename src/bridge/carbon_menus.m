@@ -375,15 +375,11 @@ static const struct {
     {0xF716, kMenuF19Glyph, 80, 0},  {0xF717, 0x93, 90, 0},
 };
 
-static uint16_t key_for_glyph(int16_t glyph, int typed)
+static uint16_t key_for_glyph(int16_t glyph)
 {
-    uint16_t found = 0;
-    for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); ++k) {
-        if (keys[k].glyph != glyph) continue;
-        if (!typed || keys[k].key < 0x100) return keys[k].key;
-        if (!found) found = keys[k].key;
-    }
-    return found;
+    for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); ++k)
+        if (keys[k].glyph == glyph) return keys[k].key;
+    return 0;
 }
 
 static int reserved_key(uint16_t key) { return key >= 0x1A && key <= 0x21; }
@@ -412,8 +408,8 @@ void menu_set_key(struct mitem *it, uint16_t key)
 
 uint16_t menu_shown_key(struct mitem *it)
 {
-    if (it->attributes & kMenuItemAttrUseVirtualKey) return it->key_vkey ? key_for_glyph(it->glyph, 0) : 0;
-    return it->key ? it->key : it->glyph ? key_for_glyph(it->glyph, 0) : 0;
+    if (it->attributes & kMenuItemAttrUseVirtualKey) return it->key_vkey ? key_for_glyph(it->glyph) : 0;
+    return it->key ? it->key : it->glyph ? key_for_glyph(it->glyph) : 0;
 }
 
 uint32_t menu_matching_key(struct mitem *it, int *is_virtual)
@@ -424,7 +420,11 @@ uint32_t menu_matching_key(struct mitem *it, int *is_virtual)
         return it->vkey;
     }
     if (it->key) return it->key;
-    if (it->glyph) return key_for_glyph(it->glyph, 1);
+    for (size_t k = 0; it->glyph && k < sizeof(keys) / sizeof(keys[0]); ++k) {
+        if (keys[k].glyph != it->glyph) continue;
+        *is_virtual = keys[k].vkey != 0;
+        return keys[k].vkey ? keys[k].vkey : keys[k].keep;
+    }
     return 0;
 }
 
