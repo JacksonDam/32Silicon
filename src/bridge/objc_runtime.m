@@ -1722,6 +1722,12 @@ int objc_add_method(uint32_t cls, uint32_t gsel, uint32_t imp, uint32_t types, i
         uint32_t found = replaced ? method_for(cls, gsel) : 0;
         *old = found ? entry_imp(found) : 0;
     }
+    /* the system passes what its method takes, whatever types the program gives */
+    uint32_t passed = types;
+    Method known = replaces ? class_getInstanceMethod(host, sel_host(gsel)) : NULL;
+    if (known && !(types && types_compatible(method_getTypeEncoding(known), g2h(types))))
+        passed = gr32(host_method_mirror(host, known, gsel) + 4);
+    if (replaced) types = passed;
     uint32_t entry = take_mirror(replaced);
     if (!entry) entry = gcalloc(1, 12);
     gw32(entry, gsel);
@@ -1729,7 +1735,7 @@ int objc_add_method(uint32_t cls, uint32_t gsel, uint32_t imp, uint32_t types, i
     gw32(entry + 8, imp);
     struct gmethod *m = calloc(1, sizeof(*m));
     m->sel = gsel;
-    m->types = types;
+    m->types = passed;
     m->imp = imp;
     m->entry = entry;
     m->owner = g;

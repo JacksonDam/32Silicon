@@ -222,6 +222,7 @@ void otype_leaf_g2h(char gc, const void *guest, char hc, void *host, uint32_t hs
 void otype_g2h(const char *gtype, const void *guest, const char *htype, void *host);
 
 char *objc_guest_method_types(Class cls, SEL sel);
+int types_compatible(const char *host, const char *guest);
 char *objc_method_types_for_signature(id self, Class cls, SEL sel);
 char *objc_callable_types(const char *types);
 IMP objc_native_imp(id self, SEL sel);

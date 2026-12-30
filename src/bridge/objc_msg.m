@@ -4287,7 +4287,7 @@ static int type_category(const char *t)
     }
 }
 
-static int types_compatible(const char *host, const char *guest)
+int types_compatible(const char *host, const char *guest)
 {
     const char *h[48], *g[48];
     int hn = otype_method_args(host, h, 48), gn = otype_method_args(guest, g, 48);
@@ -4382,6 +4382,15 @@ void objc_implementation_changed(struct gmethod *m, uint32_t old)
     else objc_install_method(target, m, class_getSuperclass(target), 1);
 }
 
+/* class_addMethod takes any types, and programs give some that leave the arguments out */
+static int takes_all_arguments(const char *name, const char *types)
+{
+    const char *args[48];
+    int count = 2;
+    for (; *name; ++name) count += *name == ':';
+    return otype_method_args(types, args, 48) == count + 1;
+}
+
 void objc_install_method(Class target, struct gmethod *m, Class parent, int replace)
 {
     const char *name = g2h(m->sel);
@@ -4396,6 +4405,14 @@ void objc_install_method(Class target, struct gmethod *m, Class parent, int repl
     Method existing = parent ? objc_find_method_quietly(parent, sel) : NULL;
     const char *guest_types = m->types ? (const char *)g2h(m->types) : "v@:";
     if (existing) types = method_getTypeEncoding(existing);
+    if (types && !takes_all_arguments(name, guest_types)) {
+        char *known = objc_guest_method_types(parent, sel);
+        if (known) {
+            m->types = gstrdup(known);
+            guest_types = g2h(m->types);
+            free(known);
+        }
+    }
     if (types && !types_compatible(types, guest_types)) types = NULL;
     if (!types) types = protocol_types(sel, !meta, guest_types);
     char built[1024];
