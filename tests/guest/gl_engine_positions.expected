@@ -1,0 +1,72 @@
+no engine, buffers, vertex.position
+AVPDvGDGDaD                vertex attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex vertex attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute vertex attribute vertex, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute vertex vertex, error 0
+AGDvPDVDaDvAD              attribute attribute vertex vertex attribute, error 0
+engine, buffers, vertex.position
+AVPDvGDGDaD                vertex attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex vertex attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute vertex attribute vertex, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute vertex vertex, error 0
+AGDvPDVDaDvAD              attribute attribute vertex vertex attribute, error 0
+no engine, memory, vertex.position
+AVPDvGDGDaD                vertex attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex vertex attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute vertex attribute vertex, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute vertex vertex, error 0
+AGDvPDVDaDvAD              attribute attribute vertex vertex attribute, error 0
+engine, memory, vertex.position
+AVPDvGDGDaD                vertex attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex vertex attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute vertex attribute vertex, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute vertex vertex, error 0
+AGDvPDVDaDvAD              attribute attribute vertex vertex attribute, error 0
+no engine, buffers, vertex.attribute 0
+AVPDvGDGDaD                attribute attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex attribute attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute attribute attribute attribute, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute attribute vertex, error 0
+AGDvPDVDaDvAD              attribute attribute attribute vertex attribute, error 0
+engine, buffers, vertex.attribute 0
+AVPDvGDGDaD                attribute attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex attribute attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute attribute attribute attribute, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute attribute vertex, error 0
+AGDvPDVDaDvAD              attribute attribute attribute vertex attribute, error 0
+no engine, memory, vertex.attribute 0
+AVPDvGDGDaD                attribute attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex attribute attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute attribute attribute attribute, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute attribute vertex, error 0
+AGDvPDVDaDvAD              attribute attribute attribute vertex attribute, error 0
+engine, memory, vertex.attribute 0
+AVPDvGDGDaD                attribute attribute attribute nothing, error 0
+VPDAGDvDaD                 vertex attribute attribute nothing, error 0
+AvGDGDVPDvGDPVD            attribute attribute attribute attribute attribute, error 0
+1AvGD2VPaD1D2D0D           attribute vertex attribute vertex nothing, error 0
+VP1AGD0D1vD0DaD            attribute vertex attribute vertex vertex, error 0
+1VPaG0AvG1D0D1A0D1vD0D     vertex attribute attribute attribute attribute, error 0
+VPavAGDaAvVDaD             attribute attribute vertex, error 0
+AGDvPDVDaDvAD              attribute attribute attribute vertex attribute, error 0
