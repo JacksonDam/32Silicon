@@ -10,7 +10,9 @@ int main(void)
 {
     static const ThemeBrush brushes[] = {kThemeBrushDialogBackgroundActive, kThemeBrushAlertBackgroundActive,
         kThemeBrushModelessDialogBackgroundActive, kThemeBrushUtilityWindowBackgroundActive, kThemeBrushDocumentWindowBackground,
-        kThemeBrushDragHilite, kThemeBrushWhite, kThemeBrushBlack};
+        kThemeBrushDragHilite, kThemeBrushWhite, kThemeBrushBlack, kThemeBrushDrawerBackground, kThemeBrushSheetBackgroundOpaque,
+        kThemeBrushSheetBackgroundTransparent, kThemeBrushMovableModalBackground, kThemeBrushToolbarBackground,
+        kThemeBrushListViewBackground};
     Rect all = {0, 0, 8, 8};
     GWorldPtr world = NULL;
     NewGWorld(&world, 32, &all, NULL, NULL, 0);
@@ -25,6 +27,7 @@ int main(void)
         HIThemeBrushCreateCGColor(brushes[k], &color);
         CGContextSetFillColorWithColor(context, color);
         CGContextFillRect(context, CGRectMake(0, 0, 1, 1));
+        for (int c = 0; drawn[3] && c < 3; ++c) drawn[c] = (unsigned char)((drawn[c] * 255 + drawn[3] / 2) / drawn[3]);
         OSStatus status = SetThemeBackground(brushes[k], 32, true);
         EraseRect(&all);
         GetCPixel(4, 4, &erased);

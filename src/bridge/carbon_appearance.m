@@ -241,11 +241,21 @@ static OSStatus brush_color(ThemeBrush brush, SInt16 depth, Boolean color, RGBCo
     OSStatus err = GetThemeBrushAsColor(brush, depth, color, rgb);
     CGColorRef drawn = NULL;
     if (err != noErr || (rgb->red & rgb->green & rgb->blue) != 0xFFFF || HIThemeBrushCreateCGColor(brush, &drawn) != noErr || !drawn) return err;
-    const CGFloat *v = CGColorGetComponents(drawn);
-    if (v && CGColorGetNumberOfComponents(drawn) == 4) {
-        rgb->red = (uint16_t)lround(v[0] * 0xFFFF);
-        rgb->green = (uint16_t)lround(v[1] * 0xFFFF);
-        rgb->blue = (uint16_t)lround(v[2] * 0xFFFF);
+    if (!CGColorGetPattern(drawn) && CGColorGetAlpha(drawn) > 0) {
+        uint8_t p[4] = {0};
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef context = CGBitmapContextCreate(p, 1, 1, 8, 4, space, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+        CGColorRef opaque = CGColorCreateCopyWithAlpha(drawn, 1);
+        if (context && opaque) {
+            CGContextSetFillColorWithColor(context, opaque);
+            CGContextFillRect(context, CGRectMake(0, 0, 1, 1));
+            rgb->red = (uint16_t)(p[0] * 257);
+            rgb->green = (uint16_t)(p[1] * 257);
+            rgb->blue = (uint16_t)(p[2] * 257);
+        }
+        CGColorRelease(opaque);
+        CGContextRelease(context);
+        CGColorSpaceRelease(space);
     }
     CGColorRelease(drawn);
     return err;
