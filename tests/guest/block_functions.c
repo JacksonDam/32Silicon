@@ -118,7 +118,7 @@ int main(void)
       dispatch_semaphore_signal(done);
     });
     called = came();
-    printf("rights %d %d\n", called, said);
+    printf("rights %d %d\n", called, said < 0);
     AuthorizationFree(right, 0);
 
     __block int ran = 0;
