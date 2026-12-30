@@ -89,6 +89,18 @@ static void upload(CVPixelBufferRef image)
         stride = width * 4;
         format = GL_RGBA;
         kind = GL_UNSIGNED_BYTE;
+    } else if (type == kCVPixelFormatType_24RGB) {
+        converted = malloc(width * height * 4);
+        for (size_t y = 0; y < height; ++y)
+            for (size_t x = 0; x < width; ++x) {
+                uint8_t *out = converted + (y * width + x) * 4;
+                memcpy(out, base + y * stride + x * 3, 3);
+                out[3] = 255;
+            }
+        base = converted;
+        stride = width * 4;
+        format = GL_RGBA;
+        kind = GL_UNSIGNED_BYTE;
     } else if (type != kCVPixelFormatType_32ARGB && type != kCVPixelFormatType_32BGRA) {
         mgl_log("a CoreVideo image of format 0x%08x cannot become a texture yet", (unsigned)type);
         return;
