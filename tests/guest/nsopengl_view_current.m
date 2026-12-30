@@ -109,6 +109,23 @@ int main(void)
     say("window shown");
     finish(w);
 
+    printf("view freed while its context is current\n");
+    w = window([Plain class]);
+    [w makeKeyAndOrderFront:nil];
+    spin();
+    say("window shown");
+    [view removeFromSuperview];
+    view = nil;
+    [w orderOut:nil];
+    [w release];
+    spin();
+    glFinish();
+    w = window([Plain class]);
+    [w makeKeyAndOrderFront:nil];
+    spin();
+    say("another window shown");
+    finish(w);
+
     [other release];
     [format release];
     [pool drain];

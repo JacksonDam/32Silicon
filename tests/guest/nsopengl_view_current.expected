@@ -16,3 +16,6 @@ Prepared
   drawn over another context: the view's
 hidden view
   window shown: none
+view freed while its context is current
+  window shown: the view's
+  another window shown: the view's
