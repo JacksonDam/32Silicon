@@ -186,16 +186,9 @@ void s32_hid_events_taken(void)
     if (mouse) __atomic_store_n(&looked, now(), __ATOMIC_RELAXED);
 }
 
-/* Some programs read the devices and leave their events waiting, for a while or for good. */
-void hid_input_poll(void)
+static void read_without_events(uint64_t at)
 {
-    uint64_t at = now();
-    if (at - __atomic_load_n(&looked, __ATOMIC_RELAXED) < STALE || !__atomic_load_n(&active, __ATOMIC_RELAXED)) return;
     pthread_mutex_lock(&lock);
-    if (at - asked < AGAIN) {
-        pthread_mutex_unlock(&lock);
-        return;
-    }
     asked = at;
     uint32_t down = carbon_live_buttons() & ((1u << BUTTONS) - 1), modifiers = 0;
     int news = 0;
@@ -218,21 +211,38 @@ void hid_input_poll(void)
     pthread_mutex_unlock(&lock);
 }
 
-static IMP original_next_event;
+/* Some programs read the devices and leave their events waiting, for a while or for good. */
+void hid_input_poll(void)
+{
+    uint64_t at = now();
+    if (at - __atomic_load_n(&looked, __ATOMIC_RELAXED) < STALE || !__atomic_load_n(&active, __ATOMIC_RELAXED)) return;
+    if (at - __atomic_load_n(&asked, __ATOMIC_RELAXED) >= AGAIN) read_without_events(at);
+}
+
+static IMP original_next_event, original_discard;
 
 static NSEvent *next_event(id self, SEL _cmd, NSEventMask mask, NSDate *until, NSString *mode, BOOL dequeue)
 {
-    s32_hid_events_taken();
+    int all = dequeue && (mask & NSEventMaskLeftMouseDown) && (mask & NSEventMaskKeyDown);
+    if (all) s32_hid_events_taken();
     NSEvent *event = ((NSEvent *(*)(id, SEL, NSEventMask, NSDate *, NSString *, BOOL))original_next_event)(self, _cmd, mask, until, mode, dequeue);
-    s32_hid_events_taken();
+    if (all) s32_hid_events_taken();
     if (event && dequeue) event_came(event);
     return event;
+}
+
+static void discard(id self, SEL _cmd, NSEventMask mask, NSEvent *before)
+{
+    ((void (*)(id, SEL, NSEventMask, NSEvent *))original_discard)(self, _cmd, mask, before);
+    if (__atomic_load_n(&active, __ATOMIC_RELAXED)) read_without_events(now());
 }
 
 static void watch_events(void)
 {
     Method m = class_getInstanceMethod([NSApplication class], @selector(nextEventMatchingMask:untilDate:inMode:dequeue:));
     original_next_event = method_setImplementation(m, (IMP)next_event);
+    m = class_getInstanceMethod([NSApplication class], @selector(discardEventsMatchingMask:beforeEvent:));
+    original_discard = method_setImplementation(m, (IMP)discard);
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         (void)note;

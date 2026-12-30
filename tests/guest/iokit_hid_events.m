@@ -87,5 +87,10 @@ int main(void)
     key(NSKeyUp, 0, 0, 0);
     key(NSFlagsChanged, 56, 0, 0);
     show("shift down, A up, shift up");
+    mouse(kCGEventLeftMouseDown, kCGMouseButtonLeft, 0, 0);
+    show("left down");
+    mouse(kCGEventLeftMouseUp, kCGMouseButtonLeft, 0, 0);
+    [NSApp discardEventsMatchingMask:NSAnyEventMask beforeEvent:nil];
+    show("left up, but the program throws the event away");
     return 0;
 }

@@ -402,6 +402,7 @@ static void match(IOHIDManagerRef m, CFArrayRef list)
     if (open && a->matched) close_manager(m);
     a->matched = 1;
     a->wide = !only_pads(list);
+    s32_debug("iohid: a manager looks for %s", !a->wide ? "game pads" : list ? "mice, keyboards or others" : "every device");
     a->open = open;
     IOHIDManagerSetDeviceMatchingMultiple(m, list);
     pads_client_match(pads_manager(m), list);
