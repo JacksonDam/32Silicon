@@ -253,7 +253,8 @@ static void shadow_for_cover(NSWindow *window)
 {
     if (!window || s32_headless()) return;
     NSScreen *screen = [window screen] ?: [NSScreen mainScreen];
-    int covers = screen && [window isVisible] && NSContainsRect([window frame], s32_screen_area(screen)) &&
+    int fills = s32_display_mode_switched() && s32_display_covered_by(window); /* also with black bars around its picture */
+    int covers = screen && [window isVisible] && (fills || NSContainsRect([window frame], s32_screen_area(screen))) &&
                  !([window styleMask] & NSWindowStyleMaskFullScreen) && !getenv("S32_FULLSCREEN_SHADOW");
     int hidden = objc_getAssociatedObject(window, &shadow_hidden_key) != nil;
     if (covers && !hidden && [window hasShadow]) {
