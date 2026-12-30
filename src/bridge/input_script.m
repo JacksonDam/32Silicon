@@ -1083,7 +1083,7 @@ int s32_input_script_pending(const char *action)
         p += length;
         if (*p == ';') ++p;
     }
-    return 0;
+    return follow != NULL; /* the file may still get it */
 }
 
 void s32_input_script_poll(void)
