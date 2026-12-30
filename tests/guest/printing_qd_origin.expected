@@ -1,0 +1,60 @@
+origin 0, then 0, at 72 dpi
+bounds 0 0 330 220
+page: 1 pages
+page: page 1 media box 0 0 300 400
+page: page 1 at 50,360 red
+page: page 1 at 70,360 white
+page: page 1 at 90,360 blue
+page: page 1 at 110,360 white
+page: page 1 at 130,360 red
+page: page 1 at 150,360 white
+page: page 1 at 170,360 red
+page: page 1 at 190,360 white
+origin 100, then 100, at 72 dpi
+bounds 100 100 430 320
+page: 1 pages
+page: page 1 media box 0 0 300 400
+page: page 1 at 50,360 red
+page: page 1 at 70,360 white
+page: page 1 at 90,360 blue
+page: page 1 at 110,360 white
+page: page 1 at 130,360 red
+page: page 1 at 150,360 white
+page: page 1 at 170,360 red
+page: page 1 at 190,360 white
+origin -30, then 50, at 72 dpi
+bounds 50 50 380 270
+page: 1 pages
+page: page 1 media box 0 0 300 400
+page: page 1 at 50,360 red
+page: page 1 at 70,360 white
+page: page 1 at 90,360 blue
+page: page 1 at 110,360 white
+page: page 1 at 130,360 red
+page: page 1 at 150,360 white
+page: page 1 at 170,360 red
+page: page 1 at 190,360 white
+origin 0, then 0, at 144 dpi
+bounds 0 0 660 440
+page: 1 pages
+page: page 1 media box 0 0 300 400
+page: page 1 at 50,360 red
+page: page 1 at 70,360 white
+page: page 1 at 90,360 blue
+page: page 1 at 110,360 white
+page: page 1 at 130,360 red
+page: page 1 at 150,360 white
+page: page 1 at 170,360 red
+page: page 1 at 190,360 white
+origin 40, then -60, at 144 dpi
+bounds -60 -60 600 380
+page: 1 pages
+page: page 1 media box 0 0 300 400
+page: page 1 at 50,360 red
+page: page 1 at 70,360 white
+page: page 1 at 90,360 blue
+page: page 1 at 110,360 white
+page: page 1 at 130,360 red
+page: page 1 at 150,360 white
+page: page 1 at 170,360 red
+page: page 1 at 190,360 white

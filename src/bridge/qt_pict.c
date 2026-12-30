@@ -502,11 +502,15 @@ int32_t qt_picture_decode(const uint8_t *p, size_t n, struct qt_image *out)
         case 0x0006:
         case 0x0007:
         case 0x000b:
-        case 0x000c:
         case 0x000e:
         case 0x000f:
             skip(&r, 4);
             continue;
+        case 0x000c: {
+            int dh = (int16_t)u16(&r), dv = (int16_t)u16(&r);
+            for (int k = 0; k < 4; ++k) frame[k] = (int16_t)(frame[k] + (k & 1 ? dh : dv));
+            continue;
+        }
         case 0x001a:
         case 0x001b:
         case 0x001d:

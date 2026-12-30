@@ -744,7 +744,7 @@ int s32_glyph_bitmap(int16_t family, int face, int size, uint8_t ch, struct s32_
     return 1;
 }
 
-void qd_pic_text(uint32_t port, int h, int v, const uint8_t *text, int n);
+void qd_pic_text(uint32_t port, int h, int v, const uint8_t *text, int n, int advance);
 
 struct text_scale {
     struct qd_font *across, *down;
@@ -777,7 +777,7 @@ static void draw_text(const uint8_t *text, int n, int32_t slop, uint32_t numer, 
     int advance = whole(layout(scale.across, &st, text, n, slop, x));
     struct qt_pen pen;
     qt_port_pen(port, &pen);
-    qd_pic_text(port, pen.h, pen.v, text, n);
+    qd_pic_text(port, pen.h, pen.v, text, n, advance);
     if (scale.down->font && pen.visible >= 0) render(port, scale.down, &st, text, n, x, pen.h, pen.v, advance, scale.stretch);
     free(x);
     qt_port_pen(port, &pen);

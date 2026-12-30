@@ -1336,6 +1336,7 @@ BRIDGE(b_SetOrigin)
     qrgn_offset(&vis, dh, dv);
     qd_rgn_write(gr32(rec + P_VIS), &vis);
     qrgn_free(&vis);
+    qd_pic_origin(rec, dh, dv);
 }
 
 BRIDGE(b_PortSize)

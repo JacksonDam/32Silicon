@@ -24,7 +24,8 @@ enum { QD_PIXELS_PER_POINT = 4, QD_IMAGE_BYTES = 128 << 20, SOURCE_PROFILE = 'sr
 #define RES_KEY CFSTR("com.32silicon.PMDrawingResolution")
 #define PROFILE_KEY CFSTR("com.32silicon.PMSourceProfile")
 
-int qd_picture_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t size, int width, int height);
+int qd_picture_part_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t size, int width, int height,
+                          const int part[4]);
 CGContextRef qd_begin_page_context(uint32_t port);
 
 struct pr_session {
@@ -44,6 +45,7 @@ struct pr_session {
     double scale;
     uint32_t port;
     int lent;
+    CGAffineTransform lent_matrix;
     struct pr_session *next_port;
     int colorsync;
     int use_sheets;
@@ -123,16 +125,19 @@ static struct pr *adopt(int kind, const void *host, int owned)
     return r;
 }
 
+static pthread_mutex_t port_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct pr_session *with_port;
 
 static void forget_port(struct pr_session *s)
 {
+    pthread_mutex_lock(&port_lock);
     for (struct pr_session **link = &with_port; *link; link = &(*link)->next_port) {
         if (*link == s) {
             *link = s->next_port;
-            return;
+            break;
         }
     }
+    pthread_mutex_unlock(&port_lock);
 }
 
 static void destroy(struct pr *r)
@@ -1310,6 +1315,13 @@ static OSStatus begin_document(struct pr *r, uint32_t guest_ps, uint32_t guest_p
     return noErr;
 }
 
+/* SetOrigin moves them */
+static void page_bounds(uint32_t rec, int16_t r[4])
+{
+    uint32_t pm = gr32(rec + P_PIXMAP);
+    qd_read_rect(pm && gr32(pm) ? gr32(pm) + 6 : rec + P_RECT, r);
+}
+
 static uint32_t enter_port(uint32_t port)
 {
     uint32_t saved = gcalloc(1, 8), get_args[2] = {saved, saved + 4}, set_args[2] = {port, 0};
@@ -1327,9 +1339,10 @@ static void leave_port(uint32_t saved, uint32_t gone)
 }
 
 /* what is drawn into the port is recorded; it is the current one */
-static uint32_t record_page(struct pr_session *s)
+static uint32_t record_page(struct pr_session *s, uint32_t rec)
 {
-    int16_t r[4] = {0, 0, round16(s->page_rect.bottom - s->page_rect.top), round16(s->page_rect.right - s->page_rect.left)};
+    int16_t r[4];
+    page_bounds(rec, r);
     uint32_t params = gcalloc(1, 24);
     qd_write_rect(params, r);
     gw32(params + 8, (uint32_t)lround(s->job_res.hRes * 65536));
@@ -1337,6 +1350,7 @@ static uint32_t record_page(struct pr_session *s)
     gw16(params + 16, (uint16_t)-2);
     uint32_t pic = toolbox("_OpenCPicture", &params, 1);
     gfree(params);
+    qd_pic_state_pen(rec);
     return pic;
 }
 
@@ -1348,17 +1362,18 @@ static uint32_t make_print_port(struct pr_session *s)
     if (!rec) return 0;
     qd_write_rect(rec + P_RECT, r);
     qt_region_set_rect(gr32(rec + P_VIS), r);
-    qt_region_set_rect(gr32(rec + P_CLIP), r);
     uint32_t pm = gr32(rec + P_PIXMAP);
     if (pm && gr32(pm)) qd_write_rect(gr32(pm) + 6, r);
-    uint32_t saved = enter_port(port), pic = record_page(s);
+    uint32_t saved = enter_port(port), pic = record_page(s, rec);
     leave_port(saved, 0);
     if (!pic) {
         toolbox("_DisposePort", &port, 1);
         return 0;
     }
+    pthread_mutex_lock(&port_lock);
     s->next_port = with_port;
     with_port = s;
+    pthread_mutex_unlock(&port_lock);
     return port;
 }
 
@@ -1375,7 +1390,7 @@ static CGRect port_on_page(const struct pr_session *s, double units[2])
 static void put_recorded(struct pr_session *s, uint32_t rec)
 {
     uint32_t pic = gr32(rec + P_PICSAVE);
-    int drawn = qd_pic_drawn(rec);
+    int area[4], drawn = qd_pic_drawn(rec, area);
     if (!pic) return;
     toolbox("_ClosePicture", NULL, 0);
     if (drawn && gr32(pic) && s->page) {
@@ -1385,16 +1400,33 @@ static void put_recorded(struct pr_session *s, uint32_t rec)
         while (ppp > 1 && image.size.width * ppp * image.size.height * ppp * 4 > QD_IMAGE_BYTES) ppp /= 2;
         while (ppp > 1 && (image.size.width * ppp > 16384 || image.size.height * ppp > 16384)) ppp /= 2;
         int w = (int)ceil(image.size.width * ppp), h = (int)ceil(image.size.height * ppp);
-        qd_picture_to_cg(s->page, image, g2h(gr32(pic)), s32_handle_size(pic), w, h);
+        int16_t r[4];
+        page_bounds(rec, r);
+        int part[4];
+        for (int k = 0; k < 4; ++k) {
+            int across = k & 1, pixels = across ? w : h, extent = across ? r[3] - r[1] : r[2] - r[0];
+            double at = (double)area[k] * pixels / (extent > 0 ? extent : 1);
+            part[k] = (int)fmin(fmax(k < 2 ? floor(at) - 2 : ceil(at) + 2, 0), pixels);
+        }
+        qd_picture_part_to_cg(s->page, image, g2h(gr32(pic)), s32_handle_size(pic), w, h, part);
     }
     s32_handle_dispose(pic);
 }
 
 static struct pr_session *session_of_port(uint32_t port)
 {
+    pthread_mutex_lock(&port_lock);
     struct pr_session *s = with_port;
     while (s && s->port != port) s = s->next_port;
+    pthread_mutex_unlock(&port_lock);
     return s;
+}
+
+static void to_port_origin(CGContextRef context, uint32_t rec)
+{
+    int16_t r[4];
+    page_bounds(rec, r);
+    CGContextTranslateCTM(context, -r[1], r[0]);
 }
 
 /* The page itself, in the port's coordinates. What QuickDraw drew so far goes onto it first. */
@@ -1403,10 +1435,10 @@ CGContextRef qd_begin_page_context(uint32_t port)
     struct pr_session *s = port ? session_of_port(port) : NULL;
     uint32_t rec = s && s->page && !s->lent ? qd_rec(port) : 0;
     if (!rec) return NULL;
-    if (qd_pic_drawn(rec)) {
+    if (qd_pic_drawn(rec, NULL)) {
         uint32_t saved = enter_port(port);
         put_recorded(s, rec);
-        record_page(s);
+        record_page(s, rec);
         leave_port(saved, 0);
     }
     double units[2];
@@ -1414,8 +1446,25 @@ CGContextRef qd_begin_page_context(uint32_t port)
     CGContextSaveGState(s->page);
     CGContextTranslateCTM(s->page, on.origin.x, on.origin.y);
     CGContextScaleCTM(s->page, 1 / units[0], 1 / units[1]);
+    s->lent_matrix = CGContextGetCTM(s->page);
     s->lent = 1;
+    to_port_origin(s->page, rec);
     return CGContextRetain(s->page);
+}
+
+int qd_sync_page_context(CGContextRef context, uint32_t port)
+{
+    CGAffineTransform page;
+    pthread_mutex_lock(&port_lock);
+    struct pr_session *s = with_port;
+    while (s && !(s->lent && s->page == context)) s = s->next_port;
+    if (s) page = s->lent_matrix;
+    pthread_mutex_unlock(&port_lock);
+    if (!s) return 0;
+    CGContextConcatCTM(context, CGAffineTransformInvert(CGContextGetCTM(context)));
+    CGContextConcatCTM(context, page);
+    to_port_origin(context, qd_rec(port));
+    return 1;
 }
 
 int qd_end_page_context(uint32_t port)

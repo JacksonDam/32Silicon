@@ -32,7 +32,8 @@ struct recording {
     uint32_t rec;
     int16_t frame[4];
     struct pic_state st;
-    int drawn;
+    int moving[2], corner[2];
+    int drawn, area[4];
     struct recording *next;
 };
 
@@ -52,10 +53,28 @@ static struct recording *recording_of(uint32_t rec)
 
 int qd_pic_recording(uint32_t rec) { return recording_of(rec) != NULL; }
 
-int qd_pic_drawn(uint32_t rec)
+/* area: where something was drawn, from the corner of the recorded rectangle */
+int qd_pic_drawn(uint32_t rec, int area[4])
 {
     struct recording *r = recording_of(rec);
-    return r && r->drawn;
+    if (!r || !r->drawn) return 0;
+    if (area) memcpy(area, r->area, sizeof(r->area));
+    return 1;
+}
+
+/* a picture does not say that the pen is 1 unit wide, and playing it larger would leave the lines at 1 pixel */
+void qd_pic_state_pen(uint32_t rec)
+{
+    struct recording *r = recording_of(rec);
+    if (r) r->st.pen_size[0] = r->st.pen_size[1] = -1;
+}
+
+void qd_pic_origin(uint32_t rec, int dh, int dv)
+{
+    struct recording *r = recording_of(rec);
+    if (!r) return;
+    r->moving[0] += dh;
+    r->moving[1] += dv;
 }
 
 struct out {
@@ -147,6 +166,8 @@ static uint32_t open_picture(uint32_t rec, const int16_t frame[4], const int16_t
     r->pic = pic;
     r->rec = rec;
     memcpy(r->frame, frame, sizeof(r->frame));
+    r->corner[0] = src[1];
+    r->corner[1] = src[0];
     defaults(&r->st);
     pthread_mutex_lock(&lock);
     r->next = recordings;
@@ -338,13 +359,38 @@ static void state_clip(struct out *o, struct pic_state *st, uint32_t rec)
 enum { USE_PEN_SIZE = 1, USE_PEN_MODE = 2, USE_PEN_PAT = 4, USE_FILL = 8, USE_BK = 16, USE_COLORS = 32, USE_OVAL = 64,
        USE_TEXT = 128 };
 
+static void state_origin(struct recording *r, struct out *o)
+{
+    if (!r->moving[0] && !r->moving[1]) return;
+    out16(o, 0x000c);
+    for (int k = 0; k < 2; ++k) {
+        out16(o, (uint16_t)r->moving[k]);
+        r->corner[k] += r->moving[k];
+        r->moving[k] = 0;
+    }
+    r->st.clip_written = 0;
+}
+
+static void covers(struct recording *r, int top, int left, int bottom, int right)
+{
+    const int16_t *clip = r->st.clip.box;
+    int a[4] = {top > clip[0] ? top : clip[0], left > clip[1] ? left : clip[1], bottom < clip[2] ? bottom : clip[2],
+                right < clip[3] ? right : clip[3]};
+    if (a[0] >= a[2] || a[1] >= a[3]) return;
+    for (int k = 0; k < 4; ++k) {
+        a[k] -= r->corner[k & 1 ? 0 : 1];
+        if (!r->drawn || (k < 2 ? a[k] < r->area[k] : a[k] > r->area[k])) r->area[k] = a[k];
+    }
+    r->drawn = 1;
+}
+
 static void write_state(struct recording *r, struct out *o, unsigned use)
 {
     struct pic_state *st = &r->st;
     uint32_t rec = r->rec;
-    r->drawn = 1;
     if (!st->hilite_written) out16(o, 0x001e);
     st->hilite_written = 1;
+    state_origin(r, o);
     if (use & USE_COLORS) {
         uint16_t rgb[3];
         qd_port_fg_rgb(rec, rgb);
@@ -426,6 +472,7 @@ void qd_pic_shape(uint32_t rec, int kind, int verb, const int16_t r[4], int a, i
         }
     }
     write_state(rr, &o, use);
+    covers(rr, r[0], r[1], r[2], r[3]);
     static const uint32_t base[4] = {0x0030, 0x0040, 0x0050, 0x0060};
     int same = rr->st.have_rect && !memcmp(rr->st.rect, r, 8);
     out16(&o, base[kind] + (uint32_t)verb + (same ? 8 : 0));
@@ -447,6 +494,9 @@ void qd_pic_poly(uint32_t rec, int verb, uint32_t poly)
     write_state(rr, &o, verb_uses(verb));
     out16(&o, 0x0070 + (uint32_t)verb);
     uint32_t p = gr32(poly), size = gr16(p);
+    int16_t box[4];
+    qd_read_rect(p + 2, box);
+    covers(rr, box[0], box[1], box[2] + (int16_t)gr16(rec + P_PNSIZE) + 1, box[3] + (int16_t)gr16(rec + P_PNSIZE + 2) + 1);
     if (size < 10) size = 10;
     for (uint32_t k = 0; k + 1 < size; k += 2) out16(&o, gr16(p + k));
     emit(rr, &o);
@@ -462,6 +512,7 @@ void qd_pic_rgn(uint32_t rec, int verb, uint32_t rgn)
     struct qrgn s;
     qrgn_init(&s);
     qd_rgn_read(rgn, &s);
+    covers(rr, s.box[0], s.box[1], s.box[2], s.box[3]);
     uint32_t size;
     uint8_t *be = qd_rgn_to_be(&s, &size);
     out_bytes(&o, be, size);
@@ -476,6 +527,8 @@ void qd_pic_line(uint32_t rec, int h0, int v0, int h1, int v1)
     if (!rr) return;
     struct out o = {0};
     write_state(rr, &o, USE_PEN_SIZE | USE_PEN_MODE | USE_PEN_PAT | USE_COLORS);
+    covers(rr, v0 < v1 ? v0 : v1, h0 < h1 ? h0 : h1, (v0 < v1 ? v1 : v0) + rr->st.pen_size[0] + 1,
+           (h0 < h1 ? h1 : h0) + rr->st.pen_size[1] + 1);
     int joined = rr->st.have_pen && rr->st.pen[0] == v0 && rr->st.pen[1] == h0;
     int dh = h1 - h0, dv = v1 - v0, near = dh == (int8_t)dh && dv == (int8_t)dv;
     out16(&o, 0x0020 + (uint32_t)(near ? 2 : 0) + (uint32_t)joined);
@@ -495,12 +548,14 @@ void qd_pic_line(uint32_t rec, int h0, int v0, int h1, int v1)
     emit(rr, &o);
 }
 
-void qd_pic_text(uint32_t port, int h, int v, const uint8_t *text, int n)
+void qd_pic_text(uint32_t port, int h, int v, const uint8_t *text, int n, int advance)
 {
     struct recording *rr = recording_of(qd_rec(port));
     if (!rr || n <= 0) return;
     struct out o = {0};
     write_state(rr, &o, USE_TEXT | USE_COLORS);
+    int size = rr->st.size > 0 ? rr->st.size : 12;
+    covers(rr, v - 3 * size, h - 2 * size, v + 2 * size, h + advance + 2 * size + n);
     while (n > 0) {
         int count = n > 255 ? 255 : n;
         out16(&o, 0x0028);
@@ -545,6 +600,7 @@ void qd_pic_bits(uint32_t rec, const struct qt_pixels *src, const int16_t sr[4],
     if (!rr || !src->base) return;
     struct out o = {0};
     write_state(rr, &o, USE_COLORS);
+    covers(rr, dr[0], dr[1], dr[2], dr[3]);
     int bits = qd_px_bits(src), direct = bits >= 16, components = bits == 32 ? 4 : 3;
     int width = src->bounds[3] - src->bounds[1], height = src->bounds[2] - src->bounds[0];
     uint32_t rb = direct ? (uint32_t)width * 4 : (uint32_t)((width * bits + 15) / 16 * 2);
@@ -787,9 +843,24 @@ BRIDGE(b_QDPictGetResolution)
 
 void qt_play_picture(const uint8_t *p, size_t n, const int16_t dst[4]);
 
-int qd_picture_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t size, int width, int height)
+/* part: which pixels of the picture at width x height to draw, or NULL; rect is where the whole picture belongs */
+int qd_picture_part_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t size, int width, int height,
+                          const int part[4])
 {
     if (width <= 0 || height <= 0 || width > 16384 || height > 16384) return 0;
+    int16_t whole[4] = {0, 0, (int16_t)height, (int16_t)width};
+    if (part) {
+        whole[0] = (int16_t)-part[0];
+        whole[1] = (int16_t)-part[1];
+        whole[2] = (int16_t)(height - part[0]);
+        whole[3] = (int16_t)(width - part[1]);
+        double across = rect.size.width / width, down = rect.size.height / height;
+        rect = CGRectMake(rect.origin.x + part[1] * across, rect.origin.y + (height - part[2]) * down,
+                          (part[3] - part[1]) * across, (part[2] - part[0]) * down);
+        width = part[3] - part[1];
+        height = part[2] - part[0];
+        if (width <= 0 || height <= 0) return 0;
+    }
     uint32_t slot = gcalloc(1, 16);
     int16_t bounds[4] = {0, 0, (int16_t)height, (int16_t)width};
     qd_write_rect(slot + 4, bounds);
@@ -809,7 +880,7 @@ int qd_picture_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t
     uint32_t *all = have ? (uint32_t *)px.base : NULL;
     for (size_t k = 0; k < pixels; ++k) all[k] = CFSwapInt32HostToBig(0x00ffffff);
     qd_opaque_blits = 1;
-    qt_play_picture(bytes, size, bounds);
+    qt_play_picture(bytes, size, whole);
     qd_opaque_blits = 0;
     for (size_t k = 0; k < pixels; ++k)
         if (!(all[k] & CFSwapInt32HostToBig(0xff000000u))) all[k] = 0;
@@ -832,6 +903,11 @@ int qd_picture_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t
     gfree(saved);
     gfree(slot);
     return drawn;
+}
+
+int qd_picture_to_cg(CGContextRef ctx, CGRect rect, const uint8_t *bytes, size_t size, int width, int height)
+{
+    return qd_picture_part_to_cg(ctx, rect, bytes, size, width, height, NULL);
 }
 
 BRIDGE(b_QDPictDrawToCGContext)

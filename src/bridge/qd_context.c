@@ -9,6 +9,7 @@
 
 CGContextRef s32_window_port_context(uint32_t port);
 CGContextRef qd_begin_page_context(uint32_t port);
+int qd_sync_page_context(CGContextRef context, uint32_t port);
 
 struct window_context {
     CGContextRef context, keeper;
@@ -168,8 +169,10 @@ BRIDGE(b_SyncCGContextOriginWithPort)
         R32(c, (uint32_t)paramErr);
         return;
     }
-    CGContextConcatCTM(context, CGAffineTransformInvert(CGContextGetCTM(context)));
-    CGContextConcatCTM(context, port_origin(A(c, 1)));
+    if (!qd_sync_page_context(context, A(c, 1))) {
+        CGContextConcatCTM(context, CGAffineTransformInvert(CGContextGetCTM(context)));
+        CGContextConcatCTM(context, port_origin(A(c, 1)));
+    }
     R32(c, noErr);
 }
 
