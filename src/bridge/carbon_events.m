@@ -994,6 +994,15 @@ static uint32_t event_modifiers(struct cevent *e, int *found)
     return input.modifiers;
 }
 
+/* An event made with mouseEventWithType: has button number 0, whatever its type. */
+static uint16_t native_button(NSEvent *native)
+{
+    NSEventType type = [native type];
+    if (type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp || type == NSEventTypeRightMouseDragged)
+        return kEventMouseButtonSecondary;
+    return (uint16_t)([native buttonNumber] + 1);
+}
+
 static uint32_t event_button(struct cevent *e)
 {
     struct cparam *p = find_param(e, kEventParamMouseButton);
@@ -1002,7 +1011,7 @@ static uint32_t event_button(struct cevent *e)
         memcpy(&b, p->bytes, 2);
         return b ? b : 1;
     }
-    if (e->native && is_mouse_type([e->native type])) return (uint32_t)[e->native buttonNumber] + 1;
+    if (e->native && is_mouse_type([e->native type])) return native_button(e->native);
     return 1;
 }
 
@@ -2532,7 +2541,7 @@ static int synthesized_param(struct cevent *e, uint32_t name, uint32_t desired, 
     }
     case kEventParamMouseButton: {
         if (!mouse || !(press || drag)) return 0;
-        uint16_t button = (uint16_t)([native buttonNumber] + 1);
+        uint16_t button = native_button(native);
         memcpy(out, &button, 2);
         *length = 2;
         *type = typeMouseButton;
