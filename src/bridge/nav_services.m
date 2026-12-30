@@ -992,11 +992,16 @@ static void watch_script(struct nav *d)
 static void run_modal_window(struct nav *d)
 {
     while (d->state == S_RUNNING) {
+        struct panel_answer a;
+        if (panel_take(kind_name(d->kind), &a)) {
+            apply_answer(d, &a);
+            panel_free(&a);
+            continue;
+        }
         if (!d->panel) d->panel = make_panel(d);
         watch_script(d);
         NSInteger code = [d->panel runModal];
         stop_waiting(d);
-        struct panel_answer a;
         if (d->has_pending) {
             a = d->pending;
             d->has_pending = 0;
@@ -1011,6 +1016,11 @@ static void run_modal_window(struct nav *d)
 static void begin_window_sheet(struct nav *d)
 {
     struct cwindow *parent = d->modality == MOD_WINDOW ? carbon_window(d->parent) : NULL;
+    if (!d->has_pending && panel_take(kind_name(d->kind), &d->pending)) {
+        d->has_pending = 1;
+        enqueue(d);
+        return;
+    }
     if (!d->panel) d->panel = make_panel(d);
     S32NavDialog *obj = [d->obj retain];
     id panel = d->panel;
