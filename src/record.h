@@ -13,7 +13,8 @@ void s32_record_fault(int number, const char *function); /* in our code, from th
 void s32_record_exec(const char *path); /* NULL: it did not work out */
 void s32_record_exit(const char *how, int status);
 void s32_record_write(void);
-int s32_record_owns_signal(int number);
+void (*s32_record_default_action(int number))(int); /* what ends the program at this signal: SIG_DFL or the record's handler */
+void s32_record_handled(int number);                /* the program has a handler for this signal, which runs now */
 int s32_record_early(void); /* this program itself, before it has shown anything */
 
 #endif

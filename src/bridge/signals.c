@@ -66,8 +66,6 @@ int s32_fault_handlers;
 static struct gsig table[NSIGNALS];
 static int installed[NSIGNALS];
 static int wait_refs[NSIGNALS];
-static int saved_valid[NSIGNALS];
-static struct sigaction saved_action[NSIGNALS];
 static uint32_t interrupt_mask;
 static pthread_mutex_t table_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
@@ -220,10 +218,7 @@ static int take_handler(int sig, struct gsig *out)
     }
     pthread_mutex_unlock(&table_lock);
     if (out->handler == G_SIG_IGN) return 0;
-    if (out->handler > G_SIG_IGN && s32_record_owns_signal(sig)) {
-        s32_record_exit("signal", sig);
-        s32_record_write();
-    }
+    if (out->handler > G_SIG_IGN) s32_record_handled(sig);
     if (out->handler == G_SIG_DFL) {
         if (ignored_by_default(sig)) return 0;
         signal(sig, SIG_DFL);
@@ -617,12 +612,7 @@ static void update_host(int sig)
         action.sa_flags = SA_SIGINFO | (table[sig].flags & (SA_RESTART | SA_NOCLDSTOP | SA_NOCLDWAIT));
         if (wait_refs[sig] > 0 && table[sig].handler <= G_SIG_IGN) action.sa_flags |= SA_RESTART;
         sigemptyset(&action.sa_mask);
-        struct sigaction old;
-        sigaction(sig, &action, &old);
-        if (!installed[sig] && !saved_valid[sig]) {
-            saved_action[sig] = old;
-            saved_valid[sig] = 1;
-        }
+        sigaction(sig, &action, NULL);
         installed[sig] = 1;
         return;
     }
@@ -630,17 +620,9 @@ static void update_host(int sig)
     struct sigaction action;
     memset(&action, 0, sizeof(action));
     sigemptyset(&action.sa_mask);
-    if (table[sig].handler == G_SIG_IGN) {
-        action.sa_handler = SIG_IGN;
-        action.sa_flags = table[sig].flags & (SA_NOCLDWAIT | SA_NOCLDSTOP);
-        sigaction(sig, &action, NULL);
-    } else if (saved_valid[sig] && s32_record_owns_signal(sig)) {
-        sigaction(sig, &saved_action[sig], NULL);
-    } else if (!s32_record_owns_signal(sig)) {
-        action.sa_handler = SIG_DFL;
-        action.sa_flags = table[sig].flags & (SA_NOCLDWAIT | SA_NOCLDSTOP);
-        sigaction(sig, &action, NULL);
-    }
+    action.sa_handler = table[sig].handler == G_SIG_IGN ? SIG_IGN : s32_record_default_action(sig);
+    action.sa_flags = table[sig].flags & (SA_NOCLDWAIT | SA_NOCLDSTOP);
+    sigaction(sig, &action, NULL);
     installed[sig] = 0;
 }
 

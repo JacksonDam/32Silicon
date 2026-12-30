@@ -649,6 +649,8 @@ ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
 #include <string.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+static volatile int ticks;
+static void tick(int number) { ++ticks; }
 __attribute__((noinline, optnone)) static void give_up(const char *how)
 {
     if (!strcmp(how, "exit")) exit(3);
@@ -660,6 +662,14 @@ __attribute__((noinline, optnone)) static void give_up(const char *how)
     if (!strcmp(how, "abort")) abort();
     if (!strcmp(how, "exec")) execl("/usr/bin/true", "true", NULL);
     if (!strcmp(how, "alarm")) alarm(1), sleep(20);
+    if (!strcmp(how, "timer")) {
+        signal(SIGALRM, tick);
+        signal(SIGUSR1, tick);
+        alarm(1);
+        while (!ticks) usleep(1000);
+        raise(SIGUSR1);
+        _exit(4);
+    }
     if (!strcmp(how, "wait")) sleep(20);
     if (!strcmp(how, "fault")) CFTreeGetChildCount((CFTreeRef)CFSTR("no tree"));
     if (!strcmp(how, "pipe")) {
@@ -692,7 +702,7 @@ def check_ends(shop):
                                ('syscall', 0, '_give_up+', ': ended (syscall exit 0) after '), ('kill', -9, '_give_up+', ': ended (signal from itself 9) after '),
                                ('raise', -30, '_give_up+', ': ended (signal from itself 30) after '), ('task', -9, '_give_up+', ': ended (task_terminate 0) after '),
                                ('abort', -6, 'guest called abort() from ', '_give_up+'), ('exec', 0, 'the program turns into /usr/bin/true'),
-                               ('alarm', -14, ': ended (signal 14) after '), ('pipe', -13, ': ended (signal 13) after '), ('wait', -9), ('exit', 3, killed),
+                               ('alarm', -14, ': ended (signal 14) after '), ('timer', 4, '_give_up+', ': ended (_exit 4) after '), ('pipe', -13, ': ended (signal 13) after '), ('wait', -9), ('exit', 3, killed),
                                ('fault', (-10, -11), 'host fault 1', ': ended (fault 1', 'host fault\n', '_give_up+')):
         run = subprocess.Popen([app / 'Contents/MacOS/Game', how], cwd=shop.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:

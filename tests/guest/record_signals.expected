@@ -1,0 +1,13 @@
+timer: exit 4
+  "exit": "_exit", "status": 4}
+ignored pipe: exit 5
+  "exit": "_exit", "status": 5}
+  its child: signal 13
+  the shell it starts: signal 13
+pipe: signal 13
+  "exit": "signal", "status": 13}
+handled, then default: signal 15
+  "exit": "signal", "status": 15}
+abort from a thread: signal 6
+  "exit": "fault", "status": 6}
+abort from a child: signal 6

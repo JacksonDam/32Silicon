@@ -113,6 +113,8 @@ static void copy(char *out, size_t size, const char *text)
 static int wake[2] = {-1, -1};
 static volatile sig_atomic_t pending_signal, pending_fault;
 static char fault_function[128];
+static void *abort_frames[48];
+static int abort_count;
 static pthread_t refresher;
 
 static uint32_t owned;
@@ -149,26 +151,38 @@ static void on_signal(int number)
     raise(number);
 }
 
-void s32_record_fault(int number, const char *function)
+static int tell_refresher(int number, const char *function)
 {
-    if (!r.active || r.pid != getpid() || wake[1] < 0 || pthread_equal(pthread_self(), refresher)) return;
-    copy(fault_function, sizeof(fault_function), function);
+    if (wake[1] < 0 || pthread_equal(pthread_self(), refresher)) return 0;
+    strlcpy(fault_function, function, sizeof(fault_function));
     pending_fault = number;
     char byte = 1;
-    if (write(wake[1], &byte, 1) != 1) return;
+    if (write(wake[1], &byte, 1) != 1) return 0;
     for (int k = 0; k < 50 && pending_fault; ++k) nanosleep(&(struct timespec){0, 10000000}, NULL);
+    return 1;
 }
 
-/* abort() of the system's code or of ours: it may hold any lock, so nothing here allocates. */
+void s32_record_fault(int number, const char *function)
+{
+    if (r.active && r.pid == getpid()) tell_refresher(number, function);
+}
+
+static void name_abort_frames(void)
+{
+    backtrace_symbols_fd(abort_frames, abort_count, s32_log_fd());
+}
+
+/* abort() of the system's code or of ours: it may hold any lock, so another thread does what needs one */
 static void on_abort(int number)
 {
-    static const char text[] = "32silicon: ended by abort() outside the program:\n";
+    static const char text[] = "32silicon: ended by signal 6, from abort() outside the program or sent to it:\n";
     if (r.pid == getpid()) {
         s32_log_write(text);
-        void *frames[48];
-        backtrace_symbols_fd(frames, backtrace(frames, 48), s32_log_fd());
+        abort_count = backtrace(abort_frames, 48);
+        if (!tell_refresher(number, "abort()")) name_abort_frames();
     }
     signal(number, SIG_DFL);
+    raise(number);
 }
 
 static void at_exit(void)
@@ -177,9 +191,21 @@ static void at_exit(void)
     s32_record_write();
 }
 
-int s32_record_owns_signal(int number)
+static int is_owned(int number)
 {
-    return r.active && number > 0 && number < 32 && (owned & 1u << number) != 0;
+    return r.active && r.pid == getpid() && number > 0 && number < 32 && (owned & 1u << number) != 0;
+}
+
+void (*s32_record_default_action(int number))(int)
+{
+    return is_owned(number) ? on_signal : SIG_DFL;
+}
+
+void s32_record_handled(int number)
+{
+    if (!is_owned(number) || (number != SIGTERM && number != SIGINT && number != SIGHUP)) return;
+    s32_record_exit("signal", number);
+    s32_record_write();
 }
 
 int s32_record_early(void)
@@ -250,6 +276,7 @@ static void *refresh(void *unused)
         struct pollfd p = {wake[0], POLLIN, 0};
         if (left > 0 && poll(&p, 1, (int)(left * 1000) + 1) < 0 && errno != EINTR) sleep(1);
         if (pending_fault) {
+            if (pending_fault == SIGABRT) name_abort_frames();
             snprintf(r.crash, sizeof(r.crash), "signal %d in %s outside the program", (int)pending_fault, fault_function);
             s32_record_exit("fault", pending_fault);
             s32_record_write();
