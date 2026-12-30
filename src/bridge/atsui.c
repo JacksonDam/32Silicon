@@ -2,6 +2,7 @@
 #include <CoreText/CoreText.h>
 
 #include "carbon_files.h"
+#include "font_files.h"
 #include "fonts.h"
 #include "qt_internal.h"
 #include "atsui_internal.h"
@@ -1463,6 +1464,7 @@ int atsu_font_path(uint32_t font, char *out, size_t size)
     if (f) CFRelease(f);
     int ok = url && CFURLGetFileSystemRepresentation(url, true, (UInt8 *)out, (CFIndex)size);
     if (url) CFRelease(url);
+    if (ok) s32_font_file(out, size);
     return ok;
 }
 
@@ -1509,6 +1511,7 @@ BRIDGE(b_ATSFontActivateFromFileSpecification)
         R32(c, (uint32_t)(e && e != fnfErr ? e : fnfErr));
         return;
     }
+    s32_real_font(path, sizeof(path));
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), false);
     CFErrorRef error = NULL;
     if (!url || !CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, &error)) {

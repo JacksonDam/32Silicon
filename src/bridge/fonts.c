@@ -3,6 +3,7 @@
 
 #include "bridge.h"
 #include "carbon_files.h"
+#include "font_files.h"
 #include "fonts.h"
 #include "handles.h"
 #include "window.h"
@@ -474,6 +475,7 @@ static void canonical_path(const char *path, char *out, size_t size)
 {
     char real[PATH_MAX];
     snprintf(out, size, "%s", realpath(path, real) ? real : path);
+    s32_real_font(out, size);
 }
 
 static const char *face_container(int k)
@@ -1207,6 +1209,14 @@ static CTFontRef valid_face_font(uint32_t ref, int *format)
     return font;
 }
 
+static CFDataRef copy_table(CTFontRef font, uint32_t tag)
+{
+    CFDataRef table = CTFontCopyTable(font, tag, kCTFontTableOptionNoOptions);
+    CFDataRef old = tag == 'cmap' ? s32_old_cmap(table) : NULL;
+    if (old) CFRelease(table);
+    return old ? old : table;
+}
+
 BRIDGE(b_FMGetFontTable)
 {
     uint32_t tag = A(c, 1), offset = A(c, 2), length = A(c, 3), buffer = A(c, 4), actual = A(c, 5);
@@ -1215,7 +1225,7 @@ BRIDGE(b_FMGetFontTable)
         R32(c, (uint32_t)kFMInvalidFontErr);
         return;
     }
-    CFDataRef table = CTFontCopyTable(font, tag, kCTFontTableOptionNoOptions);
+    CFDataRef table = copy_table(font, tag);
     CFRelease(font);
     if (!table) {
         if (actual) gw32(actual, 0);
@@ -1289,7 +1299,7 @@ BRIDGE(b_FMGetFontTableDirectory)
     uint32_t n = 0;
     for (CFIndex i = 0; i < available; ++i) {
         uint32_t tag = (uint32_t)(uintptr_t)CFArrayGetValueAtIndex(tags, i);
-        CFDataRef table = CTFontCopyTable(font, tag, kCTFontTableOptionNoOptions);
+        CFDataRef table = copy_table(font, tag);
         if (!table) continue;
         entries[n].tag = tag;
         entries[n].length = (uint32_t)CFDataGetLength(table);
@@ -1437,9 +1447,12 @@ BRIDGE(b_FMFontGetCGFontRefFromFontFamilyInstance)
 
 static OSStatus store_container(int k, uint32_t spec)
 {
-    const char *path = k >= 0 ? face_container(k) : NULL;
+    const char *container = k >= 0 ? face_container(k) : NULL;
+    char path[PATH_MAX];
     if (k < 0) return paramErr;
-    if (!path) return kFMFontContainerAccessErr;
+    if (!container) return kFMFontContainerAccessErr;
+    strlcpy(path, container, sizeof(path));
+    s32_font_file(path, sizeof(path));
     s32_spec_store(spec, path);
     return noErr;
 }
@@ -1530,6 +1543,7 @@ BRIDGE(b_FMActivateFonts)
     }
     int16_t err = s32_spec_path(A(c, 0), path, sizeof(path));
     CFMutableArrayRef files = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    if (err == noErr) s32_real_font(path, sizeof(path));
     if (err == noErr && !container_files(path, files)) err = fnfErr;
     if (err != noErr) {
         CFRelease(files);

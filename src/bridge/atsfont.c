@@ -2,6 +2,7 @@
 #include "bridge.h"
 #include "carbon_files.h"
 #include "cf.h"
+#include "font_files.h"
 #include "fonts.h"
 #include "window.h"
 #include "handles.h"
@@ -471,6 +472,7 @@ BRIDGE(b_ATSFontActivateFromFileReference)
     if (!A(c, 0)) FAIL(c, paramErr);
     const char *p = s32_fsref_path(A(c, 0));
     if (!p || strlcpy(path, p, sizeof(path)) >= sizeof(path) || stat(path, &st) != 0) FAIL(c, fnfErr);
+    s32_real_font(path, sizeof(path));
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), S_ISDIR(st.st_mode));
     CFErrorRef error = NULL;
     int ok = url && CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, &error);
@@ -556,6 +558,7 @@ BRIDGE(b_ATSFontGetContainerFromFileReference)
     gw32(out, 0);
     const char *p = s32_fsref_path(A(c, 0));
     if (!p || strlcpy(path, p, sizeof(path)) >= sizeof(path) || stat(path, &st) != 0) FAIL(c, fnfErr);
+    s32_real_font(path, sizeof(path));
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), S_ISDIR(st.st_mode));
     CFArrayRef fonts = url ? CTFontManagerCreateFontDescriptorsFromURL(url) : NULL;
     int any = fonts && CFArrayGetCount(fonts) > 0;

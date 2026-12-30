@@ -33,7 +33,7 @@ SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c s
 	src/bridge/qt_tweens.c \
 	src/bridge/qt_vr.c \
 	src/bridge/qt_qts.c src/bridge/qt_movie_view.m src/bridge/qt_window_port.m \
-	src/bridge/fonts.c src/bridge/qd_text.c src/bridge/atsui.c \
+	src/bridge/fonts.c src/bridge/font_files.c src/bridge/qd_text.c src/bridge/atsui.c \
 	src/bridge/qd_region.c src/bridge/qd_draw.c src/bridge/qd_misc.c src/bridge/qd_color.c src/bridge/qd_picture.c src/bridge/qd_cursor.m src/bridge/qd_context.c src/bridge/colorsync.c src/bridge/colorsync_match.c \
 	src/bridge/printing.c src/bridge/printing_panels.m \
 	src/bridge/longtail.c src/bridge/url_access.c src/bridge/objc_longtail.m src/bridge/thread_alert.m src/bridge/objc_defaults.m src/bridge/objc_memory.m src/bridge/objc_bundles.m src/bridge/qt_capture.m \
