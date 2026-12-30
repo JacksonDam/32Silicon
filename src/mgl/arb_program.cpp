@@ -26,13 +26,15 @@ struct failure {
     std::string message;
 };
 
+bool name_part(char c) { return isalnum((unsigned char)c) || c == '_' || c == '$' || (c & 0x80); }
+
 std::vector<token> lex(const std::string &s, size_t start)
 {
     std::vector<token> out;
     size_t i = start, n = s.size();
     while (i < n) {
         char c = s[i];
-        if (isspace((unsigned char)c)) {
+        if (isspace((unsigned char)c) || !c) {
             ++i;
             continue;
         }
@@ -41,8 +43,8 @@ std::vector<token> lex(const std::string &s, size_t start)
             continue;
         }
         size_t at = i;
-        if (isalpha((unsigned char)c) || c == '_' || c == '$') {
-            while (i < n && (isalnum((unsigned char)s[i]) || s[i] == '_' || s[i] == '$')) ++i;
+        if (name_part(c) && !isdigit((unsigned char)c)) {
+            while (i < n && name_part(s[i])) ++i;
             out.push_back({IDENT, s.substr(at, i - at), at});
             continue;
         }
@@ -66,7 +68,9 @@ std::vector<token> lex(const std::string &s, size_t start)
                     while (i < n && isdigit((unsigned char)s[i])) ++i;
                 }
             }
-            out.push_back({NUMBER, s.substr(at, i - at), at});
+            size_t digits = i;
+            while (i < n && name_part(s[i])) ++i;
+            out.push_back({i > digits ? IDENT : NUMBER, s.substr(at, i - at), at}); /* 2D, 1a */
             continue;
         }
         out.push_back({PUNCT, std::string(1, c), at});
@@ -111,12 +115,35 @@ struct operand {
     bool negate = false, absolute = false;
 };
 
-const char *const opcodes[] = {
-    "ABS", "ADD", "ARA", "ARL", "ARR", "BRA", "BRK", "CAL", "CMP", "COS", "DDX", "DDY", "DIV", "DP2A", "DP2", "DP3",
-    "DP4", "DPH", "DST", "ELSE", "ENDIF", "ENDLOOP", "ENDREP", "EX2", "EXP", "FLR", "FRC", "IF", "KIL", "LG2", "LIT",
-    "LOG", "LOOP", "LRP", "MAD", "MAX", "MIN", "MOV", "MUL", "NRM", "PK2H", "PK2US", "PK4B", "PK4UB", "POW", "RCC",
-    "RCP", "REP", "RET", "RFL", "RSQ", "SCS", "SEQ", "SFL", "SGE", "SGT", "SIN", "SLE", "SLT", "SNE", "SSG", "STR",
-    "SUB", "SWZ", "TEX", "TXB", "TXD", "TXL", "TXP", "UP2H", "UP2US", "UP4B", "UP4UB", "X2D", "XPD",
+/* Which programs have an instruction: plain ones, those with NVIDIA's options of the first and of the second kind. */
+enum { V = 1, V2 = 2, V3 = 4, F = 8, F1 = 16, F2 = 32, VN = V2 | V3, FN = F1 | F2, VA = V | VN, FA = F | FN };
+
+const struct {
+    const char *name;
+    int has;
+} opcodes[] = {
+    {"ABS", VA | FA}, {"ADD", VA | FA}, {"ARA", VN}, {"ARL", VA}, {"ARR", VN}, {"BRA", VN}, {"BRK", F2}, {"CAL", VN | F2},
+    {"CMP", FA}, {"COS", VN | FA}, {"DDX", FN}, {"DDY", FN}, {"DIV", F2}, {"DP2A", F2}, {"DP2", F2}, {"DP3", VA | FA},
+    {"DP4", VA | FA}, {"DPH", VA | FA}, {"DST", VA | FA}, {"ELSE", F2}, {"ENDIF", F2}, {"ENDLOOP", F2}, {"ENDREP", F2},
+    {"EX2", VA | FA}, {"EXP", VA}, {"FLR", VA | FA}, {"FRC", VA | FA}, {"IF", F2}, {"KIL", FA}, {"LG2", VA | FA},
+    {"LIT", VA | FA}, {"LOG", VA}, {"LOOP", F2}, {"LRP", FA}, {"MAD", VA | FA}, {"MAX", VA | FA}, {"MIN", VA | FA},
+    {"MOV", VA | FA}, {"MUL", VA | FA}, {"NRM", F2}, {"PK2H", FN}, {"PK2US", FN}, {"PK4B", FN}, {"PK4UB", FN}, {"POW", VA | FA}, {"RCC", VN}, {"RCP", VA | FA}, {"REP", F2}, {"RET", VN | F2}, {"RFL", FN},
+    {"RSQ", VA | FA}, {"SCS", FA}, {"SEQ", VN | FN}, {"SFL", VN | FN}, {"SGE", VA | FA}, {"SGT", VN | FN}, {"SIN", VN | FA},
+    {"SLE", VN | FN}, {"SLT", VA | FA}, {"SNE", VN | FN}, {"SSG", VN}, {"STR", VN | FN}, {"SUB", VA | FA}, {"SWZ", VA | FA},
+    {"TEX", V3 | FA}, {"TXB", V3 | FA}, {"TXD", FN}, {"TXL", V3 | F2}, {"TXP", V3 | FA}, {"UP2H", FN}, {"UP2US", FN},
+    {"UP4B", FN}, {"UP4UB", FN}, {"X2D", FN}, {"XPD", VA | FA},
+};
+
+const struct {
+    const char *name;
+    int stage, excludes, has;
+} options[] = {
+    {"ARB_position_invariant", MGL_VERTEX, 0, 0}, {"NV_vertex_program2", MGL_VERTEX, 0, V2},
+    {"NV_vertex_program3", MGL_VERTEX, 0, V3}, {"ARB_fog_linear", MGL_FRAGMENT, 1, 0}, {"ARB_fog_exp", MGL_FRAGMENT, 1, 0},
+    {"ARB_fog_exp2", MGL_FRAGMENT, 1, 0}, {"ARB_precision_hint_fastest", MGL_FRAGMENT, 2, 0},
+    {"ARB_precision_hint_nicest", MGL_FRAGMENT, 2, 0}, {"ARB_fragment_program_shadow", MGL_FRAGMENT, 0, 0},
+    {"ARB_draw_buffers", MGL_FRAGMENT, 0, 0}, {"ATI_draw_buffers", MGL_FRAGMENT, 0, 0},
+    {"NV_fragment_program", MGL_FRAGMENT, 0, F1}, {"NV_fragment_program2", MGL_FRAGMENT, 0, F2},
 };
 
 class translator {
@@ -130,7 +157,9 @@ private:
     std::vector<token> t_;
     size_t p_ = 0;
     std::set<std::string> options_;
+    int has_ = 0, excluded_ = 0;
     std::map<std::string, symbol> syms_;
+    std::map<std::string, std::string> odd_names_;
     std::vector<std::string> globals_, body_;
     std::set<std::string> outputs_;
     std::map<int, std::string> samplers_;
@@ -157,14 +186,18 @@ private:
         ++p_;
         return true;
     }
-    [[noreturn]] void fail(const std::string &message) const { throw failure{peek().at, message}; }
+    [[noreturn]] void fail(const std::string &message, size_t back = 0) const
+    {
+        const token &t = t_[p_ >= back ? p_ - back : 0];
+        throw failure{t.at, message + " (hint: '" + (t.k == END ? "" : t.text) + "')"};
+    }
     void expect(const char *text)
     {
-        if (!accept(text)) fail(std::string("expected '") + text + "'");
+        if (!accept(text)) fail(*text == ';' ? "missing semicolon" : *text == ',' ? "missing comma" : std::string("missing '") + text + "'");
     }
     int integer()
     {
-        if (peek().k != NUMBER) fail("expected an integer");
+        if (peek().k != NUMBER) fail("invalid number");
         return atoi(next().text.c_str());
     }
     double signed_number()
@@ -172,13 +205,27 @@ private:
         double sign = 1;
         if (accept("-")) sign = -1;
         else accept("+");
-        if (peek().k != NUMBER) fail("expected a number");
+        if (peek().k != NUMBER) fail("invalid number");
         return sign * strtod(next().text.c_str(), nullptr);
     }
     std::string name()
     {
-        if (peek().k != IDENT) fail("expected a name");
+        if (peek().k != IDENT) fail(peek().k == END ? "unexpected end of program" : "invalid identifier name", peek().k == END);
         return next().text;
+    }
+    /* Names may hold '$', and GLSL keeps those with two underscores for itself. */
+    std::string variable(const std::string &n)
+    {
+        bool plain = n.find("__") == std::string::npos;
+        for (char c : n) plain = plain && (isalnum((unsigned char)c) || c == '_');
+        if (plain) return "a_" + n;
+        return odd_names_.emplace(n, "n_" + std::to_string(odd_names_.size())).first->second;
+    }
+    std::string declared_name()
+    {
+        std::string n = name();
+        if (syms_.count(n)) fail("an identifier with this name already exists", 1);
+        return n;
     }
     void emit(const std::string &line) { body_.push_back(std::string((size_t)depth_ * 4, ' ') + line); }
     std::string param_uniform(bool env, int index);
@@ -208,7 +255,7 @@ private:
 
 std::string translator::param_uniform(bool env, int index)
 {
-    if (index < 0 || index >= MGL_ARB_PARAMS) fail("parameter index out of range");
+    if (index < 0 || index >= MGL_ARB_PARAMS) fail(env ? "program env limit exceeded" : "program local limit exceeded");
     int &size = env ? env_size_ : local_size_;
     if (index + 1 > size) size = index + 1;
     return std::string(stage_ == MGL_VERTEX ? "mgl_Vertex" : "mgl_Fragment") + (env ? "Env" : "Local");
@@ -220,7 +267,7 @@ std::vector<element> translator::constant_vector()
     int n = 0;
     expect("{");
     do {
-        if (n == 4) fail("too many components");
+        if (n == 4) fail("malformed declaration", 1);
         v[n++] = signed_number();
     } while (accept(","));
     expect("}");
@@ -248,7 +295,7 @@ std::vector<element> translator::vertex_binding()
             unit = integer();
             expect("]");
         }
-        if (unit < 0 || unit > 7) fail("texture coordinate out of range");
+        if (unit < 0 || unit > 7) fail("texture unit limit exceeded", 1);
         return {{"gl_MultiTexCoord" + std::to_string(unit)}};
     }
     int attrib = -1;
@@ -262,16 +309,10 @@ std::vector<element> translator::vertex_binding()
             expect("]");
         }
         attrib = 1;
-    } else if (what == "matrixindex") {
-        if (accept("[")) {
-            integer();
-            expect("]");
-        }
-        return {{"vec4(0.0)"}};
     } else {
-        fail("unknown vertex attribute");
+        fail("malformed declaration", 1);
     }
-    if (attrib < 0 || attrib > 15) fail("generic attribute out of range");
+    if (attrib < 0 || attrib > 15) fail("vertex attribute limit exceeded", 1);
     std::string n = "mgl_Attrib" + std::to_string(attrib);
     std::string decl = "attribute vec4 " + n + ";";
     bool seen = false;
@@ -296,13 +337,13 @@ std::vector<element> translator::fragment_binding()
             unit = integer();
             expect("]");
         }
-        if (unit < 0 || unit > 7) fail("texture coordinate out of range");
+        if (unit < 0 || unit > 7) fail("texture unit limit exceeded", 1);
         return {{"gl_TexCoord[" + std::to_string(unit) + "]"}};
     }
     if (what == "fogcoord") return {{"vec4(gl_FogFragCoord, 0.0, 0.0, 1.0)"}};
     if (what == "position") return {{"gl_FragCoord"}};
     if (what == "facing") return {{"vec4(gl_FrontFacing ? 1.0 : -1.0, 0.0, 0.0, 1.0)"}};
-    fail("unknown fragment attribute");
+    fail("malformed declaration", 1);
 }
 
 std::vector<element> translator::matrix_binding()
@@ -314,17 +355,18 @@ std::vector<element> translator::matrix_binding()
     else if (m == "mvp") base = "ModelViewProjectionMatrix";
     else if (m == "texture") base = "TextureMatrix";
     else if (m == "program") base = "";
-    else if (m == "palette") fail("there are no palette matrices");
-    else fail("unknown matrix");
+    else fail("malformed declaration", 1);
     if (accept("[")) {
         index = integer();
         expect("]");
     }
     if (base == "TextureMatrix" && index < 0) index = 0;
+    if (base == "TextureMatrix" && index > 15) fail("texture unit limit exceeded", 1);
+    if (base == "TextureMatrix" && index > 7) base = ""; /* coordinates end at 7, so these units keep the identity */
     std::string array;
     if (m == "modelview" && index > 0 && index < 4) array = "mgl_BlendMatrix", --index;
     if (m == "program") {
-        if (index < 0 || index > 7) fail("bad program matrix");
+        if (index < 0 || index > 7) fail("program matrix limit exceeded", 1);
         array = "mgl_ProgramMatrix";
     }
     std::string form = "Transpose";
@@ -341,8 +383,8 @@ std::vector<element> translator::matrix_binding()
             first = last = integer();
             if (accept("..")) last = integer();
             expect("]");
-            if (first < 0 || last > 3 || last < first) fail("bad matrix row range");
-        } else fail("unknown matrix modifier");
+            if (first < 0 || last > 3 || last < first) fail("out of range array index", 2);
+        } else fail("malformed declaration", 1);
     }
     std::vector<element> out;
     for (int r = first; r <= last; ++r) {
@@ -388,25 +430,26 @@ std::vector<element> translator::state_binding()
         std::string m = "gl_" + face + "Material.";
         if (prop == "shininess") return {{"vec4(" + m + "shininess, 0.0, 0.0, 1.0)"}};
         if (prop == "ambient" || prop == "diffuse" || prop == "specular" || prop == "emission") return {{m + prop}};
-        fail("unknown material property");
+        fail("malformed declaration", 1);
     }
     if (what == "light") {
         expect("[");
         int n = integer();
+        if (n < 0 || n > 7) fail("light limit exceeded");
         expect("]");
         expect(".");
         std::string l = "gl_LightSource[" + std::to_string(n) + "].", prop = name();
         if (prop == "ambient" || prop == "diffuse" || prop == "specular" || prop == "position") return {{l + prop}};
-        if (prop == "half") return {{l + "halfVector"}};
+        if (prop == "half") return {{"vec4(" + l + "halfVector.xyz, 1.0)"}};
         if (prop == "attenuation")
             return {{"vec4(" + l + "constantAttenuation, " + l + "linearAttenuation, " + l + "quadraticAttenuation, " + l +
                      "spotExponent)"}};
         if (prop == "spot") {
             expect(".");
-            if (name() != "direction") fail("unknown spot property");
+            if (name() != "direction") fail("malformed declaration", 1);
             return {{"vec4(" + l + "spotDirection, " + l + "spotCosCutoff)"}};
         }
-        fail("unknown light property");
+        fail("malformed declaration", 1);
     }
     if (what == "lightmodel") {
         std::string prop = name(), face = "Front";
@@ -416,12 +459,13 @@ std::vector<element> translator::state_binding()
             expect(".");
             prop = name();
         }
-        if (prop != "scenecolor") fail("unknown light model property");
+        if (prop != "scenecolor") fail("malformed declaration", 1);
         return {{"vec4(gl_" + face + "LightModelProduct.sceneColor.rgb, gl_" + face + "Material.diffuse.a)"}};
     }
     if (what == "lightprod") {
         expect("[");
         int n = integer();
+        if (n < 0 || n > 7) fail("light limit exceeded");
         expect("]");
         expect(".");
         std::string prop = name(), face = "Front";
@@ -430,15 +474,17 @@ std::vector<element> translator::state_binding()
             expect(".");
             prop = name();
         }
-        if (prop != "ambient" && prop != "diffuse" && prop != "specular") fail("unknown light product");
-        std::string e = "gl_" + face + "LightProduct[" + std::to_string(n) + "]." + prop;
-        if (prop == "diffuse") e = "vec4(" + e + ".rgb, gl_" + face + "Material.diffuse.a)";
-        return {{e}};
+        if (prop != "ambient" && prop != "diffuse" && prop != "specular") fail("malformed declaration", 1);
+        return {{"vec4(gl_" + face + "LightProduct[" + std::to_string(n) + "]." + prop + ".rgb, gl_" + face + "Material." + prop + ".a)"}};
     }
+    if (what == (stage_ == MGL_VERTEX ? "texenv" : "texgen") || (what == "depth" && stage_ == MGL_VERTEX) ||
+        ((what == "clip" || what == "point") && stage_ == MGL_FRAGMENT))
+        fail("malformed declaration", 2);
     if (what == "texgen") {
         int n = 0;
         if (accept("[")) {
             n = integer();
+            if (n < 0 || n > 7) fail("texture unit limit exceeded");
             expect("]");
             expect(".");
         }
@@ -446,7 +492,7 @@ std::vector<element> translator::state_binding()
         expect(".");
         std::string coord = name();
         if ((space != "eye" && space != "object") || coord.size() != 1 || !strchr("strq", coord[0]))
-            fail("unknown texgen plane");
+            fail("malformed declaration", 1);
         std::string plane = std::string(space == "eye" ? "gl_EyePlane" : "gl_ObjectPlane") + (char)toupper(coord[0]);
         return {{plane + "[" + std::to_string(n) + "]"}};
     }
@@ -454,14 +500,15 @@ std::vector<element> translator::state_binding()
         std::string prop = name();
         if (prop == "color") return {{"gl_Fog.color"}};
         if (prop == "params") return {{"vec4(gl_Fog.density, gl_Fog.start, gl_Fog.end, gl_Fog.scale)"}};
-        fail("unknown fog property");
+        fail("malformed declaration", 1);
     }
     if (what == "clip") {
         expect("[");
         int n = integer();
+        if (n < 0 || n > 5) fail("clip plane limit exceeded");
         expect("]");
         expect(".");
-        if (name() != "plane") fail("unknown clip property");
+        if (name() != "plane") fail("malformed declaration", 1);
         return {{"gl_ClipPlane[" + std::to_string(n) + "]"}};
     }
     if (what == "point") {
@@ -470,23 +517,25 @@ std::vector<element> translator::state_binding()
         if (prop == "attenuation")
             return {{"vec4(gl_Point.distanceConstantAttenuation, gl_Point.distanceLinearAttenuation, "
                      "gl_Point.distanceQuadraticAttenuation, 1.0)"}};
-        fail("unknown point property");
+        fail("malformed declaration", 1);
     }
     if (what == "texenv") {
         int n = 0;
         if (accept("[")) {
             n = integer();
+            if (n < 0 || n > 15) fail("texture unit limit exceeded");
             expect("]");
             expect(".");
         }
-        if (name() != "color") fail("unknown texenv property");
+        if (n > 7) return {{"vec4(0.0)"}};
+        if (name() != "color") fail("malformed declaration", 1);
         return {{"gl_TextureEnvColor[" + std::to_string(n) + "]"}};
     }
     if (what == "depth") {
-        if (name() != "range") fail("unknown depth property");
+        if (name() != "range") fail("malformed declaration", 1);
         return {{"vec4(gl_DepthRange.near, gl_DepthRange.far, gl_DepthRange.diff, 1.0)"}};
     }
-    fail("unknown state binding");
+    fail("malformed declaration", 1);
 }
 
 std::vector<element> translator::binding()
@@ -512,10 +561,11 @@ std::vector<element> translator::binding()
     if (first == "program") {
         expect(".");
         std::string which = name();
-        if (which != "env" && which != "local") fail("unknown program parameter");
+        if (which != "env" && which != "local") fail("malformed declaration", 1);
         expect("[");
         int a = integer(), b = a;
         if (accept("..")) b = integer();
+        if (b < a) fail("out of range array index", 1);
         expect("]");
         std::vector<element> out;
         for (int k = a; k <= b; ++k) {
@@ -534,12 +584,12 @@ std::vector<element> translator::binding()
             int a = integer(), b = a;
             if (accept("..")) b = integer();
             expect("]");
-            if (a < 0 || b >= (int)it->second.elems.size() || b < a) fail("parameter array index out of range");
+            if (a < 0 || b >= (int)it->second.elems.size() || b < a) fail("out of range array index", 2);
             return std::vector<element>(it->second.elems.begin() + a, it->second.elems.begin() + b + 1);
         }
         return it->second.elems;
     }
-    fail("unknown binding '" + first + "'");
+    fail("undefined source identifier", 1);
 }
 
 std::string translator::result_binding(std::string *mask)
@@ -555,40 +605,36 @@ std::string translator::result_binding(std::string *mask)
                 unit = integer();
                 expect("]");
             }
-            if (unit < 0 || unit > 7) fail("texture coordinate out of range");
+            if (unit < 0) fail("texture unit limit exceeded", 1);
             out = "o_texcoord" + std::to_string(unit);
         } else if (what == "clip") {
             expect("[");
             int plane = integer();
             expect("]");
-            if (plane < 0 || plane > 7) fail("clip distance out of range");
+            if (!(has_ & VN)) fail("malformed declaration", 4);
+            if (plane < 0 || plane > 5) fail("clip plane limit exceeded", 1);
             out = "o_clip" + std::to_string(plane);
         } else if (what == "color") {
             std::string face = "front", which = "primary";
-            while (peek().text == "." && peek(1).k == IDENT &&
-                   (peek(1).text == "front" || peek(1).text == "back" || peek(1).text == "primary" || peek(1).text == "secondary")) {
-                next();
-                std::string w = name();
-                if (w == "front" || w == "back") face = w;
-                else which = w;
-            }
+            if (peek().text == "." && (peek(1).text == "front" || peek(1).text == "back")) next(), face = name();
+            if (peek().text == "." && (peek(1).text == "primary" || peek(1).text == "secondary")) next(), which = name();
             out = "o_" + face + "_" + which;
         } else {
-            fail("unknown vertex result");
+            fail("malformed declaration", 1);
         }
     } else {
         if (what == "color") {
             out = "o_color";
-            if (accept("[")) {
+            if ((options_.count("ARB_draw_buffers") || options_.count("ATI_draw_buffers")) && accept("[")) {
                 int n = integer();
                 expect("]");
-                if (n < 0 || n > 7) fail("draw buffer out of range");
+                if (n < 0 || n > 7) fail("draw buffer index exceeded", 1);
                 out = "o_data" + std::to_string(n);
             }
         } else if (what == "depth") {
             out = "o_depth";
         } else {
-            fail("unknown fragment result");
+            fail("malformed declaration", 1);
         }
     }
     outputs_.insert(out);
@@ -639,7 +685,7 @@ static std::string array_lookup(const std::vector<element> &elems)
 std::string translator::relative(const symbol &s, const std::string &reg, int offset)
 {
     std::string fn = s.helper;
-    if (fn.empty()) fail("relative addressing on a parameter that does not allow it");
+    if (fn.empty()) return s.expr + "[clamp(" + reg + " + " + std::to_string(offset) + ", 0, " + std::to_string(s.size - 1) + ")]";
     helpers_used_.insert(fn);
     return fn + "(" + reg + " + " + std::to_string(offset) + ")";
 }
@@ -661,19 +707,19 @@ std::string translator::source_operand()
         if (it != syms_.end()) {
             next();
             const symbol &s = it->second;
-            if (s.k == PARAM && s.array) {
-                expect("[");
+            if (s.array) {
+                if (!accept("[")) fail("identifier is an array", 1);
                 if (peek().k == NUMBER) {
                     int k = integer();
-                    if (k < 0 || k >= (int)s.elems.size()) fail("parameter array index out of range");
-                    base = s.elems[(size_t)k].expr;
+                    if (k < 0 || k >= s.size) fail("out of range array index", 1);
+                    base = s.k == PARAM ? s.elems[(size_t)k].expr : s.expr + "[" + std::to_string(k) + "]";
                 } else {
                     std::string reg = name();
                     auto r = syms_.find(reg);
-                    if (r == syms_.end() || r->second.k != ADDRESS) fail("expected an address register");
+                    if (r == syms_.end() || r->second.k != ADDRESS) fail("undefined source identifier", 1);
                     expect(".");
                     std::string comp = name();
-                    if (comp.size() != 1 || !strchr("xyzw", comp[0])) fail("bad address component");
+                    if (comp.size() != 1 || !strchr("xyzw", comp[0])) fail("malformed source swizzle", 1);
                     int offset = 0;
                     if (accept("+")) offset = integer();
                     else if (accept("-")) offset = -integer();
@@ -687,7 +733,7 @@ std::string translator::source_operand()
             }
         } else {
             std::vector<element> b = binding();
-            if (b.size() != 1) fail("a binding with more than one vector used as an operand");
+            if (b.size() != 1) fail("malformed array specifier", 1);
             base = b[0].expr;
         }
     }
@@ -712,44 +758,38 @@ std::string translator::destination(std::string *mask, bool *address)
     } else {
         std::string n = name();
         auto it = syms_.find(n);
-        if (it == syms_.end()) fail("unknown destination '" + n + "'");
+        if (it == syms_.end()) fail("undefined destination identifier", 1);
         const symbol &s = it->second;
-        if (s.k != TEMP && s.k != OUTPUT && s.k != ADDRESS) fail("destination is not writable");
+        if (s.k != TEMP && s.k != OUTPUT && s.k != ADDRESS) fail("invalid dest identifier", 1);
         *address = s.k == ADDRESS;
         base = s.expr;
+        if (s.array) {
+            if (!accept("[")) fail("identifier is an array", 1);
+            int k = integer();
+            if (k < 0 || k >= s.size) fail("out of range array index", 1);
+            expect("]");
+            base += "[" + std::to_string(k) + "]";
+        }
     }
     *mask = "";
     if (peek().text == "." && peek(1).k == IDENT) {
-        std::string m = peek(1).text;
-        std::string out;
-        const char *order = "xyzw";
-        size_t last = 0;
-        bool ok = true;
+        next();
+        std::string m = name();
+        const char *order = strchr("xyzw", m[0]) || stage_ == MGL_VERTEX ? "xyzw" : "rgba";
+        int parts = 0;
         for (char c : m) {
-            const char *xyzw = strchr("xyzw", c);
-            const char *rgba = stage_ == MGL_FRAGMENT ? strchr("rgba", c) : nullptr;
-            if (!xyzw && !rgba) {
-                ok = false;
-                break;
-            }
-            size_t k = xyzw ? (size_t)(xyzw - order) : (size_t)(rgba - "rgba");
-            if (!out.empty() && k <= last) {
-                ok = false;
-                break;
-            }
-            last = k;
-            out += order[k];
+            const char *part = strchr(order, c);
+            if (!part || (parts & 1 << (part - order))) fail("malformed destination mask", 1);
+            parts |= 1 << (part - order);
         }
-        if (ok) {
-            p_ += 2;
-            *mask = out == "xyzw" ? "" : out;
-        }
+        for (int k = 0; k < 4; ++k)
+            if (parts & 1 << k) *mask += "xyzw"[k];
+        if (parts == 15) *mask = "";
     }
     guard_op_ = "";
     if (accept("(")) {
         guard_op_ = condition_test(&guard_swizzle_);
         expect(")");
-        if (*address) fail("conditional address writes are not supported");
     }
     return base;
 }
@@ -789,7 +829,7 @@ void translator::close_block()
 
 void translator::label(const std::string &name)
 {
-    if (!passed_.insert(name).second) fail("redeclared label '" + name + "'");
+    if (!passed_.insert(name).second) fail("an identifier with this name already exists", 2);
     if (!jumps_) return;
     close_block();
     emit("if (i_jump == " + std::to_string(labels_[name]) + ") i_jump = 0;");
@@ -801,7 +841,7 @@ void translator::jump(const std::string &op)
     int target = -1;
     if (op != "RET") {
         std::string to = name();
-        if (!labels_.count(to)) fail("unknown label '" + to + "'");
+        if (!labels_.count(to)) fail("undefined label", 1);
         target = labels_[to];
         repeats_ = repeats_ || op == "CAL" || passed_.count(to);
     }
@@ -835,12 +875,12 @@ std::string translator::condition_test(std::string *swizzle)
     for (const auto &t : tests)
         if (c == t[0]) op = t[1];
     if (c == "TR" || c == "FL") op = c;
-    if (op.empty()) fail("unknown condition");
+    if (op.empty()) fail("invalid condition mask", 1);
     *swizzle = "xyzw";
     if (accept(".")) {
         std::string s = name();
         if (s.size() == 1) s = std::string(4, s[0]);
-        if (s.size() != 4 || s.find_first_not_of("xyzw") != std::string::npos) fail("bad condition swizzle");
+        if (s.size() != 4 || s.find_first_not_of("xyzw") != std::string::npos) fail("invalid condition mask", 1);
         *swizzle = s;
     }
     uses_cc_ = true;
@@ -864,25 +904,15 @@ std::string translator::texture_sample(const std::string &op, const std::string 
 {
     expect(",");
     std::string unit_word = name();
-    if (unit_word != "texture") fail("expected a texture unit");
+    if (unit_word != "texture") fail("malformed source texture", 1);
     int unit = 0;
     if (accept("[")) {
         unit = integer();
         expect("]");
     }
-    if (unit < 0 || unit > 15) fail("texture unit out of range");
+    if (unit < 0 || unit > 15) fail("texture unit limit exceeded", 1);
     expect(",");
-    std::string target;
-    if (peek().k == NUMBER && peek(1).k == IDENT && peek(1).at == peek().at + peek().text.size()) {
-        target = next().text;
-        target += next().text;
-    } else {
-        target = name();
-        if (peek().k == NUMBER && peek().at == t_[p_ - 1].at + target.size()) {
-            target += next().text;
-            if (peek().k == IDENT && peek().at == t_[p_ - 1].at + t_[p_ - 1].text.size()) target += next().text;
-        }
-    }
+    std::string target = name();
     bool shadow = !target.compare(0, 6, "SHADOW");
     std::string plain = shadow ? target.substr(6) : target;
     std::string sampler, fn, c, shadow_sampler;
@@ -892,12 +922,13 @@ std::string translator::texture_sample(const std::string &op, const std::string 
     else if (plain == "3D") sampler = "sampler3D", fn = "texture3D", dims = 3;
     else if (plain == "CUBE") sampler = "samplerCube", fn = "textureCube", dims = 3;
     else if (plain == "RECT") sampler = "sampler2DRect", fn = "texture2DRect", dims = 2;
-    else fail("unknown texture target");
-    if (shadow && (plain == "3D" || plain == "CUBE")) fail("unknown texture target");
+    else fail("malformed source texture", 1);
+    if (shadow && (plain == "3D" || plain == "CUBE" || (stage_ == MGL_FRAGMENT && !options_.count("ARB_fragment_program_shadow"))))
+        fail("malformed source texture", 1);
     static const int gl_targets[] = {0x0DE0, 0x0DE1, 0x806F, 0x8513, 0x84F5};
     int gl_target = plain == "1D" ? gl_targets[0] : plain == "2D" ? gl_targets[1] : plain == "3D" ? gl_targets[2]
                   : plain == "CUBE" ? gl_targets[3] : gl_targets[4];
-    if (texture_targets_[unit] && texture_targets_[unit] != gl_target) fail("two targets on one texture unit");
+    if (texture_targets_[unit] && texture_targets_[unit] != gl_target) fail("conflicting texture targets", 1);
     texture_targets_[unit] = gl_target;
     std::string s = "mgl_Texture" + std::to_string(unit);
     auto have = samplers_.find(unit);
@@ -907,10 +938,10 @@ std::string translator::texture_sample(const std::string &op, const std::string 
     std::string q = "(" + coord + ")";
     std::string lookup;
     std::string projected = op == "TXP" && plain != "CUBE" ? q + "." + comps + " / " + q + ".w" : q + "." + comps;
-    if (op == "TXL") {
+    if (op == "TXL" || (op == "TXB" && stage_ == MGL_VERTEX)) {
         if (plain == "RECT") lookup = fn + "(" + s + ", " + q + ".xy)";
         else lookup = fn + "Lod(" + s + ", " + q + "." + comps + ", " + q + ".w)";
-    } else if (op == "TXB" && stage_ == MGL_FRAGMENT && plain != "RECT") {
+    } else if (op == "TXB" && plain != "RECT") {
         lookup = fn + "(" + s + ", " + q + "." + comps + ", " + q + ".w)";
     } else if (op == "TXD") {
         lookup = fn + "GradARB(" + s + ", " + q + "." + comps + ", (" + dx + ")." + comps + ", (" + dy + ")." + comps + ")";
@@ -926,8 +957,8 @@ std::string translator::texture_sample(const std::string &op, const std::string 
     std::string ref = op == "TXP" ? "vec3(" + q + ".xy / " + q + ".w, " + q + ".z / " + q + ".w)" : q + ".xyz";
     if (plain == "1D") ref = op == "TXP" ? "vec3(" + q + ".x / " + q + ".w, 0.0, " + q + ".z / " + q + ".w)" : "vec3(" + q + ".x, 0.0, " + q + ".z)";
     std::string compare;
-    if (op == "TXL" && plain != "RECT") compare = sfn + "Lod(" + ss + ", " + ref + ", " + q + ".w)";
-    else if (op == "TXB" && stage_ == MGL_FRAGMENT && plain != "RECT") compare = sfn + "(" + ss + ", " + ref + ", " + q + ".w)";
+    if ((op == "TXL" || (op == "TXB" && stage_ == MGL_VERTEX)) && plain != "RECT") compare = sfn + "Lod(" + ss + ", " + ref + ", " + q + ".w)";
+    else if (op == "TXB" && plain != "RECT") compare = sfn + "(" + ss + ", " + ref + ", " + q + ".w)";
     else if (op == "TXD" && plain == "2D") compare = sfn + "GradARB(" + ss + ", " + ref + ", (" + dx + ").xy, (" + dy + ").xy)";
     else compare = sfn + "(" + ss + ", " + ref + ")";
     return "(mgl_ShadowCompare[" + std::to_string(unit) + "] != 0.0 ? " + compare + " : " + lookup + ")";
@@ -937,31 +968,49 @@ void translator::declaration(const std::string &word)
 {
     if (word == "OPTION") {
         std::string o = name();
+        bool known = false;
+        for (const auto &x : options)
+            if (o == x.name && stage_ == x.stage) {
+                if ((excluded_ & x.excludes) && !options_.count(o)) fail("conflicting option specification", 1);
+                excluded_ |= x.excludes;
+                has_ |= x.has;
+                known = true;
+            }
+        if (!known) fail("unrecognised option", 1);
         options_.insert(o);
         expect(";");
         return;
     }
     if (word == "TEMP" || word == "ADDRESS") {
         do {
-            std::string n = name();
-            if (syms_.count(n)) fail("redeclared name '" + n + "'");
+            std::string n = declared_name();
             symbol s;
             s.k = word == "TEMP" ? TEMP : ADDRESS;
-            s.expr = "a_" + n;
+            s.expr = variable(n);
+            std::string v = std::string(word == "TEMP" ? "vec4 " : "ivec4 ") + s.expr;
+            if (word == "TEMP" && accept("[")) {
+                s.array = true;
+                s.size = integer();
+                if (s.size < 1 || s.size > 256) fail("out of range array index", 1);
+                expect("]");
+                globals_.push_back(v + "[" + std::to_string(s.size) + "];");
+                for (int k = 0; k < s.size; ++k) globals_.push_back(s.expr + "[" + std::to_string(k) + "] = vec4(0.0);");
+            } else {
+                globals_.push_back(v + (word == "TEMP" ? " = vec4(0.0);" : " = ivec4(0);"));
+            }
             syms_[n] = s;
-            globals_.push_back(word == "TEMP" ? "vec4 a_" + n + ";" : "ivec4 a_" + n + ";");
-            if (word == "TEMP") ++temps_;
+            if (word == "TEMP") temps_ += s.array ? s.size : 1;
             else ++addresses_;
         } while (accept(","));
         expect(";");
         return;
     }
     if (word == "ATTRIB") {
-        std::string n = name();
+        std::string n = declared_name();
         expect("=");
         std::string first = name();
         if ((stage_ == MGL_VERTEX && first != "vertex") || (stage_ == MGL_FRAGMENT && first != "fragment"))
-            fail("bad attribute binding");
+            fail("malformed declaration", 1);
         expect(".");
         std::vector<element> b = stage_ == MGL_VERTEX ? vertex_binding() : fragment_binding();
         symbol s;
@@ -973,9 +1022,9 @@ void translator::declaration(const std::string &word)
         return;
     }
     if (word == "OUTPUT") {
-        std::string n = name();
+        std::string n = declared_name();
         expect("=");
-        if (name() != "result") fail("bad output binding");
+        if (name() != "result") fail("malformed declaration", 1);
         expect(".");
         symbol s;
         s.k = OUTPUT;
@@ -996,7 +1045,7 @@ void translator::declaration(const std::string &word)
         /* a name for a binding, a piece of an array or something that is declared further on */
         std::vector<token> meaning;
         while (peek().k != END && peek().text != ";") meaning.push_back(next());
-        if (meaning.empty()) fail("expected a name");
+        if (meaning.empty()) fail("malformed declaration");
         expect(";");
         std::vector<token> rest;
         for (size_t k = p_; k < t_.size(); ++k) {
@@ -1014,7 +1063,7 @@ void translator::declaration(const std::string &word)
         return;
     }
     if (word == "PARAM") {
-        std::string n = name();
+        std::string n = declared_name();
         symbol s;
         s.k = PARAM;
         int size = -1;
@@ -1023,7 +1072,7 @@ void translator::declaration(const std::string &word)
             if (peek().k == NUMBER) size = integer();
             expect("]");
         }
-        expect("=");
+        if (!accept("=")) fail("malformed declaration");
         if (s.array) {
             expect("{");
             do {
@@ -1031,16 +1080,16 @@ void translator::declaration(const std::string &word)
                 s.elems.insert(s.elems.end(), b.begin(), b.end());
             } while (accept(","));
             expect("}");
-            if (size >= 0 && size != (int)s.elems.size()) fail("parameter array size mismatch");
+            if (size >= 0 && size != (int)s.elems.size()) fail("incorrect array component count", 1);
         } else {
             s.elems = binding();
-            if (s.elems.size() != 1) fail("a single parameter bound to several vectors");
+            if (s.elems.size() != 1) fail("malformed array specifier", 1);
         }
         s.size = (int)s.elems.size();
         params_ += s.size;
         expect(";");
         if (s.array) {
-            std::string fn = "a_" + n + "_at";
+            std::string fn = variable(n) + "_at";
             helper_text_[fn] = "vec4 " + fn + "(int i)\n{\n    i = clamp(i, 0, " + std::to_string(s.size - 1) + ");\n" +
                                array_lookup(s.elems) + "}\n";
             s.helper = fn;
@@ -1048,15 +1097,16 @@ void translator::declaration(const std::string &word)
         syms_[n] = s;
         return;
     }
-    fail("unknown declaration");
+    fail("unrecognised statement", 1);
 }
 
 void translator::instruction(const std::string &word)
 {
     std::string op;
-    for (const char *o : opcodes)
-        if (!word.compare(0, strlen(o), o) && strlen(o) > op.size()) op = o;
-    if (op.empty()) fail("unknown instruction '" + word + "'");
+    int has = 0, mine = has_ | (stage_ == MGL_VERTEX ? V : F);
+    for (const auto &o : opcodes)
+        if (!word.compare(0, strlen(o.name), o.name) && strlen(o.name) > op.size()) op = o.name, has = o.has;
+    if (!(has & mine)) fail("unrecognised statement", 1);
     std::string rest = word.substr(op.size());
     bool sat = false, ssat = false, cc = false;
     if (rest.size() >= 5 && !rest.compare(rest.size() - 5, 5, "_SSAT")) {
@@ -1070,7 +1120,9 @@ void translator::instruction(const std::string &word)
         cc = true;
         rest.pop_back();
     }
-    if (rest.size() > 1 || (rest.size() == 1 && !strchr("RHX", rest[0]))) fail("unknown instruction '" + word + "'");
+    if (rest.size() > 1 || (rest.size() == 1 && (!strchr("RHX", rest[0]) || stage_ == MGL_VERTEX))) fail("unrecognised statement", 1);
+    if ((!rest.empty() || cc) && !(has_ & (VN | FN))) fail("unrecognised statement", 1);
+    if ((sat && stage_ == MGL_VERTEX && !(has_ & V3)) || (ssat && !(has_ & V3))) fail("unrecognised statement", 1);
     ++instructions_;
 
     if (op == "IF") {
@@ -1093,7 +1145,7 @@ void translator::instruction(const std::string &word)
         return;
     }
     if (op == "ENDIF" || op == "ENDREP" || op == "ENDLOOP") {
-        if (depth_ <= 1) fail("unbalanced flow control");
+        if (depth_ <= 1) fail("unexpected statement", 1);
         --depth_;
         emit("}");
         expect(";");
@@ -1144,14 +1196,14 @@ void translator::instruction(const std::string &word)
         jump(op);
         return;
     }
-    if (op == "RFL" || op == "X2D" || op == "ARA" || !op.compare(0, 2, "PK") || !op.compare(0, 2, "UP"))
-        fail("unsupported instruction " + op);
+    if (!op.compare(0, 2, "PK") || !op.compare(0, 2, "UP")) fail("unsupported instruction", 1);
 
     std::string mask;
     bool address;
     std::string dst = destination(&mask, &address);
     std::vector<std::string> src;
     std::string value;
+    bool without_w = false;
     if (op == "SWZ") {
         expect(",");
         std::string base = source_operand();
@@ -1169,7 +1221,7 @@ void translator::instruction(const std::string &word)
                 char comp = x ? c.text[0] : "xyzw"[strchr("rgba", c.text[0]) - "rgba"];
                 comps[k] = sign + base + "." + comp;
             } else {
-                fail("bad extended swizzle");
+                fail("malformed source swizzle", 1);
             }
         }
         value = "vec4(" + comps[0] + ", " + comps[1] + ", " + comps[2] + ", " + comps[3] + ")";
@@ -1186,7 +1238,7 @@ void translator::instruction(const std::string &word)
             src.push_back(source_operand());
         }
         auto need = [&](size_t n) {
-            if (src.size() != n) fail(op + " takes " + std::to_string(n) + " operands");
+            if (src.size() != n) fail(src.size() < n ? "missing comma" : "missing semicolon");
         };
         const std::string &a = src.size() > 0 ? src[0] : dst;
         const std::string b = src.size() > 1 ? src[1] : "", c = src.size() > 2 ? src[2] : "";
@@ -1195,7 +1247,7 @@ void translator::instruction(const std::string &word)
         else if (op == "ADD") need(2), value = a + " + " + b;
         else if (op == "SUB") need(2), value = a + " - " + b;
         else if (op == "MUL") need(2), value = a + " * " + b;
-        else if (op == "DIV") need(2), value = a + " / " + b + ".x";
+        else if (op == "DIV") need(2), value = a + " / " + b;
         else if (op == "MAD") need(3), value = a + " * " + b + " + " + c;
         else if (op == "DP2") need(2), value = "vec4(dot(" + a + ".xy, " + b + ".xy))";
         else if (op == "DP2A") need(3), value = "vec4(dot(" + a + ".xy, " + b + ".xy) + " + c + ".x)";
@@ -1229,7 +1281,7 @@ void translator::instruction(const std::string &word)
         else if (op == "SNE") need(2), value = "vec4(notEqual(" + a + ", " + b + "))";
         else if (op == "SFL") need(2), value = "vec4(0.0)";
         else if (op == "STR") need(2), value = "vec4(1.0)";
-        else if (op == "XPD") need(2), value = "vec4(cross(" + a + ".xyz, " + b + ".xyz), 1.0)";
+        else if (op == "XPD") need(2), value = "vec4(cross(" + a + ".xyz, " + b + ".xyz), " + a + ".w)";
         else if (op == "CMP") need(3), value = "mix(" + c + ", " + b + ", lessThan(" + a + ", vec4(0.0)))";
         else if (op == "LRP") need(3), value = "mix(" + c + ", " + b + ", " + a + ")";
         else if (op == "SCS") need(1), value = "vec4(cos(" + a + ".x), sin(" + a + ".x), 0.0, 0.0)";
@@ -1239,31 +1291,29 @@ void translator::instruction(const std::string &word)
         else if (op == "DDX") need(1), value = "dFdx(" + a + ")";
         else if (op == "DDY") need(1), value = "dFdy(" + a + ")";
         else if (op == "ARL" || op == "ARR") need(1), value = a;
+        else if (op == "ARA") need(1), value = "vec4(" + a + ".xyxy + " + a + ".zwzw)";
+        else if (op == "X2D") need(3), value = a + ".xyxy + " + b + ".xxxx * " + c + ".xzxz + " + b + ".yyyy * " + c + ".ywyw";
+        else if (op == "RFL")
+            need(2), value = "vec4(2.0 * dot(" + a + ".xyz, " + b + ".xyz) / dot(" + a + ".xyz, " + a + ".xyz) * " + a + ".xyz - " + b +
+                             ".xyz, 1.0)", without_w = true;
         else if (op == "TEX" || op == "TXP" || op == "TXB" || op == "TXL") need(1), value = texture_sample(op, a);
         else if (op == "TXD") need(3), value = texture_sample(op, a, b, c);
-        else fail("unsupported instruction " + op);
+        else fail("unsupported instruction");
     }
+    if (without_w && mask.empty()) mask = "xyz";
+    else if (without_w && mask.back() == 'w') mask.pop_back();
     expect(";");
+    if (without_w && mask.empty()) return;
     if (sat) value = "clamp(" + value + ", 0.0, 1.0)";
     if (ssat) value = "clamp(" + value + ", -1.0, 1.0)";
-    if (address) {
-        std::string comps = mask.empty() ? "xyzw" : mask;
+    if (address || !guard_op_.empty()) {
         emit("{");
-        emit("    vec4 v = vec4(" + value + ");");
-        for (char c : comps)
-            emit("    " + dst + "." + c + " = int(" + std::string(op == "ARR" ? "floor(v." : "floor(v.") + c +
-                 (op == "ARR" ? " + 0.5" : "") + "));");
-        emit("}");
-        return;
-    }
-    if (!guard_op_.empty()) {
-        emit("{");
-        emit("    vec4 v = vec4(" + value + ");");
+        emit("    vec4 v = " + std::string(address ? "floor(" : "vec4(") + value + (op == "ARR" ? " + vec4(0.5));" : ");"));
         if (cc) emit("    vec4 c = a_CC;");
         for (char k : mask.empty() ? std::string("xyzw") : mask) {
-            std::string part = std::string(".") + k;
-            emit("    if (" + guard(k) + ") " + (cc ? "{ " + dst + part + " = v" + part + "; c" + part + " = v" + part + "; }"
-                                                    : dst + part + " = v" + part + ";"));
+            std::string part = std::string(".") + k, set = dst + part + (address ? " = int(v" + part + ");" : " = v" + part + ";");
+            if (cc) set = "{ " + set + " c" + part + " = v" + part + "; }";
+            emit("    " + (guard_op_.empty() ? "" : "if (" + guard(k) + ") ") + set);
         }
         if (cc) emit("    a_CC = c;");
         emit("}");
@@ -1281,7 +1331,7 @@ std::string translator::run(mgl_arb_info *info)
 {
     bool vertex = !source_.compare(0, 10, "!!ARBvp1.0");
     bool fragment = !source_.compare(0, 10, "!!ARBfp1.0");
-    if ((stage_ == MGL_VERTEX && !vertex) || (stage_ == MGL_FRAGMENT && !fragment)) throw failure{0, "bad program header"};
+    if ((stage_ == MGL_VERTEX && !vertex) || (stage_ == MGL_FRAGMENT && !fragment)) throw failure{0, "missing or invalid version (hint: '" + source_.substr(0, 10) + "')"};
     t_ = lex(source_, 10);
     find_labels();
     if (jumps_) open_block();
@@ -1303,9 +1353,9 @@ std::string translator::run(mgl_arb_info *info)
         else
             instruction(word);
     }
-    if (!ended) fail("missing END");
+    if (!ended) fail("unexpected end of program", 1);
     if (jumps_) close_block();
-    if (depth_ != 1) fail("unbalanced flow control");
+    if (depth_ != 1) fail("unexpected statement", 1);
 
     std::string out = "#version 120\n";
     if (env_size_) out += std::string("uniform vec4 ") + (stage_ == MGL_VERTEX ? "mgl_VertexEnv[" : "mgl_FragmentEnv[") +
@@ -1325,7 +1375,7 @@ std::string translator::run(mgl_arb_info *info)
     for (const std::string &h : helpers_used_) out += helper_text_[h];
     out += "void main()\n{\n";
     for (const std::string &g : globals_)
-        if (g.compare(0, 10, "attribute ")) out += "    " + g.substr(0, g.size() - 1) + " = " + (g[0] == 'i' ? "ivec4(0)" : "vec4(0.0)") + ";\n";
+        if (g.compare(0, 10, "attribute ")) out += "    " + g + "\n";
     if (uses_cc_) out += "    vec4 a_CC = vec4(0.0);\n";
     for (const std::string &o : outputs_) out += "    vec4 " + o + " = vec4(0.0, 0.0, 0.0, 1.0);\n";
     if (jumps_) out += "    int i_jump = 0, i_calls = 0;\n    int i_return[4];\n";
@@ -1397,11 +1447,10 @@ extern "C" char *mgl_arb_translate(int stage, const char *source, size_t size, s
     } catch (const failure &f) {
         if (info) info->error_position = (int)f.at;
         if (error) {
-            char line[64];
             int row = 1;
-            for (size_t k = 0; k < f.at && k < text.size(); ++k) row += text[k] == '\n';
-            snprintf(line, sizeof(line), "line %d: ", row);
-            *error = strdup((line + f.message).c_str());
+            for (size_t k = 0; k < f.at && k < text.size(); ++k)
+                row += text[k] == '\n' || (text[k] == '\r' && (k + 1 == text.size() || text[k + 1] != '\n'));
+            *error = strdup(("Error on line " + std::to_string(row) + ": " + f.message).c_str());
         }
         return nullptr;
     }

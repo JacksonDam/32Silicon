@@ -1,0 +1,30 @@
+mask in any order: 1.000 9.000 3.000 9.000
+mask twice the same: Error on line 3: malformed destination mask (hint: 'xx')
+carriage returns: 4.000 3.000 2.000 1.000
+names: Error on line 7: undefined destination identifier (hint: 'r')
+more names: 1.000 2.000 3.000 4.000
+coordinate past the last: 1.000 2.000 3.000 4.000
+texture matrix 8: 0.000 1.000 0.000 0.000
+half vector: 0.000 0.000 1.000 1.000
+light product: 0.250 0.062 1.000 0.750
+eye plane: 1.000 2.000 3.000 4.000
+object plane: 5.000 6.000 7.000 8.000
+point attenuation: 1.500 0.250 0.500 1.000
+small level: 0.000 1.000 0.000 1.000
+comparing in 1D: 1.000 1.000 1.000 1.000
+array of temporaries: 6.000 6.000 7.000 7.000
+reflection: -1.000 1.000 0.000 1.000
+plane transform: 44.000 4302.000 44.000 4302.000
+divide: 0.500 1.000 1.500 2.000
+address sum: 4.000 6.000 0.000 0.000
+unknown option: Error on line 2: unrecognised option (hint: 'ARB_fog_cubic')
+two fogs: Error on line 3: conflicting option specification (hint: 'ARB_fog_exp')
+shadow without its option: Error on line 2: malformed source texture (hint: 'SHADOW2D')
+buffers without their option: Error on line 2: missing comma (hint: '[')
+branch without its option: Error on line 2: unrecognised statement (hint: 'MOVC')
+sine in a vertex program: Error on line 3: unrecognised statement (hint: 'SIN')
+no semicolon: Error on line 3: missing semicolon (hint: 'END')
+no end: Error on line 3: unexpected end of program (hint: ';')
+name of nothing: Error on line 2: undefined source identifier (hint: 'light')
+attribute out of range: Error on line 3: vertex attribute limit exceeded (hint: ']')
+error 0

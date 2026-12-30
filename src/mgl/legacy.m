@@ -55,6 +55,15 @@ static const struct {
     {"mgl_ProgramMatrix", MGL_B_PROGRAM_MATRIX, -1},
     {"mgl_ProgramMatrixInverseTranspose", MGL_B_PROGRAM_MATRIX_INVERSE_TRANSPOSE, -1},
     {"mgl_Point", MGL_B_POINT, 0},
+    {"mgl_PointAttenuation", MGL_B_POINT_ATTENUATION, 0},
+    {"mgl_EyePlaneS", MGL_B_EYE_PLANE_S, -1},
+    {"mgl_EyePlaneT", MGL_B_EYE_PLANE_T, -1},
+    {"mgl_EyePlaneR", MGL_B_EYE_PLANE_R, -1},
+    {"mgl_EyePlaneQ", MGL_B_EYE_PLANE_Q, -1},
+    {"mgl_ObjectPlaneS", MGL_B_OBJECT_PLANE_S, -1},
+    {"mgl_ObjectPlaneT", MGL_B_OBJECT_PLANE_T, -1},
+    {"mgl_ObjectPlaneR", MGL_B_OBJECT_PLANE_R, -1},
+    {"mgl_ObjectPlaneQ", MGL_B_OBJECT_PLANE_Q, -1},
     {"mgl_AlphaRef", MGL_B_ALPHA_REF, 0},
     {"mgl_DepthRange", MGL_B_DEPTH_RANGE, 0},
     {"mgl_ColorClamp", MGL_B_COLOR_CLAMP, 0},
@@ -94,6 +103,8 @@ __attribute__((weak)) int mgl_legacy_value(struct mgl_ctx *ctx, enum mgl_builtin
     case MGL_B_LIGHT_SPOT: out[1] = 180; out[2] = -1; break;
     case MGL_B_LIGHT_ATTENUATION: out[0] = 1; break;
     case MGL_B_LIGHT_POSITION: out[2] = 1; break;
+    case MGL_B_POINT_ATTENUATION: case MGL_B_EYE_PLANE_S: case MGL_B_OBJECT_PLANE_S: out[0] = 1; break;
+    case MGL_B_EYE_PLANE_T: case MGL_B_OBJECT_PLANE_T: out[1] = 1; break;
     case MGL_B_LIGHT_SPOT_DIRECTION: out[2] = -1; break;
     case MGL_B_MATERIAL_AMBIENT: out[0] = out[1] = out[2] = 0.2f; out[3] = 1; break;
     case MGL_B_MATERIAL_DIFFUSE: out[0] = out[1] = out[2] = 0.8f; out[3] = 1; break;

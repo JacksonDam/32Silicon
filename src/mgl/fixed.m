@@ -2452,6 +2452,10 @@ int mgl_legacy_source(int which, int index)
     case MGL_B_MATERIAL_EMISSION: return AT(material[face].emission);
     case MGL_B_TEXENV_COLOR: return AT(env[index >= 0 && index < MGL_FFP_UNITS ? index : 0].color);
     case MGL_B_CLIP_PLANE: return AT(clip[light]);
+    case MGL_B_EYE_PLANE_S: case MGL_B_EYE_PLANE_T: case MGL_B_EYE_PLANE_R: case MGL_B_EYE_PLANE_Q:
+        return AT(gen[light][which - MGL_B_EYE_PLANE_S].eye);
+    case MGL_B_OBJECT_PLANE_S: case MGL_B_OBJECT_PLANE_T: case MGL_B_OBJECT_PLANE_R: case MGL_B_OBJECT_PLANE_Q:
+        return AT(gen[light][which - MGL_B_OBJECT_PLANE_S].object);
     default: return -1;
     }
 #undef AT
@@ -2558,6 +2562,13 @@ int mgl_legacy_value(struct mgl_ctx *ctx, enum mgl_builtin which, int index, flo
         out[1] = s->point_min;
         out[2] = s->point_max;
         out[3] = s->point_fade;
+        return 4;
+    case MGL_B_POINT_ATTENUATION: memcpy(out, s->point_atten, 12); return 4;
+    case MGL_B_EYE_PLANE_S: case MGL_B_EYE_PLANE_T: case MGL_B_EYE_PLANE_R: case MGL_B_EYE_PLANE_Q:
+        memcpy(out, s->gen[light][which - MGL_B_EYE_PLANE_S].eye, 16);
+        return 4;
+    case MGL_B_OBJECT_PLANE_S: case MGL_B_OBJECT_PLANE_T: case MGL_B_OBJECT_PLANE_R: case MGL_B_OBJECT_PLANE_Q:
+        memcpy(out, s->gen[light][which - MGL_B_OBJECT_PLANE_S].object, 16);
         return 4;
     case MGL_B_ALPHA_REF:
         out[0] = s->alpha_ref;

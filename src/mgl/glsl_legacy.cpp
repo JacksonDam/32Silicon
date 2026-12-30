@@ -212,16 +212,15 @@ const struct {
     {"mgl_BackMaterialShininess", "uniform float mgl_BackMaterialShininess;"},
     {"mgl_AlphaRef", "uniform vec4 mgl_AlphaRef;"},
     {"mgl_NormalScale", "const float mgl_NormalScale = 1.0;"},
-    {"mgl_EyePlaneS", "const vec4 mgl_EyePlaneS[8] = vec4[8](vec4(1.0, 0.0, 0.0, 0.0), vec4(1.0, 0.0, 0.0, 0.0), "
-                      "vec4(1.0, 0.0, 0.0, 0.0), vec4(1.0, 0.0, 0.0, 0.0), vec4(1.0, 0.0, 0.0, 0.0), vec4(1.0, 0.0, 0.0, "
-                      "0.0), vec4(1.0, 0.0, 0.0, 0.0), vec4(1.0, 0.0, 0.0, 0.0));"},
-    {"mgl_EyePlaneT", "const vec4 mgl_EyePlaneT[8] = vec4[8](vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), "
-                      "vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, "
-                      "0.0), vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 1.0, 0.0, 0.0));"},
-    {"mgl_EyePlaneR", "const vec4 mgl_EyePlaneR[8] = vec4[8](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), "
-                      "vec4(0.0), vec4(0.0), vec4(0.0));"},
-    {"mgl_EyePlaneQ", "const vec4 mgl_EyePlaneQ[8] = vec4[8](vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), vec4(0.0), "
-                      "vec4(0.0), vec4(0.0), vec4(0.0));"},
+    {"mgl_EyePlaneS", "uniform vec4 mgl_EyePlaneS[8];"},
+    {"mgl_EyePlaneT", "uniform vec4 mgl_EyePlaneT[8];"},
+    {"mgl_EyePlaneR", "uniform vec4 mgl_EyePlaneR[8];"},
+    {"mgl_EyePlaneQ", "uniform vec4 mgl_EyePlaneQ[8];"},
+    {"mgl_ObjectPlaneS", "uniform vec4 mgl_ObjectPlaneS[8];"},
+    {"mgl_ObjectPlaneT", "uniform vec4 mgl_ObjectPlaneT[8];"},
+    {"mgl_ObjectPlaneR", "uniform vec4 mgl_ObjectPlaneR[8];"},
+    {"mgl_ObjectPlaneQ", "uniform vec4 mgl_ObjectPlaneQ[8];"},
+    {"mgl_PointAttenuation", "uniform vec4 mgl_PointAttenuation;"},
 };
 
 struct member {
@@ -244,9 +243,9 @@ const std::vector<block> &blocks()
           {"sizeMin", "float", "mgl_Point.y"},
           {"sizeMax", "float", "mgl_Point.z"},
           {"fadeThresholdSize", "float", "mgl_Point.w"},
-          {"distanceConstantAttenuation", "float", "1.0"},
-          {"distanceLinearAttenuation", "float", "0.0"},
-          {"distanceQuadraticAttenuation", "float", "0.0"}}},
+          {"distanceConstantAttenuation", "float", "mgl_PointAttenuation.x"},
+          {"distanceLinearAttenuation", "float", "mgl_PointAttenuation.y"},
+          {"distanceQuadraticAttenuation", "float", "mgl_PointAttenuation.z"}}},
         {"gl_Fog", "gl_FogParameters", "mgl_FogParameters", "mgl_fog", false,
          {{"color", "vec4", "mgl_FogColor"},
           {"density", "float", "mgl_FogParams.x"},
@@ -670,10 +669,9 @@ std::string rewriter::ident(size_t &k, size_t end)
         for (const char *form : matrix_forms)
             if (name == std::string("gl_") + m + form) return std::string("mgl_") + m + form;
     if (name == "gl_NormalMatrix" || name == "gl_TextureEnvColor" || name == "gl_ClipPlane" || name == "gl_NormalScale" ||
-        name == "gl_EyePlaneS" || name == "gl_EyePlaneT" || name == "gl_EyePlaneR" || name == "gl_EyePlaneQ")
+        name == "gl_EyePlaneS" || name == "gl_EyePlaneT" || name == "gl_EyePlaneR" || name == "gl_EyePlaneQ" ||
+        name == "gl_ObjectPlaneS" || name == "gl_ObjectPlaneT" || name == "gl_ObjectPlaneR" || name == "gl_ObjectPlaneQ")
         return "m" + name;
-    if (name == "gl_ObjectPlaneS" || name == "gl_ObjectPlaneT" || name == "gl_ObjectPlaneR" || name == "gl_ObjectPlaneQ")
-        return "mgl_EyePlane" + name.substr(name.size() - 1);
     return name;
 }
 
