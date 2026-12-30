@@ -3262,12 +3262,23 @@ BRIDGE(b_escape)
     }
 }
 
+/* What the exception was made with. Its -name and -reason may be the program's, and macOS calls neither while it throws. */
+static const char *exception_text(id exception, const char *which)
+{
+    Ivar at = class_getInstanceVariable([NSException class], which);
+    id text = at ? object_getIvar(exception, at) : nil;
+    if (!text) return "";
+    return gclass_for_host_class(object_getClass(text)) ? object_getClassName(text) : [text UTF8String];
+}
+
 BRIDGE(b_note_caught)
 {
     if (!s32_record_noting()) return;
     id exception = objc_from_guest(A(c, 0));
-    if ([exception isKindOfClass:[NSException class]])
-        s32_record_note("threw the exception %s: %s", [[exception name] UTF8String], [[exception reason] UTF8String]);
+    Class class = exception ? object_getClass(exception) : Nil;
+    while (class && class != [NSException class]) class = class_getSuperclass(class);
+    if (class)
+        s32_record_note("threw the exception %s: %s", exception_text(exception, "name"), exception_text(exception, "reason"));
     else
         s32_record_note("threw an object of the class %s", exception ? object_getClassName(exception) : "nil");
 }

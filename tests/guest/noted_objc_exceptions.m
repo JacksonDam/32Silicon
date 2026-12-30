@@ -6,6 +6,15 @@
 
 extern char **environ;
 
+/* macOS asks an exception for neither while it is thrown */
+@interface Loud : NSException
+@end
+
+@implementation Loud
+- (NSString *)name { printf("asked for its name\n"); return @"Loud"; }
+- (NSString *)reason { printf("asked for its reason\n"); return @"none"; }
+@end
+
 int main(int argc, char **argv)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -24,6 +33,11 @@ int main(int argc, char **argv)
             @throw @"text";
         } @catch (id e) {
             printf("%s\n", [e UTF8String]);
+        }
+        @try {
+            @throw [[[Loud alloc] initWithName:@"Quiet" reason:@"made so" userInfo:nil] autorelease];
+        } @catch (Loud *e) {
+            printf("caught it\n");
         }
         return 3;
     }

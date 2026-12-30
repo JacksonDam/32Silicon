@@ -1,7 +1,9 @@
 NoRenderer
 NSRangeException
 text
+caught it
 ended with 3
 "threw the exception NoRenderer: error
 threw the exception NSRangeException: 
 threw an object
+threw the exception Quiet: made so"
