@@ -1102,7 +1102,7 @@ BRIDGE(b_CreateDataBrowserControl)
 {
     if (A(c, 3)) gw32(A(c, 3), 0);
     uint32_t style = A(c, 2);
-    if (!A(c, 0) || !A(c, 3) || !carbon_window(A(c, 0))) {
+    if (!A(c, 3) || (A(c, 0) && !carbon_window(A(c, 0)))) {
         R32(c, (uint32_t)paramErr);
         return;
     }

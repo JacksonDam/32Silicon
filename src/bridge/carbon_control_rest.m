@@ -294,6 +294,9 @@ static void list_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     HIThemeFrameDrawInfo info = {0, kHIThemeFrameListBox, ctl_theme_state(v) == kThemeStatePressed ? kThemeStateActive : ctl_theme_state(v), 0};
     HIThemeDrawFrame(&b, &info, cg, kHIThemeOrientationNormal);
     if (!d->list || ctl_compositing(v)) return;
+    CGContextSetRGBFillColor(cg, 1, 1, 1, 1);
+    CGContextFillRect(cg, CGRectInset(b, 1, 1));
+    CGContextFlush(cg);
     int ok = 0;
     uint32_t rgn = guest("_NewRgn", NULL, 0, &ok);
     if (!rgn) return;
