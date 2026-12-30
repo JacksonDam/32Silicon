@@ -175,7 +175,8 @@ static int run_script(const char *script, int argc, char **argv)
     script_argv[0] = (char *)script;
     for (int k = 1; k < argc; ++k) script_argv[k] = argv[k];
     script_argv[argc] = NULL;
-    s32_debug("running the script %s", script);
+    if (s32_log_in_file()) s32_note("running the script %s", script);
+    else s32_debug("running the script %s", script);
     fflush(stdout);
     fflush(stderr);
     execv(script, script_argv);

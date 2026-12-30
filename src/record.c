@@ -3,6 +3,7 @@
 #include "log.h"
 
 #include <errno.h>
+#include <execinfo.h>
 #include <fcntl.h>
 #include <libproc.h>
 #include <mach/mach.h>
@@ -110,32 +111,112 @@ static void copy(char *out, size_t size, const char *text)
 }
 
 static int wake[2] = {-1, -1};
-static volatile sig_atomic_t pending_signal;
+static volatile sig_atomic_t pending_signal, pending_fault;
+static char fault_function[128];
+static pthread_t refresher;
+
+static uint32_t owned;
 
 static void finish(int number)
 {
     s32_record_exit("signal", number);
     s32_record_write();
     signal(number, SIG_DFL);
+    sigset_t one;
+    sigemptyset(&one);
+    sigaddset(&one, number);
+    pthread_sigmask(SIG_UNBLOCK, &one, NULL);
     raise(number);
 }
 
 static void on_signal(int number)
 {
-    if (wake[1] < 0) finish(number);
+    if (r.pid != getpid()) {
+        signal(number, SIG_DFL);
+        raise(number);
+        return;
+    }
+    if (wake[1] < 0 || number == SIGPIPE) {
+        finish(number);
+        return;
+    }
     if (!pending_signal) pending_signal = number;
     char byte = 1;
     if (write(wake[1], &byte, 1) != 1) finish(number);
+    /* nothing of the program runs any more; half a second is for a thread that holds a lock here */
+    for (int k = 0; k < 50; ++k) nanosleep(&(struct timespec){0, 10000000}, NULL);
+    signal(number, SIG_DFL);
+    raise(number);
+}
+
+void s32_record_fault(int number, const char *function)
+{
+    if (!r.active || r.pid != getpid() || wake[1] < 0 || pthread_equal(pthread_self(), refresher)) return;
+    copy(fault_function, sizeof(fault_function), function);
+    pending_fault = number;
+    char byte = 1;
+    if (write(wake[1], &byte, 1) != 1) return;
+    for (int k = 0; k < 50 && pending_fault; ++k) nanosleep(&(struct timespec){0, 10000000}, NULL);
+}
+
+/* abort() of the system's code or of ours: it may hold any lock, so nothing here allocates. */
+static void on_abort(int number)
+{
+    static const char text[] = "32silicon: ended by abort() outside the program:\n";
+    if (r.pid == getpid()) {
+        s32_log_write(text);
+        void *frames[48];
+        backtrace_symbols_fd(frames, backtrace(frames, 48), s32_log_fd());
+    }
+    signal(number, SIG_DFL);
 }
 
 static void at_exit(void)
 {
+    s32_record_exit("exit of the system", 0);
     s32_record_write();
 }
 
 int s32_record_owns_signal(int number)
 {
-    return r.active && (number == SIGTERM || number == SIGINT || number == SIGHUP);
+    return r.active && number > 0 && number < 32 && (owned & 1u << number) != 0;
+}
+
+int s32_record_early(void)
+{
+    return r.active && r.pid == getpid() && !r.exit_how[0] && (!r.windows || (!r.frames && now() - r.started < 60));
+}
+
+static void own_signals(void)
+{
+    static const int always[] = {SIGTERM, SIGINT, SIGHUP};
+    static const int others[] = {SIGPIPE, SIGQUIT, SIGALRM, SIGVTALRM, SIGPROF, SIGUSR1, SIGUSR2, SIGXCPU, SIGXFSZ};
+    for (unsigned k = 0; k < sizeof(always) / sizeof(always[0]); ++k) signal(always[k], on_signal), owned |= 1u << always[k];
+    for (unsigned k = 0; k < sizeof(others) / sizeof(others[0]); ++k) {
+        struct sigaction now;
+        if (sigaction(others[k], NULL, &now) || now.sa_handler != SIG_DFL) continue;
+        signal(others[k], on_signal);
+        owned |= 1u << others[k];
+    }
+    signal(SIGABRT, on_abort);
+}
+
+/* A run that was killed leaves its record as it was while it ran. */
+static void log_run_before(void)
+{
+    FILE *f = fopen(r.path, "r");
+    if (!f) return;
+    char head[8192];
+    size_t n = fread(head, 1, sizeof(head) - 1, f);
+    head[n] = 0;
+    char tail[256] = "";
+    if (fseek(f, -200, SEEK_END) == 0 || fseek(f, 0, SEEK_SET) == 0) tail[fread(tail, 1, sizeof(tail) - 1, f)] = 0;
+    fclose(f);
+    const char *pid = strstr(head, "\"pid\": "), *duration = strstr(head, "\"duration\": ");
+    if (!strstr(tail, "\"crash\": \"\", \"fatal\": \"\", \"exit\": \"running\"") || !pid || !duration) return;
+    int number = atoi(pid + 7);
+    if (number <= 0 || kill(number, 0) == 0 || errno != ESRCH) return;
+    s32_note("the run before this one was stopped from outside, %.0f s or more after its start", atof(duration + 12));
 }
 
 static void sample(double t)
@@ -158,11 +239,23 @@ static void sample(double t)
 static void *refresh(void *unused)
 {
     (void)unused;
+    sigset_t others;
+    sigemptyset(&others);
+    for (int k = 1; k < 32; ++k)
+        if (owned & 1u << k) sigaddset(&others, k);
+    pthread_sigmask(SIG_BLOCK, &others, NULL);
     double next = now() + 5, tick = now() + 1;
     for (;;) {
         double left = (tick < next ? tick : next) - now();
         struct pollfd p = {wake[0], POLLIN, 0};
         if (left > 0 && poll(&p, 1, (int)(left * 1000) + 1) < 0 && errno != EINTR) sleep(1);
+        if (pending_fault) {
+            snprintf(r.crash, sizeof(r.crash), "signal %d in %s outside the program", (int)pending_fault, fault_function);
+            s32_record_exit("fault", pending_fault);
+            s32_record_write();
+            char byte;
+            if (read(wake[0], &byte, 1) == 1) pending_fault = 0;
+        }
         if (pending_signal) finish(pending_signal);
         double t = now();
         if (t >= tick) {
@@ -210,22 +303,21 @@ void s32_record_start(const char *program, const char *bundle)
     if (bundle && *bundle) s32_host_open()->bundle_info(bundle, r.identifier, sizeof(r.identifier), r.version, sizeof(r.version));
     r.started = now();
     r.pid = getpid();
+    log_run_before();
     log_start();
     r.first_frame = r.first_frame_cpu = r.first_window = -1;
     r.first_frame_memory.resident = r.memory_30s.resident = -1;
     r.active = 1;
-    pthread_t thread;
+    own_signals();
     if (pipe(wake) == 0) {
         fcntl(wake[1], F_SETFL, O_NONBLOCK);
         fcntl(wake[0], F_SETFD, FD_CLOEXEC);
         fcntl(wake[1], F_SETFD, FD_CLOEXEC);
-        if (pthread_create(&thread, NULL, refresh, NULL) == 0) pthread_detach(thread);
+        if (pthread_create(&refresher, NULL, refresh, NULL) == 0) pthread_detach(refresher);
         else close(wake[0]), close(wake[1]), wake[0] = wake[1] = -1;
     }
-    signal(SIGTERM, on_signal);
-    signal(SIGINT, on_signal);
-    signal(SIGHUP, on_signal);
     s32_at_exit(at_exit);
+    s32_record_write();
 }
 
 int s32_record_missing(const char *name)
@@ -270,9 +362,10 @@ void s32_record_alert(const char *message, const char *detail)
 {
     if (!r.active || r.nalerts >= MAX_ALERTS) return;
     pthread_mutex_lock(&lock);
-    snprintf(r.alerts[r.nalerts++], TEXT, "%s%s%s", message ? message : "", detail && *detail ? " -- " : "",
-             detail ? detail : "");
+    char *text = r.alerts[r.nalerts++];
+    snprintf(text, TEXT, "%s%s%s", message ? message : "", detail && *detail ? " -- " : "", detail ? detail : "");
     pthread_mutex_unlock(&lock);
+    s32_note("the program shows a message: %s", text);
 }
 
 void s32_record_crash(const char *what, const char *where)
@@ -287,6 +380,14 @@ void s32_record_fatal(const char *message)
     if (!r.active || r.fatal[0]) return;
     copy(r.fatal, sizeof(r.fatal), message);
     s32_record_exit("fatal", 70);
+    s32_record_write();
+}
+
+void s32_record_exec(const char *path)
+{
+    if (!r.active || r.pid != getpid()) return;
+    if (path) s32_note("the program turns into %s", path);
+    copy(r.exit_how, sizeof(r.exit_how), path ? "exec" : "");
     s32_record_write();
 }
 
@@ -314,7 +415,7 @@ static void put_string(FILE *f, const char *text)
 
 void s32_record_write(void)
 {
-    if (!r.active) return;
+    if (!r.active || r.pid != getpid()) return;
     static pthread_mutex_t writing = PTHREAD_MUTEX_INITIALIZER;
     if (pthread_mutex_trylock(&writing) != 0) return;
     char temporary[1100];
@@ -332,6 +433,7 @@ void s32_record_write(void)
     put_string(f, r.identifier);
     fprintf(f, ", \"version\": ");
     put_string(f, r.version);
+    fprintf(f, ", \"pid\": %d", (int)r.pid);
     fprintf(f, ", \"duration\": %.2f, \"first_window\": %.2f, \"first_frame\": %.2f, \"first_frame_cpu\": %.3f, \"frames\": %lu, \"windows\": %u, \"cpu\": %.2f",
             now() - r.started, r.first_window, r.first_frame, r.first_frame_cpu, r.frames, r.windows, cpu_seconds());
     struct memory current = {0};

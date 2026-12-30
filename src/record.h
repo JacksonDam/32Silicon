@@ -9,8 +9,11 @@ void s32_record_window(void);
 void s32_record_alert(const char *message, const char *detail);
 void s32_record_crash(const char *what, const char *where);
 void s32_record_fatal(const char *message);
+void s32_record_fault(int number, const char *function); /* in our code, from the handler of its signal */
+void s32_record_exec(const char *path); /* NULL: it did not work out */
 void s32_record_exit(const char *how, int status);
 void s32_record_write(void);
 int s32_record_owns_signal(int number);
+int s32_record_early(void); /* this program itself, before it has shown anything */
 
 #endif

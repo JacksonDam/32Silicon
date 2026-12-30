@@ -4,6 +4,7 @@
 #include "../host.h"
 #include "../loader/loader.h"
 #include "../log.h"
+#include "../record.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -563,6 +564,10 @@ BRIDGE(b_syscall)
     int number = (int)A(c, 0);
     long r;
     switch (number) {
+    case SYS_exit:
+        bridge_note_exit("syscall exit", (int)vararg(c, 0));
+        s32_record_write();
+        _exit((int)vararg(c, 0));
     case SYS_getpid: r = getpid(); break;
     case SYS_getppid: r = getppid(); break;
     case SYS_getuid: r = getuid(); break;

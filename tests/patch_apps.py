@@ -583,7 +583,7 @@ int main(void)
     int refused = open(path, O_CREAT | O_WRONLY, 0644);
     snprintf(path, sizeof(path), "%s/shut/second", getenv("HOME"));
     printf("%d %d %d %d\n", fd, refused, creat(path, 0644), (int)write(fd, "SAVE", 4));
-    return 0;
+    exit(0);
 }
 '''
 
@@ -623,10 +623,77 @@ def check_log(shop):
     logged = log.read_text()
     if saved != 'SAVE':
         raise SystemExit(f'the program saved\n{saved}')
-    if any(text not in logged for text in (': started ', '2 -1 -1 4\n', f'change {shut}/first: ', f'change {shut}/second: ', ': ended (exit 0) after ')):
+    if any(text not in logged for text in (': started ', '2 -1 -1 4\n', ': exit\n', '_main+', f'change {shut}/first: ', f'change {shut}/second: ', ': ended (exit 0) after ')):
         raise SystemExit(f'the log of a program that closes its descriptor\n{logged}')
     log.unlink()
     print('log of a program that closes its descriptor passed')
+
+
+ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
+#include <mach/mach.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+__attribute__((noinline, optnone)) static void give_up(const char *how)
+{
+    if (!strcmp(how, "exit")) exit(3);
+    if (!strcmp(how, "_exit")) _exit(0);
+    if (!strcmp(how, "syscall")) syscall(SYS_exit, 0);
+    if (!strcmp(how, "kill")) kill(getpid(), SIGKILL);
+    if (!strcmp(how, "raise")) raise(SIGUSR1);
+    if (!strcmp(how, "task")) task_terminate(mach_task_self());
+    if (!strcmp(how, "abort")) abort();
+    if (!strcmp(how, "exec")) execl("/usr/bin/true", "true", NULL);
+    if (!strcmp(how, "alarm")) alarm(1), sleep(20);
+    if (!strcmp(how, "wait")) sleep(20);
+    if (!strcmp(how, "fault")) CFTreeGetChildCount((CFTreeRef)CFSTR("no tree"));
+    if (!strcmp(how, "pipe")) {
+        int ends[2];
+        pipe(ends);
+        close(ends[0]);
+        write(ends[1], "x", 1);
+    }
+}
+int main(int argc, char **argv)
+{
+    signal(SIGTERM, SIG_IGN);
+    raise(SIGTERM);
+    give_up(argv[1]);
+    puts("went on");
+    return 0;
+}
+'''
+
+
+def check_ends(shop):
+    """A program that ends before it shows a window says in its log who ended it."""
+    app = shop.app('Ends', shop.build('ends', ENDS)).parent
+    shop.run(TOOL, '--patch', app)
+    log = shop.root / 'Library/Logs/32Silicon/Ends.log'
+    env = dict(shop.env)
+    del env['S32_NO_LOG_FILE']
+    killed = 'the run before this one was stopped from outside'
+    for how, status, *said in (('exit', 3, ': exit\n', '_give_up+', ': ended (exit 3) after '), ('_exit', 0, '_give_up+', ': ended (_exit 0) after '),
+                               ('syscall', 0, '_give_up+', ': ended (syscall exit 0) after '), ('kill', -9, '_give_up+', ': ended (signal from itself 9) after '),
+                               ('raise', -30, '_give_up+', ': ended (signal from itself 30) after '), ('task', -9, '_give_up+', ': ended (task_terminate 0) after '),
+                               ('abort', -6, 'guest called abort() from ', '_give_up+'), ('exec', 0, 'the program turns into /usr/bin/true'),
+                               ('alarm', -14, ': ended (signal 14) after '), ('pipe', -13, ': ended (signal 13) after '), ('wait', -9), ('exit', 3, killed),
+                               ('fault', (-10, -11), 'host fault 1', ': ended (fault 1', 'host fault\n', '_give_up+')):
+        run = subprocess.Popen([app / 'Contents/MacOS/Game', how], cwd=shop.root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            run.wait(2 if how == 'wait' else 45)
+        except subprocess.TimeoutExpired:
+            run.kill()
+        run.communicate()
+        logged = log.read_text()
+        wrong = [text for text in (': started ', *said) if text not in logged]
+        if run.returncode not in (status if isinstance(status, tuple) else (status,)) or wrong or 'went on' in logged or (killed in logged) != (killed in said):
+            raise SystemExit(f'{how}: status {run.returncode}, not in the log: {wrong}\n{logged}')
+        log.unlink()
+    print('reasons for an end passed')
 
 
 STARTER = r'''#include <libgen.h>
@@ -994,7 +1061,7 @@ def check_launch_folder(shop):
 
 
 def main():
-    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
+    checks = [check_launch_folder, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

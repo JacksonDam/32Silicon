@@ -32,11 +32,36 @@ void s32_log_opened(const char *path)
 int s32_log_in_file(void) { return log_path[0] != 0; }
 
 /* A program may close descriptor 2 and get the number again for one of its files. */
+static int is_log(int fd)
+{
+    struct stat now;
+    return !log_path[0] || (fstat(fd, &now) == 0 && now.st_dev == log_file.st_dev && now.st_ino == log_file.st_ino);
+}
+
+int s32_log_fd(void)
+{
+    static int apart = -1;
+    if (is_log(2)) return 2;
+    if (apart < 0 || !is_log(apart)) apart = open(log_path, O_WRONLY | O_APPEND | O_CLOEXEC);
+    return apart;
+}
+
+FILE *s32_log_stream(void)
+{
+    static FILE *apart;
+    int fd = s32_log_fd();
+    if (fd == 2) return stderr;
+    if (!apart || fileno(apart) != fd) {
+        apart = fd < 0 ? fopen("/dev/null", "we") : fdopen(fd, "a");
+        if (apart) setvbuf(apart, NULL, _IONBF, 0);
+    }
+    return apart ? apart : stderr;
+}
+
 void s32_log_write(const char *text)
 {
     int saved = errno, fd = 2;
-    struct stat now;
-    int moved = log_path[0] && (fstat(2, &now) != 0 || now.st_dev != log_file.st_dev || now.st_ino != log_file.st_ino);
+    int moved = !is_log(2);
     if (moved) fd = open(log_path, O_WRONLY | O_APPEND | O_CLOEXEC);
     ssize_t written = fd < 0 ? 0 : write(fd, text, strlen(text));
     (void)written;
@@ -55,6 +80,15 @@ static void emit(const char *prefix, const char *format, va_list arguments)
 void s32_debug(const char *format, ...)
 {
     if (!s32_verbose) return;
+    va_list arguments;
+    va_start(arguments, format);
+    emit("", format, arguments);
+    va_end(arguments);
+}
+
+void s32_note(const char *format, ...)
+{
+    if (!log_path[0]) return;
     va_list arguments;
     va_start(arguments, format);
     emit("", format, arguments);

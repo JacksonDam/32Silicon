@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "../log.h"
+#include "../record.h"
 
 #include <IOKit/IOKitLib.h>
 #include <mach/clock.h>
@@ -8,6 +9,8 @@
 #include <mach/mig_errors.h>
 #include <mach/thread_switch.h>
 #include <pthread.h>
+#include <signal.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/sysctl.h>
@@ -578,7 +581,15 @@ BRIDGE(b_task_create)
     R32(c, (uint32_t)r);
 }
 
-BRIDGE(b_task_terminate) { R32(c, (uint32_t)task_terminate(A(c, 0))); }
+BRIDGE(b_task_terminate)
+{
+    if (A(c, 0) == mach_task_self()) {
+        bridge_note_exit("task_terminate", 0);
+        s32_record_write();
+        kill(getpid(), SIGKILL);
+    }
+    R32(c, (uint32_t)task_terminate(A(c, 0)));
+}
 BRIDGE(b_task_suspend) { R32(c, (uint32_t)task_suspend(A(c, 0))); }
 BRIDGE(b_task_resume) { R32(c, (uint32_t)task_resume(A(c, 0))); }
 BRIDGE(b_task_assign) { R32(c, (uint32_t)task_assign(A(c, 0), A(c, 1), (boolean_t)A(c, 2))); }

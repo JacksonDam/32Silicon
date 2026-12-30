@@ -69,15 +69,15 @@ static struct exit_handler *exit_handlers;
 static int exit_handler_count, exit_handler_room;
 static pthread_mutex_t exit_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
-static void note_exit(const char *how, int status)
+void bridge_note_exit(const char *how, int status)
 {
-    if (status && getenv("S32_EXIT_BACKTRACE")) cpu_report_current(how);
+    if ((status && getenv("S32_EXIT_BACKTRACE")) || (s32_log_in_file() && s32_record_early())) cpu_report_current(how);
     s32_record_exit(how, status);
 }
 
 static void end_program(const char *how, int status)
 {
-    note_exit(how, status);
+    bridge_note_exit(how, status);
     s32_tlv_exit();
     pthread_mutex_lock(&exit_lock);
     while (exit_handler_count > 0) {
@@ -114,7 +114,7 @@ BRIDGE(b_exit) { guest_exit((int)A(c, 0)); }
 
 BRIDGE(b__exit)
 {
-    note_exit("_exit", (int)A(c, 0));
+    bridge_note_exit("_exit", (int)A(c, 0));
     s32_record_write();
     _exit((int)A(c, 0));
 }

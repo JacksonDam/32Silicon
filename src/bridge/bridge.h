@@ -164,6 +164,7 @@ int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *op
 void s32_thread_let_begin(void *begins); /* with what s32_thread_start left there and no lock held: it may wait */
 void bridge_report_unused(void);
 void bridge_app_terminating(void);
+void bridge_note_exit(const char *how, int status); /* the program is about to end this way */
 int bridge_imported(const char *name);
 void bridge_list(FILE *out);
 

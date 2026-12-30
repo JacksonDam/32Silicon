@@ -731,6 +731,11 @@ static int guest_raise(int sig)
         run_handler(t, sig);
         return 0;
     }
+    if (handler == G_SIG_DFL && !ignored_by_default(sig) && sig != SIGSTOP && sig != SIGTSTP && sig != SIGTTIN && sig != SIGTTOU && !(t->sig_mask & bit(sig))) {
+        bridge_note_exit("signal from itself", sig);
+        s32_record_write();
+        signal(sig, SIG_DFL);
+    }
     return raise(sig);
 }
 

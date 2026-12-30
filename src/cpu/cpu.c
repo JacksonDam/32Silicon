@@ -258,10 +258,10 @@ static void print_code(uint32_t address, uint32_t before, uint32_t after)
     if (!gmem_is_mapped(from, address + after - from)) return;
     const uint8_t *p = g2code(from);
     for (uint32_t k = 0; k < address + after - from; ++k) {
-        if (!(k % 32)) fprintf(stderr, "%s    %08x ", k ? "\n" : "", from + k);
-        fprintf(stderr, "%s%02x", k % 4 ? "" : " ", p[k]);
+        if (!(k % 32)) fprintf(s32_log_stream(), "%s    %08x ", k ? "\n" : "", from + k);
+        fprintf(s32_log_stream(), "%s%02x", k % 4 ? "" : " ", p[k]);
     }
-    fprintf(stderr, "\n");
+    fprintf(s32_log_stream(), "\n");
 }
 
 enum { MOST_FRAMES = 32, MOST_THREADS = 16 };
@@ -320,10 +320,10 @@ static void report_threads(void)
     struct gthread *t = self;
     if (t && t->start_function) {
         describe(where, sizeof(where), t->start_function);
-        fprintf(stderr, "  this thread runs %08x %s with %08x\n", t->start_function, where, t->start_argument);
+        fprintf(s32_log_stream(), "  this thread runs %08x %s with %08x\n", t->start_function, where, t->start_argument);
         print_code(t->start_function, 0, 96);
         describe(where, sizeof(where), t->start_caller);
-        fprintf(stderr, "  it was started from %08x %s\n", t->start_caller, where);
+        fprintf(s32_log_stream(), "  it was started from %08x %s\n", t->start_caller, where);
         print_code(t->start_caller, 128, 64);
     }
     struct walks *w = calloc(1, sizeof(*w));
@@ -332,10 +332,10 @@ static void report_threads(void)
     s32_signals_with_thread(0, walk_thread, w);
     for (unsigned k = 0; k < w->count; ++k) {
         describe(where, sizeof(where), w->thread[k].eip);
-        fprintf(stderr, "  %s: %08x %s\n", w->thread[k].main ? "main thread" : "another thread", w->thread[k].eip, where);
+        fprintf(s32_log_stream(), "  %s: %08x %s\n", w->thread[k].main ? "main thread" : "another thread", w->thread[k].eip, where);
         for (unsigned n = 0; n < w->thread[k].count; ++n) {
             describe(where, sizeof(where), w->thread[k].frames[n]);
-            fprintf(stderr, "    #%-2u %08x %s\n", n, w->thread[k].frames[n], where);
+            fprintf(s32_log_stream(), "    #%-2u %08x %s\n", n, w->thread[k].frames[n], where);
         }
     }
     free(w);
@@ -346,7 +346,7 @@ void cpu_report_threads(void) { report_threads(); }
 static void report_library(const struct gimage *image, int closed)
 {
     const char *name = image->path ? strrchr(image->path, '/') : NULL;
-    fprintf(stderr, "    %08x-%08x %s%s\n", image->low, image->high, name ? name + 1 : image->path ? image->path : "?", closed ? ", unloaded" : "");
+    fprintf(s32_log_stream(), "    %08x-%08x %s%s\n", image->low, image->high, name ? name + 1 : image->path ? image->path : "?", closed ? ", unloaded" : "");
 }
 
 static void report_state(const char *title, const char *what, uint32_t eip, const uint32_t regs[8],
@@ -361,10 +361,10 @@ void cpu_report_crash(const char *what, uint32_t eip, const uint32_t regs[8],
     if (loader_image_at(eip)) print_code(eip, 64, 32);
     else if (gmem_is_mapped(regs[4], 4)) print_code(gr32(regs[4]), 64, 32);
     report_threads();
-    fprintf(stderr, "  libraries:\n");
+    fprintf(s32_log_stream(), "  libraries:\n");
     loader_each_library(report_library);
     char damage[600];
-    if (!gheap_check(damage, sizeof(damage))) fprintf(stderr, "  %s\n", damage);
+    if (!gheap_check(damage, sizeof(damage))) fprintf(s32_log_stream(), "  %s\n", damage);
 }
 
 /* A program that handles its faults says little about a jump that went wrong: a return left its address below esp, a
@@ -381,7 +381,7 @@ void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint
                  eip, regs, eflags, fault_address);
     uint32_t from = regs[4] - BELOW * 4;
     for (unsigned k = 0; k < WORDS && gmem_is_mapped(from + k * 4, 4); ++k)
-        fprintf(stderr, "%s%08x%s", k % 8 ? " " : k ? "\n    " : "  stack from 32 bytes below esp\n    ", gr32(from + k * 4), k == WORDS - 1 ? "\n" : "");
+        fprintf(s32_log_stream(), "%s%08x%s", k % 8 ? " " : k ? "\n    " : "  stack from 32 bytes below esp\n    ", gr32(from + k * 4), k == WORDS - 1 ? "\n" : "");
     if (gmem_is_mapped(regs[4], 4)) print_code(gr32(regs[4]), 96, 32);
     if (gmem_is_mapped(regs[5], 8)) print_code(gr32(regs[5] + 4), 32, 32);
 }
@@ -398,23 +398,23 @@ static void report_state(const char *title, const char *what, uint32_t eip, cons
     describe(where, sizeof(where), eip);
     if (!strcmp(title, "guest crash")) s32_record_crash(what, where);
     fflush(stdout);
-    fprintf(stderr, "32silicon: %s: %s\n", title, what);
-    fprintf(stderr, "  eip=%08x %s\n", eip, where);
-    if (fault_address) fprintf(stderr, "  fault address=%08x\n", fault_address);
-    fprintf(stderr, "  eax=%08x ebx=%08x ecx=%08x edx=%08x eflags=%08x\n",
+    fprintf(s32_log_stream(), "32silicon: %s: %s\n", title, what);
+    fprintf(s32_log_stream(), "  eip=%08x %s\n", eip, where);
+    if (fault_address) fprintf(s32_log_stream(), "  fault address=%08x\n", fault_address);
+    fprintf(s32_log_stream(), "  eax=%08x ebx=%08x ecx=%08x edx=%08x eflags=%08x\n",
             regs[0], regs[3], regs[1], regs[2], eflags);
-    fprintf(stderr, "  esi=%08x edi=%08x ebp=%08x esp=%08x\n", regs[6], regs[7], regs[5], regs[4]);
+    fprintf(s32_log_stream(), "  esi=%08x edi=%08x ebp=%08x esp=%08x\n", regs[6], regs[7], regs[5], regs[4]);
     if (gmem_is_mapped(regs[4], 16)) {
         uint32_t ret = gr32(regs[4]);
         describe(where, sizeof(where), ret);
-        fprintf(stderr, "  [esp]=%08x %s\n", ret, where);
+        fprintf(s32_log_stream(), "  [esp]=%08x %s\n", ret, where);
     }
     uint32_t frames[MOST_FRAMES];
     unsigned count = walk_frames(regs[5], frames);
     for (unsigned k = 0; k < count; ++k) {
         describe(where, sizeof(where), frames[k]);
-        fprintf(stderr, "  #%-2u %08x %s\n", k, frames[k], where);
+        fprintf(s32_log_stream(), "  #%-2u %08x %s\n", k, frames[k], where);
     }
-    if (eip < 0x1000) bridge_print_not_found(stderr);
-    fprintf(stderr, "  backend: %s\n", cpu_name());
+    if (eip < 0x1000) bridge_print_not_found(s32_log_stream());
+    fprintf(s32_log_stream(), "  backend: %s\n", cpu_name());
 }

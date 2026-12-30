@@ -6,6 +6,7 @@
 #include "../host.h"
 #include "../launch.h"
 #include "../log.h"
+#include "../record.h"
 
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -454,11 +455,13 @@ static void launch(struct gcall *c, struct spawn *spawn, uint32_t args, char **e
     int inherit = envp == environ;
     char **argv = envp ? host_vector(args) : NULL;
     int err = errno;
+    if (!spawn && file) s32_record_exec(file);
     if (argv && envp) {
         if (!file) err = EFAULT;
         else if (paths) err = launch_search(file, paths, argv, envp, spawn);
         else err = launch_one(file, argv, envp, spawn);
     }
+    if (err && !spawn) s32_record_exec(NULL);
     if (err) s32_debug("could not start %s: %s", file ? file : "(no name)", strerror(err));
     free(argv);
     if (!inherit) free(envp);

@@ -4315,8 +4315,8 @@ static int access_denied(uint32_t address, uint32_t access, int host, int lenien
 static void host_stack(void)
 {
     void *frames[48];
-    fflush(stderr);
-    backtrace_symbols_fd(frames, backtrace(frames, 48), 2);
+    fflush(s32_log_stream());
+    backtrace_symbols_fd(frames, backtrace(frames, 48), s32_log_fd());
 }
 
 static void fault_handler(int signal_number, siginfo_t *info, void *context)
@@ -4356,7 +4356,7 @@ static void fault_handler(int signal_number, siginfo_t *info, void *context)
         interp_jump(&t->cpu, LEVEL_FAULT);
     }
     if (running && (uintptr_t)address < 0x10000) {
-        fprintf(stderr, "32silicon: signal %d at %p in a function of the host\n", signal_number, (void *)address);
+        fprintf(s32_log_stream(), "32silicon: signal %d at %p in a function of the host\n", signal_number, (void *)address);
         host_stack();
         t->cpu.exc = EXC_PF;
         t->cpu.exc_addr = (uint32_t)(uintptr_t)address;
@@ -4639,7 +4639,7 @@ static void interp_flush(uint32_t address, uint32_t size)
 static void interp_report_current(const char *what)
 {
     struct ithread *t = current;
-    if (!t) return;
+    if (!t || !t->cpu.r[4]) return;
     cpu_report_sample(what, t->cur ? t->cur->eip : t->cpu.insn_eip, t->cpu.r, 0);
 }
 

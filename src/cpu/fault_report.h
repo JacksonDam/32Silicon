@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../log.h"
+#include "../record.h"
 #include "backend.h"
 
 #include <dlfcn.h>
@@ -28,7 +30,7 @@ static void fault_name(const char *what, uint64_t address)
     address &= UINT64_C(0x7fffffffffff);
     if (!address || !dladdr((void *)(uintptr_t)address, &in) || !in.dli_fname) return;
     const char *file = strrchr(in.dli_fname, '/');
-    fprintf(stderr, "32silicon: %s is in %s, %s + %llu\n", what, file ? file + 1 : in.dli_fname, in.dli_sname ? in.dli_sname : "?",
+    fprintf(s32_log_stream(), "32silicon: %s is in %s, %s + %llu\n", what, file ? file + 1 : in.dli_fname, in.dli_sname ? in.dli_sname : "?",
             (unsigned long long)(address - (uint64_t)(uintptr_t)(in.dli_sname ? in.dli_saddr : in.dli_fbase)));
 }
 
@@ -68,6 +70,17 @@ static void fault_names(const ucontext_t *context)
     if (fault_read(stack, words, sizeof(words))) fault_blocks(found, &blocks, words, 64);
 }
 
+static const char *fault_function(const ucontext_t *context)
+{
+    Dl_info in;
+#if defined(__arm64__)
+    const uint64_t at = context ? arm_thread_state64_get_pc(context->uc_mcontext->__ss) & UINT64_C(0x7fffffffffff) : 0;
+#else
+    const uint64_t at = context ? context->uc_mcontext->__ss.__rip : 0;
+#endif
+    return at && dladdr((void *)(uintptr_t)at, &in) && in.dli_sname ? in.dli_sname : "?";
+}
+
 /* the last words of a process that a fault, or a framework that found something broken, brings down */
 static void fault_report(int signal_number, const void *address, const ucontext_t *context)
 {
@@ -77,11 +90,12 @@ static void fault_report(int signal_number, const void *address, const ucontext_
         /* some of it may wait forever for something that the broken thread holds */
         signal(SIGALRM, SIG_DFL);
         alarm(5);
-        fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, address);
-        fflush(stderr);
+        fprintf(s32_log_stream(), "32silicon: host fault %d at %p\n", signal_number, address);
+        fflush(s32_log_stream());
         void *frames[48];
         int count = backtrace(frames, 48);
-        backtrace_symbols_fd(frames, count, 2);
+        backtrace_symbols_fd(frames, count, s32_log_fd());
+        s32_record_fault(signal_number, fault_function(context));
         fault_names(context);
         cpu_report_current("host fault");
         cpu_report_threads();
