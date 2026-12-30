@@ -47,6 +47,9 @@
 #include <syslog.h>
 #include <time.h>
 #include <unistd.h>
+#if defined(__x86_64__)
+#include <cpuid.h>
+#endif
 
 static int fail_errno(struct gcall *c, int result)
 {
@@ -2195,6 +2198,18 @@ static const struct {
 /* what CPUID answers in EDX and ECX */
 static const uint32_t x86_feature_bits[2] = {0x1f8bfbfd, 0x201}, x86_extended_bits[2] = {0x00100000, 1};
 
+static int put_cpuid(void *out, size_t *length, uint32_t leaf, const uint32_t emulated[2])
+{
+    uint32_t bits[2] = {emulated[0], emulated[1]};
+#if defined(__x86_64__)
+    uint32_t eax, ebx;
+    __cpuid(leaf, eax, ebx, bits[1], bits[0]);
+#else
+    (void)leaf;
+#endif
+    return put_override(out, length, bits, 8);
+}
+
 static const char x86_features[] = "FPU DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH MMX "
                                    "FXSR SSE SSE2 SS HTT SSE3 SSSE3";
 
@@ -2239,8 +2254,8 @@ static int sysctl_override(const char *name, void *out, size_t *length)
     if (!strcmp(name, "machdep.cpu.vendor")) return put_override(out, length, "GenuineIntel", 13);
     if (!strcmp(name, "machdep.cpu.features")) return put_override(out, length, x86_features, sizeof(x86_features));
     if (!strcmp(name, "machdep.cpu.extfeatures")) return put_text(out, length, "XD LAHF");
-    if (!strcmp(name, "machdep.cpu.feature_bits")) return put_override(out, length, x86_feature_bits, 8);
-    if (!strcmp(name, "machdep.cpu.extfeature_bits")) return put_override(out, length, x86_extended_bits, 8);
+    if (!strcmp(name, "machdep.cpu.feature_bits")) return put_cpuid(out, length, 1, x86_feature_bits);
+    if (!strcmp(name, "machdep.cpu.extfeature_bits")) return put_cpuid(out, length, 0x80000001, x86_extended_bits);
     if (!strcmp(name, "kern.usrstack")) {
         const uint32_t top = gthread_main_stack_high();
         return put_override(out, length, &top, 4);
