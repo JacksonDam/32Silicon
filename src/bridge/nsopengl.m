@@ -650,6 +650,9 @@ static int is_attached(NSOpenGLView *view)
     return !context || [context view] == view || s32_cgl_is_fullscreen([context CGLContextObj]);
 }
 
+/* AppKit marks the layer and takes the mark off the view. */
+static int is_marked(NSView *view) { return [view needsDisplay] || [[view layer] needsDisplay]; }
+
 static void attach(NSOpenGLView *view)
 {
     if (is_attached(view)) return;
@@ -665,23 +668,25 @@ static void attach(NSOpenGLView *view)
     }
 }
 
-static void attach_below(NSView *view)
+/* Only what is about to be displayed takes its context: the program may have given it to another view. */
+static void attach_below(NSView *view, NSRect area, int marked)
 {
     if ([view isHidden]) return;
-    if (prepares(view) && !objc_getAssociatedObject(view, &attaching) && !NSIsEmptyRect([view visibleRect]))
-        attach((NSOpenGLView *)view);
+    area = NSIntersectionRect(area, [view visibleRect]);
+    if (NSIsEmptyRect(area)) return;
+    if (prepares(view) && !objc_getAssociatedObject(view, &attaching) && (!marked || is_marked(view))) attach((NSOpenGLView *)view);
     for (NSView *below in [[[view subviews] copy] autorelease])
-        if ([below superview] == view) attach_below(below);
+        if ([below superview] == view) attach_below(below, [view convertRect:area toView:below], marked);
 }
 
-static void attach_in(NSWindow *window)
+static void attach_in(NSWindow *window, int marked)
 {
     NSView *top = [window contentView];
     while ([top superview]) top = [top superview];
     [window retain];
     [top retain];
     @autoreleasepool {
-        attach_below(top);
+        attach_below(top, [top bounds], marked);
     }
     [top release];
     [window release];
@@ -689,15 +694,15 @@ static void attach_in(NSWindow *window)
 
 void s32_nsopengl_window_appears(NSWindow *window)
 {
-    if (pthread_main_np() && ![window isVisible]) attach_in(window);
+    if (pthread_main_np() && ![window isVisible]) attach_in(window, 1);
 }
 
-void s32_nsopengl_display(id target, void (^display)(void))
+void s32_nsopengl_display(id target, const struct CGRect *area, int marked, void (^display)(void))
 {
     if ([target isKindOfClass:[NSWindow class]]) {
-        if ([target isVisible]) attach_in(target);
+        if ([target isVisible]) attach_in(target, marked);
     } else if ([target isKindOfClass:[NSView class]] && [[target window] isVisible] && ![target isHiddenOrHasHiddenAncestor]) {
-        attach_below(target);
+        attach_below(target, area ? *area : [target bounds], marked);
     }
     ++asked_to_display;
     @try {
@@ -709,12 +714,15 @@ void s32_nsopengl_display(id target, void (^display)(void))
 
 static void attach_soon(NSOpenGLView *view)
 {
+    NSOpenGLContext *context = [view openGLContext];
+    NSView *place = [context view];
     objc_setAssociatedObject(view, &attaching, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CFRunLoopTimerRef timer = CFRunLoopTimerCreateWithHandler(NULL, 0, 0, 0, 0, ^(CFRunLoopTimerRef t) {
         (void)t;
         @autoreleasepool {
             objc_setAssociatedObject(view, &attaching, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            if ([view window]) attach(view);
+            int moved = [view openGLContext] == context && [context view] != place;
+            if ([view window] && !moved) attach(view);
         }
     });
     CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);

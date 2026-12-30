@@ -2207,7 +2207,18 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         /* fall through */
     case SP_DISPLAY:
         if (!pthread_main_np()) return 0;
-        s32_nsopengl_display(target, ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
+        {
+            const char *name = sel_getName(sel);
+            NSRect area = NSZeroRect;
+            int part = strstr(name, "Rect") != NULL;
+            if (part) {
+                float r[4];
+                memcpy(r, g2h(args), sizeof(r));
+                area = NSMakeRect(r[0], r[1], r[2], r[3]);
+            }
+            s32_nsopengl_display(target, part ? &area : NULL, strstr(name, "IfNeeded") != NULL,
+                                 ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
+        }
         return 1;
     case SP_PLACE:
     case SP_PLACE_ORDER:
