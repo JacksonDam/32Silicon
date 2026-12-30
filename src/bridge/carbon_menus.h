@@ -224,6 +224,14 @@ NSString *menu_help_tip(struct menu *m, int index);
 NSString *menu_key_text(uint32_t key);
 NSEventModifierFlags menu_key_mask(uint8_t modifiers);
 
+double menu_item_text_width(struct menu *m, struct mitem *it);
+double menu_item_key_width(struct mitem *it);
+double menu_item_width(struct menu *m, struct mitem *it);
+int16_t menu_item_custom_size(struct menu *m, int index, int height);
+int menu_drawn_builtin(struct menu *m, uint32_t event);
+int menu_draws_items(struct menu *m);
+void menu_drawn_titles(struct menu *m, NSArray *items);
+
 void menu_cocoa_changed(struct menu *m);
 void menu_cocoa_disposed(struct menu *m);
 void menu_cocoa_register(void);

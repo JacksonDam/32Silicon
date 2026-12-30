@@ -160,6 +160,7 @@ static void fill(NSMenu *ns, struct menu *m, int depth)
     if (!m) return;
     [ns setTitle:(NSString *)m->title];
     for (int k = 0; k < m->nitems; ++k) [ns addItem:mirror_item(m, k, depth)];
+    if (menu_draws_items(m)) menu_drawn_titles(m, [ns itemArray]);
 }
 
 static int has_command(struct menu *m, uint32_t command)

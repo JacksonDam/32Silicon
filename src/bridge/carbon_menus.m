@@ -742,7 +742,7 @@ int menu_item_choosable(struct menu *m, int index0) { return choosable(m, index0
 
 int menu_item_choosable_alternate(struct menu *m, int index0) { return choosable(m, index0, 1); }
 
-static double text_width(struct menu *m, struct mitem *it)
+double menu_item_text_width(struct menu *m, struct mitem *it)
 {
     @autoreleasepool {
         NSFont *font = item_own_font(m, it);
@@ -770,7 +770,7 @@ CFDictionaryRef menu_copy_item_look(struct menu *m, struct mitem *it)
     }
 }
 
-static double key_width(struct mitem *it)
+double menu_item_key_width(struct mitem *it)
 {
     if (has_submenu(it)) return 39;
     uint16_t key = it->glyph ? (uint16_t)it->glyph : it->attributes & kMenuItemAttrUseVirtualKey ? it->vkey : it->key;
@@ -789,8 +789,16 @@ static double icon_width(struct mitem *it)
     return it->icon_type == kMenuSystemIconSelectorType || it->icon_type == kMenuIconRefType ? 20 : 0;
 }
 
-static int16_t measure_custom(struct menu *m, int index0, uint32_t kind, uint32_t param, int16_t standard)
+double menu_item_width(struct menu *m, struct mitem *it)
 {
+    return menu_item_separator(it) ? 0 : menu_item_text_width(m, it) + menu_item_key_width(it) + icon_width(it) + 12.0 * it->indent;
+}
+
+int16_t menu_item_custom_size(struct menu *m, int index0, int height)
+{
+    uint32_t kind = height ? kEventMenuMeasureItemHeight : kEventMenuMeasureItemWidth;
+    uint32_t param = height ? kEventParamMenuItemHeight : kEventParamMenuItemWidth;
+    int16_t standard = (int16_t)(height ? menu_item_height(m, index0) : lround(menu_item_width(m, &m->items[index0])));
     uint32_t event = menu_event(kind, m, 0);
     uint16_t index = (uint16_t)(index0 + 1);
     carbon_event_set_param(event, kEventParamMenuItemIndex, typeMenuItemIndex, 2, &index);
@@ -807,11 +815,11 @@ static void standard_size(struct menu *m, float *width, float *height)
     for (int k = 0; k < m->nitems; ++k) {
         if (!menu_item_shown(m, k, mods)) continue;
         struct mitem *it = &m->items[k];
-        double w = menu_item_separator(it) ? 0 : text_width(m, it) + key_width(it) + icon_width(it) + 12.0 * it->indent;
+        double w = menu_item_width(m, it);
         int16_t row = (int16_t)menu_item_height(m, k);
         if (it->attributes & kMenuItemAttrCustomDraw) {
-            w = measure_custom(m, k, kEventMenuMeasureItemWidth, kEventParamMenuItemWidth, (int16_t)lround(w));
-            row = measure_custom(m, k, kEventMenuMeasureItemHeight, kEventParamMenuItemHeight, row);
+            w = menu_item_custom_size(m, k, 0);
+            row = menu_item_custom_size(m, k, 1);
         }
         if (w > widest) widest = w;
         h += row;
@@ -848,6 +856,7 @@ static int32_t menu_target_builtin(uint32_t target, uint32_t event, void *data)
         carbon_event_set_param(event, kEventParamDimensions, typeHISize, 8, size);
         return noErr;
     }
+    if (cls == kEventClassMenu && menu_drawn_builtin(m, event) == noErr) return noErr;
     return menu_builtin_event(m, event);
 }
 

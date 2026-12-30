@@ -1,0 +1,11 @@
+measure 1: status 0, wide 1
+measure 3: status 0, wide 1
+wider by 50
+measure 1: status 0, wide 1
+measure 3: status 0, wide 1
+text inside 1, baseline inside the text 1, room at the end 1, context 1 of the item's height 1
+If Statement: title "If Statement<tab>" and a picture of 20 by 8, red 160 other 0
+Plain: not drawn
+Swatch: title "" and a picture of 40 by 10, red 400 other 0
+both looks asked for 1
+If Statement: not drawn

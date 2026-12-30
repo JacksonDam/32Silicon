@@ -8,11 +8,34 @@
 @public
     struct menu *menu;
     NSMutableArray *items;
-    int reading;
+    int reading, drawn, waiting;
 }
+- (void)drawSoon;
 @end
 
 @implementation S32MenuTwin
+/* the program is asked once it has set up the whole menu, also while the menu is open */
+- (void)drawSoon
+{
+    if (waiting) return;
+    waiting = 1;
+    [self retain];
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+        [self draw];
+        [self release];
+    });
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+- (void)draw
+{
+    waiting = 0;
+    if (!menu || (NSUInteger)menu->nitems != [items count]) return;
+    NSArray *now = [[items copy] autorelease];
+    menu_retain(menu);
+    struct menu *m = menu;
+    menu_drawn_titles(m, now);
+    menu_release(m);
+}
 - (void)dealloc
 {
     if (menu) {
@@ -129,6 +152,8 @@ void menu_cocoa_changed(struct menu *m)
     twin->reading = 1;
     for (int k = 0; k < m->nitems; ++k) write_item(m, &m->items[k], [twin->items objectAtIndex:(NSUInteger)k]);
     twin->reading = 0;
+    if (twin->drawn || menu_draws_items(m)) [twin drawSoon];
+    twin->drawn = menu_draws_items(m);
 }
 
 void menu_cocoa_disposed(struct menu *m)
