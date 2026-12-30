@@ -683,6 +683,12 @@ static uint32_t element(int which)
     return picture;
 }
 
+static void update(struct controller *s)
+{
+    if (model(s)) qt_playback_update(model(s));
+    draw(s);
+}
+
 static void idle(struct controller *s)
 {
     if (filtered(s, mcActionIdle, 0)) return;
@@ -788,8 +794,10 @@ static int32_t do_action(struct controller *s, int16_t action, uint32_t params)
     if (filtered(s, action, params)) return 1;
     struct qt_movie *m = model(s);
     switch (action) {
-    case mcActionIdle:
     case mcActionDraw:
+        update(s);
+        return noErr;
+    case mcActionIdle:
     case mcActionActivate:
     case mcActionDeactivate:
     case mcActionMouseDown:
@@ -1075,7 +1083,7 @@ static int32_t controller_component(struct qt_instance *self, int16_t selector, 
         if (!what) idle(s);
         if (what == mouseDown) return mouse_down(s, a0);
         if (what == updateEvt && s->port && gr32(a0 + 2) == qt_toolbox("_GetWindowFromPort", &s->port, 1)) {
-            if (!filtered(s, mcActionDraw, gr32(a0 + 2))) draw(s);
+            if (!filtered(s, mcActionDraw, gr32(a0 + 2))) update(s);
             return 0;
         }
         return what == keyDown || what == autoKey ? key(s, (int8_t)gr32(a0 + 2), gr16(a0 + 14)) : 0;
@@ -1145,7 +1153,7 @@ static int32_t controller_component(struct qt_instance *self, int16_t selector, 
         return m ? (int32_t)qt_timebase_value(m->timebase, m->scale) : 0;
     }
     case kMCDrawSelect:
-        if (!filtered(s, mcActionDraw, a0)) draw(s);
+        if (!filtered(s, mcActionDraw, a0)) update(s);
         return noErr;
     case kMCActivateSelect:
         filtered(s, (uint8_t)a1 ? mcActionActivate : mcActionDeactivate, 0);
