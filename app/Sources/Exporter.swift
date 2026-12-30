@@ -48,9 +48,11 @@ enum Exporter {
             try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Shell.copy(folder.appendingPathComponent(companion.name), to: destination)
         }
-        for name in try Guest.leaveOutRevoked(in: guest.deletingLastPathComponent()) {
+        for name in try Revoked.leaveOut(in: guest.deletingLastPathComponent()) {
             progress("Left out \(name): its signature was revoked, and macOS blocks apps that contain it")
         }
+        let unsigned = try Revoked.removeSignatures(in: guest)
+        if unsigned > 0 { progress("Removed the revoked signature of \(unsigned) Adobe libraries, which macOS blocks") }
         if treatment != .script, treatment != .plain {
             try Guest.writeImage(from: package.main, treatment: treatment,
                                  to: guest.appendingPathComponent("Contents/MacOS/\(guestName)"), progress: progress)

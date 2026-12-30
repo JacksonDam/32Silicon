@@ -1,5 +1,4 @@
 import AppKit
-import CryptoKit
 import Foundation
 
 enum Treatment: Equatable {
@@ -294,24 +293,6 @@ enum Guest {
             !holdsExports(parent.appendingPathComponent(name))
                 && (!mixed || ["package", "payload", "resource", "install", "setup", "deploy"].contains(where: name.lowercased().contains))
         }
-    }
-
-    /// Programs in installers whose certificate was revoked later. Only these very files are left out. The setups ask for
-    /// their disc when one is missing, so an empty script takes its place.
-    private static let revoked = [
-        "payloads/AdobeHelp/InstallAdobeHelp": "7526241761f952e1d744c6d0783af6c6cc45eb3eba74bd64bb2271012af2a8ba",
-    ]
-
-    static func leaveOutRevoked(in folder: URL) throws -> [String] {
-        try revoked.keys.sorted().filter { path in
-            let file = folder.appendingPathComponent(path)
-            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe),
-                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == revoked[path] else { return false }
-            try FileManager.default.removeItem(at: file)
-            try Data("#!/bin/sh\nexit 0\n".utf8).write(to: file)
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-            return true
-        }.map { ($0 as NSString).lastPathComponent }
     }
 
     private static func holdsExports(_ folder: URL) -> Bool {
