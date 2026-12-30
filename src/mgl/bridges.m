@@ -922,8 +922,27 @@ void s32_mgl_capture(int core) { mgl_capture_limits(core); }
 void s32_mgl_attach_offscreen(void *ctx, int width, int height, int depth, int stencil, int samples)
 {
     struct mgl_ctx *previous = mgl_current;
+    struct mgl_ctx *metal = ctx;
+    mgl_w_drain(metal);
+    mgl_attach_offscreen(metal, width, height, depth, stencil, samples);
+    metal->surface_pending = metal->surface_w = metal->surface_h = metal->presented_later = 0;
+    mgl_current = previous;
+}
+
+void s32_mgl_leave_offscreen(void *opaque)
+{
+    mgl_w_drain(opaque);
+    ((struct mgl_ctx *)opaque)->fb0_drawn = 0;
+}
+
+/* the picture of a pixel buffer that is drawn into again: bytes of RGBA, or depths as floats */
+void s32_mgl_fill_offscreen(void *opaque, int depth, const void *pixels)
+{
+    struct mgl_ctx *previous = mgl_current, *ctx = opaque;
     mgl_w_drain(ctx);
-    mgl_attach_offscreen(ctx, width, height, depth, stencil, samples);
+    mgl_current = ctx;
+    mgl_imm_sync();
+    mgl_fill_offscreen(ctx, depth ? NULL : pixels, depth ? pixels : NULL);
     mgl_current = previous;
 }
 

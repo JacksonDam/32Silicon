@@ -1,0 +1,41 @@
+viewport of the window 2 3 30 20
+0 samples
+  green again: 00ff00 00ff00 error 0
+  its texture: 00ff00 00ff00 error 0
+  with a blue corner: 0000ff 00ff00 error 0
+  red again: ff0000 ff0000 error 0
+  the scissor is on: 0000ff 00ff00 error 0
+  after its next level: 0000ff 00ff00 error 0
+  the next level: 00ffff 00ffff error 0
+  first side: 000000 000000 error 0
+  last side: ff00ff ff00ff error 0
+  another context: 0000ff 00ff00 error 0
+  and back: ff00ff 00ff00 error 0
+  twice the same: ff00ff 00ff00 error 0
+  the other one's front: ffff00 ff0000 error 0
+  what was left: 000000 00ff00 error 0
+  depths 0.25 0.75 0.25 error 0
+  window: 336699 error 0
+  after the window: ffff00 ff0000 error 0
+  window: 336699 error 0
+  after the window: ff0000 ff0000 error 0
+4 samples
+  green again: 00ff00 00ff00 error 0
+  its texture: 00ff00 00ff00 error 0
+  with a blue corner: 0000ff 00ff00 error 0
+  red again: ff0000 ff0000 error 0
+  the scissor is on: 0000ff 00ff00 error 0
+  after its next level: 0000ff 00ff00 error 0
+  the next level: 00ffff 00ffff error 0
+  first side: 000000 000000 error 0
+  last side: ff00ff ff00ff error 0
+  another context: 0000ff 00ff00 error 0
+  and back: ff00ff 00ff00 error 0
+  twice the same: ff00ff 00ff00 error 0
+  the other one's front: ffff00 ff0000 error 0
+  what was left: 000000 00ff00 error 0
+  depths 0.25 0.75 0.25 error 0
+  window: 336699 error 0
+  after the window: ffff00 ff0000 error 0
+  window: 336699 error 0
+  after the window: ff0000 ff0000 error 0

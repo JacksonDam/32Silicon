@@ -36,6 +36,7 @@ void s32_pbuffer_retain(struct s32_pbuffer *pb);
 void s32_pbuffer_release(struct s32_pbuffer *pb);
 void s32_pbuffer_describe(struct s32_pbuffer *pb, int *width, int *height, unsigned *target, unsigned *internal,
                           int *max_level);
+int s32_pbuffer_bound(struct cgl_ctx *ctx);
 void s32_pbuffer_leave(struct cgl_ctx *ctx);
 int s32_pbuffer_attach(struct cgl_ctx *ctx, struct s32_pbuffer *pb, unsigned face, int level, int screen);
 int s32_pbuffer_get(struct cgl_ctx *ctx, uint32_t *pbuffer, unsigned *face, int *level, int *screen);

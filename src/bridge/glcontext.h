@@ -28,6 +28,7 @@ extern int s32_gl_vdf_live;
 extern int s32_gl_iosurface_textures;
 
 struct s32_vdf *s32_gl_vdf_current(void);
+int s32_gl_offscreen_current(void);
 void s32_gl_flushed(void);
 void s32_gl_pass_mark(const char *what);
 void s32_gl_forget_thread_bindings(void);

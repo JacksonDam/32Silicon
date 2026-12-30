@@ -219,7 +219,7 @@ struct cgl_ctx {
     int perspective;
     int picture_decided;
     double picture_aspect;
-    int vdf_pending;
+    int vdf_pending, vdf_counted;
     int sized_once;
     int scaled, want_backing, backing_off, scale_pending;
     GLint want_size[2], shown_size[2];
@@ -550,9 +550,13 @@ static void vdf_build(struct cgl_ctx *ctx)
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, old_read && (GLuint)old_read != v->fbo ? (GLuint)old_read : v->fbo);
     s32_gl_forget_bindings();
     if (!ctx->sized_once) {
+        GLint viewport[4] = {0, 0, 0, 0};
         ctx->sized_once = 1;
-        glViewport(0, 0, v->width, v->height);
-        glScissor(0, 0, v->width, v->height);
+        glGetIntegerv(GL_VIEWPORT, viewport); /* set already when the context had a window before */
+        if (!viewport[2] && !viewport[3]) {
+            glViewport(0, 0, v->width, v->height);
+            glScissor(0, 0, v->width, v->height);
+        }
     }
     s32_debug("gl: context %08x renders offscreen at %dx%d", ctx->guest, v->width, v->height);
 }
@@ -574,10 +578,24 @@ static void with_current(struct cgl_ctx *ctx, void (^block)(void))
     if (previous != ctx->host) CGLSetCurrentContext(previous);
 }
 
+/* drawn into through Apple's OpenGL, which knows nothing of it */
+int s32_gl_offscreen_current(void)
+{
+    struct cgl_ctx *ctx = current_record();
+    return ctx && ctx->kind == DRAWABLE_VDF && !ctx->mgl;
+}
+
+static void count_vdf(struct cgl_ctx *ctx)
+{
+    if (!ctx->vdf_counted) __atomic_add_fetch(&s32_gl_vdf_live, 1, __ATOMIC_RELAXED);
+    ctx->vdf_counted = 1;
+}
+
 static void vdf_release(struct cgl_ctx *ctx)
 {
     if (ctx->kind != DRAWABLE_VDF && !ctx->scaled) return;
-    __atomic_sub_fetch(&s32_gl_vdf_live, 1, __ATOMIC_RELAXED);
+    if (ctx->vdf_counted) __atomic_sub_fetch(&s32_gl_vdf_live, 1, __ATOMIC_RELAXED);
+    ctx->vdf_counted = 0;
     if (ctx->kind == DRAWABLE_VDF) ctx->kind = DRAWABLE_NONE;
     ctx->scaled = 0;
     ctx->vdf_pending = 0;
@@ -627,7 +645,7 @@ static void update_scaled(struct cgl_ctx *ctx)
         if (!ctx->scaled) {
             ctx->scaled = 1;
             ctx->sized_once = 1;
-            __atomic_add_fetch(&s32_gl_vdf_live, 1, __ATOMIC_RELAXED);
+            count_vdf(ctx);
             s32_debug("gl: context %08x draws %dx%d offscreen and presents it at %dx%d", ctx->guest, ctx->want_size[0],
                       ctx->want_size[1], ctx->view_size[0], ctx->view_size[1]);
         }
@@ -997,7 +1015,7 @@ static void attach_vdf(struct cgl_ctx *ctx, int width, int height)
     }
 #endif
     if (ctx->kind != DRAWABLE_VDF) {
-        __atomic_add_fetch(&s32_gl_vdf_live, 1, __ATOMIC_RELAXED);
+        count_vdf(ctx);
         ctx->kind = DRAWABLE_VDF;
         ctx->vdf_pending = 1;
     }
@@ -1227,11 +1245,11 @@ int s32_cgl_is_fullscreen(CGLContextObj host)
     return ctx && ctx->fullscreen;
 }
 
-/* Or leaves the program's memory that it drew into. */
+/* Or leaves the program's memory or the pixel buffer that it drew into. */
 void s32_cgl_leave_fullscreen(CGLContextObj host, NSView *view)
 {
     struct cgl_ctx *ctx = clearing_own_view || s32_cgl_is_surface_view(view) ? NULL : s32_cgl_from_host(host);
-    if (ctx && (ctx->fullscreen || ctx->window || (ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base))) s32_cgl_detach(ctx);
+    if (ctx && (ctx->fullscreen || ctx->window || (ctx->kind == DRAWABLE_VDF && (ctx->vdf.offscreen_base || s32_pbuffer_bound(ctx))))) s32_cgl_detach(ctx);
 }
 
 void s32_gl_drawable_cleared(CGLContextObj host)

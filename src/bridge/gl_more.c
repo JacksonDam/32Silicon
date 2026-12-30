@@ -117,7 +117,6 @@ int s32_pbuffer_get(struct cgl_ctx *ctx, uint32_t *pbuffer, GLenum *face, GLint 
 {
     pthread_mutex_lock(&pb_lock);
     struct binding *b = binding_of(ctx, 0);
-    if (b && b->pb->attached != ctx) b = NULL;
     *pbuffer = b ? b->pb->handle : 0;
     *face = b ? b->face : 0;
     *level = b ? b->level : 0;
@@ -135,6 +134,8 @@ void *s32_cgl_mgl_for_host(CGLContextObj host);
 int s32_mgl_read_buffer(void *ctx, GLenum buffer, GLenum format, GLenum type, int width, int height, void *pixels);
 void s32_mgl_tex_image(void *ctx, GLenum target, int level, GLenum internal, int width, int height, GLenum format, GLenum type,
                        const void *pixels);
+void s32_mgl_fill_offscreen(void *ctx, int depth, const void *pixels);
+void s32_mgl_leave_offscreen(void *ctx);
 #endif
 
 static struct pixel_state plain_pixels(int pack)
@@ -186,7 +187,6 @@ static void *read_pixels(struct s32_pbuffer *pb, struct cgl_ctx *src, GLint leve
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &read);
     struct pixel_state p = plain_pixels(1);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, v ? v->fbo : 0);
-    glFinish();
     glReadPixels(0, 0, w, h, pixel_format(pb), pixel_type(pb), pixels);
     restore_pixels(1, &p);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, (GLuint)read);
@@ -199,6 +199,82 @@ static int face_index(const struct s32_pbuffer *pb, GLenum face)
     return pb->target == GL_TEXTURE_CUBE_MAP ? (int)(face - GL_TEXTURE_CUBE_MAP_POSITIVE_X) : 0;
 }
 
+static void keep(struct s32_pbuffer *pb, const struct binding *b, GLenum source)
+{
+    void **kept = &pb->kept[face_index(pb, b->face)][b->level];
+    free(*kept);
+    *kept = read_pixels(pb, b->ctx, b->level, source);
+}
+
+static void write_pixels(struct s32_pbuffer *pb, struct cgl_ctx *ctx, GLint level, const void *pixels)
+{
+    int depth = pb->internal == GL_DEPTH_COMPONENT;
+    CGLContextObj host = s32_cgl_host(ctx), previous = CGLGetCurrentContext();
+#ifdef S32_MGL
+    void *metal = s32_cgl_mgl_for_host(host);
+    if (metal) {
+        s32_mgl_fill_offscreen(metal, depth, pixels);
+        return;
+    }
+#endif
+    GLsizei w = side(pb->width, level), h = side(pb->height, level);
+    CGLSetCurrentContext(host);
+    struct s32_vdf *v = s32_gl_vdf_current();
+    if (!v || (depth && !v->depth)) {
+        CGLSetCurrentContext(previous);
+        return;
+    }
+    s32_gl_changed();
+    GLint draw = 0, read = 0, texture = 0, buffer = 0;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING_EXT, &draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &read);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+    GLboolean scissor = glIsEnabled(GL_SCISSOR_TEST);
+    struct pixel_state p = plain_pixels(0);
+    GLuint name, fbo;
+    glGenTextures(1, &name);
+    glBindTexture(GL_TEXTURE_2D, name);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    if (depth) {
+        size_t count = (size_t)w * (size_t)h;
+        uint32_t *packed = malloc(count * 4);
+        for (size_t k = 0; k < count; ++k) {
+            float d = ((const float *)pixels)[k];
+            packed[k] = (uint32_t)((d > 0 ? d < 1 ? d : 1 : 0) * 16777215.0 + 0.5) << 8;
+        }
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8_EXT, w, h, 0, GL_DEPTH_STENCIL_EXT, GL_UNSIGNED_INT_24_8_EXT, packed);
+        free(packed);
+    } else {
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    }
+    glGenFramebuffersEXT(1, &fbo);
+    glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, fbo);
+    glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, depth ? GL_DEPTH_ATTACHMENT_EXT : GL_COLOR_ATTACHMENT0_EXT, GL_TEXTURE_2D, name, 0);
+    if (depth) glDrawBuffer(GL_NONE), glReadBuffer(GL_NONE);
+    glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, v->fbo);
+    glGetIntegerv(GL_DRAW_BUFFER, &buffer);
+    glDrawBuffer(depth ? GL_NONE : GL_COLOR_ATTACHMENT0_EXT);
+    if (scissor) glDisable(GL_SCISSOR_TEST);
+    glBlitFramebufferEXT(0, 0, w, h, 0, 0, w, h, depth ? GL_DEPTH_BUFFER_BIT : GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    if (scissor) glEnable(GL_SCISSOR_TEST);
+    glDrawBuffer((GLenum)buffer);
+    glBindFramebufferEXT(GL_DRAW_FRAMEBUFFER_EXT, (GLuint)draw);
+    glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, (GLuint)read);
+    glDeleteFramebuffersEXT(1, &fbo);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)texture);
+    glDeleteTextures(1, &name);
+    restore_pixels(0, &p);
+    CGLSetCurrentContext(previous);
+}
+
+int s32_pbuffer_bound(struct cgl_ctx *ctx)
+{
+    pthread_mutex_lock(&pb_lock);
+    int bound = binding_of(ctx, 0) != NULL;
+    pthread_mutex_unlock(&pb_lock);
+    return bound;
+}
+
 /* The context gets another drawable or goes away. */
 void s32_pbuffer_leave(struct cgl_ctx *ctx)
 {
@@ -206,14 +282,13 @@ void s32_pbuffer_leave(struct cgl_ctx *ctx)
     pthread_mutex_lock(&pb_lock);
     struct binding *b = binding_of(ctx, 1);
     if (b && b->pb->attached == ctx) {
-        struct s32_pbuffer *pb = b->pb;
-        pb->attached = NULL;
-        if (pb->refs > 1) {
-            void **kept = &pb->kept[face_index(pb, b->face)][b->level];
-            free(*kept);
-            *kept = read_pixels(pb, ctx, b->level, GL_BACK);
-        }
+        b->pb->attached = NULL;
+        if (b->pb->refs > 1) keep(b->pb, b, GL_BACK);
     }
+#ifdef S32_MGL
+    void *metal = b ? s32_cgl_mgl_for_host(s32_cgl_host(ctx)) : NULL;
+    if (metal) s32_mgl_leave_offscreen(metal);
+#endif
     if (b) s32_pbuffer_release(b->pb);
     free(b);
     pthread_mutex_unlock(&pb_lock);
@@ -224,13 +299,31 @@ int s32_pbuffer_attach(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum face,
     if (level < 0 || level > pb->max_level) return kCGLBadValue;
     if (pb->target == GL_TEXTURE_CUBE_MAP && (face < GL_TEXTURE_CUBE_MAP_POSITIVE_X || face > GL_TEXTURE_CUBE_MAP_NEGATIVE_Z))
         return kCGLBadValue;
-    s32_pbuffer_retain(pb);
+    pthread_mutex_lock(&pb_lock);
+    struct binding *b = binding_of(ctx, 0);
+    if (b && b->pb == pb && pb->attached == ctx && b->face == face && b->level == level) {
+        b->screen = screen;
+        pthread_mutex_unlock(&pb_lock);
+        return kCGLNoError;
+    }
+    struct binding *other = pb->attached && pb->attached != ctx ? binding_of(pb->attached, 0) : NULL;
+    if (other) keep(pb, other, GL_BACK);
+    ++pb->refs;
+    pthread_mutex_unlock(&pb_lock);
     s32_cgl_attach_offscreen(ctx, side(pb->width, level), side(pb->height, level));
     pthread_mutex_lock(&pb_lock);
-    struct binding *b = calloc(1, sizeof(*b));
+    b = calloc(1, sizeof(*b));
     *b = (struct binding){ctx, pb, face, level, screen, bindings};
     bindings = b;
     pb->attached = ctx;
+    void **kept = &pb->kept[face_index(pb, face)][level];
+    if (!*kept) {
+        size_t count = (size_t)side(pb->width, level) * (size_t)side(pb->height, level);
+        *kept = calloc(count, 4);
+        if (pb->internal == GL_DEPTH_COMPONENT)
+            for (size_t k = 0; k < count; ++k) ((float *)*kept)[k] = 1;
+    }
+    write_pixels(pb, ctx, level, *kept);
     pthread_mutex_unlock(&pb_lock);
     return kCGLNoError;
 }
@@ -261,11 +354,7 @@ int s32_pbuffer_tex_image(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum so
     pthread_mutex_lock(&pb_lock);
     struct cgl_ctx *src = pb->attached;
     struct binding *b = src ? binding_of(src, 0) : NULL;
-    if (b && b->pb == pb) {
-        void **kept = &pb->kept[face_index(pb, b->face)][b->level];
-        free(*kept);
-        *kept = read_pixels(pb, src, b->level, source);
-    }
+    if (b && b->pb == pb) keep(pb, b, source);
     int cube = pb->target == GL_TEXTURE_CUBE_MAP;
     void *empty = calloc((size_t)pb->width * (size_t)pb->height, 4);
     for (int face = 0; face < (cube ? 6 : 1); ++face)

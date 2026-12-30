@@ -2343,6 +2343,47 @@ int mgl_draw_values(struct mgl_ctx *ctx, const float *depths, const float *stenc
     return 1;
 }
 
+/* Gives a buffer without a window, drawn into before, its picture back: colors, depths or both. */
+void mgl_fill_offscreen(struct mgl_ctx *ctx, const void *rgba, const float *depths)
+{
+    struct mgl_framebuffer *draw = ctx->draw_fb;
+    GLenum buffer = ctx->default_fb.draw_buffers[0];
+    int scissor = ctx->scissor_test, w = ctx->fb0_width, h = ctx->fb0_height;
+    GLboolean mask = ctx->depth_mask;
+    ctx->draw_fb = &ctx->default_fb;
+    ctx->default_fb.draw_buffers[0] = ctx->single_buffered ? GL_FRONT : GL_BACK;
+    ctx->scissor_test = 0;
+    ctx->depth_mask = 1;
+    ctx->pass_dirty = 1;
+    settle_targets(ctx);
+    finish_drawing(ctx);
+    mgl_drop_other_buffers(ctx);
+    static const float from[2] = {0, 0}, one[2] = {1, 1};
+    if (depths) mgl_draw_values(ctx, depths, NULL, w, h, from, one);
+    if (depths) finish_drawing(ctx);
+    if (rgba && ctx->fb0_color) {
+        id<MTLBuffer> pixels = [ctx->device newBufferWithBytes:rgba length:(NSUInteger)w * (NSUInteger)h * 4 options:MTLResourceStorageModeShared];
+        [mgl_blit_encoder(ctx) copyFromBuffer:pixels
+                                 sourceOffset:0
+                            sourceBytesPerRow:(NSUInteger)w * 4
+                          sourceBytesPerImage:(NSUInteger)w * (NSUInteger)h * 4
+                                   sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                                    toTexture:ctx->fb0_color
+                             destinationSlice:0
+                             destinationLevel:0
+                            destinationOrigin:MTLOriginMake(0, 0, 0)];
+        ctx->fb0_ms_stale[0] = 1;
+        [pixels release];
+    }
+    ctx->draw_fb = draw;
+    ctx->default_fb.draw_buffers[0] = buffer;
+    ctx->scissor_test = scissor;
+    ctx->depth_mask = mask;
+    ctx->fb0_drawn = 0;
+    ctx->pass_dirty = 1;
+    ctx->dirty = MGL_DIRTY_ALL;
+}
+
 static void clear_with_quad(struct mgl_ctx *ctx, const struct clear_request *r) { clear_quad(ctx, r, 0); }
 
 static int covers_all(struct mgl_ctx *ctx)

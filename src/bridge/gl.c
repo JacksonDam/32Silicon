@@ -3261,16 +3261,22 @@ static void draw_buffers(struct gcall *c, int arb)
 BRIDGE(b_glDrawBuffers) { draw_buffers(c, 0); }
 BRIDGE(b_glDrawBuffersARB) { draw_buffers(c, 1); }
 
+/* With one buffer glFlush and glFinish also show the window's picture, and crash in Apple's OpenGL when the context had a window
+   and draws into a buffer without one now. */
 BRIDGE(b_glFlush)
 {
-    glFlush();
-    if (__atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED) || s32_surface_textures) s32_gl_flushed();
+    int live = __atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED);
+    if (live && s32_gl_offscreen_current()) glFlushRenderAPPLE();
+    else glFlush();
+    if (live || s32_surface_textures) s32_gl_flushed();
 }
 
 BRIDGE(b_glFinish)
 {
-    glFinish();
-    if (__atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED) || s32_surface_textures) s32_gl_flushed();
+    int live = __atomic_load_n(&s32_gl_vdf_live, __ATOMIC_RELAXED);
+    if (live && s32_gl_offscreen_current()) glFinishRenderAPPLE();
+    else glFinish();
+    if (live || s32_surface_textures) s32_gl_flushed();
 }
 
 static int arb_guards_enabled(void)
