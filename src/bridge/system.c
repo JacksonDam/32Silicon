@@ -307,6 +307,12 @@ static uint32_t main_header(void) { return loader_main ? loader_main->header : 0
 BRIDGE(b_getsectdata) { section_data(c, main_header(), A(c, 0), A(c, 1), A(c, 2), 0); }
 BRIDGE(b_getsectdatafromheader) { section_data(c, A(c, 0), A(c, 1), A(c, 2), A(c, 3), 0); }
 BRIDGE(b_getsectiondata) { section_data(c, A(c, 0), A(c, 1), A(c, 2), A(c, 3), 1); }
+BRIDGE(b_getsegmentdata)
+{
+    const uint32_t segment = A(c, 0) && A(c, 1) ? find_segment(A(c, 0), AS(c, 1)) : 0;
+    if (A(c, 2)) gw32(A(c, 2), segment ? gr32(segment + 28) : 0);
+    R32(c, segment ? gr32(segment + 24) + image_slide(A(c, 0)) : 0);
+}
 BRIDGE(b_getsegbyname) { R32(c, A(c, 0) ? find_segment(main_header(), AS(c, 0)) : 0); }
 
 BRIDGE(b_getsectbyname)
@@ -2815,6 +2821,7 @@ static const struct bridge_def defs[] = {
     BFN("_getsectdata", b_getsectdata),
     BFN("_getsectdatafromheader", b_getsectdatafromheader),
     BFN("_getsectiondata", b_getsectiondata),
+    BFN("_getsegmentdata", b_getsegmentdata),
     BFN("_getsegbyname", b_getsegbyname),
     BFN("_getsectbyname", b_getsectbyname),
     BFN("_getsectbynamefromheader", b_getsectbynamefromheader),

@@ -212,12 +212,14 @@ static void with_locale(struct gcall *c, const char *name, uint32_t *id, unsigne
     X(strcasestr, 2) X(strcoll, 2) X(strncasecmp, 3) X(strxfrm, 3) X(strtoimax, 3) X(strtoumax, 3) X(wcstoimax, 3) \
     X(wcstoumax, 3) X(strftime, 4) X(strptime, 3) X(wcsftime, 4) X(localeconv, 0) X(nl_langinfo, 1) \
     X(__isctype, 2) X(__maskrune, 2) X(__tolower, 1) X(__toupper, 1) X(__wcwidth, 1) X(__istype, 2) \
-    X(___tolower, 1) X(___toupper, 1) X(___runetype, 1) X(___mb_cur_max, 0)
+    X(___tolower, 1) X(___toupper, 1) X(___runetype, 1) X(___mb_cur_max, 0) \
+    X(wcscasecmp, 2) X(wcsncasecmp, 3) X(fgetwln, 2) X(regcomp, 3) X(regncomp, 4) X(regwcomp, 3) X(regwncomp, 4)
 #define LOCALE_INSIDE(X) \
     X(printf, 0) X(vprintf, 0) X(scanf, 0) X(vscanf, 0) X(fprintf, 1) X(vfprintf, 1) X(fscanf, 1) X(vfscanf, 1) \
     X(sprintf, 1) X(vsprintf, 1) X(sscanf, 1) X(vsscanf, 1) X(asprintf, 1) X(vasprintf, 1) X(snprintf, 2) X(vsnprintf, 2) \
     X(wprintf, 0) X(vwprintf, 0) X(wscanf, 0) X(vwscanf, 0) X(fwprintf, 1) X(vfwprintf, 1) X(fwscanf, 1) X(vfwscanf, 1) \
-    X(swscanf, 1) X(vswscanf, 1) X(swprintf, 2) X(vswprintf, 2) X(strfmon, 2)
+    X(swscanf, 1) X(vswscanf, 1) X(swprintf, 2) X(vswprintf, 2) X(strfmon, 2) \
+    X(dprintf, 1) X(vdprintf, 1)
 LOCALE_AT_END(AT_END)
 LOCALE_INSIDE(INSIDE)
 
@@ -332,6 +334,7 @@ static uint32_t static_group_out(const struct group *g)
 }
 
 BRIDGE(b_getgrgid) { R32(c, static_group_out(getgrgid((gid_t)A(c, 0)))); }
+BRIDGE(b_getgruuid) { R32(c, static_group_out(getgruuid(AP(c, 0)))); }
 BRIDGE(b_getgrnam) { R32(c, static_group_out(getgrnam(AS(c, 0)))); }
 BRIDGE(b_getgrent) { R32(c, static_group_out(getgrent())); }
 
@@ -369,6 +372,29 @@ static void passwd_reentrant(struct gcall *c, struct passwd *p, int error)
         gw32(A(c, 4), A(c, 1));
     }
     R32(c, (uint32_t)error);
+}
+BRIDGE(b_getgruuid_r)
+{
+    struct group g, *found = NULL;
+    char space[16384];
+    int r = getgruuid_r(AP(c, 0), &g, space, sizeof(space), &found);
+    group_reentrant(c, found, r);
+}
+BRIDGE(b_getpwuuid_r)
+{
+    struct passwd p, *found = NULL;
+    char space[4096];
+    int r = getpwuuid_r(AP(c, 0), &p, space, sizeof(space), &found);
+    passwd_reentrant(c, found, r);
+}
+BRIDGE(b_getpwuuid)
+{
+    static _Thread_local uint32_t kept;
+    struct passwd *p = getpwuuid(AP(c, 0));
+    if (kept) gfree(kept);
+    kept = p ? gcalloc(1, 40 + passwd_size(p)) : 0;
+    if (p) passwd_out(p, kept, kept + 40);
+    R32(c, kept);
 }
 BRIDGE(b_getpwuid_r)
 {
@@ -876,13 +902,16 @@ static regex_t *host_regex(uint32_t guest)
     return guest && gr32(guest) == 0xf265 && gr32(guest + 12) ? handle_host(gr32(guest + 12)) : NULL;
 }
 
-BRIDGE(b_regcomp)
+enum { WHOLE = 1, WIDE = 2 };
+
+static void compile_regex(struct gcall *c, int kind)
 {
     uint32_t guest = A(c, 0);
-    int flags = (int)A(c, 2);
+    int flags = (int)A(c, kind & WHOLE ? 2 : 3);
     regex_t *re = calloc(1, sizeof(*re));
     if (flags & REG_PEND) re->re_endp = gp(gr32(guest + 8));
-    int r = regcomp(re, AS(c, 1), flags);
+    int r = kind == WHOLE ? regcomp(re, AS(c, 1), flags) : kind == (WHOLE | WIDE) ? regwcomp(re, AP(c, 1), flags)
+        : kind == WIDE ? regwncomp(re, AP(c, 1), A(c, 2), flags) : regncomp(re, AS(c, 1), A(c, 2), flags);
     if (r) {
         free(re);
         R32(c, (uint32_t)r);
@@ -897,6 +926,25 @@ BRIDGE(b_regexec)
 {
     regex_t *re = host_regex(A(c, 0));
     R32(c, re ? (uint32_t)regexec(re, AS(c, 1), A(c, 2), AP(c, 3), (int)A(c, 4)) : REG_BADPAT);
+}
+BRIDGE(b_regcomp) { compile_regex(c, WHOLE); }
+BRIDGE(b_regncomp) { compile_regex(c, 0); }
+BRIDGE(b_regwcomp) { compile_regex(c, WHOLE | WIDE); }
+BRIDGE(b_regwncomp) { compile_regex(c, WIDE); }
+BRIDGE(b_regnexec)
+{
+    regex_t *re = host_regex(A(c, 0));
+    R32(c, re ? (uint32_t)regnexec(re, AS(c, 1), A(c, 2), A(c, 3), AP(c, 4), (int)A(c, 5)) : REG_BADPAT);
+}
+BRIDGE(b_regwexec)
+{
+    regex_t *re = host_regex(A(c, 0));
+    R32(c, re ? (uint32_t)regwexec(re, AP(c, 1), A(c, 2), AP(c, 3), (int)A(c, 4)) : REG_BADPAT);
+}
+BRIDGE(b_regwnexec)
+{
+    regex_t *re = host_regex(A(c, 0));
+    R32(c, re ? (uint32_t)regwnexec(re, AP(c, 1), A(c, 2), A(c, 3), AP(c, 4), (int)A(c, 5)) : REG_BADPAT);
 }
 BRIDGE(b_regerror) { R32(c, (uint32_t)regerror((int)A(c, 0), host_regex(A(c, 1)), AP(c, 2), A(c, 3))); }
 BRIDGE(b_regfree)
@@ -1504,7 +1552,7 @@ static const struct bridge_def defs[] = {
     D(__wcwidth), D(__istype), D(__isctype), D(___mb_cur_max),
     D(ishexnumber), D(isnumber), D(isideogram), D(isphonogram), D(isspecial), D(isrune),
     D(iswascii), D(iswblank), D(iswhexnumber), BFN("_iswideogram", b_isideogram), D(iswnumber), BFN("_iswphonogram", b_isphonogram), BFN("_iswrune", b_isrune), BFN("_iswspecial", b_isspecial), D(flsl),
-    D(getgrgid), D(getgrnam), D(getgrent), D(getgrgid_r), D(getgrnam_r), D(getpwuid_r), D(getpwnam_r), D(getpwent),
+    D(getgrgid), D(getgrnam), D(getgrent), D(getgrgid_r), D(getgruuid), D(getgruuid_r), D(getpwuuid), D(getpwuuid_r), D(getgrnam_r), D(getpwuid_r), D(getpwnam_r), D(getpwent),
     D(user_from_uid), D(group_from_gid),
     D(getfsent), D(getfsspec), D(getfsfile), D(setfsent), D(endfsent),
     D(mbr_uid_to_uuid), D(mbr_gid_to_uuid), D(mbr_uuid_to_id), D(mbr_sid_to_uuid), D(mbr_uuid_to_sid),
@@ -1517,7 +1565,7 @@ static const struct bridge_def defs[] = {
     D(fts_children), BFN("_fts_children$INODE64", b_fts_children), D(fts_set), BFN("_fts_set$INODE64", b_fts_set),
     D(fts_close), BFN("_fts_close$INODE64", b_fts_close),
     D(CCCryptorGetOutputLength),
-    D(regcomp), D(regexec), D(regerror), D(regfree),
+    D(regcomp), D(regexec), D(regncomp), D(regwcomp), D(regwncomp), D(regnexec), D(regwexec), D(regwnexec), D(regerror), D(regfree),
     D(backtrace), D(backtrace_symbols), D(backtrace_symbols_fd),
     D(vis), D(strvis), D(strvisx), D(unvis), D(strunvis), D(strunvisx), D(wordexp), D(wordfree), D(strfmon),
     D(catopen), D(catgets), D(catclose),

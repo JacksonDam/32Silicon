@@ -1,0 +1,21 @@
+counted 80000, free 1, taken 0
+policy 0 0 3, wrong 1
+class 0, kept 1 -3, in the thread 1 -3
+"number 42" 9
+309 long, ends in lmn
+NUMBER 42, 309
+written 7, "written 7"
+wide line of 9, starts with l, then 4 with .
+cloned 0, 1
+copied 3, padded 1, compared 0 0
+quoted 11 tab\there\n
+pattern 0, match 0 at 3 to 6, too short 1
+wide pattern 0, match 0 1
+random 0 0, differs 1, too much -1 0
+user 1, group wheel
+~/Library/Caches /Library/Caches 
+multicast 0, 1, all named 1
+0.948984619356 0.315322362395 0.479426 0.877583
+0.707106781187 0.707106781187 -1.000000 0.000000
+0010 0001 0100 1000 0010 
+text segment 1 1, none 1

@@ -885,6 +885,7 @@ static void unbridge_listed(void)
 }
 
 void bridge_libc_rest_register(void);
+void bridge_libc_newer_register(void);
 void bridge_dl_register(void);
 void bridge_system_log_register(void);
 void bridge_launch_register(void);
@@ -923,6 +924,7 @@ void bridge_init(void)
     bridge_stdio_more_register();
     bridge_libc_more_register();
     bridge_libc_rest_register();
+    bridge_libc_newer_register();
     bridge_directories_register();
     bridge_dl_register();
     bridge_system_log_register();

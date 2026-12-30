@@ -149,7 +149,7 @@ BRIDGE(b_matherr) { R32(c, 0); }
 BRIDGE(b_inf) { RD(c, INFINITY); }
 BRIDGE(b_nan_float) { RD(c, (double)__builtin_nanf("")); }
 
-BRIDGE(b_fpclassifyl)
+static uint32_t long_kind(struct gcall *c)
 {
     uint8_t bytes[10];
     memcpy(bytes, c->args, sizeof(bytes));
@@ -161,8 +161,44 @@ BRIDGE(b_fpclassifyl)
     if (exponent == 0x7fff) kind = significand == UINT64_C(0x8000000000000000) ? 2 : 1;
     else if (exponent == 0) kind = !significand ? 3 : integer ? 4 : 5;
     else kind = integer ? 4 : 1;
-    R32(c, kind);
+    return kind;
 }
+
+BRIDGE(b_fpclassifyl) { R32(c, long_kind(c)); }
+BRIDGE(b_isnanl) { R32(c, long_kind(c) == 1); }
+BRIDGE(b_isinfl) { R32(c, long_kind(c) == 2); }
+BRIDGE(b_isfinitel) { R32(c, long_kind(c) > 2); }
+BRIDGE(b_isnormall) { R32(c, long_kind(c) == 4); }
+BRIDGE(b_signbitl) { R32(c, A(c, 2) >> 15 & 1); }
+
+/* sine and cosine at once, returned as a structure or through pointers */
+static void two_doubles(struct gcall *c, void (*both)(double x, double *sine, double *cosine))
+{
+    double pair[2];
+    both(AD(c, 1), &pair[0], &pair[1]);
+    memcpy(AP(c, 0), pair, sizeof(pair));
+    c->eax = A(c, 0);
+    c->pop = 4;
+}
+static void two_floats(struct gcall *c, void (*both)(float x, float *sine, float *cosine))
+{
+    float pair[2];
+    both(AF(c, 0), &pair[0], &pair[1]);
+    memcpy(&c->eax, &pair[0], 4);
+    memcpy(&c->edx, &pair[1], 4);
+}
+static void pi_pair(double x, double *sine, double *cosine) { __sincospi(x, sine, cosine); }
+static void pi_pair_f(float x, float *sine, float *cosine) { __sincospif(x, sine, cosine); }
+static void plain_pair(double x, double *sine, double *cosine) { __sincos(x, sine, cosine); }
+static void plain_pair_f(float x, float *sine, float *cosine) { __sincosf(x, sine, cosine); }
+BRIDGE(b_sincos_stret) { two_doubles(c, plain_pair); }
+BRIDGE(b_sincospi_stret) { two_doubles(c, pi_pair); }
+BRIDGE(b_sincosf_stret) { two_floats(c, plain_pair_f); }
+BRIDGE(b_sincospif_stret) { two_floats(c, pi_pair_f); }
+BRIDGE(b_sincos) { plain_pair(AD(c, 0), AP(c, 2), AP(c, 3)); }
+BRIDGE(b_sincosf) { plain_pair_f(AF(c, 0), AP(c, 1), AP(c, 2)); }
+BRIDGE(b_sincospi) { pi_pair(AD(c, 0), AP(c, 2), AP(c, 3)); }
+BRIDGE(b_sincospif) { pi_pair_f(AF(c, 0), AP(c, 1), AP(c, 2)); }
 
 static uint64_t l_divdi3(const uint32_t *args)
 {
@@ -300,6 +336,20 @@ static const struct bridge_def defs[] = {
     BFN("___fpclassifyd", b_fpclassifyd),
     BFN("___fpclassifyf", b_fpclassifyf),
     BFN("___fpclassify", b_fpclassifyl),
+    BFN("___fpclassifyl", b_fpclassifyl),
+    BFN("___isnanl", b_isnanl),
+    BFN("___isinfl", b_isinfl),
+    BFN("___isfinitel", b_isfinitel),
+    BFN("___isnormall", b_isnormall),
+    BFN("___signbitl", b_signbitl),
+    BFN("___sincos_stret", b_sincos_stret),
+    BFN("___sincosf_stret", b_sincosf_stret),
+    BFN("___sincospi_stret", b_sincospi_stret),
+    BFN("___sincospif_stret", b_sincospif_stret),
+    BFN("___sincos", b_sincos),
+    BFN("___sincosf", b_sincosf),
+    BFN("___sincospi", b_sincospi),
+    BFN("___sincospif", b_sincospif),
     BFN("___inf", b_inf),
     BFN("___inff", b_inf),
     BFN("___infl", b_inf),

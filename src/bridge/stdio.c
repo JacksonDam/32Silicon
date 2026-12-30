@@ -396,6 +396,14 @@ BRIDGE(b_dprintf)
     s32_buffer_free(&text_buffer);
 }
 
+BRIDGE(b_vdprintf)
+{
+    struct gva va = {A(c, 2)};
+    FORMAT_INTO(text, length, AS(c, 1), &va);
+    R32(c, (uint32_t)write((int)A(c, 0), text, length));
+    s32_buffer_free(&text_buffer);
+}
+
 static void store_bounded(uint32_t destination, uint32_t size, const char *text, size_t length)
 {
     if (!destination || !size) return;
@@ -941,6 +949,7 @@ static const struct bridge_def defs[] = {
     BFN("_fprintf", b_fprintf),
     BFN("_vfprintf", b_vfprintf),
     BFN("_dprintf", b_dprintf),
+    BFN("_vdprintf", b_vdprintf),
     BFN("_sprintf", b_sprintf),
     BFN("_vsprintf", b_vsprintf),
     BFN("_snprintf", b_snprintf),

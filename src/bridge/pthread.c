@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "gabi.h"
+#include "handles.h"
 #include "../host.h"
 #include "../log.h"
 
@@ -7,6 +8,7 @@
 #include <libkern/OSAtomic.h>
 #include <mach/mach.h>
 #include <pthread.h>
+#include <pthread/qos.h>
 #include <sched.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +27,7 @@ enum {
     OWN_COND = 0x434f4e44,
     OWN_RWLOCK = 0x52574c4b,
     ATTR_SIG = 0x54485244,
+    ATTR_QOS = 36, /* the class, and 256 times the relative priority */
     MUTEXATTR_SIG = 0x4d415452,
     KEY_COUNT = 256,
 };
@@ -621,6 +624,7 @@ struct start_context {
     uint32_t stack_size;
     uint32_t id_at;
     int detached;
+    int32_t qos;
     semaphore_t suspended; /* the new thread waits for it until it has been suspended */
     pthread_mutex_t lock;
     pthread_cond_t ready;
@@ -800,6 +804,7 @@ static int start_thread(struct start_context *context, pthread_t *host, struct s
     pthread_attr_init(&host_attr);
     pthread_attr_setstacksize(&host_attr, 1 << 20);
     if (context->detached) pthread_attr_setdetachstate(&host_attr, PTHREAD_CREATE_DETACHED);
+    if (context->qos & 0xff) pthread_attr_set_qos_class_np(&host_attr, context->qos & 0xff, context->qos >> 8);
     int r = pthread_create(host, &host_attr, thread_main, context);
     pthread_attr_destroy(&host_attr);
     if (!r) {
@@ -851,6 +856,7 @@ static void create_thread(struct gcall *c, int suspended)
     context->caller = c->ret;
     context->stack_size = stack_size;
     context->detached = detached;
+    if (attr) context->qos = (int32_t)gr32(attr + ATTR_QOS);
     if (suspended && semaphore_create(mach_task_self(), &context->suspended, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS) {
         free(context);
         R32(c, EAGAIN);
@@ -1082,6 +1088,7 @@ enum {
     MUTEXATTR_PROTOCOL = 8,
     MUTEXATTR_PSHARED = 9,
     MUTEXATTR_CEILING = 10,
+    MUTEXATTR_POLICY = 11,
     CONDATTR_SIG = 0x434e4441,
     RWLOCKATTR_SIG = 0x52574c41,
 };
@@ -1097,6 +1104,7 @@ BRIDGE(b_attr_init)
     gw32(A(c, 0) + ATTR_POLICY, SCHED_OTHER);
     gw32(A(c, 0) + ATTR_PRIORITY, 31);
     gw32(A(c, 0) + ATTR_SCOPE, PTHREAD_SCOPE_SYSTEM);
+    gw32(A(c, 0) + ATTR_QOS, 0);
     R32(c, 0);
 }
 
@@ -1231,6 +1239,62 @@ BRIDGE(b_mutexattr_setprotocol)
     }
     gw8(A(c, 0) + MUTEXATTR_PROTOCOL, (uint8_t)A(c, 1));
     R32(c, 0);
+}
+/* 1 is fair share, 3 is first fit */
+BRIDGE(b_mutexattr_getpolicy)
+{
+    if (!mutexattr_ok(c)) return;
+    if (A(c, 1)) gw32(A(c, 1), gr8(A(c, 0) + MUTEXATTR_POLICY) ? gr8(A(c, 0) + MUTEXATTR_POLICY) : 1);
+    R32(c, 0);
+}
+BRIDGE(b_mutexattr_setpolicy)
+{
+    if (!mutexattr_ok(c)) return;
+    if (A(c, 1) != 1 && A(c, 1) != 3) {
+        R32(c, EINVAL);
+        return;
+    }
+    gw8(A(c, 0) + MUTEXATTR_POLICY, (uint8_t)A(c, 1));
+    R32(c, 0);
+}
+BRIDGE(b_attr_set_qos_class)
+{
+    if (!attr_ok(c)) return;
+    pthread_attr_t probe;
+    pthread_attr_init(&probe);
+    const int r = pthread_attr_set_qos_class_np(&probe, A(c, 1), (int)A(c, 2));
+    qos_class_t class = QOS_CLASS_UNSPECIFIED;
+    int relative = 0;
+    pthread_attr_get_qos_class_np(&probe, &class, &relative);
+    pthread_attr_destroy(&probe);
+    if (!r) gw32(A(c, 0) + ATTR_QOS, (class & 0xff) | (uint32_t)relative << 8);
+    R32(c, (uint32_t)r);
+}
+BRIDGE(b_attr_get_qos_class)
+{
+    if (!attr_ok(c)) return;
+    const int32_t both = (int32_t)gr32(A(c, 0) + ATTR_QOS);
+    if (A(c, 1)) gw32(A(c, 1), (uint32_t)both & 0xff);
+    if (A(c, 2)) gw32(A(c, 2), (uint32_t)(both >> 8));
+    R32(c, 0);
+}
+BRIDGE(b_get_qos_class)
+{
+    pthread_t host = A(c, 0) == gthread_attach()->tsd ? pthread_self() : NULL;
+    if (!host) host_thread(A(c, 0), &host, 0);
+    R32(c, host ? (uint32_t)pthread_get_qos_class_np(host, A(c, 1) ? AP(c, 1) : NULL, A(c, 2) ? AP(c, 2) : NULL) : ESRCH);
+}
+BRIDGE(b_override_qos_class_start)
+{
+    pthread_t host = A(c, 0) == gthread_attach()->tsd ? pthread_self() : NULL;
+    if (!host) host_thread(A(c, 0), &host, 0);
+    R32(c, host ? handle_for_opaque(pthread_override_qos_class_start_np(host, A(c, 1), (int)A(c, 2))) : 0);
+}
+BRIDGE(b_override_qos_class_end)
+{
+    pthread_override_t override = handle_host(A(c, 0));
+    if (override) handle_drop(A(c, 0));
+    R32(c, override ? (uint32_t)pthread_override_qos_class_end_np(override) : EINVAL);
 }
 BRIDGE(b_mutexattr_getprioceiling)
 {
@@ -1598,6 +1662,13 @@ static const struct bridge_def defs[] = {
     BFN("_pthread_mutexattr_setpshared", b_mutexattr_setpshared),
     BFN("_pthread_mutexattr_getpshared", b_mutexattr_getpshared),
     BFN("_pthread_mutexattr_setprotocol", b_mutexattr_setprotocol),
+    BFN("_pthread_mutexattr_getpolicy_np", b_mutexattr_getpolicy),
+    BFN("_pthread_mutexattr_setpolicy_np", b_mutexattr_setpolicy),
+    BFN("_pthread_attr_set_qos_class_np", b_attr_set_qos_class),
+    BFN("_pthread_attr_get_qos_class_np", b_attr_get_qos_class),
+    BFN("_pthread_get_qos_class_np", b_get_qos_class),
+    BFN("_pthread_override_qos_class_start_np", b_override_qos_class_start),
+    BFN("_pthread_override_qos_class_end_np", b_override_qos_class_end),
     BFN("_pthread_mutexattr_getprotocol", b_mutexattr_getprotocol),
     BFN("_pthread_mutexattr_setprioceiling", b_mutexattr_setprioceiling),
     BFN("_pthread_mutexattr_getprioceiling", b_mutexattr_getprioceiling),
