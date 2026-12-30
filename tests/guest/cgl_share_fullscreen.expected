@@ -1,0 +1,17 @@
+window without recovery: format 0, full screen 0, no recovery 1, context 0 made, its format the same
+full screen beside it: format 0, full screen 1, no recovery 0, context 0 made, its format the same
+  texture 10 20 30, list 1, group the same, error 0
+window beside the full screen: format 0, full screen 0, no recovery 1, context 0 made, its format the same
+  texture 10 20 30, list 1, group the same, error 0
+full screen without recovery beside it: format 0, full screen 1, no recovery 1, context 0 made, its format the same
+  texture 10 20 30, list 1, group the same, error 0
+full screen first: format 0, full screen 1, no recovery 0, context 0 made, its format the same
+window without recovery beside it: format 0, full screen 0, no recovery 1, context 0 made, its format the same
+  texture 10 20 30, list 1, group the same, error 0
+window: format 0, full screen 0, no recovery 0, context 0 made, its format the same
+full screen beside it: format 0, full screen 1, no recovery 0, context 0 made, its format the same
+  texture 10 20 30, list 1, group the same, error 0
+window without recovery beside a window: format 0, full screen 0, no recovery 1, context 10009 none, its format none
+window beside one without recovery: format 0, full screen 0, no recovery 0, context 10009 none, its format none
+agl: window made, full screen made, error 0
+  texture 10 20 30, list 1, group the same, error 0

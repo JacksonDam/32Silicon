@@ -71,7 +71,10 @@ static id refresh_handle(id context)
 
 static id replacement_init_format(id self, SEL _cmd, NSOpenGLPixelFormat *format, NSOpenGLContext *share)
 {
-    id result = original_init_format(self, _cmd, format, share);
+    CGLPixelFormatObj fitting = share ? s32_cgl_format_to_share([format CGLPixelFormatObj], [share CGLContextObj]) : NULL;
+    NSOpenGLPixelFormat *chosen = fitting ? [[[NSOpenGLPixelFormat alloc] initWithCGLPixelFormatObj:fitting] autorelease] : format;
+    if (fitting) CGLReleasePixelFormat(fitting);
+    id result = original_init_format(self, _cmd, chosen, share);
     if (result) s32_cgl_adopt_mgl([(NSOpenGLContext *)result CGLContextObj], [format CGLPixelFormatObj], share ? [share CGLContextObj] : NULL);
     return refresh_handle(result);
 }

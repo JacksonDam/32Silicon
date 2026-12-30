@@ -1386,19 +1386,25 @@ static void show_surface(struct cgl_ctx *ctx)
     s32_surface_texture_show(ctx->host, &source);
 }
 
-/* formats that the program asked for without alpha: macOS gives it to all of them */
-static struct opaque_pf {
+/* what the program asked for: macOS gives alpha to all formats, and has none for the full screen */
+static struct asked_pf {
     CGLPixelFormatObj host;
-    struct opaque_pf *next;
-} *opaque_pfs;
+    int opaque, fullscreen, n;
+    CGLPixelFormatAttribute list[130];
+    struct asked_pf *next;
+} *asked_pfs;
 
-static void note_opaque(CGLPixelFormatObj host)
+static void note_asked(CGLPixelFormatObj host, const CGLPixelFormatAttribute *list, int n, int opaque, int fullscreen)
 {
-    struct opaque_pf *made = calloc(1, sizeof(*made));
+    struct asked_pf *made = calloc(1, sizeof(*made));
     made->host = CGLRetainPixelFormat(host);
+    made->opaque = opaque;
+    made->fullscreen = fullscreen;
+    made->n = n;
+    memcpy(made->list, list, sizeof(list[0]) * (size_t)n);
     pthread_mutex_lock(&lock);
-    for (struct opaque_pf **link = &opaque_pfs; *link;) {
-        struct opaque_pf *o = *link;
+    for (struct asked_pf **link = &asked_pfs; *link;) {
+        struct asked_pf *o = *link;
         if (CGLGetPixelFormatRetainCount(o->host) > 1) {
             link = &o->next;
             continue;
@@ -1407,18 +1413,20 @@ static void note_opaque(CGLPixelFormatObj host)
         CGLReleasePixelFormat(o->host);
         free(o);
     }
-    made->next = opaque_pfs;
-    opaque_pfs = made;
+    made->next = asked_pfs;
+    asked_pfs = made;
     pthread_mutex_unlock(&lock);
 }
 
-static int is_opaque(CGLPixelFormatObj host)
+static struct asked_pf asked_for(CGLPixelFormatObj host)
 {
+    struct asked_pf found = {0};
     pthread_mutex_lock(&lock);
-    struct opaque_pf *o = opaque_pfs;
+    struct asked_pf *o = asked_pfs;
     while (o && o->host != host) o = o->next;
+    if (o) found = *o;
     pthread_mutex_unlock(&lock);
-    return o != NULL;
+    return found;
 }
 
 static GLenum without_alpha(GLenum internal)
@@ -1438,7 +1446,7 @@ CGLError s32_cgl_surface_texture(struct cgl_ctx *reader, GLenum target, GLenum i
     s32_debug("gl: a texture of context %08x shows the surface of context %08x%s", reader->guest, surface->guest, none ? ", which has none" : "");
     if (none) return (CGLError)kCGErrorInvalidConnection;
     if (target != GL_TEXTURE_2D && target != GL_TEXTURE_RECTANGLE_ARB) return kCGLBadEnumeration;
-    if (is_opaque(CGLGetPixelFormat(surface->host))) internal = without_alpha(internal);
+    if (asked_for(CGLGetPixelFormat(surface->host)).opaque) internal = without_alpha(internal);
 #ifdef S32_MGL
     if (reader->mgl && surface->mgl) return s32_mgl_surface_texture(reader->mgl, target, internal, surface->mgl) ? kCGLNoError : kCGLBadValue;
     if (reader->mgl || surface->mgl) return kCGLBadMatch;
@@ -2178,8 +2186,8 @@ struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscre
         memcpy(fewer, list, sizeof(list[0]) * (size_t)(n + 1));
         int m = without(fewer, n, relaxable[k % KINDS]);
         if (m == n) continue;
-        if (k >= KINDS) memcpy(list, fewer, sizeof(list[0]) * (size_t)((n = m) + 1));
         result = CGLChoosePixelFormat(fewer, &host, &screens);
+        if (k >= KINDS || (!result && host)) memcpy(list, fewer, sizeof(list[0]) * (size_t)((n = m) + 1));
     }
     *error = result;
     if (result || !host) return NULL;
@@ -2189,7 +2197,7 @@ struct cgl_pf *s32_cgl_choose(const int32_t *attributes, int count, int fullscre
     pf->screens = screens;
     pf->fullscreen = fullscreen;
     pf->offscreen = offscreen;
-    if (!alpha) note_opaque(host);
+    note_asked(host, list, n, !alpha, fullscreen);
     pf->refs = 1;
     pf->handle = handle_for_opaque(pf);
     return pf;
@@ -2316,10 +2324,37 @@ static void adopt_mgl(struct cgl_ctx *ctx, CGLPixelFormatObj format, struct cgl_
 #endif
 }
 
+/* "Full screen implies no recovery" (Apple's QA1248): a format for the full screen never had the software renderer, and its
+   contexts share with those of a format that goes without it. As an ordinary format it has it, and they do not. Returns such a
+   format with the renderers of the other context, which the caller releases, or NULL. */
+CGLPixelFormatObj s32_cgl_format_to_share(CGLPixelFormatObj format, CGLContextObj share)
+{
+    CGLPixelFormatObj other = share ? CGLGetPixelFormat(share) : NULL, result = NULL;
+    GLint alone = 0, theirs_alone = 0, screens = 0;
+    if (!format || !other || CGLDescribePixelFormat(format, 0, kCGLPFANoRecovery, &alone) ||
+        CGLDescribePixelFormat(other, 0, kCGLPFANoRecovery, &theirs_alone) || !alone == !theirs_alone) return NULL;
+    struct asked_pf asked = asked_for(format);
+    if (!asked.host || !(alone ? asked_for(other).fullscreen : asked.fullscreen) || asked.n > 126) return NULL;
+    CGLContextObj there = NULL;
+    if (!CGLCreateContext(format, share, &there)) {
+        CGLReleaseContext(there);
+        return NULL;
+    }
+    if (alone) asked.n = without(asked.list, asked.n, kCGLPFANoRecovery);
+    else asked.list[asked.n++] = kCGLPFANoRecovery;
+    asked.list[asked.n] = 0;
+    if (CGLChoosePixelFormat(asked.list, &result, &screens) || !result) return NULL;
+    note_asked(result, asked.list, asked.n, asked.opaque, asked.fullscreen);
+    s32_debug("gl: a format for the full screen %s the software renderer, to share", alone ? "gets" : "goes without");
+    return result;
+}
+
 struct cgl_ctx *s32_cgl_create(struct cgl_pf *pf, struct cgl_ctx *share, CGLError *error)
 {
     CGLContextObj host = NULL;
-    *error = CGLCreateContext(pf->host, share ? share->host : NULL, &host);
+    CGLPixelFormatObj fitting = share ? s32_cgl_format_to_share(pf->host, share->host) : NULL;
+    *error = CGLCreateContext(fitting ? fitting : pf->host, share ? share->host : NULL, &host);
+    if (fitting) CGLReleasePixelFormat(fitting);
     if (host) {
         s32_gl_forget_context(host);
         s32_gl_context_dying(host, 0);

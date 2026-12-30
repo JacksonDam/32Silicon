@@ -1,0 +1,4 @@
+window made, full screen made
+without sharing: stencil 8, sizes as without sharing
+shared: stencil 8, sizes as without sharing
+the window's list draws 0 255 0 in full screen, error 0

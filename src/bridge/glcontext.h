@@ -67,6 +67,7 @@ struct cgl_pf *s32_cgl_choose_list(const int32_t *list, CGLError *error);
 struct cgl_pf *s32_cgl_pf_from_handle(uint32_t handle);
 uint32_t s32_cgl_pf_handle(struct cgl_pf *pf);
 uint32_t s32_cgl_pf_guest(CGLPixelFormatObj host);
+CGLPixelFormatObj s32_cgl_format_to_share(CGLPixelFormatObj format, CGLContextObj share);
 CGLPixelFormatObj s32_cgl_pf_host(struct cgl_pf *pf);
 int s32_cgl_pf_fullscreen(struct cgl_pf *pf);
 void s32_cgl_pf_retain(struct cgl_pf *pf);
