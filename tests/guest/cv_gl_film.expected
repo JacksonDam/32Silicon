@@ -1,0 +1,9 @@
+context 1
+flushed after each: 10 50 90 130 170 210
+textures made after the film: 1 1 1 1 50 51 52 53
+flushed before each: 10 50 90 130 170 210
+textures made after the cache: 1 1 1 1 50 51 52 53
+a cache for each: 10 50 90 130 170 210
+images that go away: 32 40 48 56 64 72
+textures made after them: 1 1 1 1 50 51 52 53
+error 0

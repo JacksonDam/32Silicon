@@ -38,6 +38,7 @@ void s32_gl_gpu_frame(void);
 char *s32_gl_invariant_position(const char *text);
 void s32_gl_write_png(const char *path, int w, int h, const uint8_t *rgba_bottom_up);
 void s32_gl_forget_bindings(void);
+void s32_gl_forget_textures(void);
 void s32_gl_present_scaled(GLuint fbo, int width, int height, int shown_width, int shown_height, GLint guest[2]);
 void s32_gl_present_scaled_done(const GLint guest[2]);
 void s32_gl_view_attached(CGLContextObj host, int width, int height);

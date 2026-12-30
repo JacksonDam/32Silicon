@@ -2409,6 +2409,21 @@ static struct binding_cache *texture_bindings(void)
     return cache;
 }
 
+static int host_textures;
+
+/* CoreVideo has made a texture, or deleted one: a name can mean another texture than before */
+void s32_gl_forget_textures(void)
+{
+    __atomic_store_n(&host_textures, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&texture_deletes, 1, __ATOMIC_RELEASE);
+}
+
+BRIDGE(b_glGenTextures)
+{
+    g_glGenTextures(c);
+    if (__atomic_load_n(&host_textures, __ATOMIC_RELAXED)) s32_gl_forget_textures();
+}
+
 static int texture_target_slot(GLenum target)
 {
     return target == GL_TEXTURE_2D ? 0 : target == GL_TEXTURE_RECTANGLE_ARB ? 1 : target == GL_TEXTURE_CUBE_MAP ? 2 : -1;
@@ -3482,6 +3497,8 @@ static const struct bridge_def gl_defs[] = {
     BFN("_glBindFramebufferEXT", b_glBindFramebufferEXT),
     BFN("_glBindFramebuffer", b_glBindFramebuffer),
     BFN("_glBindTexture", b_glBindTexture),
+    BFN("_glGenTextures", b_glGenTextures),
+    BFN("_glGenTexturesEXT", b_glGenTextures),
     BFN("_glActiveTexture", b_glActiveTexture),
     BFN("_glDepthMask", b_glDepthMask),
     BFN("_glEnable", b_glEnable),

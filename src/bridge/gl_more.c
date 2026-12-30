@@ -708,6 +708,7 @@ CVReturn s32_cv_texture_create(CFAllocatorRef allocator, CVOpenGLTextureCacheRef
                                CFDictionaryRef attributes, CVOpenGLTextureRef *out)
 {
     CVReturn r = CVOpenGLTextureCacheCreateTextureFromImage(allocator, cache, image, attributes, out);
+    s32_gl_forget_textures();
 #ifdef S32_MGL
     if (r || !*out || CFGetTypeID(image) != CVPixelBufferGetTypeID()) return r;
     pthread_mutex_lock(&caches_lock);
