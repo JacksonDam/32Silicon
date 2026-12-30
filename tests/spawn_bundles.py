@@ -94,7 +94,9 @@ static void walk(const char *how, const char *path)
         Boolean alias = 0, folder;
         if (lstat(part, &st) || FSPathMakeRef((const UInt8 *)part, &ref, NULL) || FSIsAliasFile(&ref, &alias, &folder)) ++missing;
         else if (S_ISLNK(st.st_mode) || readlink(part, target, sizeof(target)) >= 0) ++links;
-        aliases += alias != 0;
+        LSItemInfoRecord info = {0};
+        LSCopyItemInfoForRef(&ref, kLSRequestBasicFlagsOnly, &info);
+        aliases += alias || (info.flags & kLSItemInfoIsAliasFile);
     }
     printf("%s: links %d, aliases %d, missing %d\n", how, links, aliases, missing);
 }
