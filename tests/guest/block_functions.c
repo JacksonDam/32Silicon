@@ -30,7 +30,10 @@ static void midi(void)
     MIDIEndpointRef end = 0;
     MIDIPortRef out = 0, in = 0;
     __block int bytes = 0, sum = 0;
-    OSStatus s = MIDIClientCreateWithBlock(CFSTR("blocks"), &client, ^(const MIDINotification *n) {});
+    MIDIClientRef silent = 0;
+    OSStatus s = MIDIClientCreateWithBlock(CFSTR("without a block"), &silent, NULL);
+    printf("midi client %d %d\n", (int)s, silent != 0);
+    s = MIDIClientCreateWithBlock(CFSTR("blocks"), &client, ^(const MIDINotification *n) {});
     printf("midi client %d %d\n", (int)s, client != 0);
     s = MIDIDestinationCreateWithBlock(client, CFSTR("a destination"), &end, ^(const MIDIPacketList *list, void *from) {
       const MIDIPacket *p = &list->packet[0];
@@ -51,6 +54,8 @@ static void midi(void)
     printf("send %d", (int)MIDISend(out, end, list));
     int heard = came();
     printf(" came %d, %d bytes, sum %d\n", heard, bytes, sum);
+    for (int k = 0; k < 5; ++k) CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+    MIDIClientDispose(silent);
     MIDIPortDispose(in);
     MIDIEndpointDispose(end);
     MIDIClientDispose(client);

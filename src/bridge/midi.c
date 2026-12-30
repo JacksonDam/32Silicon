@@ -217,8 +217,8 @@ OSStatus s32_midi_client(CFStringRef name, MIDINotifyProc proc, void *user, MIDI
     return s;
 }
 
-/* a block takes the place of a procedure and of what the procedure gets back */
-static void create_client(struct gcall *c, uint32_t block, uint32_t out)
+/* a block takes the place of a procedure and of what the procedure gets back; a program may give neither */
+static void create_client(struct gcall *c, uint32_t proc, uint32_t refcon, uint32_t block, uint32_t out)
 {
     struct client *k = calloc(1, sizeof(*k));
     if (!k || !out) {
@@ -227,8 +227,8 @@ static void create_client(struct gcall *c, uint32_t block, uint32_t out)
         return;
     }
     k->block = s32_block_copy(block);
-    k->proc = block ? gr32(k->block + 12) : A(c, 1);
-    k->refcon = block ? 0 : A(c, 2);
+    k->proc = k->block ? gr32(k->block + 12) : proc;
+    k->refcon = refcon;
     OSStatus s = s32_midi_client((CFStringRef)audio_host_cf(A(c, 0)), k->proc ? notify_trampoline : NULL, k, &k->host);
     if (s) {
         s32_block_release(k->block);
@@ -245,17 +245,17 @@ static void create_client(struct gcall *c, uint32_t block, uint32_t out)
     R32(c, 0);
 }
 
-BRIDGE(b_MIDIClientCreate) { create_client(c, 0, A(c, 3)); }
-BRIDGE(b_MIDIClientCreateWithBlock) { create_client(c, A(c, 2), A(c, 1)); }
+BRIDGE(b_MIDIClientCreate) { create_client(c, A(c, 1), A(c, 2), 0, A(c, 3)); }
+BRIDGE(b_MIDIClientCreateWithBlock) { create_client(c, 0, 0, A(c, 2), A(c, 1)); }
 
-static void create_reader(struct gcall *c, int destination, uint32_t block, uint32_t out)
+static void create_reader(struct gcall *c, int destination, uint32_t proc, uint32_t refcon, uint32_t block, uint32_t out)
 {
     if (!out) {
         R32(c, (uint32_t)kMIDIUnknownEndpoint);
         return;
     }
     block = s32_block_copy(block);
-    struct reader *r = block ? new_reader(gr32(block + 12), 0, destination) : new_reader(A(c, 2), A(c, 3), destination);
+    struct reader *r = new_reader(block ? gr32(block + 12) : proc, refcon, destination);
     if (!r) {
         R32(c, (uint32_t)kMIDIMessageSendErr);
         return;
@@ -314,10 +314,10 @@ BRIDGE(b_MIDIClientDispose)
     R32(c, (uint32_t)s);
 }
 
-BRIDGE(b_MIDIInputPortCreate) { create_reader(c, 0, 0, A(c, 4)); }
-BRIDGE(b_MIDIDestinationCreate) { create_reader(c, 1, 0, A(c, 4)); }
-BRIDGE(b_MIDIInputPortCreateWithBlock) { create_reader(c, 0, A(c, 3), A(c, 2)); }
-BRIDGE(b_MIDIDestinationCreateWithBlock) { create_reader(c, 1, A(c, 3), A(c, 2)); }
+BRIDGE(b_MIDIInputPortCreate) { create_reader(c, 0, A(c, 2), A(c, 3), 0, A(c, 4)); }
+BRIDGE(b_MIDIDestinationCreate) { create_reader(c, 1, A(c, 2), A(c, 3), 0, A(c, 4)); }
+BRIDGE(b_MIDIInputPortCreateWithBlock) { create_reader(c, 0, 0, 0, A(c, 3), A(c, 2)); }
+BRIDGE(b_MIDIDestinationCreateWithBlock) { create_reader(c, 1, 0, 0, A(c, 3), A(c, 2)); }
 
 BRIDGE(b_MIDIPortConnectSource)
 {

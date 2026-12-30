@@ -9,6 +9,7 @@ audio unit 1 1 0
 rights 1 1
 activities 1 111 2
 midi client 0 1
+midi client 0 1
 destination 0 1
 input port 0 1
 send 0 came 1, 6 bytes, sum 492
