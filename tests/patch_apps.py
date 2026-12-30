@@ -460,9 +460,12 @@ def check_shell(shop):
 
 PROJECTOR = r'''// sdk: 10.6
 #include <Carbon/Carbon.h>
+#include <copyfile.h>
 #include <mach-o/dyld.h>
+#include <objc/objc-runtime.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/attr.h>
 #include <sys/stat.h>
 /* the last eight bytes are a mark and where the film begins */
 static void film(const char *how, FILE *f, long size)
@@ -495,6 +498,23 @@ int main(int argc, char **argv)
     if (!err) err = FSOpenFork(&ref, data.length, data.unicode, fsRdPerm, &fork);
     if (!err) err = FSReadFork(fork, fsFromLEOF, -8, 8, end, NULL);
     printf("file manager: %d, the mark %d, of %d\n", err, !memcmp(end, "FILM", 4), (int)info.dataLogicalSize);
+    film("freopen", freopen(path, "rb", fopen("/dev/null", "rb")), 0);
+    char copy[2048];
+    snprintf(copy, sizeof(copy), "%s/film copy", getenv("TMPDIR"));
+    err = copyfile(path, copy, NULL, COPYFILE_DATA);
+    film("copyfile", fopen(copy, "rb"), err);
+    remove(copy);
+    struct attrlist list = {ATTR_BIT_MAP_COUNT, 0, ATTR_CMN_NAME, 0, 0, ATTR_FILE_DATALENGTH, 0};
+    struct { unsigned length; attrreference_t name; off_t size; char text[1024]; } __attribute__((packed)) reply;
+    err = getattrlist(path, &list, &reply, sizeof(reply), 0);
+    printf("getattrlist: %d, its name %d, of %d\n", err,
+           !strcmp((char *)&reply.name + reply.name.attr_dataoffset, strrchr(path, '/') + 1), (int)reply.size);
+    id files = ((id (*)(id, SEL))objc_msgSend)((id)objc_getClass("NSFileManager"), sel_registerName("defaultManager"));
+    CFStringRef name = CFStringCreateWithFileSystemRepresentation(NULL, path);
+    CFDictionaryRef about = ((void *(*)(id, SEL, CFStringRef, void *))objc_msgSend)(files, sel_registerName("attributesOfItemAtPath:error:"), name, NULL);
+    long long length = -1;
+    CFNumberGetValue(CFDictionaryGetValue(about, CFSTR("NSFileSize")), kCFNumberLongLongType, &length);
+    printf("NSFileManager: of %d\n", (int)length);
     if (argc > 1) printf("%s\n", argv[1]);
     return 0;
 }
@@ -515,7 +535,9 @@ def check_projector(shop):
         film = shop.root / 'film'
         film.write_bytes(whole)
         film.chmod(0o755)
-        expected = f'stdio: "the fil" of {len(whole)}\nfile manager: 0, the mark 1, of {len(whole)}\n'
+        expected = f'stdio: "the fil" of {len(whole)}\nfile manager: 0, the mark 1, of {len(whole)}\n' \
+                   f'freopen: "the fil" of {len(whole)}\ncopyfile: "the fil" of {len(whole)}\n' \
+                   f'getattrlist: 0, its name 1, of {len(whole)}\nNSFileManager: of {len(whole)}\n'
         contents, helpers = shop.app('Film' + name, film), shop.app('Films' + name, starter)
         shutil.copy2(film, helpers / 'MacOS/Second')
         (helpers / 'Resources/bin').mkdir(parents=True)

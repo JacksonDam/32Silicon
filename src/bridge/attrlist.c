@@ -238,9 +238,10 @@ static void get_common(struct gcall *c, int fd, const char *path, uint32_t list_
     }
     size_t host_size = (size_t)size * 2 + 4096;
     uint8_t *host = calloc(1, host_size + PATH_MAX);
+    const char *file = s32_program_file(path);
     int shown = s32_is_shown_folder(path);
     if (shown) options &= ~(uint32_t)FSOPT_NOFOLLOW;
-    int r = path ? getattrlist(path, &list, host, host_size, options | FSOPT_PACK_INVAL_ATTRS)
+    int r = path ? getattrlist(file, &list, host, host_size, options | FSOPT_PACK_INVAL_ATTRS)
                  : fgetattrlist(fd, &list, host, host_size, options | FSOPT_PACK_INVAL_ATTRS);
     if (r != 0) {
         guest_set_errno(errno);
@@ -251,7 +252,7 @@ static void get_common(struct gcall *c, int fd, const char *path, uint32_t list_
     uint32_t host_length;
     memcpy(&host_length, host, 4);
     if (host_length > host_size) host_length = (uint32_t)host_size;
-    if (shown && (masks[0] & ATTR_CMN_NAME)) host_length = show_name(host, host_length, path);
+    if ((shown || file != path) && (masks[0] & ATTR_CMN_NAME)) host_length = show_name(host, host_length, path);
     uint32_t total = to_guest_entry(host, host_length, buffer ? g2h(buffer) : NULL, buffer ? size : 0, masks, 1,
                                     (options & FSOPT_PACK_INVAL_ATTRS) != 0, returned);
     if (buffer && size >= 4 && !(options & FSOPT_REPORT_FULLSIZE) && total > size) gw32(buffer, size);
