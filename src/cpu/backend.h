@@ -41,6 +41,7 @@ static inline uint32_t cpu_frame_top(struct gthread *t, unsigned words)
 void cpu_report_crash(const char *what, uint32_t eip, const uint32_t regs[8],
                       uint32_t eflags, uint32_t fault_address);
 void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint32_t fault_address);
+void cpu_report_threads(void);
 void cpu_report_sample(const char *what, uint32_t eip, const uint32_t regs[8], uint32_t eflags);
 
 #endif

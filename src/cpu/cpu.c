@@ -341,6 +341,8 @@ static void report_threads(void)
     free(w);
 }
 
+void cpu_report_threads(void) { report_threads(); }
+
 static void report_library(const struct gimage *image, int closed)
 {
     const char *name = image->path ? strrchr(image->path, '/') : NULL;

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "backend.h"
+
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <mach/mach.h>
@@ -9,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ucontext.h>
+#include <unistd.h>
 
 extern void *_NSConcreteMallocBlock[32], *_NSConcreteStackBlock[32];
 
@@ -67,6 +70,7 @@ static void fault_names(const ucontext_t *context)
 /* the last words of a process that a fault, or a framework that found something broken, brings down */
 static void fault_report(int signal_number, const void *address, const ucontext_t *context)
 {
+    static int told;
     fprintf(stderr, "32silicon: host fault %d at %p\n", signal_number, address);
     fflush(stderr);
     signal(SIGSEGV, SIG_DFL);
@@ -76,5 +80,13 @@ static void fault_report(int signal_number, const void *address, const ucontext_
     int count = backtrace(frames, 48);
     backtrace_symbols_fd(frames, count, 2);
     fault_names(context);
+    if (!__atomic_exchange_n(&told, 1, __ATOMIC_SEQ_CST)) {
+        /* what follows may wait forever for something that the broken thread holds */
+        signal(SIGALRM, SIG_DFL);
+        alarm(5);
+        cpu_report_current("host fault");
+        cpu_report_threads();
+        alarm(0);
+    }
     raise(signal_number);
 }
