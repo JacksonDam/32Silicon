@@ -125,6 +125,17 @@ static struct targets *ctx_targets(struct mgl_ctx *ctx)
     return ctx->targets;
 }
 
+/* The texture is about to get new pixels, maybe of another size. What was drawn goes to the old ones. */
+void mgl_target_renewed(struct mgl_ctx *ctx, struct mgl_texture *t)
+{
+    struct targets *now = ctx_targets(ctx);
+    int used = now->depth.texture == t || now->stencil.texture == t;
+    for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) used |= now->color[k].texture == t;
+    if (!used) return;
+    if (ctx->pass_open) mgl_end_pass(ctx);
+    ctx->pass_dirty = 1;
+}
+
 static int same_targets(const struct targets *a, const struct targets *b)
 {
     return !memcmp(a, b, sizeof(*a));
@@ -362,7 +373,11 @@ static void settle(struct mgl_ctx *ctx, int colors)
         }
     }
     ctx->pass_dirty = 0;
-    if (same_targets(&fresh, old) && (ctx->pass_open || ctx->load.pending)) return;
+    if (same_targets(&fresh, old) && (ctx->pass_open || ctx->load.pending)) {
+        /* what a clear waits for can have another size by now */
+        if (!ctx->pass_open) pass_size(ctx, old, &ctx->pass_width, &ctx->pass_height);
+        return;
+    }
     if (ctx->pass_open) mgl_end_pass(ctx);
     else if (ctx->load.pending && !defer_clears(ctx, old)) {
         begin_encoder(ctx);

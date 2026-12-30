@@ -1201,7 +1201,7 @@ static void keep_upload(struct mgl_texture *t, int level, int x, int y, int w, i
 
 void mgl_texture_retire_metal(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
-    (void)ctx;
+    mgl_target_renewed(ctx, t);
     mgl_texture_forget(t);
     t->clear.color = t->clear.depth = t->clear.stencil = 0;
     [t->mtl release];

@@ -794,6 +794,7 @@ void mgl_shown_ready(struct mgl_ctx *ctx);
 void mgl_shown_release(struct mgl_shown *s);
 void mgl_texture_retire(struct mgl_ctx *ctx, struct mgl_texture *t);
 void mgl_texture_retire_metal(struct mgl_ctx *ctx, struct mgl_texture *t);
+void mgl_target_renewed(struct mgl_ctx *ctx, struct mgl_texture *t);
 struct mgl_texture *mgl_renderbuffer(struct mgl_ctx *ctx, GLuint name);
 int mgl_pixel_size(GLenum format, GLenum type);
 MTLCompareFunction mgl_compare(GLenum f);
