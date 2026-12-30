@@ -444,7 +444,7 @@ int mgl_lines_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count,
     m.edge = malloc((size_t)count);
     m.placed = malloc((size_t)count);
     mgl_arrays_readable(ctx);
-    unsigned arrays = 1u << MGL_ATTRIB_VERTEX;
+    unsigned arrays = mgl_edge_array(mode);
     for (int k = 0; k < l->nlocs; ++k) arrays |= 1u << l->locs[k];
     float raw[MGL_ATTRIBS + 1][4];
     memcpy(raw, ctx->current_attrib, sizeof(raw));

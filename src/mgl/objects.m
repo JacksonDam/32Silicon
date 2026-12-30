@@ -640,6 +640,7 @@ static void unbind_buffer(struct mgl_ctx *ctx, struct mgl_buffer *b)
         if (ctx->vao->attribs[k].buffer == b) ctx->vao->attribs[k].buffer = NULL;
     for (int k = 0; ctx->vao->others && k < MGL_ATTRIBS; ++k)
         if (ctx->vao->others[k].buffer == b) ctx->vao->others[k].buffer = NULL;
+    if (ctx->ffp) mgl_forget_buffer(ctx->ffp, b);
 }
 
 void mgl_glDeleteBuffers(GLsizei n, const GLuint *names)

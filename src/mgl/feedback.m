@@ -616,6 +616,21 @@ static struct corner *program_vertices(struct mgl_ctx *ctx, struct mgl_program *
     return v;
 }
 
+/* the arrays that mgl_shade reads for what goes back */
+static unsigned shaded_arrays(struct mgl_ctx *ctx, int colors)
+{
+    const struct mgl_fixed_state *s = &ctx->ffp->s;
+    unsigned arrays = 1u << MGL_ATTRIB_VERTEX | (unsigned)(s->vertex_blend != 0) << MGL_ATTRIB_WEIGHT;
+    if (!colors) return arrays;
+    int coords = ctx->ffp->feedback.type != GL_3D_COLOR, normals = s->lighting;
+    for (int c = 0; coords && c < 4; ++c)
+        if (s->gen_enabled[0] >> c & 1) normals |= s->gen[0][c].mode != GL_OBJECT_LINEAR && s->gen[0][c].mode != GL_EYE_LINEAR;
+    if (!s->lighting || s->color_material) arrays |= 1u << MGL_ATTRIB_COLOR;
+    if (normals) arrays |= 1u << MGL_ATTRIB_NORMAL;
+    if (coords && s->gen_enabled[0] != 15) arrays |= 1u << MGL_ATTRIB_TEXCOORD0;
+    return arrays;
+}
+
 void mgl_feedback_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *indices, GLsizei instances)
 {
     struct mgl_program *p;
@@ -641,11 +656,8 @@ void mgl_feedback_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei co
     struct mgl_shading g;
     float raw[MGL_ATTRIBS + 1][4];
     int colors = colors_needed(ctx);
-    unsigned arrays = made ? 0 : 1u << MGL_ATTRIB_VERTEX | 1u << MGL_ATTRIB_WEIGHT;
-    if (!made && colors) {
-        arrays |= 1u << MGL_ATTRIB_COLOR | 1u << MGL_ATTRIB_SECONDARY_COLOR | mgl_arrays_read(ctx);
-        if (ctx->ffp->feedback.type != GL_3D_COLOR) arrays |= 1u << MGL_ATTRIB_TEXCOORD0;
-    }
+    unsigned arrays = made ? 0 : shaded_arrays(ctx, colors);
+    if (ctx->polygon_mode != GL_FILL || ctx->polygon_mode_back != GL_FILL) arrays |= mgl_edge_array(mode);
     memcpy(raw, ctx->current_attrib, sizeof(raw));
     mgl_shade_setup(ctx, &g);
     for (GLsizei i = 0; i < instances; ++i) {

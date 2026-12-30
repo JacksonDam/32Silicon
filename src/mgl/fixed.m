@@ -1926,6 +1926,23 @@ void s32_mgl_copy_state(void *source, void *target, unsigned mask)
     mgl_current = current;
 }
 
+/* A deleted buffer leaves the edge flags, the color indices and what glPushClientAttrib kept. */
+void mgl_forget_buffer(struct mgl_ffp *f, const struct mgl_buffer *b)
+{
+    if (f->edge_flags.buffer == b) f->edge_flags.buffer = NULL;
+    if (f->indices.buffer == b) f->indices.buffer = NULL;
+    for (int i = 0; i < f->client_depth; ++i) {
+        struct mgl_client_frame *c = f->client_stack[i];
+        for (int k = 0; k < MGL_ATTRIBS; ++k) {
+            if (c->attribs[k].buffer == b) c->attribs[k].buffer = NULL;
+            if (c->both && c->others[k].buffer == b) c->others[k].buffer = NULL;
+        }
+        if (c->edge_flags.buffer == b) c->edge_flags.buffer = NULL;
+        if (c->indices.buffer == b) c->indices.buffer = NULL;
+        if (c->array_buffer == b) c->array_buffer = NULL;
+    }
+}
+
 void mgl_glPushClientAttrib(GLbitfield mask)
 {
     CTX;
@@ -2109,6 +2126,8 @@ int mgl_ffp_get(struct mgl_ctx *ctx, GLenum pname, GLdouble *f, int *count, int 
     case GL_VERTEX_ARRAY_RANGE_LENGTH_APPLE: return put1(f, count, ff->range_length);
     case 0x851F: return put1(f, count, ff->range_hint ? ff->range_hint : 0x85BE);
     case GL_INDEX_WRITEMASK: return put1(f, count, (GLint)s->index_mask);
+    case GL_EDGE_FLAG_ARRAY_STRIDE: return put1(f, count, ff->edge_flags.stride);
+    case GL_EDGE_FLAG_ARRAY_BUFFER_BINDING: return put1(f, count, ff->edge_flags.buffer ? ff->edge_flags.buffer->name : 0);
     case GL_INDEX_ARRAY_TYPE: return put1(f, count, ff->indices.type);
     case GL_INDEX_ARRAY_STRIDE: return put1(f, count, ff->indices.stride);
     case GL_INDEX_ARRAY_BUFFER_BINDING: return put1(f, count, ff->indices.buffer ? ff->indices.buffer->name : 0);

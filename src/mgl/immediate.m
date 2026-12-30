@@ -843,7 +843,13 @@ void mgl_fetch_vertex(struct mgl_ctx *ctx, unsigned arrays, GLint i, float raw[]
     for (int loc = 0; loc < MGL_ATTRIBS; ++loc)
         if (arrays >> loc & 1) fetch(&ctx->vao->attribs[loc], i, raw[loc]);
     if (short_weights(ctx)) raw[MGL_ATTRIB_WEIGHT][3] = 0;
-    fetch(&ctx->ffp->edge_flags, i, raw[MGL_ATTRIB_EDGE_FLAG]);
+    if (arrays >> MGL_ATTRIB_EDGE_FLAG & 1) fetch(&ctx->ffp->edge_flags, i, raw[MGL_ATTRIB_EDGE_FLAG]);
+}
+
+/* the edge flags for mgl_fetch_vertex, if outlines of these primitives have any */
+unsigned mgl_edge_array(GLenum mode)
+{
+    return (unsigned)(mode == GL_TRIANGLES || mode == GL_QUADS || mode == GL_POLYGON) << MGL_ATTRIB_EDGE_FLAG;
 }
 
 void mgl_glArrayElement(GLint i)
