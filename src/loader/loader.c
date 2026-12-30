@@ -1866,6 +1866,19 @@ static uint32_t guest_string_array(char **strings_in, uint32_t *count_out)
     return array;
 }
 
+/* where the start code of the program keeps argc, argv, environ and the program's name; libraries read them there before that code runs */
+static uint32_t program_variable(unsigned index, const char *name)
+{
+    for (unsigned k = 0; loader_main && k < loader_main->nsections; ++k) {
+        const struct gsection *s = &loader_main->sections[k];
+        if (strcmp(s->sectname, "__program_vars") || s->size < 4 * (index + 1)) continue;
+        uint32_t address = gr32(s->addr + 4 * index);
+        if (holds(loader_main, address) == 2) return address;
+    }
+    uint32_t address = loader_main ? loader_lookup(loader_main, name) : 0;
+    return address && holds(loader_main, address) == 2 ? address : 0;
+}
+
 int loader_setup_process(int argc, char **argv, char **envp)
 {
     (void)argc;
@@ -1878,13 +1891,14 @@ int loader_setup_process(int argc, char **argv, char **envp)
              loader_process.executable_path ? loader_process.executable_path : "");
     char *apple[] = {apple0, NULL};
     loader_process.apple = guest_string_array(apple, NULL);
-    loader_process.argc_cell = gcalloc(1, 4);
-    loader_process.argv_cell = gcalloc(1, 4);
-    loader_process.environ_cell = bridge_lookup("_environ");
-    if (!loader_process.environ_cell) loader_process.environ_cell = gcalloc(1, 4);
-    loader_process.progname_cell = gcalloc(1, 4);
+    uint32_t system_environ = bridge_lookup("_environ");
+    if (!(loader_process.argc_cell = program_variable(1, "_NXArgc"))) loader_process.argc_cell = gcalloc(1, 4);
+    if (!(loader_process.argv_cell = program_variable(2, "_NXArgv"))) loader_process.argv_cell = gcalloc(1, 4);
+    if (!(loader_process.environ_cell = program_variable(3, "_environ"))) loader_process.environ_cell = system_environ;
+    if (!(loader_process.progname_cell = program_variable(4, "___progname"))) loader_process.progname_cell = gcalloc(1, 4);
     gw32(loader_process.argc_cell, count);
     gw32(loader_process.argv_cell, loader_process.argv);
+    gw32(system_environ, loader_process.envp);
     gw32(loader_process.environ_cell, loader_process.envp);
     const char *progname = argv && argv[0] ? strrchr(argv[0], '/') : NULL;
     progname = progname ? progname + 1 : (argv && argv[0] ? argv[0] : "");

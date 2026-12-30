@@ -665,6 +665,7 @@ static void update_environ(const char *name)
         memmove(g2h(owned + 4 * index), g2h(owned + 4 * (index + 1)), 4 * (n - index));
     }
     gw32(cell, owned);
+    gw32(bridge_lookup("_environ"), owned);
 }
 
 BRIDGE(b_getenv) { R32(c, guest_getenv(AS(c, 0))); }

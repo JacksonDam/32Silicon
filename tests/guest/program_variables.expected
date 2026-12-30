@@ -1,0 +1,4 @@
+early: argc 1 argv 1 home 1 name right
+same places: 1 1 1
+argc 1 argv 1 early 1
+late 1 early 0
