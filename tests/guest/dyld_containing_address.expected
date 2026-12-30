@@ -1,0 +1,5 @@
+code 1 data 1
+magic feedface
+stack 0x0 nothing 0x0
+in an image 1, stack 0
+bind 1, stack 0

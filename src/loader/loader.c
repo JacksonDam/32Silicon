@@ -66,6 +66,10 @@ static int keeps_nothing(const struct gsegment *s)
     return !s->vmsize || !strcmp(s->name, SEG_PAGEZERO) || (!s->vmaddr && !s->filesize && !s->initprot && !s->maxprot);
 }
 
+enum { SPACIOUS = 0x1000000 }; /* an empty segment of this size is there to keep the addresses */
+
+static int holds(const struct gimage *image, uint32_t address);
+
 static int inside(size_t offset, size_t length, size_t size)
 {
     return offset <= size && length <= size - offset;
@@ -682,9 +686,9 @@ static uint32_t lookup_depth(struct gimage *image, const char *name, int depth)
 static uint32_t note_use(struct gimage *image, uint32_t address)
 {
     static struct gimage *last;
-    if (!image || !address || (address >= image->low && address < image->high)) return address;
-    struct gimage *found = last && address >= last->low && address < last->high ? last : loader_image_at(address);
-    if (!found) return address;
+    if (!image || !address || holds(image, address) == 2) return address;
+    struct gimage *found = last && holds(last, address) == 2 ? last : loader_image_at(address);
+    if (!found || found == image) return address;
     last = found;
     for (unsigned k = 0; k < image->nuses; ++k)
         if (image->uses[k] == found) return address;
@@ -2036,12 +2040,27 @@ int loader_dlclose(struct gimage *image)
     return 0;
 }
 
+/* 2 in a segment with something in it, 1 in memory that is only set aside or between two segments: a program can span
+   the places of its libraries. */
+static int holds(const struct gimage *image, uint32_t address)
+{
+    if (address < image->low || address >= image->high) return 0;
+    for (unsigned k = 0; k < image->nsegments; ++k) {
+        const struct gsegment *s = &image->segments[k];
+        if ((s->filesize || s->vmsize < SPACIOUS) && address - (s->vmaddr + image->slide) < s->vmsize) return 2;
+    }
+    return 1;
+}
+
 struct gimage *loader_image_at(uint32_t address)
 {
+    struct gimage *around = NULL;
     for (struct gimage *image = loader_images; image; image = image->next) {
-        if (address >= image->low && address < image->high) return image;
+        int held = holds(image, address);
+        if (held == 2) return image;
+        if (held && !around) around = image;
     }
-    return NULL;
+    return around;
 }
 
 unsigned loader_image_count(void)

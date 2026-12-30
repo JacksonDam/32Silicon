@@ -437,7 +437,12 @@ static void lookup_and_bind(struct gcall *c, const char *name, uint32_t address_
 
 BRIDGE(b_dyld_lookup_and_bind) { lookup_and_bind(c, AS(c, 0), A(c, 1), A(c, 2)); }
 BRIDGE(b_dyld_lookup_and_bind_with_hint) { lookup_and_bind(c, AS(c, 0), A(c, 2), A(c, 3)); }
-BRIDGE(b_dyld_bind_fully_image_containing_address) { R32(c, 1); }
+BRIDGE(b_dyld_image_containing_address) { R32(c, loader_image_at(A(c, 0)) != NULL); }
+BRIDGE(b_dyld_get_image_header_containing_address)
+{
+    struct gimage *image = loader_image_at(A(c, 0));
+    R32(c, image ? image->header : 0);
+}
 
 struct object_file_image {
     void *bytes;
@@ -2636,7 +2641,9 @@ static const struct bridge_def defs[] = {
     BFN("__dyld_lookup_and_bind", b_dyld_lookup_and_bind),
     BFN("__dyld_lookup_and_bind_fully", b_dyld_lookup_and_bind),
     BFN("__dyld_lookup_and_bind_with_hint", b_dyld_lookup_and_bind_with_hint),
-    BFN("__dyld_bind_fully_image_containing_address", b_dyld_bind_fully_image_containing_address),
+    BFN("__dyld_bind_fully_image_containing_address", b_dyld_image_containing_address),
+    BFN("__dyld_image_containing_address", b_dyld_image_containing_address),
+    BFN("__dyld_get_image_header_containing_address", b_dyld_get_image_header_containing_address),
     BFN("_NSCreateObjectFileImageFromMemory", b_ns_create_object_file_image_from_memory),
     BFN("_NSCreateObjectFileImageFromFile", b_ns_create_object_file_image_from_file),
     BFN("_NSDestroyObjectFileImage", b_ns_destroy_object_file_image),
