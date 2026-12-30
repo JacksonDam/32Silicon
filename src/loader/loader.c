@@ -5,6 +5,7 @@
 #include "../log.h"
 #include "../footprint.h"
 
+#include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -410,6 +411,18 @@ static void fill_segment(struct gimage *image, const struct gsegment *s)
     if (s->filesize) memcpy(to, from, s->filesize);
 }
 
+static int map_segment(struct gimage *image, const struct gsegment *s)
+{
+    uint32_t address = s->vmaddr + image->slide, start = address & ~(uint32_t)(GMEM_PAGE - 1);
+    uint32_t size = ((address + s->vmsize + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1)) - start;
+    gmem_map(start, size, GPROT_RW, 1);
+    if (gmem_page_prot(start) < 0) return fail(image->path, "could not map a segment");
+    gmem_retag(start, size, S32_VM_GUEST_IMAGES);
+    gmem_note(start, size, !strcmp(s->name, SEG_LINKEDIT) ? GKIND_LINKEDIT : s->initprot & VM_PROT_WRITE ? GKIND_DATA : GKIND_CODE);
+    fill_segment(image, s);
+    return 0;
+}
+
 static int map_image(struct gimage *image, int fixed)
 {
     uint32_t low = image->low & ~(uint32_t)(GMEM_PAGE - 1);
@@ -434,15 +447,8 @@ static int map_image(struct gimage *image, int fixed)
     for (unsigned k = 0; k < image->nsegments; ++k) {
         struct gsegment *s = &image->segments[k];
         if (keeps_nothing(s)) continue;
-        uint32_t address = s->vmaddr + slide;
-        uint32_t start = address & ~(uint32_t)(GMEM_PAGE - 1);
-        uint32_t size = ((address + s->vmsize + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1)) - start;
-        gmem_map(start, size, GPROT_RW, 1);
-        if (gmem_page_prot(start) < 0) return fail(image->path, "could not map a segment");
-        gmem_retag(start, size, S32_VM_GUEST_IMAGES);
-        gmem_note(start, size, !strcmp(s->name, SEG_LINKEDIT) ? GKIND_LINKEDIT : s->initprot & VM_PROT_WRITE ? GKIND_DATA : GKIND_CODE);
-        fill_segment(image, s);
-        if (s->fileoff == 0 && s->filesize) image->header = address;
+        if (map_segment(image, s)) return -1;
+        if (s->fileoff == 0 && s->filesize) image->header = s->vmaddr + slide;
     }
     if (!image->header) image->header = image->low + slide;
     image->low += slide;
@@ -1469,27 +1475,28 @@ static struct gimage *open_bytes(const char *path, void *mapping, size_t size, i
     return image;
 }
 
+static int uses_objc(const struct gimage *image)
+{
+    for (unsigned k = 0; k < image->nsections; ++k)
+        if (!strcmp(image->sections[k].segname, "__OBJC") || !strncmp(image->sections[k].sectname, "__objc_", 7)) return 1;
+    return 0;
+}
+
 static int same_file(const struct gimage *image, const struct stat *st)
 {
     return st->st_dev == image->device && st->st_ino == image->inode && (size_t)st->st_size == image->mapping_size &&
            st->st_mtimespec.tv_sec == image->changed.tv_sec && st->st_mtimespec.tv_nsec == image->changed.tv_nsec;
 }
 
-/* A closed library's memory stays where it is, so nothing that still points there can do harm. Opened again, it starts
-   from the file's contents. */
+/* A closed library's memory stays where it is for a while, so what still points there does no harm. Opened again, the
+   library starts from the file's contents. */
 static struct gimage *reopen_image(struct gimage **link, struct gimage *parent)
 {
     struct gimage *image = *link;
     *link = image->closed;
     image->shared = 0;
-    for (unsigned k = 0; k < image->nsegments; ++k) {
-        const struct gsegment *s = &image->segments[k];
-        if (keeps_nothing(s)) continue;
-        uint32_t address = s->vmaddr + image->slide;
-        gmem_protect(address, s->vmsize, GPROT_RW);
-        fill_segment(image, s);
-        if (s->vmsize > s->filesize) memset(g2h(address + s->filesize), 0, s->vmsize - s->filesize);
-    }
+    for (unsigned k = 0; k < image->nsegments; ++k)
+        if (!keeps_nothing(&image->segments[k])) map_segment(image, &image->segments[k]);
     for (unsigned k = 0; k < image->ndeps; ++k) image->deps[k].image = NULL;
     image->parent = parent;
     image->initialized = image->bound = image->protected_ = image->observed = 0;
@@ -1499,22 +1506,106 @@ static struct gimage *reopen_image(struct gimage **link, struct gimage *parent)
     return image;
 }
 
+/* The host's strings for the program's constant ones are found by their addresses. */
+static int stays_in_place(const struct gimage *image)
+{
+    return image->stays || loader_section(image, "__DATA", "__cfstring") || loader_section(image, "__OBJC", "__cstring_object") ||
+           loader_section(image, "__OBJC", "__string_object") || uses_objc(image);
+}
+
+/* Other libraries may still look for theirs beside this one's path, so that much of it is kept. */
+static int give_back(struct gimage **link)
+{
+    struct gimage *image = *link;
+    if (stays_in_place(image)) return 0;
+    *link = image->closed;
+    s32_debug("loader: giving back the memory of %s at 0x%08x", image->path, image->low);
+    if (image->slide) gmem_unmap(image->low & ~(uint32_t)(GMEM_PAGE - 1), image->high - (image->low & ~(uint32_t)(GMEM_PAGE - 1)));
+    for (unsigned k = 0; !image->slide && k < image->nsegments; ++k) {
+        const struct gsegment *s = &image->segments[k];
+        if (!keeps_nothing(s)) gmem_unmap(s->vmaddr, s->vmsize);
+    }
+    image->low = image->high = 0;
+    image->nsegments = image->nsections = image->export_capacity = image->export_count = 0;
+    free(image->exports);
+    image->exports = NULL;
+    release_mapping(image->mapping, image->mapping_size, image->heap_mapping);
+    image->mapping = NULL;
+    image->file = NULL;
+    image->symtab = NULL;
+    image->dysymtab = NULL;
+    image->dyld_info = NULL;
+    return 1;
+}
+
+static void give_back_oldest(void)
+{
+    enum { KEPT = 128 << 20 };
+    uint64_t kept = 0;
+    for (struct gimage **link = &closed_images; *link;) {
+        uint32_t size = (*link)->high - (*link)->low;
+        if (kept + size > KEPT && give_back(link)) continue;
+        kept += size;
+        link = &(*link)->closed;
+    }
+}
+
+/* A program may write the file anew for each level, over the old one, and then the mapping shows what was written. */
+static void remember_contents(struct gimage *image)
+{
+    struct stat st;
+    int known = image->known;
+    image->known = !image->heap_mapping && !stat(image->path, &st) && same_file(image, &st);
+    if (image->known && !known) CC_SHA256(image->mapping, (CC_LONG)image->mapping_size, image->contents);
+}
+
+static int same_contents(struct gimage *image, int fd, const struct stat *st)
+{
+    uint8_t contents[CC_SHA256_DIGEST_LENGTH];
+    size_t size = image->mapping_size;
+    if (!image->known || (size_t)st->st_size != size) return 0;
+    void *mapping = mmap(NULL, size, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (mapping == MAP_FAILED) return 0;
+    CC_SHA256(mapping, (CC_LONG)size, contents);
+    munmap(mapping, size);
+    if (memcmp(contents, image->contents, sizeof(contents)) ||
+        mmap(image->mapping, size, PROT_READ, MAP_PRIVATE | MAP_FIXED, fd, 0) == MAP_FAILED)
+        return 0;
+    image->device = st->st_dev;
+    image->inode = st->st_ino;
+    image->changed = st->st_mtimespec;
+    return 1;
+}
+
 static struct gimage *reopen_file(const char *path, struct gimage *parent)
 {
     struct stat st;
-    if (!closed_images || stat(path, &st)) return NULL;
-    struct gimage **link = &closed_images;
-    while (*link && (strcmp((*link)->path, path) || (*link)->heap_mapping || !same_file(*link, &st))) link = &(*link)->closed;
-    return *link ? reopen_image(link, parent) : NULL;
+    int fd = closed_images ? open(path, O_RDONLY) : -1;
+    if (fd < 0) return NULL;
+    struct gimage **link = fstat(fd, &st) ? NULL : &closed_images, *found = NULL;
+    while (link && *link && !found) {
+        struct gimage *image = *link;
+        if (!image->heap_mapping && !strcmp(image->path, path)) {
+            if (same_file(image, &st) || same_contents(image, fd, &st)) found = reopen_image(link, parent);
+            else if (give_back(link)) continue;
+        }
+        link = &image->closed;
+    }
+    close(fd);
+    return found;
 }
 
 static struct gimage *reopen_bytes(const char *name, const void *bytes, size_t size, struct gimage *parent)
 {
-    struct gimage **link = &closed_images;
-    while (*link && (strcmp((*link)->path, name) || !(*link)->heap_mapping || (*link)->mapping_size != size ||
-                     memcmp((*link)->mapping, bytes, size)))
-        link = &(*link)->closed;
-    return *link ? reopen_image(link, parent) : NULL;
+    for (struct gimage **link = &closed_images; *link;) {
+        struct gimage *image = *link;
+        if (image->heap_mapping && !image->stays && !strcmp(image->path, name)) {
+            if (image->mapping_size == size && !memcmp(image->mapping, bytes, size)) return reopen_image(link, parent);
+            if (give_back(link)) continue;
+        }
+        link = &image->closed;
+    }
+    return NULL;
 }
 
 static struct gimage *open_image(const char *path, struct gimage *parent, int is_main)
@@ -1614,13 +1705,6 @@ static int bind_image_now(struct gimage *image)
     }
     bind_dyld_section(image);
     setup_thread_locals(image);
-    return 0;
-}
-
-static int uses_objc(const struct gimage *image)
-{
-    for (unsigned k = 0; k < image->nsections; ++k)
-        if (!strcmp(image->sections[k].segname, "__OBJC") || !strncmp(image->sections[k].sectname, "__objc_", 7)) return 1;
     return 0;
 }
 
@@ -1865,8 +1949,35 @@ int loader_load_main(const char *path)
     return bind_all();
 }
 
+static void remove_image(struct gimage *image)
+{
+    struct gimage *before = NULL;
+    for (struct gimage *k = loader_images; k; k = k->next) {
+        if (k->next == image) before = k;
+        if (k->index > image->index) --k->index;
+    }
+    if (before) before->next = image->next;
+    else loader_images = image->next;
+    if (images_tail == image) images_tail = before;
+    --image_count;
+    ++loader_changes;
+    image->closed = closed_images;
+    closed_images = image;
+}
+
+/* A library that could not be loaded leaves nothing behind, nor does what came with it. */
+static struct gimage *undo_since(struct gimage *last)
+{
+    while (images_tail != last) {
+        remove_image(images_tail);
+        give_back(&closed_images);
+    }
+    return NULL;
+}
+
 struct gimage *loader_load_memory(const char *name, const void *bytes, size_t size, struct gimage *requester)
 {
+    struct gimage *last = images_tail;
     struct gimage *image = reopen_bytes(name, bytes, size, requester);
     if (!image) {
         void *copy = malloc(size);
@@ -1875,8 +1986,8 @@ struct gimage *loader_load_memory(const char *name, const void *bytes, size_t si
         image = open_bytes(name, copy, size, 1, 0, requester, 0);
         if (!image) return NULL;
     }
+    if (load_dependencies(image) != 0 || bind_all() != 0) return undo_since(last);
     image->opened = 1;
-    if (load_dependencies(image) != 0 || bind_all() != 0) return NULL;
     return image;
 }
 
@@ -1901,10 +2012,11 @@ struct gimage *loader_dlopen(const char *path, struct gimage *requester, int *cr
         free(resolved);
         return image;
     }
+    struct gimage *last = images_tail;
     image = open_image(resolved, requester, 0);
     free(resolved);
     if (!image) return NULL;
-    if (load_dependencies(image) != 0 || bind_all() != 0) return NULL;
+    if (load_dependencies(image) != 0 || bind_all() != 0) return undo_since(last);
     *created = 1;
     return image;
 }
@@ -2078,22 +2190,6 @@ static void run_own_terminators(const struct gimage *image)
     }
 }
 
-static void remove_image(struct gimage *image)
-{
-    struct gimage *before = NULL;
-    for (struct gimage *k = loader_images; k; k = k->next) {
-        if (k->next == image) before = k;
-        if (k->index > image->index) --k->index;
-    }
-    if (before) before->next = image->next;
-    else loader_images = image->next;
-    if (images_tail == image) images_tail = before;
-    --image_count;
-    ++loader_changes;
-    image->closed = closed_images;
-    closed_images = image;
-}
-
 static void unload_unneeded(void)
 {
     uint8_t *needed = calloc((size_t)image_count, 1);
@@ -2113,7 +2209,11 @@ static void unload_unneeded(void)
         if (loader_closing_hook) loader_closing_hook(leaving[k]);
         run_own_terminators(leaving[k]);
     }
-    for (unsigned k = 0; k < count; ++k) remove_image(leaving[k]);
+    for (unsigned k = 0; k < count; ++k) {
+        remember_contents(leaving[k]);
+        remove_image(leaving[k]);
+    }
+    if (count) give_back_oldest();
     free(needed);
     free(leaving);
 }

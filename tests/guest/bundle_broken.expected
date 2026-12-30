@@ -1,0 +1,14 @@
+load 0 loaded 0 function 0 listed 0
+load 0 loaded 0 function 0 listed 0
+dlopen 0 listed 0
+dlopen 0 listed 0
+  base starts, count 5
+  top starts, calls 0, zeroed 0
+dlopen 1 call 6 listed 2
+  top starts, calls 0, zeroed 0
+load 1 loaded 1 function 1 call 7 listed 3
+  top ends, calls 1
+close 0
+  top ends, calls 1
+  base ends
+  base atexit, count 7

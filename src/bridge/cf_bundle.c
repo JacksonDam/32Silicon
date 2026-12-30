@@ -131,7 +131,6 @@ struct gimage *cf_bundle_load(CFBundleRef b)
     struct gimage *image = cf_bundle_image(b);
     int created = 0;
     if (!image && executable_path(b, path, sizeof(path))) image = loader_dlopen(path, loader_main, &created);
-    if (!image && bundle_path(b, path, sizeof(path))) image = image_in(path);
     if (image && image != loader_main && !image->by_bundle) {
         image->by_bundle = 1;
         ++image->opened;

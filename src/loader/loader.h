@@ -65,6 +65,8 @@ struct gimage {
     dev_t device;
     ino_t inode;
     struct timespec changed;
+    uint8_t contents[32]; /* what identifies the file's bytes, if known */
+    int known;
     const struct symtab_command *symtab;
     const struct dysymtab_command *dysymtab;
     const struct dyld_info_command *dyld_info;
@@ -97,6 +99,7 @@ struct gimage {
     struct gimage **uses; /* libraries it found symbols in without linking to them */
     unsigned nuses;
     int by_bundle;        /* one of those is a CFBundle's */
+    int stays;            /* the program wants to go on reading its memory */
     uint32_t guest_path;
     struct gimage *next;
     struct gimage *closed; /* the one that was closed before this one */

@@ -693,6 +693,7 @@ BRIDGE(b_ns_unlink_module)
     struct gimage *image = A(c, 0) ? module_image(A(c, 0)) : NULL;
     if (image && image->opened) {
         image->opened = 1;
+        image->stays = (A(c, 1) & NSUNLINKMODULE_OPTION_KEEP_MEMORY_MAPPED) != 0;
         loader_dlclose(image);
     }
     loader_unlock();
