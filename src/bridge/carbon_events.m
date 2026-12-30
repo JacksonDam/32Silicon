@@ -1789,13 +1789,37 @@ int s32_tsm_key(NSEvent *event);
 static uint64_t poll_quiet_until;
 static uint32_t poll_quiet_kinds;
 static uint64_t poll_interval = 1;
+static uint64_t loop_ran_at;
 
-int s32_event_poll_skip(uint32_t kinds)
+#define LOOP_PAUSE 50000
+
+static int event_queued(void)
+{
+    static EventQueueRef queue;
+    if (!queue) queue = GetMainEventQueue();
+    return GetNumEventsInQueue(queue) != 0;
+}
+
+/* One pass of the run loop, and whether an event has come. The next poll makes another at once if this one had work. */
+static int poll_run_loop(const void *mode)
+{
+    int32_t result;
+    @autoreleasepool {
+        result = CFRunLoopRunInMode((CFStringRef)mode, 0, true);
+    }
+    loop_ran_at = result == kCFRunLoopRunHandledSource ? 0 : clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return event_queued();
+}
+
+/* A quiet poll leaves out AppKit's search, not the run loop: other threads may wait for what the main one does there. */
+int s32_event_poll_skip(uint32_t kinds, const void *mode)
 {
     s32_hid_events_taken();
     if (kinds & ~__atomic_load_n(&poll_quiet_kinds, __ATOMIC_RELAXED)) return 0;
-    uint64_t until = __atomic_load_n(&poll_quiet_until, __ATOMIC_RELAXED);
-    return until && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) < until;
+    uint64_t until = __atomic_load_n(&poll_quiet_until, __ATOMIC_RELAXED), now;
+    if (!until || (now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) >= until) return 0;
+    if (!mode || now - loop_ran_at < LOOP_PAUSE) return 1;
+    return !poll_run_loop(mode) && __atomic_load_n(&poll_quiet_until, __ATOMIC_RELAXED) == until;
 }
 
 static int peek_state = -1;
@@ -1847,13 +1871,7 @@ int s32_event_poll_empty(const void *mode)
         peek_state = !text || atoi(text) != 0;
     }
     if (!peek_state || !mode) return 0;
-    static EventQueueRef queue;
-    if (!queue) queue = GetMainEventQueue();
-    if (GetNumEventsInQueue(queue)) return 0;
-    @autoreleasepool {
-        CFRunLoopRunInMode((CFStringRef)mode, 0, true);
-    }
-    if (GetNumEventsInQueue(queue)) return 0;
+    if (event_queued() || poll_run_loop(mode)) return 0;
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (now >= peek_check_due) {
         peek_check_due = now + 50000000;
@@ -1973,7 +1991,7 @@ static int pump_event(double wait, int for_updates)
     }
     tell_active();
     pumped_at = now_seconds();
-    if (wait == 0 && s32_event_poll_skip(UINT32_MAX)) return 0;
+    if (wait == 0 && s32_event_poll_skip(UINT32_MAX, kCFRunLoopDefaultMode)) return 0;
     carbon_ui_ensure_app();
     if (wait == 0 && s32_event_poll_empty(kCFRunLoopDefaultMode)) return 0;
     @autoreleasepool {

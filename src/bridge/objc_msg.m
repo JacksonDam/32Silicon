@@ -2585,14 +2585,16 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             return 1;
         }
         uint32_t kinds = gr32(args + p->args[0].goff);
-        int skip = s32_event_poll_skip(kinds);
         if (!until || until == distant_past ||
             ([until isKindOfClass:[NSDate class]] && [until timeIntervalSinceNow] <= 0)) {
-            id mode = skip ? nil : objc_from_guest(gr32(args + p->args[2].goff));
-            if (skip || ([mode isKindOfClass:[NSString class]] && s32_event_poll_empty((CFStringRef)mode))) {
+            id mode = objc_from_guest(gr32(args + p->args[2].goff));
+            if (![mode isKindOfClass:[NSString class]]) mode = nil;
+            if (s32_event_poll_skip(kinds, mode) || s32_event_poll_empty(mode)) {
                 R32(c, 0);
                 return 1;
             }
+        } else {
+            s32_hid_events_taken();
         }
         s32_event_poll_reset();
         ++guest_waits;

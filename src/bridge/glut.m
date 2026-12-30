@@ -752,7 +752,7 @@ static int pump_events(double wait)
     int handled = 0;
     for (;;) {
         @autoreleasepool {
-            if (wait <= 0 && (s32_event_poll_skip(UINT32_MAX) || s32_event_poll_empty(kCFRunLoopDefaultMode))) return handled;
+            if (wait <= 0 && (s32_event_poll_skip(UINT32_MAX, kCFRunLoopDefaultMode) || s32_event_poll_empty(kCFRunLoopDefaultMode))) return handled;
             NSDate *until = handled || wait <= 0 ? [NSDate distantPast] : wait > 1e6 ? [NSDate distantFuture] : [NSDate dateWithTimeIntervalSinceNow:wait];
             NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:until inMode:NSDefaultRunLoopMode dequeue:YES];
             if (event) s32_event_peek_found(event);
