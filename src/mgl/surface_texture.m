@@ -120,11 +120,22 @@ static void copy_picture(id<MTLBlitCommandEncoder> blit, id<MTLTexture> from, id
         destinationOrigin:MTLOriginMake(0, 0, 0)];
 }
 
+/* what waits in a worker's queue would find a later picture than the program meant */
+static void leave_workers(struct mgl_ctx *ctx)
+{
+    mgl_w_leave(ctx, "it shares a surface with a texture");
+    if (!ctx->exec) return;
+    mgl_finish(ctx);
+    mgl_exec_destroy(ctx->exec);
+    ctx->exec = NULL;
+}
+
 /* a swap, before its commands go to the GPU */
 void mgl_shown_draw(struct mgl_ctx *ctx)
 {
     struct mgl_shown *s = ctx->shown;
     if (!s || !ctx->fb0_color) return;
+    leave_workers(ctx);
     struct mgl_ctx *other = mgl_current;
     if (other && other != ctx && other->tied && other->imm_pending) mgl_imm_flush(other);
     if (ctx->load.pending && !ctx->pass_open) mgl_ensure_pass(ctx);
@@ -234,22 +245,13 @@ void mgl_texture_unfollow(struct mgl_ctx *ctx, struct mgl_texture *t)
     mgl_shown_release(s);
 }
 
-/* what waits in a worker's queue would find a later picture than the program meant */
-static void leave_workers(struct mgl_ctx *ctx)
-{
-    mgl_w_leave(ctx, "it shares a surface with a texture");
-    if (!ctx->exec) return;
-    mgl_finish(ctx);
-    mgl_exec_destroy(ctx->exec);
-    ctx->exec = NULL;
-}
-
 int mgl_surface_texture(struct mgl_ctx *ctx, GLenum target, GLenum internal, struct mgl_ctx *surface)
 {
     int width = surface->surface_w, height = surface->surface_h;
     if (mgl_pixel_format(internal) == MTLPixelFormatInvalid) internal = GL_RGBA8;
     leave_workers(ctx);
-    leave_workers(surface);
+    if (surface->single_buffered) leave_workers(surface); /* else its next swap does it, on the thread that draws */
+    else if (surface->exec) mgl_exec_drain(surface->exec);
     ctx->tied = surface->tied = 1;
     struct mgl_texture *t = mgl_define_image(ctx, target, internal, MAX(width, 1), MAX(height, 1));
     if (!t) return 0;
