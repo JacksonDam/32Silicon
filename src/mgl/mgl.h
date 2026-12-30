@@ -567,6 +567,7 @@ struct mgl_ctx {
     int fb0_samples;
     int fb0_has_depth, fb0_has_stencil;
     int fb0_drawn, showing; /* a frame begun in one size is shown before the next size counts */
+    int whole[2], cut_height, drew_whole, drew_cut, draws_whole;
     int surface_pending, surface_w, surface_h, surface_depth, surface_stencil, surface_samples;
     int full_view; /* a new view: the viewport and scissor box become all of it */
     MTLPixelFormat fb0_depth_format;

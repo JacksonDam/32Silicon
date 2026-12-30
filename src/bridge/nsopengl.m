@@ -28,6 +28,7 @@
 #ifdef S32_MGL
 void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another);
 void s32_cgl_metal_update(CGLContextObj host);
+void s32_cgl_headless_whole(CGLContextObj host, NSView *view);
 int s32_cgl_is_metal(CGLContextObj host);
 void s32_cgl_set_swap_interval(CGLContextObj host, int interval);
 void s32_cgl_set_backing_size(CGLContextObj host, int width, int height);
@@ -117,6 +118,9 @@ static void attach_headless(NSOpenGLContext *context, NSView *view)
         size = [view convertSizeToBacking:size];
     if (size.width < 1 || size.height < 1) size = NSMakeSize(640, 480);
     s32_gl_attach_offscreen([context CGLContextObj], (int)size.width, (int)size.height);
+#ifdef S32_MGL
+    if (view) s32_cgl_headless_whole([context CGLContextObj], view);
+#endif
 }
 
 static void replacement_flush(id self, SEL _cmd)

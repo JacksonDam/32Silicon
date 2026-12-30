@@ -201,6 +201,13 @@ static int writes_color(struct mgl_ctx *ctx)
     return 0;
 }
 
+static void note_extent(struct mgl_ctx *ctx, GLint x, GLint y, GLint w, GLint h)
+{
+    if (!ctx->whole[1] || x || y || w != ctx->whole[0]) return;
+    ctx->drew_whole |= h == ctx->whole[1];
+    ctx->drew_cut |= h == ctx->cut_height;
+}
+
 /* Turning sRGB on or off is a new pass only for something that writes colors. */
 static void settle(struct mgl_ctx *ctx, int colors)
 {
@@ -1424,7 +1431,10 @@ static int prepare(struct mgl_ctx *ctx)
         else [ctx->enc setDepthBias:0 slopeScale:0 clamp:0];
         [ctx->enc setDepthClipMode:ctx->depth_clamp ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
     }
-    if (ctx->dirty & MGL_DIRTY_VIEWPORT) [ctx->enc setViewport:viewport_of(ctx)];
+    if (ctx->dirty & MGL_DIRTY_VIEWPORT) {
+        [ctx->enc setViewport:viewport_of(ctx)];
+        if (!ctx->draw_fb->name) note_extent(ctx, ctx->viewport[0], ctx->viewport[1], ctx->viewport[2], ctx->viewport[3]);
+    }
     if (ctx->dirty & (MGL_DIRTY_SCISSOR | MGL_DIRTY_VIEWPORT)) {
         MTLScissorRect r;
         if (!scissor_of(ctx, &r)) return 0;
@@ -2733,6 +2743,7 @@ void mgl_glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1, GLint dx0
             int dw = (int)(dst.width >> dlevel), dh = (int)(dst.height >> dlevel);
             MTLPixelFormat raw_src = linear_of(src.pixelFormat) != MTLPixelFormatInvalid ? linear_of(src.pixelFormat) : src.pixelFormat;
             MTLPixelFormat raw_dst = linear_of(dst.pixelFormat) != MTLPixelFormatInvalid ? linear_of(dst.pixelFormat) : dst.pixelFormat;
+            if (pass == 0 && dst == ctx->fb0_color) note_extent(ctx, ox, oy, abs(dx1 - dx0), abs(dy1 - dy0));
             int whole = same_size && x0 == ox && y0 == oy && x0 <= 0 && y0 <= 0 && x0 + w >= sw && y0 + h >= sh && sw == dw && sh == dh;
             if (src.sampleCount > 1 && dst.sampleCount == 1 && !mgl_format_is_depth(src.pixelFormat) && !integer_format(src.pixelFormat) &&
                 !(whole && raw_src == raw_dst)) {

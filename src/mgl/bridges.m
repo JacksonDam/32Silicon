@@ -1079,6 +1079,21 @@ void s32_mgl_set_pixels(void *opaque, int width, int height)
     ctx->fine_limit[1] = height;
 }
 
+/* A program that draws for a display of this size has a surface of the same width that is only cut_height high. */
+void s32_mgl_set_whole(void *opaque, int width, int height, int cut_height)
+{
+    struct mgl_ctx *ctx = opaque;
+    ctx->whole[0] = width;
+    ctx->whole[1] = height;
+    ctx->cut_height = cut_height;
+    if (!height) __atomic_store_n(&ctx->draws_whole, 0, __ATOMIC_RELEASE);
+}
+
+int s32_mgl_draws_whole(void *opaque)
+{
+    return __atomic_load_n(&((struct mgl_ctx *)opaque)->draws_whole, __ATOMIC_ACQUIRE);
+}
+
 void s32_mgl_set_surface(void *opaque, int width, int height, int depth, int stencil, int samples)
 {
     struct mgl_ctx *ctx = opaque;

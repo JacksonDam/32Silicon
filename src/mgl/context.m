@@ -670,6 +670,12 @@ int mgl_read_fb0(struct mgl_ctx *ctx, int x, int y, int w, int h, uint8_t *rgba)
 
 static void frames_ahead(struct mgl_ctx *ctx);
 
+static void settle_extent(struct mgl_ctx *ctx)
+{
+    if (ctx->drew_whole || ctx->drew_cut) __atomic_store_n(&ctx->draws_whole, ctx->drew_whole, __ATOMIC_RELEASE);
+    ctx->drew_whole = ctx->drew_cut = 0;
+}
+
 void mgl_present(struct mgl_ctx *ctx)
 {
     if (ctx->imm_pending) mgl_imm_flush(ctx);
@@ -677,6 +683,7 @@ void mgl_present(struct mgl_ctx *ctx)
     mgl_gpu_frame(ctx);
     mgl_flush(ctx);
     ctx->fb0_drawn = 0;
+    settle_extent(ctx);
     frames_ahead(ctx);
     mgl_stream_trim(ctx);
     ++ctx->frames;
@@ -917,6 +924,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
         }
     }
     ctx->showing = ctx->fb0_drawn = 0;
+    settle_extent(ctx);
     frames_ahead(ctx);
     mgl_stream_trim(ctx);
     ++ctx->frames;

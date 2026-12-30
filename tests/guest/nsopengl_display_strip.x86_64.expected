@@ -1,0 +1,7 @@
+in a window: top row 0000ff
+full screen 1, view short of the display by 33
+drawn for the view: top row 0000ff
+drawn for the display: top row 000000
+shown by a blit: top row 000000
+for the view again: top row 0000ff
+in a window again: top row 0000ff

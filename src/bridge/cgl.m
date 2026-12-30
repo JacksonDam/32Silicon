@@ -234,6 +234,7 @@ struct cgl_ctx {
     id metal_surface;
     int metal_best;
     int surface_size[2], pixel_size[2], covers_screen;
+    int whole[2], whole_on;
     int swap_interval;
     struct cgl_ctx *next;
 };
@@ -251,6 +252,8 @@ void s32_mgl_threads(void *ctx);
 void s32_mgl_set_surface(void *ctx, int width, int height, int depth, int stencil, int samples);
 void s32_mgl_set_pixels(void *ctx, int width, int height);
 void s32_mgl_fill_view(void *ctx);
+void s32_mgl_set_whole(void *ctx, int width, int height, int cut_height);
+int s32_mgl_draws_whole(void *ctx);
 void *s32_mgl_device(void *ctx);
 void s32_mgl_single_buffered(void *ctx);
 void s32_mgl_format(void *ctx, int depth, int stencil, int accumulation);
@@ -731,8 +734,9 @@ static void metal_surface(struct cgl_ctx *ctx, int *sw, int *sh, int *dw, int *d
     int on = CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && enabled;
     if (CGLGetParameter(ctx->host, kCGLCPSurfaceBackingSize, backing) != kCGLNoError) backing[0] = backing[1] = 0;
     pthread_mutex_lock(&lock);
-    *sw = ctx->want_backing && ctx->want_size[0] > 0 ? ctx->want_size[0] : ctx->surface_size[0];
-    *sh = ctx->want_backing && ctx->want_size[1] > 0 ? ctx->want_size[1] : ctx->surface_size[1];
+    const int *size = ctx->whole_on ? ctx->whole : ctx->surface_size;
+    *sw = ctx->want_backing && ctx->want_size[0] > 0 ? ctx->want_size[0] : size[0];
+    *sh = ctx->want_backing && ctx->want_size[1] > 0 ? ctx->want_size[1] : size[1];
     int own = ctx->want_backing && ctx->want_size[0] > 0 && ctx->want_size[1] > 0;
     if (!own && (ctx->want_backing || on) && backing[0] > 0 && backing[1] > 0) {
         *sw = backing[0];
@@ -763,6 +767,31 @@ static void metal_push_surface(struct cgl_ctx *ctx)
     s32_mgl_set_surface(ctx->mgl, sw, sh, depth, stencil, samples);
 }
 
+/* A full screen window ends below the camera of a MacBook, but the display's size takes that strip in. A program that
+   draws for the whole display gets a surface of that size, fitted into its view. */
+static void measure_whole(struct cgl_ctx *ctx, NSWindow *window, NSSize points, int width, int height)
+{
+    uint32_t w = 0, h = 0;
+    s32_display_native(&w, &h);
+    int cut = ([window styleMask] & NSWindowStyleMaskFullScreen) && lround(points.width) == w && points.height < h && points.height > h * 0.9;
+    pthread_mutex_lock(&lock);
+    ctx->whole[0] = cut ? width : 0;
+    ctx->whole[1] = cut ? (int)lround(h * (width / points.width)) : 0;
+    if (!cut) ctx->whole_on = 0;
+    pthread_mutex_unlock(&lock);
+    s32_mgl_set_whole(ctx->mgl, ctx->whole[0], ctx->whole[1], height);
+}
+
+void s32_cgl_headless_whole(CGLContextObj host, NSView *view)
+{
+    struct cgl_ctx *ctx = s32_cgl_from_host(host);
+    if (!ctx || !ctx->mgl || ctx->kind != DRAWABLE_VDF) return;
+    ctx->whole_on = 0;
+    ctx->surface_size[0] = ctx->vdf.width;
+    ctx->surface_size[1] = ctx->vdf.height;
+    measure_whole(ctx, [view window], [view bounds].size, ctx->vdf.width, ctx->vdf.height);
+}
+
 static void metal_measure(struct cgl_ctx *ctx)
 {
     S32MetalSurface *surface = ctx->metal_surface;
@@ -780,6 +809,7 @@ static void metal_measure(struct cgl_ctx *ctx)
                            : [view convertSizeToBacking:points];
     NSScreen *screen = [window screen];
     int covers = screen && ([window styleMask] & NSWindowStyleMaskFullScreen || NSContainsRect([window frame], [screen frame]));
+    [window retain];
     [view release];
     pthread_mutex_lock(&lock);
     ctx->covers_screen = covers;
@@ -795,6 +825,8 @@ static void metal_measure(struct cgl_ctx *ctx)
         if (![NSThread isMainThread]) [CATransaction flush];
     }
     [layer release];
+    measure_whole(ctx, window, points, ctx->surface_size[0], ctx->surface_size[1]);
+    [window release];
     metal_push_surface(ctx);
 }
 
@@ -1598,6 +1630,17 @@ static void follow_canvas(struct cgl_ctx *ctx)
 }
 
 #ifdef S32_MGL
+static void follow_whole(struct cgl_ctx *ctx)
+{
+    int on = ctx->whole[1] && s32_mgl_draws_whole(ctx->mgl);
+    if (on == ctx->whole_on) return;
+    ctx->whole_on = on;
+    const int *size = on ? ctx->whole : ctx->surface_size;
+    s32_debug("gl: context %08x draws for a display of %dx%d in a view of %dx%d", ctx->guest, size[0], size[1], ctx->surface_size[0],
+              ctx->surface_size[1]);
+    if (ctx->kind == DRAWABLE_VDF) attach_vdf(ctx, size[0], size[1]);
+}
+
 static void present_mgl(struct cgl_ctx *ctx)
 {
     s32_record_frame();
@@ -1654,6 +1697,7 @@ static void present_mgl(struct cgl_ctx *ctx)
     if (ctx->kind == DRAWABLE_VIEW && ctx->metal_surface) {
         int sw, sh, dw, dh, sync = swap_interval(ctx);
         id layer = nil;
+        follow_whole(ctx);
         metal_surface(ctx, &sw, &sh, &dw, &dh, &layer);
         if (!layer) return;
         s32_mgl_present_layer(ctx->mgl, layer, dw, dh, sync ? 1 : ctx->covers_screen ? -1 : 0);
@@ -1671,6 +1715,7 @@ static void present_mgl(struct cgl_ctx *ctx)
     }
     s32_mgl_present(ctx->mgl);
     if (ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base) copy_out(ctx);
+    follow_whole(ctx);
 }
 #endif
 
