@@ -1,0 +1,14 @@
+make 0 0 0 different 1
+set 0 0 0
+main 1 1
+main 2 2 3
+task starts 0 0
+task 7 9 8
+destructor 7
+task ended 0
+main still 1 2
+free the pthread key 0 again 22
+delete the index 0 again -29298
+after that set -29298 get 0
+never made -29298 0
+other 3

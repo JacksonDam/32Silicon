@@ -414,29 +414,33 @@ struct key_slot {
 static struct key_slot keys[KEY_COUNT];
 static pthread_mutex_t keys_lock = PTHREAD_MUTEX_INITIALIZER;
 
-BRIDGE(b_key_create)
+uint32_t s32_tsd_key_create(uint32_t destructor)
 {
     pthread_mutex_lock(&keys_lock);
     for (uint32_t k = 8; k < KEY_COUNT; ++k) {
         if (!keys[k].used) {
             keys[k].used = 1;
-            keys[k].destructor = A(c, 1);
-            gw32(A(c, 0), k);
+            keys[k].destructor = destructor;
             pthread_mutex_unlock(&keys_lock);
-            R32(c, 0);
-            return;
+            return k;
         }
     }
     pthread_mutex_unlock(&keys_lock);
-    R32(c, EAGAIN);
+    return 0;
+}
+
+BRIDGE(b_key_create)
+{
+    uint32_t key = s32_tsd_key_create(A(c, 1));
+    if (key) gw32(A(c, 0), key);
+    R32(c, key ? 0 : EAGAIN);
 }
 static uint32_t key_slot(struct gthread *t, uint32_t key) { return t->tsd + s32_tsd_offset() + 4 * key; }
 
 static void clear_key(struct gthread *t, void *context) { gw32(key_slot(t, *(uint32_t *)context), 0); }
 
-BRIDGE(b_key_delete)
+static int delete_key(uint32_t k)
 {
-    uint32_t k = A(c, 0);
     pthread_mutex_lock(&keys_lock);
     int used = k < KEY_COUNT && keys[k].used;
     if (used) {
@@ -444,8 +448,10 @@ BRIDGE(b_key_delete)
         s32_signals_with_thread(0, clear_key, &k);
     }
     pthread_mutex_unlock(&keys_lock);
-    R32(c, used ? 0 : EINVAL);
+    return used;
 }
+
+BRIDGE(b_key_delete) { R32(c, delete_key(A(c, 0)) ? 0 : EINVAL); }
 static uint32_t l_getspecific(const uint32_t *a)
 {
     return a[0] < KEY_COUNT ? gr32(key_slot(gthread_attach(), a[0])) : 0;
@@ -460,19 +466,37 @@ static uint32_t l_setspecific(const uint32_t *a)
 }
 BRIDGE(b_setspecific) { R32(c, l_setspecific(c->args)); }
 
-uint32_t s32_tsd_key_create(uint32_t destructor)
+/* A task storage index is a pthread key, and programs mix the two families */
+enum { kMPInsufficientResourcesErr = -29298 };
+
+static uint32_t *task_storage(uint32_t k)
 {
-    pthread_mutex_lock(&keys_lock);
-    for (uint32_t k = 8; k < KEY_COUNT; ++k) {
-        if (!keys[k].used) {
-            keys[k].used = 1;
-            keys[k].destructor = destructor;
-            pthread_mutex_unlock(&keys_lock);
-            return k;
-        }
-    }
-    pthread_mutex_unlock(&keys_lock);
+    return k < KEY_COUNT && keys[k].used ? g2h(key_slot(gthread_attach(), k)) : NULL;
+}
+
+static uint32_t l_MPGetTaskStorageValue(const uint32_t *a)
+{
+    uint32_t *value = task_storage(a[0]);
+    return value ? *value : 0;
+}
+
+static uint32_t l_MPSetTaskStorageValue(const uint32_t *a)
+{
+    uint32_t *value = task_storage(a[0]);
+    if (!value) return (uint32_t)kMPInsufficientResourcesErr;
+    *value = a[1];
     return 0;
+}
+
+BRIDGE(b_MPGetTaskStorageValue) { R32(c, l_MPGetTaskStorageValue(c->args)); }
+BRIDGE(b_MPSetTaskStorageValue) { R32(c, l_MPSetTaskStorageValue(c->args)); }
+BRIDGE(b_MPDeallocateTaskStorageIndex) { R32(c, delete_key(A(c, 0)) ? 0 : (uint32_t)kMPInsufficientResourcesErr); }
+
+BRIDGE(b_MPAllocateTaskStorageIndex)
+{
+    uint32_t key = A(c, 0) ? s32_tsd_key_create(0) : 0;
+    if (key) gw32(A(c, 0), key);
+    R32(c, key ? 0 : A(c, 0) ? (uint32_t)kMPInsufficientResourcesErr : (uint32_t)-50);
 }
 
 struct tlv_image {
@@ -1540,6 +1564,10 @@ static const struct bridge_def defs[] = {
     BFN("__tlv_bootstrap", b_tlv_bootstrap),
     BFN("__tlv_atexit", b_tlv_atexit),
     BFN("_pthread_setspecific", b_setspecific),
+    BFN("_MPAllocateTaskStorageIndex", b_MPAllocateTaskStorageIndex),
+    BFN("_MPDeallocateTaskStorageIndex", b_MPDeallocateTaskStorageIndex),
+    BFN("_MPGetTaskStorageValue", b_MPGetTaskStorageValue),
+    BFN("_MPSetTaskStorageValue", b_MPSetTaskStorageValue),
     BFN("_pthread_create", b_create),
     BFN("_pthread_join", b_join),
     BFN("_pthread_detach", b_detach),
@@ -1625,7 +1653,8 @@ static const struct bridge_def defs[] = {
 };
 
 const struct bridge_leaf bridge_thread_leaves[] = {
-    {b_getspecific, l_getspecific}, {b_setspecific, l_setspecific}, {b_equal, l_equal}, {b_self, l_self}, {b_mutex_lock, l_mutex_lock}, {b_mutex_trylock, l_mutex_trylock},
+    {b_getspecific, l_getspecific}, {b_setspecific, l_setspecific},
+    {b_MPGetTaskStorageValue, l_MPGetTaskStorageValue}, {b_MPSetTaskStorageValue, l_MPSetTaskStorageValue}, {b_equal, l_equal}, {b_self, l_self}, {b_mutex_lock, l_mutex_lock}, {b_mutex_trylock, l_mutex_trylock},
     {b_mutex_unlock, l_mutex_unlock}, {b_atomic_add32, l_atomic_add32}, {b_atomic_increment32, l_atomic_increment32},
     {b_atomic_decrement32, l_atomic_decrement32}, {b_atomic_cas32, l_atomic_cas32},
     {b_memory_barrier, l_memory_barrier}, {b_spin_lock_try, l_spin_lock_try}, {b_spin_lock_lock, l_spin_lock_lock}, {b_spin_lock_unlock, l_spin_lock_unlock},

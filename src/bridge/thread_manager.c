@@ -528,7 +528,6 @@ enum {
     kMPPreserveTimerIDMask = 1,
     kMPTimeIsDeltaMask = 2,
     kMPTimeIsDurationMask = 4,
-    STORAGE_SLOTS = 256,
 };
 
 static pthread_mutex_t mp_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
@@ -776,69 +775,6 @@ BRIDGE(b_MPCancelTimer)
     R32(c, noErr_);
 }
 
-struct storage {
-    int used;
-    uint32_t generation;
-};
-
-static struct storage storage[STORAGE_SLOTS];
-static __thread uint32_t storage_values[STORAGE_SLOTS][2];
-
-BRIDGE(b_MPAllocateTaskStorageIndex)
-{
-    if (!A(c, 0)) FAIL(c, paramErr_);
-    pthread_mutex_lock(&mp_lock);
-    int slot = -1;
-    for (int k = 1; k < STORAGE_SLOTS && slot < 0; ++k)
-        if (!storage[k].used) slot = k;
-    if (slot > 0) {
-        storage[slot].used = 1;
-        ++storage[slot].generation;
-    }
-    pthread_mutex_unlock(&mp_lock);
-    if (slot < 0) FAIL(c, kMPInsufficientResourcesErr);
-    gw32(A(c, 0), (uint32_t)slot);
-    R32(c, noErr_);
-}
-
-static int storage_ok(uint32_t index, uint32_t *generation)
-{
-    pthread_mutex_lock(&mp_lock);
-    int ok = index > 0 && index < STORAGE_SLOTS && storage[index].used;
-    if (ok) *generation = storage[index].generation;
-    pthread_mutex_unlock(&mp_lock);
-    return ok;
-}
-
-BRIDGE(b_MPDeallocateTaskStorageIndex)
-{
-    uint32_t index = A(c, 0), generation;
-    if (!storage_ok(index, &generation)) FAIL(c, kMPInsufficientResourcesErr);
-    pthread_mutex_lock(&mp_lock);
-    storage[index].used = 0;
-    pthread_mutex_unlock(&mp_lock);
-    R32(c, noErr_);
-}
-
-BRIDGE(b_MPSetTaskStorageValue)
-{
-    uint32_t index = A(c, 0), generation;
-    if (!storage_ok(index, &generation)) FAIL(c, kMPInsufficientResourcesErr);
-    storage_values[index][0] = generation;
-    storage_values[index][1] = A(c, 1);
-    R32(c, noErr_);
-}
-
-BRIDGE(b_MPGetTaskStorageValue)
-{
-    uint32_t index = A(c, 0), generation;
-    if (!storage_ok(index, &generation) || storage_values[index][0] != generation) {
-        R32(c, 0);
-        return;
-    }
-    R32(c, storage_values[index][1]);
-}
-
 static int main_stalled;
 
 int s32_try_on_main(void (^block)(void))
@@ -945,10 +881,6 @@ static struct bridge_def defs[] = {
     BFN("_MPSetTimerNotify", b_MPSetTimerNotify),
     BFN("_MPArmTimer", b_MPArmTimer),
     BFN("_MPCancelTimer", b_MPCancelTimer),
-    BFN("_MPAllocateTaskStorageIndex", b_MPAllocateTaskStorageIndex),
-    BFN("_MPDeallocateTaskStorageIndex", b_MPDeallocateTaskStorageIndex),
-    BFN("_MPSetTaskStorageValue", b_MPSetTaskStorageValue),
-    BFN("_MPGetTaskStorageValue", b_MPGetTaskStorageValue),
     BFN("_MPRemoteCall", b_MPRemoteCall),
     BFN("_MPRemoteCallCFM", b_MPRemoteCall),
     BFN("__MPLibraryVersion", b__MPLibraryVersion),
