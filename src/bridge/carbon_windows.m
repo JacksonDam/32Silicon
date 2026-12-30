@@ -5285,7 +5285,7 @@ BRIDGE(b_NMInstall)
 {
     uint32_t rec = A(c, 0);
     if (!rec || gr16(rec + 4) != 8) {
-        R32(c, (uint32_t)nmTypErr);
+        R32(c, (uint32_t)paramErr);
         return;
     }
     struct notice *n = calloc(1, sizeof(*n));
@@ -5303,7 +5303,7 @@ BRIDGE(b_NMRemove)
 {
     uint32_t rec = A(c, 0);
     if (!rec || gr16(rec + 4) != 8) {
-        R32(c, (uint32_t)nmTypErr);
+        R32(c, (uint32_t)paramErr);
         return;
     }
     struct notice *n = notice_take(rec);
