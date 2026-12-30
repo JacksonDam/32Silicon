@@ -333,6 +333,7 @@ int carbon_pending_update(void);
 void carbon_present_dirty(void);
 void carbon_window_dump_all(void);
 void carbon_log_views(struct cwindow *w);
+void carbon_check_modal(struct cwindow *w);
 void carbon_drag_toolbar_release_window(struct cwindow *w);
 struct cgroup *carbon_group(uint32_t ref);
 struct cgroup *carbon_root_group(void);

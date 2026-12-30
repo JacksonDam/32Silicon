@@ -2154,6 +2154,7 @@ BRIDGE(b_RunAppModalLoopForWindow)
     m->window = A(c, 0);
     m->loop = l;
     int began = carbon_begin_app_modal(m->window) == noErr;
+    if (began && (w = carbon_window(m->window))) carbon_check_modal(w);
     pthread_mutex_lock(&events_lock);
     m->next = modal_loops;
     modal_loops = m;

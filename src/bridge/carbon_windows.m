@@ -1282,7 +1282,9 @@ void carbon_window_dump_all(void)
 
 void ctl_describe_view(struct hiobject *v, char *out, size_t size);
 
-static void log_view(struct cwindow *w, struct hiobject *v, int depth, int loud)
+enum { VIEWS_VERBOSE, VIEWS_DUMP, VIEWS_ALWAYS };
+
+static void log_view(struct cwindow *w, struct hiobject *v, int depth, int how)
 {
     struct cview *cv = view_of(v);
     if (!cv) return;
@@ -1291,19 +1293,41 @@ static void log_view(struct cwindow *w, struct hiobject *v, int depth, int loud)
     CGRect r = ctl_window_rect(v);
     char line[600];
     ctl_describe_view(v, line, sizeof(line));
-    if (loud)
+    if (how == VIEWS_ALWAYS)
+        s32_warn("carbon: %*s%s %.0f,%.0f %.0fx%.0f%s", depth * 2, "", line, r.origin.x - wd[1], r.origin.y - wd[0],
+                 r.size.width, r.size.height, cv->visible ? "" : " hidden");
+    else if (how == VIEWS_DUMP)
         fprintf(stderr, "hiview %*s%s %.0f,%.0f %.0fx%.0f frame %.0f,%.0f %.0fx%.0f%s\n", depth * 2, "", line,
                 r.origin.x - wd[1], r.origin.y - wd[0], r.size.width, r.size.height, cv->frame.origin.x,
                 cv->frame.origin.y, cv->frame.size.width, cv->frame.size.height, cv->visible ? "" : " hidden");
     else
         s32_debug("input script: hiview %*s%s %.0f,%.0f %.0fx%.0f%s", depth * 2, "", line, r.origin.x - wd[1],
                   r.origin.y - wd[0], r.size.width, r.size.height, cv->visible ? "" : " hidden");
-    for (int k = cv->nsubviews - 1; k >= 0; --k) log_view(w, cv->subviews[k], depth + 1, loud);
+    for (int k = cv->nsubviews - 1; k >= 0; --k) log_view(w, cv->subviews[k], depth + 1, how);
 }
 
 void carbon_log_views(struct cwindow *w)
 {
-    if (w && w->root_view) log_view(w, w->root_view, 0, 0);
+    if (w && w->root_view) log_view(w, w->root_view, 0, VIEWS_VERBOSE);
+}
+
+static int buttons_outside(struct hiobject *v, CGRect inside)
+{
+    struct cview *cv = view_of(v);
+    if (!cv || !cv->visible) return 0;
+    int count = cv->kind && cv->kind->code == 'push' && !CGRectIntersectsRect(ctl_window_rect(v), inside);
+    for (int k = 0; k < cv->nsubviews; ++k) count += buttons_outside(cv->subviews[k], inside);
+    return count;
+}
+
+/* A notice without a button to press holds the program up for good. Its views say in the log what went wrong. */
+void carbon_check_modal(struct cwindow *w)
+{
+    int count = w->content_view ? buttons_outside(w->root_view, ctl_window_rect(w->content_view)) : 0;
+    if (!count) return;
+    s32_warn("carbon: a modal window of class %u with attributes %08llx has %d buttons outside its content", w->window_class,
+             (unsigned long long)w->attributes, count);
+    log_view(w, w->root_view, 0, VIEWS_ALWAYS);
 }
 
 static int16_t region_rect(struct cwindow *w, uint32_t region, int16_t out[4]);
@@ -1317,7 +1341,7 @@ void carbon_dump_windows(void)
         fprintf(stderr, "carbon window %08x class %u visible %d scalable %d content %d,%d-%d,%d structure %d,%d-%d,%d ns %ld\n",
                 w->ref, w->window_class, w->visible, w->scalable, content[1], content[0], content[3], content[2],
                 structure[1], structure[0], structure[3], structure[2], (long)[w->ns windowNumber]);
-        if (w->visible && w->root_view) log_view(w, w->root_view, 1, 1);
+        if (w->visible && w->root_view) log_view(w, w->root_view, 1, VIEWS_DUMP);
     }
     fflush(stderr);
 }
