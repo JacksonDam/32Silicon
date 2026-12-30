@@ -957,8 +957,9 @@ __attribute__((noinline)) static void heap_check_call(void)
 {
     static int calls;
     char what[600];
-    if (__atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED) % heap_check_every || gheap_check(what, sizeof(what))) return;
-    heap_check_every = 0;
+    int every = __atomic_load_n(&heap_check_every, __ATOMIC_RELAXED);
+    if (!every || __atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED) % every || gheap_check(what, sizeof(what))) return;
+    if (!__atomic_exchange_n(&heap_check_every, 0, __ATOMIC_RELAXED)) return;
     s32_warn("%s", what);
     if (gheap_damage_hook) gheap_damage_hook(what);
 }
