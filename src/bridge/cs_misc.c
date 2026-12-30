@@ -195,6 +195,20 @@ static OSStatus flip_trampoline(OSType domain, OSType type, SInt16 id, void *dat
     return err;
 }
 
+int s32_flipped_by_program(uint32_t type, int16_t id, void *data, uint32_t length, int native)
+{
+    CoreEndianFlipProc proc = NULL;
+    void *refcon = NULL;
+    if (CoreEndianGetFlipper(kCoreEndianResourceManagerDomain, type, &proc, &refcon) || proc != flip_trampoline) return 0;
+    flip_trampoline(kCoreEndianResourceManagerDomain, type, id, data, length, native != 0, refcon);
+    return 1;
+}
+
+void s32_flip_as_macos(uint32_t type, int16_t id, void *data, uint32_t length, int native)
+{
+    CoreEndianFlipData(kCoreEndianResourceManagerDomain, type, id, data, length, native != 0);
+}
+
 BRIDGE(b_host_flipper)
 {
     const char *name = bridge_current_name(c);

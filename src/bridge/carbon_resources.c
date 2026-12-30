@@ -503,85 +503,86 @@ static void flip_styl(uint8_t *p, uint32_t length, int big)
     swap16_at(p, 0);
 }
 
-static void flip_direction(uint32_t type, uint8_t *p, uint32_t length, int big)
+/* 0 for a type that is not converted here */
+static int flip_direction(uint32_t type, uint8_t *p, uint32_t length, int big)
 {
     switch (type) {
     case 'CURS':
         if (length >= 68) swap_words(p, 64, 2);
-        return;
+        return 1;
     case 'crsr':
         if (length >= 96) swap_words(p, 84, 2);
-        return;
+        return 1;
     case 'acur': {
-        if (length < 4) return;
+        if (length < 4) return 1;
         uint32_t n = read16_in(p, 0, big);
-        if (4 + 4 * n > length) return;
+        if (4 + 4 * n > length) return 1;
         swap16_at(p, 0);
         for (uint32_t k = 0; k < n; ++k) swap16_at(p, 4 + 4 * k);
-        return;
+        return 1;
     }
     case 'cicn':
         flip_cicn(p, length, big);
-        return;
+        return 1;
     case 'pltt': {
-        if (length < 16) return;
+        if (length < 16) return 1;
         uint32_t n = read16_in(p, 0, big);
-        if (16 + 16 * n > length) return;
+        if (16 + 16 * n > length) return 1;
         swap16_at(p, 0);
         swap32_at(p, 2);
         swap16_at(p, 6);
         swap32_at(p, 8);
         swap_words(p, 16, (int)(8 * n));
-        return;
+        return 1;
     }
     case 'mctb': {
-        if (length < 2) return;
+        if (length < 2) return 1;
         uint32_t n = read16_in(p, 0, big);
-        if (2 + 30 * n > length) return;
+        if (2 + 30 * n > length) return 1;
         swap_words(p, 0, (int)(1 + 15 * n));
-        return;
+        return 1;
     }
     case 'utxt':
         swap_words(p, 0, (int)(length / 2));
-        return;
+        return 1;
     case 'vers':
-        if (length < 6) return;
+        if (length < 6) return 1;
         swap32_at(p, 0);
         swap16_at(p, 4);
-        return;
+        return 1;
     case 'FREF':
-        if (length < 6) return;
+        if (length < 6) return 1;
         swap32_at(p, 0);
         swap16_at(p, 4);
-        return;
+        return 1;
     case 'BNDL':
         flip_bndl(p, length, big);
-        return;
+        return 1;
     case 'SIZE':
-        if (length < 10) return;
+        if (length < 10) return 1;
         swap16_at(p, 0);
         swap32_at(p, 2);
         swap32_at(p, 6);
-        return;
+        return 1;
     case 'RECT':
         if (length >= 8) swap_words(p, 0, 4);
-        return;
+        return 1;
     case 'nrct': {
-        if (length < 2) return;
+        if (length < 2) return 1;
         uint32_t n = read16_in(p, 0, big);
         if (2 + 8 * n <= length) swap_words(p, 0, (int)(1 + 4 * n));
-        return;
+        return 1;
     }
     case 'STR#':
         if (length >= 2) swap16_at(p, 0);
-        return;
+        return 1;
     case 'WIND': {
-        if (length < 19 || 19 + p[18] > length) return;
+        if (length < 19 || 19 + p[18] > length) return 1;
         uint32_t pos = positioning_at(p, length, 18);
         swap_words(p, 0, 5);
         swap32_at(p, 14);
         if (pos) swap16_at(p, pos);
-        return;
+        return 1;
     }
     case 'clut':
     case 'wctb':
@@ -589,81 +590,81 @@ static void flip_direction(uint32_t type, uint8_t *p, uint32_t length, int big)
     case 'actb':
     case 'cctb':
         flip_color_table(p, length, 0, big);
-        return;
+        return 1;
     case 'CNTL':
-        if (length < 23) return;
+        if (length < 23) return 1;
         swap_words(p, 0, 5);
         swap_words(p, 12, 3);
         swap32_at(p, 18);
-        return;
+        return 1;
     case 'MENU':
-        if (length < 15) return;
+        if (length < 15) return 1;
         swap_words(p, 0, 5);
         swap32_at(p, 10);
-        return;
+        return 1;
     case 'MBAR': {
-        if (length < 2) return;
+        if (length < 2) return 1;
         uint32_t n = read16_in(p, 0, big);
-        if (2 + 2 * n > length) return;
+        if (2 + 2 * n > length) return 1;
         swap_words(p, 0, (int)n + 1);
-        return;
+        return 1;
     }
     case 'xmnu':
         flip_xmnu(p, length, big);
-        return;
+        return 1;
     case 'DLOG': {
-        if (length < 21 || 21 + p[20] > length) return;
+        if (length < 21 || 21 + p[20] > length) return 1;
         uint32_t pos = positioning_at(p, length, 20);
         swap_words(p, 0, 5);
         swap32_at(p, 14);
         swap16_at(p, 18);
         if (pos) swap16_at(p, pos);
-        return;
+        return 1;
     }
     case 'ALRT':
-        if (length < 12) return;
+        if (length < 12) return 1;
         swap_words(p, 0, 5);
         if (length >= 14) swap16_at(p, 12);
-        return;
+        return 1;
     case 'DITL':
         flip_ditl(p, length, big);
-        return;
+        return 1;
     case 'dlgx':
-        if (length < 6) return;
+        if (length < 6) return 1;
         swap16_at(p, 0);
         swap32_at(p, 2);
-        return;
+        return 1;
     case 'alrx':
-        if (length < 10) return;
+        if (length < 10) return 1;
         swap16_at(p, 0);
         swap32_at(p, 2);
         swap32_at(p, 6);
-        return;
+        return 1;
     case 'ictb':
         flip_ictb(p, length, big);
-        return;
+        return 1;
     case 'dftb':
         flip_dftb(p, length, big);
-        return;
+        return 1;
     case 'styl':
         flip_styl(p, length, big);
-        return;
+        return 1;
     case 'open': {
-        if (length < 8) return;
+        if (length < 8) return 1;
         uint32_t n = read16_in(p, 6, big);
-        if (8 + 4 * n > length) return;
+        if (8 + 4 * n > length) return 1;
         swap32_at(p, 0);
         swap_words(p, 4, 2);
         for (uint32_t k = 0; k < n; ++k) swap32_at(p, 8 + 4 * k);
-        return;
+        return 1;
     }
     case 'ldes':
-        if (length < 17) return;
+        if (length < 17) return 1;
         swap_words(p, 0, 5);
         swap16_at(p, 14);
-        return;
+        return 1;
     case 'tab#': {
-        if (length < 4) return;
+        if (length < 4) return 1;
         uint32_t version = read16_in(p, 0, big), count = read16_in(p, 2, big), at = 4;
         if (version == 0) {
             uint32_t *ids = calloc(count ? count : 1, sizeof(*ids));
@@ -676,14 +677,14 @@ static void flip_direction(uint32_t type, uint8_t *p, uint32_t length, int big)
             if (n == count)
                 for (uint32_t k = 0; k < n; ++k) swap16_at(p, ids[k]);
             free(ids);
-            if (n != count) return;
+            if (n != count) return 1;
         }
         swap16_at(p, 0);
         swap16_at(p, 2);
-        return;
+        return 1;
     }
     default:
-        return;
+        return 0;
     }
 }
 
@@ -796,24 +797,23 @@ static void flip_snd(uint8_t *p, uint32_t length, int to_native)
     }
 }
 
-static void flip(uint32_t type, uint8_t *p, uint32_t length)
+/* A flipper of the program goes first; the types that are not converted above are left to macOS. */
+static void convert(uint32_t type, int16_t id, uint8_t *p, uint32_t length, int native)
 {
-    flip_direction(type, p, length, 1);
-    if (type == 'snd ') flip_snd(p, length, 1);
+    if (s32_flipped_by_program(type, id, p, length, native)) return;
+    if (type == 'snd ') flip_snd(p, length, !native);
+    else if (!flip_direction(type, p, length, !native)) s32_flip_as_macos(type, id, p, length, native);
 }
 
-static void unflip(uint32_t type, uint8_t *p, uint32_t length)
-{
-    flip_direction(type, p, length, 0);
-    if (type == 'snd ') flip_snd(p, length, 0);
-}
+static void flip(uint32_t type, int16_t id, uint8_t *p, uint32_t length) { convert(type, id, p, length, 0); }
+static void unflip(uint32_t type, int16_t id, uint8_t *p, uint32_t length) { convert(type, id, p, length, 1); }
 
 static int fill_handle(struct rmap *m, struct rentry *e, uint32_t master)
 {
     uint32_t block = gmalloc(e->length ? e->length : 1);
     if (!block) return 0;
     memcpy(g2h(block), m->bytes + e->offset, e->length);
-    flip(e->type, g2h(block), e->length);
+    flip(e->type, e->id, g2h(block), e->length);
     gw32(master, block);
     gw32(master + 4, e->length);
     if (e->attrs & RES_LOCKED) s32_handle_set_state(master, HANDLE_LOCKED);
@@ -891,7 +891,7 @@ uint8_t *s32_resource_stored(uint32_t type, int16_t id, uint32_t *size)
         *size = loaded ? gr32(e->handle + 4) : e->length;
         bytes = malloc(*size ? *size : 1);
         memcpy(bytes, loaded ? (uint8_t *)g2h(gr32(e->handle)) : m->bytes + e->offset, *size);
-        if (loaded) unflip(type, bytes, *size);
+        if (loaded) unflip(type, id, bytes, *size);
     }
     pthread_mutex_unlock(&lock);
     return bytes;
@@ -995,7 +995,7 @@ static int16_t write_map(struct rmap *m)
             uint32_t length = stored_length(e);
             if (e->changed && e->handle && gr32(e->handle)) {
                 memcpy(data + 4, g2h(gr32(e->handle)), length);
-                unflip(e->type, data + 4, length);
+                unflip(e->type, e->id, data + 4, length);
             } else {
                 memcpy(data + 4, m->bytes + e->offset, length < e->length ? length : e->length);
             }

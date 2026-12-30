@@ -128,6 +128,8 @@ int16_t s32_application_resource_file(void);
 uint32_t carbon_get_resource_loaded(uint32_t type, int16_t id);
 void s32_res_error_set(int16_t err);
 void s32_resource_handle_gone(uint32_t handle);
+int s32_flipped_by_program(uint32_t type, int16_t id, void *data, uint32_t length, int native); /* 0 if it installed no CoreEndian flipper */
+void s32_flip_as_macos(uint32_t type, int16_t id, void *data, uint32_t length, int native);
 uint8_t *s32_resource_stored(uint32_t type, int16_t id, uint32_t *size);
 int64_t s32_local_from_unix(int64_t t);
 int64_t s32_unix_from_local(int64_t local);
