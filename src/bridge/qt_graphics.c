@@ -254,6 +254,14 @@ static uint8_t *read_dataref(uint32_t ref, uint32_t type, size_t *size, char *pa
         *size = bytes ? n : 0;
         return bytes;
     }
+    if (type == PointerDataHandlerSubType) {
+        uint32_t record = ref && gr32(ref) && s32_handle_size(ref) >= 8 ? gr32(ref) : 0;
+        uint32_t n = record && gr32(record) ? gr32(record + 4) : 0;
+        uint8_t *bytes = n ? malloc(n) : NULL;
+        if (bytes) memcpy(bytes, g2h(gr32(record)), n);
+        *size = bytes ? n : 0;
+        return bytes;
+    }
     if (!qt_dataref_path(ref, type, path, room)) return NULL;
     return read_file(path, size);
 }

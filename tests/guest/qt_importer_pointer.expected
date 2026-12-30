@@ -1,0 +1,8 @@
+enter 0
+found 0, importer 1
+  bounds 0 0,0,2,4, description 0 4 x 2 depth 24
+  draw 0 15,20,200 75,20,170 135,20,140 195,20,110 15,120,200 75,120,170 135,120,140 195,120,110
+  reference 0 same 1 type 1
+chosen 0, importer 1
+  bounds 0 0,0,2,4, description 0 4 x 2 depth 24
+  draw 0 15,20,200 75,20,170 135,20,140 195,20,110 15,120,200 75,120,170 135,120,140 195,120,110
