@@ -1144,8 +1144,7 @@ void translator::instruction(const std::string &word)
         jump(op);
         return;
     }
-    if (op == "RFL" || op == "RCC" || op == "SSG" || op == "X2D" ||
-        op == "ARA" || !op.compare(0, 2, "PK") || !op.compare(0, 2, "UP"))
+    if (op == "RFL" || op == "X2D" || op == "ARA" || !op.compare(0, 2, "PK") || !op.compare(0, 2, "UP"))
         fail("unsupported instruction " + op);
 
     std::string mask;
@@ -1218,6 +1217,8 @@ void translator::instruction(const std::string &word)
         else if (op == "POW") need(2), value = "vec4(mgl_pow(" + a + ".x, " + b + ".x))";
         else if (op == "RCP" && word == "RCP") need(1), value = "vec4(mgl_rcp(" + a + ".x))";
         else if (op == "RCP") need(1), value = "vec4(1.0 / " + a + ".x)";
+        else if (op == "RCC") need(1), value = "vec4(mgl_rcc(" + a + ".x))";
+        else if (op == "SSG") need(1), value = "sign(" + a + ")";
         else if (op == "RSQ" && word == "RSQ") need(1), value = "vec4(inversesqrt(max(abs(" + a + ".x), 1e-20)))";
         else if (op == "RSQ") need(1), value = "vec4(inversesqrt(abs(" + a + ".x)))";
         else if (op == "SGE") need(2), value = "vec4(greaterThanEqual(" + a + ", " + b + "))";
@@ -1317,6 +1318,7 @@ std::string translator::run(mgl_arb_info *info)
     for (const std::string &g : globals_)
         if (!g.compare(0, 10, "attribute ")) out += g + "\n";
     out += "float mgl_rcp(float x)\n{\n    return (x < 0.0 ? -1.0 : 1.0) / max(abs(x), 1e-20);\n}\n";
+    out += "float mgl_rcc(float x)\n{\n    return (x < 0.0 ? -1.0 : 1.0) * clamp(1.0 / max(abs(x), 1e-30), 5.42101e-20, 1.884467e19);\n}\n";
     out += "float mgl_pow(float x, float y)\n{\n    return x == 0.0 ? 0.0 : pow(x, y);\n}\n";
     out += "vec4 mgl_lit(vec4 s)\n{\n    float x = max(s.x, 0.0), y = max(s.y, 0.0), w = clamp(s.w, -127.9961, 127.9961);\n"
            "    return vec4(1.0, x, x > 0.0 ? exp2(w * log2(max(y, 1e-37))) : 0.0, 1.0);\n}\n";
