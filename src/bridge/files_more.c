@@ -2,6 +2,7 @@
 #include "directories.h"
 #include "gabi.h"
 #include "handles.h"
+#include "shown_folder.h"
 #include "../loader/loader.h"
 #include "../log.h"
 
@@ -339,7 +340,7 @@ static void statx(struct gcall *c, int kind)
     filesec_t fs;
     if (!with_filesec(c, 2, &fs)) return;
     struct stat s;
-    int r = !fs ? (kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? lstat(AS(c, 0), &s) : stat(AS(c, 0), &s))
+    int r = !fs ? (kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(AS(c, 0), &s) : stat(AS(c, 0), &s))
             : kind == 2 ? fstatx_np((int)A(c, 0), &s, fs)
             : kind == 1 ? lstatx_np(AS(c, 0), &s, fs)
                         : statx_np(AS(c, 0), &s, fs);

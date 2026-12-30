@@ -254,7 +254,7 @@ static const char *ref_path(uint32_t ref)
     uint64_t inode = gr64(ref + 12);
     struct stat st;
     char now[PATH_MAX], clean[PATH_MAX];
-    if (!path || !inode || lstat(path, &st) == 0 || errno != ENOENT) return path;
+    if (!path || !inode || s32_lstat(path, &st) == 0 || errno != ENOENT) return path;
     if (!path_of_inode(gr32(ref + 8), inode, now, sizeof(now))) return path;
     s32_canonical(now, clean, sizeof(clean));
     s32_node_moved(path, clean);
@@ -281,7 +281,7 @@ void s32_fsref_store_exact(uint32_t ref, const char *path)
     memset(g2h(ref), 0, 80);
     gw32(ref, FSREF_MAGIC);
     gw32(ref + 4, s32_node_id(path));
-    if (lstat(path, &st) != 0) return;
+    if (s32_lstat(path, &st) != 0) return;
     gw32(ref + 8, (uint32_t)st.st_dev);
     gw64(ref + 12, st.st_ino);
 }
@@ -348,7 +348,7 @@ BRIDGE(b_FSRefMakePath)
         R32(c, s32_bad_fsref(A(c, 0)));
         return;
     }
-    if (lstat(path, &st) != 0) {
+    if (s32_lstat(path, &st) != 0) {
         R32(c, (uint32_t)errno_to_oserr(errno));
         return;
     }
@@ -450,7 +450,7 @@ BRIDGE(b_FSCreateDirectoryUnicode)
 int16_t s32_delete_path(const char *path, int busy_check)
 {
     struct stat st;
-    if (lstat(path, &st) != 0) return fnfErr;
+    if (s32_lstat(path, &st) != 0) return fnfErr;
     if (busy_check && !S_ISDIR(st.st_mode) && s32_node_open_forks(s32_node_id(path))) return fBsyErr;
     int r = S_ISDIR(st.st_mode) ? rmdir(path) : unlink(path);
     if (r && errno == EPERM && s32_is_locked(&st)) return fLckdErr;
@@ -1162,7 +1162,7 @@ BRIDGE(b_FSFlushFork)
 int s32_rename(const char *from, const char *to)
 {
     struct stat a, b;
-    if (lstat(to, &b) == 0 && (lstat(from, &a) != 0 || a.st_ino != b.st_ino || a.st_dev != b.st_dev)) {
+    if (s32_lstat(to, &b) == 0 && (s32_lstat(from, &a) != 0 || a.st_ino != b.st_ino || a.st_dev != b.st_dev)) {
         errno = EEXIST;
         return -1;
     }
@@ -1186,7 +1186,7 @@ BRIDGE(b_FSRenameUnicode)
         R32(c, path ? (uint32_t)paramErr : s32_bad_fsref(A(c, 0)));
         return;
     }
-    if (lstat(path, &st) == 0 && s32_is_locked(&st)) {
+    if (s32_lstat(path, &st) == 0 && s32_is_locked(&st)) {
         R32(c, (uint32_t)fLckdErr);
         return;
     }

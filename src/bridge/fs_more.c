@@ -98,7 +98,7 @@ static int32_t move_object(uint32_t ref, uint32_t dir, uint32_t out)
         if (out) s32_fsref_store(out, target);
         return noErr;
     }
-    if (lstat(target, &st) == 0) return dupFNErr;
+    if (s32_lstat(target, &st) == 0) return dupFNErr;
     if (s32_rename(from, target) != 0) return s32_errno_oserr(errno);
     if (out) s32_fsref_store(out, target);
     return noErr;
@@ -308,7 +308,7 @@ BRIDGE(b_FSPathMakeRefWithOptions)
     struct stat st;
     if (!path || !A(c, 2)) FAIL(c, paramErr);
     int follow = !(A(c, 1) & kFSPathMakeRefDoNotFollowLeafSymlink);
-    if ((follow ? stat(path, &st) : lstat(path, &st)) != 0) FAIL(c, fnfErr);
+    if ((follow ? stat(path, &st) : s32_lstat(path, &st)) != 0) FAIL(c, fnfErr);
     char canonical[PATH_MAX];
     if (follow) {
         if (!realpath(path, canonical)) FAIL(c, fnfErr);
@@ -329,7 +329,7 @@ BRIDGE(b_FSIsFSRefValid)
 {
     char path[PATH_MAX];
     struct stat st;
-    R32(c, copy_path(A(c, 0), path, sizeof(path)) && lstat(path, &st) == 0);
+    R32(c, copy_path(A(c, 0), path, sizeof(path)) && s32_lstat(path, &st) == 0);
 }
 
 BRIDGE(b_FSResolveNodeID)
@@ -338,7 +338,7 @@ BRIDGE(b_FSResolveNodeID)
     if (!A(c, 2)) FAIL(c, paramErr);
     const char *path = A(c, 1) == S32_ROOT_ID ? "/" : s32_node_path(A(c, 1));
     struct stat st;
-    if (!path || lstat(path, &st) != 0) FAIL(c, fnfErr);
+    if (!path || s32_lstat(path, &st) != 0) FAIL(c, fnfErr);
     s32_fsref_store(A(c, 2), path);
     R32(c, noErr);
 }
@@ -384,7 +384,7 @@ BRIDGE(b_FSReplaceObject)
     uint32_t flags = A(c, 5);
     if (!copy_path(A(c, 0), orig, sizeof(orig)) || !copy_path(A(c, 1), repl, sizeof(repl)))
         FAIL(c, s32_bad_fsref(A(c, 0) && A(c, 1)));
-    if (lstat(orig, &so) != 0 || lstat(repl, &sr) != 0) FAIL(c, fnfErr);
+    if (s32_lstat(orig, &so) != 0 || s32_lstat(repl, &sr) != 0) FAIL(c, fnfErr);
     s32_parent_path(orig, parent, sizeof(parent));
     cf_name(A(c, 2), name, sizeof(name), s32_base_name(orig));
     s32_join(dest, sizeof(dest), parent, name);
@@ -406,7 +406,7 @@ BRIDGE(b_FSReplaceObject)
         }
     }
     if (s32_rename(repl, dest) != 0) FAIL(c, s32_errno_oserr(errno));
-    if (strcmp(dest, orig) && !(flags & kFSReplaceObjectSaveOriginalAsABackup) && lstat(orig, &so) == 0)
+    if (strcmp(dest, orig) && !(flags & kFSReplaceObjectSaveOriginalAsABackup) && s32_lstat(orig, &so) == 0)
         removefile(orig, NULL, REMOVEFILE_RECURSIVE);
     if (A(c, 6)) s32_fsref_store(A(c, 6), dest);
     R32(c, noErr);
@@ -474,7 +474,7 @@ BRIDGE(b_FSCatalogSearch)
         }
         if (e->fts_level == 0 || e->fts_info == FTS_DP || e->fts_info == FTS_DNR || e->fts_info == FTS_ERR) continue;
         struct stat st;
-        if (lstat(e->fts_path, &st) != 0) continue;
+        if (s32_lstat(e->fts_path, &st) != 0) continue;
         int match = name_matches(e->fts_path, bits, wanted, name_length);
         if (match && (bits & fsSBFlAttrib) && info1 && info2) {
             uint16_t flags = S_ISDIR(st.st_mode) ? kFSNodeIsDirectoryMask : 0, mask = gr16(info2);

@@ -1648,7 +1648,9 @@ BRIDGE(b_symlink) { fail_errno(c, symlink(AS(c, 0), AS(c, 1))); }
 BRIDGE(b_link) { fail_errno(c, link(AS(c, 0), AS(c, 1))); }
 BRIDGE(b_readlink)
 {
-    ssize_t r = readlink(AS(c, 0), AP(c, 1), A(c, 2));
+    ssize_t r = -1;
+    if (s32_is_shown_folder(AS(c, 0))) errno = EINVAL;
+    else r = readlink(AS(c, 0), AP(c, 1), A(c, 2));
     if (r < 0) guest_set_errno(errno);
     R32(c, (uint32_t)r);
 }
@@ -1862,10 +1864,10 @@ void s32_stat_out(uint32_t address, const struct stat *s, int wide)
     }
 
 STAT_BRIDGE(b_stat, stat(s32_system_file(AS(c, 0)), &s), stat_out)
-STAT_BRIDGE(b_lstat, lstat(s32_system_file(AS(c, 0)), &s), stat_out)
+STAT_BRIDGE(b_lstat, s32_lstat(s32_system_file(AS(c, 0)), &s), stat_out)
 STAT_BRIDGE(b_fstat, fstat((int)A(c, 0), &s), stat_out)
 STAT_BRIDGE(b_stat64, stat(s32_system_file(AS(c, 0)), &s), stat64_out)
-STAT_BRIDGE(b_lstat64, lstat(s32_system_file(AS(c, 0)), &s), stat64_out)
+STAT_BRIDGE(b_lstat64, s32_lstat(s32_system_file(AS(c, 0)), &s), stat64_out)
 STAT_BRIDGE(b_fstat64, fstat((int)A(c, 0), &s), stat64_out)
 
 static void stat_at(struct gcall *c, void (*out)(uint32_t, const struct stat *))
@@ -1883,7 +1885,7 @@ static int statx_call(struct gcall *c, int kind)
     struct stat s;
     int r;
     if (!A(c, 2)) {
-        r = kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? lstat(AS(c, 0), &s) : stat(AS(c, 0), &s);
+        r = kind == 2 ? fstat((int)A(c, 0), &s) : kind == 1 ? s32_lstat(AS(c, 0), &s) : stat(AS(c, 0), &s);
     } else {
         filesec_t fsec = handle_host(A(c, 2));
         if (!fsec) {

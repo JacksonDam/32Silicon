@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "carbon_files.h"
 #include "directories.h"
+#include "shown_folder.h"
 #include "../log.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -152,7 +153,7 @@ static int demangle(const char *directory, const uint8_t *mac, size_t length, ch
     char parent[PATH_MAX];
     s32_parent_path(found, parent, sizeof(parent));
     struct stat st;
-    if (strcmp(parent, directory) || lstat(found, &st) != 0) return 0;
+    if (strcmp(parent, directory) || s32_lstat(found, &st) != 0) return 0;
     uint8_t name[S32_MAC_NAME_MAX + 1];
     s32_mac_name(found, name);
     if (name[0] != length || memcmp(name + 1, mac, length)) return 0;
@@ -163,7 +164,7 @@ static int demangle(const char *directory, const uint8_t *mac, size_t length, ch
 static void canonical_leaf(const char *path, char *out, size_t size)
 {
     struct stat st;
-    if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
+    if (s32_lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
         char parent[PATH_MAX], clean[PATH_MAX];
         s32_parent_path(path, parent, sizeof(parent));
         s32_canonical(parent, clean, sizeof(clean));
@@ -234,7 +235,7 @@ int16_t s32_resolve(int16_t vref, int32_t dir, const uint8_t *name, char *out, s
         if (!host_component(text + i, j - i, host, sizeof(host))) return bdNamErr;
         s32_join(next, sizeof(next), current, host);
         struct stat st;
-        if (lstat(next, &st) == 0 || demangle(current, text + i, j - i, next, sizeof(next))) {
+        if (s32_lstat(next, &st) == 0 || demangle(current, text + i, j - i, next, sizeof(next))) {
             int last = j >= length || j + 1 >= length;
             if (last) canonical_leaf(next, current, sizeof(current));
             else s32_canonical(next, current, sizeof(current));
@@ -313,7 +314,7 @@ BRIDGE(b_FSMakeFSSpec)
 static int16_t spec_existing(uint32_t spec, char *path, size_t size, struct stat *st)
 {
     int16_t err = s32_spec_path(spec, path, size);
-    if (!err && stat(path, st) != 0 && lstat(path, st) != 0) err = fnfErr;
+    if (!err && stat(path, st) != 0 && s32_lstat(path, st) != 0) err = fnfErr;
     return err;
 }
 
@@ -418,7 +419,7 @@ static int16_t rename_item(int16_t err, const char *path, uint32_t new_name)
     s32_parent_path(path, parent, sizeof(parent));
     s32_join(target, sizeof(target), parent, host);
     struct stat st;
-    if (lstat(path, &st) == 0 && s32_is_locked(&st)) return fLckdErr;
+    if (s32_lstat(path, &st) == 0 && s32_is_locked(&st)) return fLckdErr;
     if (s32_rename(path, target) != 0) return s32_errno_oserr(errno);
     return noErr;
 }
@@ -452,7 +453,7 @@ static int16_t move_item(int16_t err, const char *path, int16_t dest_err, const 
         return badMovErr;
     char target[PATH_MAX];
     s32_join(target, sizeof(target), destination, s32_base_name(path));
-    if (lstat(path, &st) == 0 && s32_is_locked(&st)) return fLckdErr;
+    if (s32_lstat(path, &st) == 0 && s32_is_locked(&st)) return fLckdErr;
     if (s32_rename(path, target) != 0) return s32_errno_oserr(errno);
     return noErr;
 }
@@ -756,7 +757,7 @@ static int16_t pb_get_cat_info(uint32_t pb)
     char path[PATH_MAX];
     int16_t err = pb_target(pb, index, 0, path, sizeof(path));
     struct stat st;
-    if (!err && stat(path, &st) != 0 && lstat(path, &st) != 0) err = fnfErr;
+    if (!err && stat(path, &st) != 0 && s32_lstat(path, &st) != 0) err = fnfErr;
     if (err) return err == nsvErr || err == dirNFErr ? fnfErr : err;
     if (index != 0) store_mac_name(gr32(pb + 18), path);
     fill_cat_info(pb, path, &st);
@@ -1289,7 +1290,7 @@ BRIDGE(b_CatMove)
 static int16_t id_target(uint32_t pb, char *path, size_t size, struct stat *st)
 {
     int16_t err = s32_resolve_guest((int16_t)gr16(pb + 22), (int32_t)gr32(pb + 48), gr32(pb + 18), path, size);
-    if (!err && stat(path, st) != 0 && lstat(path, st) != 0) err = fnfErr;
+    if (!err && stat(path, st) != 0 && s32_lstat(path, st) != 0) err = fnfErr;
     if (!err && S_ISDIR(st->st_mode)) err = notAFileErr;
     return err;
 }
@@ -1320,7 +1321,7 @@ static int16_t pb_resolve_file_id_ref(uint32_t pb)
     char path[PATH_MAX];
     strlcpy(path, found, sizeof(path));
     struct stat st;
-    if (stat(path, &st) != 0 && lstat(path, &st) != 0) return fidNotFound;
+    if (stat(path, &st) != 0 && s32_lstat(path, &st) != 0) return fidNotFound;
     gw32(pb + 48, s32_parent_node(path));
     store_mac_name(gr32(pb + 18), path);
     return noErr;
@@ -1488,7 +1489,7 @@ static int16_t desktop_item(uint32_t pb, char *path, size_t size)
     if (err) return err;
     err = s32_resolve_guest(S32_VOLUME_REFNUM, (int32_t)gr32(pb + 48), gr32(pb + 18), path, size);
     struct stat st;
-    if (!err && lstat(path, &st) != 0) err = fnfErr;
+    if (!err && s32_lstat(path, &st) != 0) err = fnfErr;
     return err;
 }
 

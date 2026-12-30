@@ -71,6 +71,7 @@ FOLDERS = r'''// sdk: 10.6
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static void judge(const char *how, const char *name, int *bad)
@@ -78,6 +79,24 @@ static void judge(const char *how, const char *name, int *bad)
     if (!strpbrk(name, "./\\:")) return;
     ++*bad;
     printf("%s: \"%s\" is not allowed\n", how, name);
+}
+
+/* the way Qt 4 looks for links and aliases above its program */
+static void walk(const char *how, const char *path)
+{
+    char part[PATH_MAX], target[PATH_MAX];
+    int links = 0, aliases = 0, missing = 0;
+    for (const char *end = path; end; ) {
+        end = strchr(end + 1, '/');
+        snprintf(part, sizeof(part), "%.*s", end ? (int)(end - path) : (int)strlen(path), path);
+        struct stat st;
+        FSRef ref;
+        Boolean alias = 0, folder;
+        if (lstat(part, &st) || FSPathMakeRef((const UInt8 *)part, &ref, NULL) || FSIsAliasFile(&ref, &alias, &folder)) ++missing;
+        else if (S_ISLNK(st.st_mode) || readlink(part, target, sizeof(target)) >= 0) ++links;
+        aliases += alias != 0;
+    }
+    printf("%s: links %d, aliases %d, missing %d\n", how, links, aliases, missing);
 }
 
 int main(int argc, char **argv)
@@ -125,6 +144,8 @@ int main(int argc, char **argv)
     FSRef again;
     printf("same again %d\n", !FSPathMakeRef((const UInt8 *)argv[0], &up, NULL) && !FSPathMakeRef((const UInt8 *)path, &again, NULL) &&
                                !FSCompareFSRefs(&at, &again) && !strncmp(argv[0], path, strlen(path)));
+    walk("shown path", argv[0]);
+    walk("real path", argv[1]);
     return 0;
 }
 '''
@@ -151,7 +172,7 @@ def main():
         mac = bundle / 'Contents/MacOS'
         mac.mkdir(parents=True)
 
-        def check_export(name, executable, expected):
+        def check_export(name, executable, expected, *args):
             info = dict(CFBundlePackageType='APPL', CFBundleIdentifier='example.s32.helper', CFBundleName='Guest',
                         LSBackgroundOnly=True)
             if executable:
@@ -162,7 +183,7 @@ def main():
             if (root / 'Game').exists():
                 source = Path(shutil.move(bundle, root / 'Game'))
             run(TOOL, '--export', source, output)
-            actual = run(output / 'Contents/MacOS' / name)
+            actual = run(output / 'Contents/MacOS' / name, *args)
             if actual != expected:
                 raise SystemExit(f'{name} expected {expected!r}, got {actual!r}')
             print(f'{name} passed')
@@ -172,7 +193,9 @@ def main():
 
         compile_guest('folders', FOLDERS, mac / 'Driver')
         check_export('Halo export', 'Driver', 'Guest.app\nsame depth 1, bad names 0\nfound inside 0\n'
-                     'one path 1 1, no other app 1\nsame again 1\n')
+                     'one path 1 1, no other app 1\nsame again 1\n'
+                     'shown path: links 0, aliases 0, missing 0\nreal path: links 0, aliases 0, missing 0\n',
+                     root.resolve() / 'Halo export.app/Contents/SharedSupport/32Silicon/Guest/Guest.app')
 
         compile_guest('driver', DRIVER, mac / 'Driver')
         compile_guest('helper', HELPER, root / 'i386')

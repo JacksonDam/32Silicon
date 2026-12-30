@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "carbon_files.h"
 #include "handles.h"
+#include "shown_folder.h"
 #include "../log.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -207,7 +208,7 @@ static int foreign_resolve(const uint8_t *r, uint32_t size, char *out, size_t ro
 static int exists(const char *path)
 {
     struct stat st;
-    return path && path[0] && lstat(path, &st) == 0;
+    return path && path[0] && s32_lstat(path, &st) == 0;
 }
 
 static void relative_candidate(const struct record *r, const char *from, char *candidate, size_t size)
@@ -564,7 +565,7 @@ BRIDGE(b_GetAliasInfo)
 static int is_alias_file(const char *path, int *directory)
 {
     struct stat st;
-    if (lstat(path, &st) != 0) return -1;
+    if (s32_lstat(path, &st) != 0) return -1;
     if (S_ISLNK(st.st_mode)) return 1;
     *directory = S_ISDIR(st.st_mode);
     if (*directory) return 0;
@@ -637,7 +638,7 @@ static int16_t resolve_file(char *path, size_t size, int chains, int *directory,
         char target[PATH_MAX];
         struct stat st;
         int16_t err = noErr;
-        if (lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
+        if (s32_lstat(path, &st) == 0 && S_ISLNK(st.st_mode)) {
             if (!realpath(path, target) || stat(target, &st) != 0) return fnfErr;
             *directory = S_ISDIR(st.st_mode);
         } else {
@@ -710,7 +711,7 @@ static int filter_rejects(uint32_t filter, uint32_t data, const char *path, int 
         args[0] = ref;
     } else {
         struct stat st;
-        if (stat(path, &st) == 0 || lstat(path, &st) == 0) s32_fill_cat_info(pb, path, &st);
+        if (stat(path, &st) == 0 || s32_lstat(path, &st) == 0) s32_fill_cat_info(pb, path, &st);
         uint8_t mac[S32_MAC_NAME_MAX + 1];
         s32_mac_name(path, mac);
         memcpy(g2h(name), mac, (size_t)mac[0] + 1);
