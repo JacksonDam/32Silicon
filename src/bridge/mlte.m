@@ -2209,7 +2209,7 @@ static void handler_entry(struct gcall *c)
     case 'wind': {
         if (kind == 2) {
             txn_draw(t, 0, 1, 1, NULL);
-            r = noErr;
+            if (t->whole_window && !t->framed) r = noErr; /* beside text in a frame the program draws the rest */
         } else if (kind == 37) {
             double h = 0, v = 0;
             struct cwindow *w = carbon_window(t->window);

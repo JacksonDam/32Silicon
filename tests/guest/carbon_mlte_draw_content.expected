@@ -1,0 +1,20 @@
+no text
+  create 0
+  draw 0, the program's turn 1, where the text is: red, beside it: red
+  click beside the text 0, the program's turn 1
+  draw without the text 0, the program's turn 1
+text in a frame
+  create 0
+  draw 0, the program's turn 1, where the text is: red, beside it: red
+  click beside the text 0, the program's turn 1
+  draw without the text 0, the program's turn 1
+text in the whole window
+  create 0
+  draw 0, the program's turn 0, where the text is: white, beside it: white
+  click beside the text 0, the program's turn 0
+  draw without the text 0, the program's turn 1
+text attached later
+  create 0
+  draw 0, the program's turn 1, where the text is: red, beside it: red
+  click beside the text 0, the program's turn 1
+  draw without the text 0, the program's turn 1
