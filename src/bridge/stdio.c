@@ -282,6 +282,7 @@ BRIDGE(b_fsetpos)
     FILE *f = FP(c, 0);
     R32(c, f ? (uint32_t)fseeko(f, (off_t)gr64(A(c, 1)), SEEK_SET) : (uint32_t)-1);
 }
+BRIDGE(b_sinit) { (void)c; }
 BRIDGE(b_srget)
 {
     FILE *f = FP(c, 0);
@@ -949,6 +950,7 @@ static const struct bridge_def defs[] = {
     BFN("_setlinebuf", b_setlinebuf),
     BFN("_fgetpos", b_fgetpos),
     BFN("_fsetpos", b_fsetpos),
+    BFN("___sinit", b_sinit),
     BFN("___srget", b_srget),
     BFN("___swbuf", b_swbuf),
     BFN("_getline", b_getline),
