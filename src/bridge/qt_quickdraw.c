@@ -2181,9 +2181,27 @@ void qd_paint_region(uint32_t port, const struct qrgn *shape, uint32_t pixpat, i
     uint32_t fg_raw = drawn_pixel(&dst, x.fg), bg_raw = drawn_pixel(&dst, x.bg);
     struct xrun xr;
     int custom = xrun_begin(&xr, port, &dst);
+    int copy = !invert && !custom && (mode == QD_SRC_COPY || mode == QD_PAT_COPY) && row_format(dst.format);
+    uint32_t opaque = x.cbits == 8 ? 0xff000000u : 0;
+    uint32_t *line = copy ? malloc(sizeof(uint32_t) * (size_t)(area.box[3] - area.box[1] + 1)) : NULL;
     for (int at = 0; at < area.len; at += 3 + 2 * area.data[at + 2]) {
         for (int k = 0; k < area.data[at + 2]; ++k) {
             int left = area.data[at + 3 + 2 * k], right = area.data[at + 4 + 2 * k];
+            if (line) {
+                int n = right - left, period = pat.type == 1 ? pat.width : 8, rows = pat.type == 1 ? pat.height : 8;
+                for (int v = area.data[at], held = -1; v < area.data[at + 1]; ++v) {
+                    int row = (v + pat.origin[1]) & (rows - 1);
+                    if (row != held) {
+                        for (int i = 0; i < n && i < period; ++i)
+                            line[i] = opaque | (pat.type ? pattern_pixel(&pat, &dst, left + i, v)
+                                                         : pattern_bit(&pat, left + i, v) ? fg_raw : bg_raw);
+                        for (int i = period; i < n; ++i) line[i] = line[i - period];
+                        held = row;
+                    }
+                    row_store(&dst, left - dst.bounds[1], v - dst.bounds[0], n, line);
+                }
+                continue;
+            }
             for (int v = area.data[at]; v < area.data[at + 1]; ++v) {
                 int dy = v - dst.bounds[0];
                 if (custom) xrun_row(&xr, v, left, right - left);
@@ -2227,6 +2245,7 @@ void qd_paint_region(uint32_t port, const struct qrgn *shape, uint32_t pixpat, i
             }
         }
     }
+    free(line);
     if (custom) xrun_end(&xr);
     qt_port_drawn(port, area.box);
     qrgn_free(&area);
