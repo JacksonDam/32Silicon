@@ -1,8 +1,9 @@
 // sdk: 10.6
 // framework: AppKit
 // A class that passes performSelector:withObject: on to super gets its method called, and what no class has goes the
-// usual way through forwardInvocation:. A nib sets an outlet that has no method.
+// usual way through forwardInvocation:, also when an instance variable has the name. A nib sets an outlet that has no method.
 #import <AppKit/AppKit.h>
+#include <objc/runtime.h>
 #include <stdio.h>
 
 @interface Base : NSObject
@@ -13,7 +14,8 @@
 @end
 
 @interface Keeper : Base {
-    id first, second, third;
+@public
+    id first, second, third, fifth;
 }
 @end
 
@@ -28,7 +30,7 @@
 - (id)performSelector:(SEL)sel withObject:(id)value withObject:(id)more { return [super performSelector:sel withObject:value withObject:more]; }
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)sel
 {
-    if (sel == @selector(setFourth:)) return [NSMethodSignature signatureWithObjCTypes:"v@:@"];
+    if (sel == @selector(setFourth:) || sel == @selector(setFifth:)) return [NSMethodSignature signatureWithObjCTypes:"v@:@"];
     return [super methodSignatureForSelector:sel];
 }
 - (void)forwardInvocation:(NSInvocation *)invocation
@@ -65,6 +67,18 @@ int main(void)
     } @catch (NSException *e) {
         printf("%s\n", [[e name] UTF8String]);
     }
+    [k performSelector:@selector(setFifth:) withObject:@"five"];
+    [(id)k setFifth:@"direct"];
+    printf("the variable is %s\n", k->fifth ? "set" : "left alone");
+    @try {
+        [(id)k setThird:@"direct"];
+    } @catch (NSException *e) {
+        printf("%s\n", [[e name] UTF8String]);
+    }
+    printf("a method %d %d, a signature %d\n", class_respondsToSelector([Keeper class], @selector(setThird:)),
+           class_getInstanceMethod([Keeper class], @selector(setThird:)) != NULL, [k methodSignatureForSelector:@selector(setThird:)] != nil);
+    [k setValue:@"by its key" forKey:@"third"];
+    printf("%s\n", [k->third UTF8String]);
     Window *w = [[Window alloc] initWithWindow:nil];
     printf("responds %d\n", [w respondsToSelector:@selector(setDrawer:)]);
     [w performSelector:@selector(setDrawer:) withObject:@"drawer"];

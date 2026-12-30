@@ -4,6 +4,12 @@ nothing given
 a and b
 forwarded setFourth: four
 NSInvalidArgumentException
+forwarded setFifth: five
+forwarded setFifth: direct
+the variable is left alone
+NSInvalidArgumentException
+a method 0 0, a signature 0
+by its key
 responds 1
 setDrawer: drawer
 setDrawer: from a nib

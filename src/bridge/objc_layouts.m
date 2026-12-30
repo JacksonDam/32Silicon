@@ -197,6 +197,7 @@ static void signature_type(NSMethodSignature *signature, int index, char *out, s
 
 static NSMethodSignature *method_signature(id self, Class cls, SEL sel, SEL ask)
 {
+    if (s32_outlet_setter(self, cls, sel)) return nil;
     char *guest = objc_method_types_for_signature(self, cls, sel);
     Method method = class_getInstanceMethod(cls, sel);
     NSMethodSignature *signature = nil;

@@ -1304,6 +1304,7 @@ static uint32_t method_for(uint32_t cls, uint32_t gsel)
     if (!host) return 0;
     struct gmethod *m = objc_host_method(host, gsel);
     if (m) return m->entry;
+    if (s32_outlet_setter((id)host, host, sel_host(gsel))) return 0;
     return host_method_mirror(host, class_getInstanceMethod(host, sel_host(gsel)), gsel);
 }
 

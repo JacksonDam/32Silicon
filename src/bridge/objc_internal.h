@@ -226,6 +226,7 @@ int types_compatible(const char *host, const char *guest);
 char *objc_method_types_for_signature(id self, Class cls, SEL sel);
 char *objc_callable_types(const char *types);
 IMP objc_native_imp(id self, SEL sel);
+int s32_outlet_setter(id target, Class cls, SEL sel);
 void objc_code_values(id coder, uint32_t args, int decode);
 void objc_layouts_register(void);
 void cocoa_functions_register(void);

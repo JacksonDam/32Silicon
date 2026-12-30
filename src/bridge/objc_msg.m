@@ -51,6 +51,7 @@ enum {
     SP_CODE_VALUES,
     SP_PERFORM,
     SP_RESPONDS,
+    SP_OUTLET,
     SP_REDRAW,
     SP_DISPLAY,
     SP_UNCOVER,
@@ -1123,6 +1124,8 @@ static struct plan *plan_for(Class cls, SEL sel, id target)
     return plan_for_in(thread_cache(__atomic_load_n(&objc_cache_generation, __ATOMIC_ACQUIRE)), cls, sel, target);
 }
 
+static void shadow_outlet_setter(id self, SEL _cmd, id value);
+
 static struct plan *plan_lookup(Class cls, SEL sel, id target)
 {
     s32_rlock_lock(&objc_lock);
@@ -1154,6 +1157,7 @@ static struct plan *plan_lookup(Class cls, SEL sel, id target)
     if (!types) return NULL;
     struct plan *p = build_plan(cls, sel, types);
     if (!p) return NULL;
+    if (m && method_getImplementation(m) == (IMP)shadow_outlet_setter) p->special = SP_OUTLET;
     s32_rlock_lock(&objc_lock);
     if (!umap_get(&plans, (uintptr_t)cls, &inner)) {
         struct umap *created = calloc(1, sizeof(*created));
@@ -2350,7 +2354,25 @@ static void unrecognized(struct gcall *c, id target, SEL sel)
     }
 }
 
-static int outlet_setter(id target, Class cls, SEL sel);
+/* 1 if the program's class has no such method: the message went to forwardInvocation: or was refused */
+static int send_past_outlet_setter(struct gcall *c, id target, Class cls, SEL sel, uint32_t args)
+{
+    if (!s32_outlet_setter(target, cls, sel)) return 0;
+    uint32_t gself = 0;
+    id exception = nil;
+    if (!guest_method_for(target, @selector(methodSignatureForSelector:), &gself) &&
+        !guest_method_for(target, @selector(forwardingTargetForSelector:), &gself)) {
+        unrecognized(c, target, sel);
+        return 1;
+    }
+    @try {
+        ((void (*)(id, SEL, id))_objc_msgForward)(target, sel, objc_from_guest(gr32(args)));
+    } @catch (id e) {
+        exception = e;
+    }
+    if (exception) objc_throw_to_guest(c, exception);
+    return 1;
+}
 
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
@@ -2627,17 +2649,16 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
     }
     case SP_RESPONDS: {
         SEL asked = sel_host(gr32(args));
-        if (!asked || !outlet_setter(target, sel == @selector(respondsToSelector:) ? object_getClass(target) : (Class)target, asked)) return 0;
+        if (!asked || !s32_outlet_setter(target, sel == @selector(respondsToSelector:) ? object_getClass(target) : (Class)target, asked)) return 0;
         c->eax = 0;
         return 1;
     }
+    case SP_OUTLET:
+        return send_past_outlet_setter(c, target, start ? start : object_getClass(target), sel, args);
     case SP_PERFORM: {
         if (stret || p->nargs != p->special_arg + 1) return 0;
         SEL inner = sel_host(gr32(args));
-        if (inner && outlet_setter(target, object_getClass(target), inner)) {
-            unrecognized(c, target, inner);
-            return 1;
-        }
+        if (inner && send_past_outlet_setter(c, target, object_getClass(target), inner, args + 4)) return 1;
         struct plan *other = inner ? plan_for(object_getClass(target), inner, target) : NULL;
         int places = other && (other->special == SP_PLACE || other->special == SP_PLACE_ORDER);
         if (!other || (other->special && !places) || other->nargs != p->special_arg) return 0;
@@ -4080,7 +4101,7 @@ static void shadow_outlet_setter(id self, SEL _cmd, id value)
 }
 
 /* a class of the program without a setter seems to have one, for the host's nib loading and key-value coding only */
-static int outlet_setter(id target, Class cls, SEL sel)
+int s32_outlet_setter(id target, Class cls, SEL sel)
 {
     return target != connecting && class_getMethodImplementation(cls, sel) == (IMP)shadow_outlet_setter;
 }
