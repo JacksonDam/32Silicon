@@ -105,6 +105,12 @@ CGFloat is a 4-byte float on i386 and a double on the host; arrays are converted
 
 `CGImageGetDecode` returns a guest copy of the decode array, two floats per component (plus alpha), owned by the image and freed with it.
 
+### Images in a program's memory
+
+An image made with `CGDataProviderCreateWithData` shows what its memory holds whenever it is drawn, so a game can make one image of its picture and draw it after each change. AppKit may draw later, or after the program freed that memory. `image_data.m` therefore gives the host a copy, compares the rows to be drawn with the program's memory at each draw, and makes a new copy when they differ. Large pixels in the format and colour space of a bitmap context are drawn from the program's memory directly.
+
+Current macOS makes no image from a provider that is smaller than its image. Scrabble gives a size that counts pixels instead of bytes, so 32Silicon looks at the memory itself: what is there is shown, the rest stays empty.
+
 ### Callbacks
 
 - **Data consumers and providers.** `CGDataConsumerCreate`, `CGDataProviderCreateDirect` and `CGDataProviderCreateSequential` give the host a record holding the guest `info` and callbacks. Bytes the host hands over or asks for pass through a guest buffer of the requested size; `off_t` positions and skips are two words. A direct provider's `getBytePointer` returns guest memory, which the host reads in place. The release callback runs when the host releases the record.

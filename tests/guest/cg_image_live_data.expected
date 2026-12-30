@@ -18,6 +18,14 @@ a mask
 closed: 00000000
 open: ff000000
 filled through it: ff00ff00
+other byte order: 4 of 4 changes seen
+alpha last: 4 of 4 changes seen
+no alpha: 4 of 4 changes seen
+straight alpha: 4 of 4 changes seen
+another colour space: 4 of 4 changes seen
+24 bits: 4 of 4 changes seen
+15 bits: 4 of 4 changes seen
+gray: 4 of 4 changes seen
 a size of one byte per pixel
 empty: 00000000
 written: ff102030

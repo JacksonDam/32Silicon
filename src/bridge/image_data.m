@@ -6,7 +6,8 @@
 #include "image_data.h"
 
 /* An image made from a program's memory reads that memory whenever it is drawn, also what the program wrote there since.
-   The host gets a copy, for AppKit may draw later, or after the program freed the memory; a newer one when that changed. */
+   The host gets a copy, for AppKit may draw later, or after the program freed the memory, and a newer one when that changed.
+   Only pixels a bitmap context takes as they are come straight from there. */
 @interface S32ImageData : NSObject {
 @public
     uint32_t data;
@@ -15,6 +16,7 @@
     CGDataProviderRef given; /* kept by the image */
     const uint8_t *shown;    /* what the newest image shows */
     CGImageRef newest;       /* NULL while that is the image itself */
+    CGDataProviderRef live;  /* on the program's memory itself */
     CGImageRef whole, seen;  /* a part's image, and that one's newest when the part was cut out */
     CGRect part;
 }
@@ -24,6 +26,7 @@
 - (void)dealloc
 {
     CGImageRelease(newest);
+    CGDataProviderRelease(live);
     CGImageRelease(whole);
     CGImageRelease(seen);
     [super dealloc];
@@ -31,6 +34,7 @@
 @end
 
 static char key;
+enum { SMALL = 16 << 10 }; /* bytes that are compared sooner than another image is made */
 
 static S32ImageData *record_of(CGImageRef image) { return image ? objc_getAssociatedObject((id)image, &key) : nil; }
 
@@ -71,8 +75,13 @@ static CGImageRef cut_out(CGImageRef image, CGRect part)
 
 CGImageRef s32_image_part(CGImageRef whole, CGRect part)
 {
-    if (!record_of(whole)) return cut_out(whole, part);
-    CGImageRef seen = s32_image_now(whole, 0, SIZE_MAX), image = cut_out(seen, part);
+    S32ImageData *of = record_of(whole);
+    if (!of) return cut_out(whole, part);
+    CGImageRef seen;
+    @synchronized(of) {
+        seen = CGImageRetain(of->newest ? of->newest : whole);
+    }
+    CGImageRef image = cut_out(seen, part);
     if (image == seen) {
         CGImageRelease(image);
         image = CGImageRetain(whole);
@@ -102,6 +111,17 @@ static void free_bytes(void *info, const void *bytes, size_t size)
     free((void *)(uintptr_t)bytes);
 }
 
+static CGImageRef made_again(CGImageRef image, CGDataProviderRef provider)
+{
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image), depth = CGImageGetBitsPerComponent(image);
+    size_t pixel = CGImageGetBitsPerPixel(image), row = CGImageGetBytesPerRow(image);
+    const CGFloat *decode = CGImageGetDecode(image);
+    bool smooth = CGImageGetShouldInterpolate(image);
+    if (CGImageIsMask(image)) return CGImageMaskCreate(width, height, depth, pixel, row, provider, decode, smooth);
+    return CGImageCreate(width, height, depth, pixel, row, CGImageGetColorSpace(image), CGImageGetBitmapInfo(image), provider, decode,
+                         smooth, CGImageGetRenderingIntent(image));
+}
+
 static void read_again(S32ImageData *r, CGImageRef image, size_t readable)
 {
     uint8_t *bytes = malloc(r->span);
@@ -109,20 +129,18 @@ static void read_again(S32ImageData *r, CGImageRef image, size_t readable)
     memcpy(bytes, g2h(r->data), readable);
     memcpy(bytes + readable, r->shown + readable, r->span - readable);
     CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes, r->span, free_bytes);
-    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image), depth = CGImageGetBitsPerComponent(image);
-    size_t pixel = CGImageGetBitsPerPixel(image);
-    const CGFloat *decode = CGImageGetDecode(image);
-    bool smooth = CGImageGetShouldInterpolate(image);
-    CGImageRef made = CGImageIsMask(image)
-        ? CGImageMaskCreate(width, height, depth, pixel, r->row, provider, decode, smooth)
-        : CGImageCreate(width, height, depth, pixel, r->row, CGImageGetColorSpace(image), CGImageGetBitmapInfo(image), provider, decode,
-                        smooth, CGImageGetRenderingIntent(image));
+    CGImageRef made = made_again(image, provider);
     CGDataProviderRelease(provider);
     if (!made) return;
     CGImageRelease(r->newest);
     r->newest = made;
     r->shown = bytes;
 }
+
+/* Without such a function macOS copies the whole image each time it draws a part. */
+static void not_ours(void *info, const void *bytes, size_t size) { (void)info, (void)bytes, (void)size; }
+
+static BOOL still_there(S32ImageData *r) { return !r->block || gmalloc_size(r->data) == r->block; }
 
 CGImageRef s32_image_now(CGImageRef image, size_t first, size_t rows)
 {
@@ -144,12 +162,39 @@ CGImageRef s32_image_now(CGImageRef image, size_t first, size_t rows)
             } else {
                 CGImageRelease(now);
             }
-        } else if (!r->block || gmalloc_size(r->data) == r->block) {
+        } else if (still_there(r)) {
             size_t readable = s32_readable(r->data, r->span), from = first * r->row, to = MIN((first + rows) * r->row, readable);
             if (from < to && memcmp(r->shown + from, (uint8_t *)g2h(r->data) + from, to - from)) read_again(r, image, readable);
         }
         return CGImageRetain(r->newest ? r->newest : image);
     }
+}
+
+static BOOL taken_as_it_is(CGContextRef context, CGImageRef image)
+{
+    if (CGBitmapContextGetBitsPerPixel(context) != 32 || CGImageIsMask(image) || CGImageGetDecode(image)) return NO;
+    if (CGImageGetBitsPerPixel(image) != 32 || CGImageGetBitsPerComponent(image) != 8) return NO;
+    if (CGImageGetBitmapInfo(image) != (kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host)) return NO;
+    CGColorSpaceRef space = CGBitmapContextGetColorSpace(context), pixels = CGImageGetColorSpace(image);
+    return space && pixels && CFEqual(space, pixels);
+}
+
+/* A new one each time: macOS may keep what it made of an image's pixels as long as there is the image. */
+static CGImageRef live_image(CGImageRef image)
+{
+    S32ImageData *r = record_of(image);
+    if (r && r->whole) {
+        CGImageRef whole = live_image(r->whole), made = cut_out(whole, r->part);
+        CGImageRelease(whole);
+        return made;
+    }
+    if (!r || r->span <= SMALL || !still_there(r) || s32_readable(r->data, r->span) < r->span)
+        return s32_image_now(image, 0, SIZE_MAX);
+    @synchronized(r) {
+        if (!r->live) r->live = CGDataProviderCreateWithData(NULL, g2h(r->data), r->span, not_ours);
+    }
+    CGImageRef made = made_again(image, r->live);
+    return made ? made : s32_image_now(image, 0, SIZE_MAX);
 }
 
 static void rows_drawn(CGContextRef context, CGRect r, CGImageRef image, size_t *first, size_t *rows)
@@ -176,8 +221,13 @@ void s32_draw_image(CGContextRef context, CGRect rect, CGImageRef image)
         return;
     }
     size_t first, rows;
-    rows_drawn(context, rect, image, &first, &rows);
-    CGImageRef now = s32_image_now(image, first, rows);
+    CGImageRef now;
+    if (taken_as_it_is(context, image)) {
+        now = live_image(image);
+    } else {
+        rows_drawn(context, rect, image, &first, &rows);
+        now = s32_image_now(image, first, rows);
+    }
     CGContextDrawImage(context, rect, now);
     CGImageRelease(now);
 }

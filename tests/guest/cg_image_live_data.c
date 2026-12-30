@@ -107,12 +107,56 @@ static void mask(void)
     free(bits);
 }
 
+/* Pixels that have to be converted for the context, in memory the program frees itself. */
+static void formats(void)
+{
+    static const struct {
+        const char *name;
+        int depth, pixel, space;
+        CGBitmapInfo info;
+    } formats[] = {
+        {"other byte order", 8, 32, 0, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Big},
+        {"alpha last", 8, 32, 0, kCGImageAlphaPremultipliedLast},
+        {"no alpha", 8, 32, 0, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Host},
+        {"straight alpha", 8, 32, 0, kCGImageAlphaFirst | kCGBitmapByteOrder32Host},
+        {"another colour space", 8, 32, 1, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host},
+        {"24 bits", 8, 24, 0, kCGImageAlphaNone},
+        {"15 bits", 5, 16, 0, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder16Host},
+        {"gray", 8, 8, 2, kCGImageAlphaNone},
+    };
+    static const unsigned char values[] = {0x11, 0xff, 0x33, 0xee};
+    CGColorSpaceRef spaces[] = {CGColorSpaceCreateDeviceRGB(), CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB), CGColorSpaceCreateDeviceGray()};
+    unsigned k, n;
+    for (k = 0; k < sizeof(formats) / sizeof(*formats); ++k) {
+        size_t row = W * formats[k].pixel / 8;
+        unsigned char *bytes = malloc(row * H);
+        CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, bytes, row * H, NULL);
+        CGImageRef image = CGImageCreate(W, H, formats[k].depth, formats[k].pixel, row, spaces[formats[k].space], formats[k].info, provider, NULL,
+                                         false, kCGRenderingIntentDefault);
+        CGContextRef context = CGBitmapContextCreate(out, W, H, 8, W * 4, spaces[0], kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        unsigned last = 0, seen = 0;
+        for (n = 0; n < sizeof(values); ++n) {
+            memset(bytes, values[n], row * H);
+            CGContextClearRect(context, CGRectMake(0, 0, W, H));
+            CGContextDrawImage(context, CGRectMake(0, 0, W, H), image);
+            seen += out[W * 20 + 20] != last;
+            last = out[W * 20 + 20];
+        }
+        printf("%s: %u of 4 changes seen\n", formats[k].name, seen);
+        CGContextRelease(context);
+        CGImageRelease(image);
+        CGDataProviderRelease(provider);
+        free(bytes);
+    }
+    for (k = 0; k < 3; ++k) CGColorSpaceRelease(spaces[k]);
+}
+
 int main(void)
 {
-    setbuf(stdout, NULL);
     check("the whole size", W * H * 4);
     parts();
     mask();
+    formats();
 #ifdef __i386__
     check("a size of one byte per pixel", W * H);
 #endif
