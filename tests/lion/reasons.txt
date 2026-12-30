@@ -286,7 +286,7 @@ carbon_core_math64: removed ^(SInt64ToLongDouble|UInt64ToLongDouble|LongDoubleTo
 cs_misc: removed ^(relation|dec2numl|num2decl)
 cocoa_memory: better ^ copy 10,20,30,255 
 cocoa_game_values: version ^no copy same 1 1 seen Fixed copy same 0
-cocoa_exceptions: version ^(constant (character|substring)|from|to|remove (at|range|nil key)|exchange|dictionary nil (value|key)|change constant dictionary|set nil object|data replace|task no path|invocation index|signature nil|menu (item|insert)|color space|index past): 
+cocoa_exceptions: version ^(from|to|remove (at|range|nil key)|exchange|dictionary nil (value|key)|change constant dictionary|set nil object|data replace|task no path|invocation index|signature nil|menu (item|insert)|color space|index past): 
 cocoa_exceptions: better ^(remove last|menu nil): nothing
 # missing functions: the system library
 macho_swap: better ^ppc_float_state_t

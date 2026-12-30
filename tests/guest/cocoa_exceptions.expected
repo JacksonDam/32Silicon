@@ -1,8 +1,8 @@
 character: NSRangeException: -[__NSCFString characterAtIndex:]: Range or index out of bounds
-constant character: NSRangeException: -[__NSCFString characterAtIndex:]: Range or index out of bounds
+constant character: NSRangeException: -[__NSCFConstantString characterAtIndex:]: Range or index out of bounds
 mutable character: NSRangeException: -[__NSCFString characterAtIndex:]: Range or index out of bounds
 substring: NSRangeException: -[__NSCFString substringWithRange:]: Range or index out of bounds
-constant substring: NSRangeException: -[__NSCFString substringWithRange:]: Range or index out of bounds
+constant substring: NSRangeException: -[__NSCFConstantString substringWithRange:]: Range or index out of bounds
 from: NSRangeException: *** -[__NSCFString substringFromIndex:]: Index 100 out of bounds; string length 9
 to: NSRangeException: *** -[__NSCFString substringToIndex:]: Index 100 out of bounds; string length 9
 range of: NSInvalidArgumentException: *** -[__NSCFString rangeOfString:options:range:locale:]: nil argument

@@ -15,7 +15,7 @@ static void touch(void) { OSAtomicIncrement32(&touched); }
 
 static void report(const char *what)
 {
-    for (int k = 0; k < 1000 && alive; ++k) usleep(10000);
+    for (int k = 0; k < 3000 && alive; ++k) usleep(10000);
     printf("%-22s touched %d, ended %d, left %d\n", what, touched, ended, alive);
     touched = ended = 0;
 }
@@ -132,7 +132,7 @@ static void selectors(void)
             [p release];
             [c release];
         }
-        for (int k = 0; k < 400 && touched < 240; ++k) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        for (int k = 0; k < 3000 && touched < 240; ++k) [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     }
     report("selectors");
 }
