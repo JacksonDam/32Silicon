@@ -37,8 +37,8 @@ int ctl_text_font_id(struct hiobject *v, int fallback)
     }
 }
 
-void ctl_draw_text(struct hiobject *v, CGContextRef cg, CFStringRef text, CGRect box, int hflush, int vflush, int font,
-                   int truncate)
+static void draw_text(struct hiobject *v, CGContextRef cg, CFStringRef text, CGRect box, int hflush, int vflush, int font,
+                      int truncate, int white)
 {
     if (!text || !CFStringGetLength(text)) return;
     HIThemeTextInfo info;
@@ -51,10 +51,20 @@ void ctl_draw_text(struct hiobject *v, CGContextRef cg, CFStringRef text, CGRect
     info.verticalFlushness = (HIThemeTextVerticalFlush)vflush;
     info.truncationPosition = truncate ? kHIThemeTextTruncationEnd : kHIThemeTextTruncationNone;
     info.truncationMaxLines = truncate ? 1 : 0;
-    CGColorRef color = ctl_text_color(v);
-    CGContextSetFillColorWithColor(cg, color);
-    CGColorRelease(color);
+    if (white) {
+        CGContextSetRGBFillColor(cg, 1, 1, 1, 1);
+    } else {
+        CGColorRef color = ctl_text_color(v);
+        CGContextSetFillColorWithColor(cg, color);
+        CGColorRelease(color);
+    }
     HIThemeDrawTextBox(text, &box, &info, cg, kHIThemeOrientationNormal);
+}
+
+void ctl_draw_text(struct hiobject *v, CGContextRef cg, CFStringRef text, CGRect box, int hflush, int vflush, int font,
+                   int truncate)
+{
+    draw_text(v, cg, text, box, hflush, vflush, font, truncate, 0);
 }
 
 int ctl_text_size(CFStringRef text, int font, double width, double *w, double *h, double *baseline)
@@ -81,6 +91,39 @@ static ThemeButtonValue button_value(int32_t value)
     return value == 1 ? kThemeButtonOn : value == 2 ? kThemeButtonMixed : kThemeButtonOff;
 }
 
+/* The system draws the bodies of these buttons lower than their rectangles, where a control's clip cuts them off. */
+static double body_excess(ThemeButtonKind kind, double height)
+{
+    static float known[7][64];
+    int slot = kind == kThemePushButton ? 0 : kind == kThemePushButtonSmall ? 1 : kind == kThemePushButtonMini ? 2 :
+               kind == kThemePopupButton ? 3 : kind == kThemePopupButtonSmall ? 4 : kind == kThemePopupButtonMini ? 5 : -1;
+    int h = (int)height;
+    if (slot < 0 || h < 8 || h >= 64 || h != height) return 0;
+    if (known[slot][h]) return known[slot][h] - 1;
+    enum { SCALE = 2, WIDTH = 80, EDGE = 8 };
+    int rows = (h + 2 * EDGE) * SCALE, first = -1, last = -1;
+    uint8_t *alpha = calloc((size_t)rows, WIDTH * SCALE);
+    CGContextRef cg = CGBitmapContextCreate(alpha, WIDTH * SCALE, (size_t)rows, 8, WIDTH * SCALE, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    if (cg) {
+        CGContextTranslateCTM(cg, 0, rows);
+        CGContextScaleCTM(cg, SCALE, -SCALE);
+        HIThemeButtonDrawInfo info = {.version = 0, .state = kThemeStateActive, .kind = kind};
+        HIRect r = {{EDGE, EDGE}, {WIDTH - 2 * EDGE, h}};
+        HIThemeDrawButton(&r, &info, cg, kHIThemeOrientationNormal, NULL);
+        CGContextRelease(cg);
+        for (int y = 0; y < rows; ++y) {
+            if (alpha[y * WIDTH * SCALE + WIDTH * SCALE / 2] < 0xf0) continue;
+            if (first < 0) first = y;
+            last = y;
+        }
+    }
+    free(alpha);
+    double above = (double)first / SCALE - EDGE, below = (double)(last + 1) / SCALE - EDGE - h;
+    double excess = first < 0 || below <= 0 || above <= 0 ? 0 : below < above ? below : above;
+    known[slot][h] = (float)excess + 1;
+    return excess;
+}
+
 void ctl_draw_button(struct hiobject *v, CGContextRef cg, CGRect r, ThemeButtonKind kind, int32_t value, uint32_t adornment,
                      CFStringRef title, int font, CGRect *label_out)
 {
@@ -91,15 +134,17 @@ void ctl_draw_button(struct hiobject *v, CGContextRef cg, CGRect r, ThemeButtonK
     info.kind = kind;
     info.value = button_value(value);
     info.adornment = adornment;
-    HIRect label = r;
-    HIThemeDrawButton(&r, &info, cg, kHIThemeOrientationNormal, &label);
+    HIRect label = r, body = CGRectOffset(r, 0, -body_excess(kind, r.size.height));
+    HIThemeDrawButton(&body, &info, cg, kHIThemeOrientationNormal, &label);
+    label.origin.y += r.origin.y - body.origin.y;
     if (label_out) *label_out = label;
     if (title) {
-        int center = kind == kThemePushButton || kind == kThemePushButtonSmall || kind == kThemePushButtonMini ||
-                     kind == kThemeBevelButton || kind == kThemeSmallBevelButton || kind == kThemeRoundedBevelButton ||
+        int push = kind == kThemePushButton || kind == kThemePushButtonSmall || kind == kThemePushButtonMini;
+        int center = push || kind == kThemeBevelButton || kind == kThemeSmallBevelButton || kind == kThemeRoundedBevelButton ||
                      kind == kThemeRoundButton;
-        ctl_draw_text(v, cg, title, label, center ? kHIThemeTextHorizontalFlushCenter : kHIThemeTextHorizontalFlushLeft,
-                      kHIThemeTextVerticalFlushCenter, font, 1);
+        int blue = push && adornment & kThemeAdornmentDefault && (info.state == kThemeStateActive || info.state == kThemeStatePressed);
+        draw_text(v, cg, title, label, center ? kHIThemeTextHorizontalFlushCenter : kHIThemeTextHorizontalFlushLeft,
+                  kHIThemeTextVerticalFlushCenter, font, 1, blue);
     }
 }
 
