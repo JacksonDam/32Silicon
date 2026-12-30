@@ -46,6 +46,7 @@ int main(void)
     err = BeginFullScreen(&state, GetMainDevice(), &w, &h, &full, NULL, fullScreenHideCursor | fullScreenCaptureDisplay);
     tell("not a mode", err, w, h);
     bounds("window", full);
+    printf("visible %d\n", IsWindowVisible(full));
     printf("captured %d\n", (int)CGDisplayIsCaptured(CGMainDisplayID()));
     tell("end", EndFullScreen(state, 0), w, h);
     printf("captured %d\n", (int)CGDisplayIsCaptured(CGMainDisplayID()));

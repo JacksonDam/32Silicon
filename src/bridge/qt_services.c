@@ -795,6 +795,8 @@ BRIDGE(b_BeginFullScreen)
             qt_toolbox("_SetWindowContentColor", set, 2);
             if (!erase) gfree(color);
             gw32(window_out, s.window);
+            qt_toolbox("_ShowWindow", &s.window, 1);
+            qt_toolbox("_SelectWindow", &s.window, 1);
         }
     }
     uint32_t block = gcalloc(1, sizeof(s));

@@ -5,6 +5,7 @@ shown again: 0,0 800x600
 end: err 0, 800x600, desktop
 not a mode: err 0, 800x600, display 800x600, device 800x600
 window: 0,0 800x600
+visible 1
 captured 1
 end: err 0, 800x600, desktop
 captured 0
