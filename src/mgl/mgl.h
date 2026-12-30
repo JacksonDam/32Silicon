@@ -522,6 +522,7 @@ struct mgl_ctx {
     int w_size[3];
     _Atomic uint32_t w_presents_done;
     uint32_t w_presents;
+    int32_t sh_alignment, sh_row_length, sh_skip_rows, sh_skip_pixels, sh_skip_images; /* how the program's pixels lie in its memory */
     uint32_t sh_uniform, sh_pack, sh_unpack, sh_copy_read, sh_copy_write, sh_texture;
     struct mgl_buffer *w_buffer; /* the last one looked up by name */
     uint32_t w_buffer_name;
@@ -645,6 +646,8 @@ void mgl_w_note_serial(uint32_t target, uint32_t pname, uint32_t value);
 void mgl_w_note_arrays(struct mgl_ctx *ctx);
 int mgl_w_pack_ok(void);
 int mgl_w_unpack_ok(uint32_t pointer);
+size_t mgl_w_texels(struct mgl_ctx *ctx, uint32_t w, uint32_t h, uint32_t format, uint32_t type, uint32_t pointer);
+void mgl_w_note_store(uint32_t pname, int32_t value);
 void mgl_w_note_vao(uint32_t name);
 int mgl_w_elements_ok(void);
 int mgl_w_array_ok(uint32_t index, uint32_t pointer);
