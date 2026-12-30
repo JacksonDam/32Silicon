@@ -683,7 +683,7 @@ uint32_t objc_to_guest(id object)
 {
     if ((uintptr_t)object < 0x100000000ull && !object_in_guest_heap((uintptr_t)object)) return (uint32_t)(uintptr_t)object;
     uint32_t g = identity_for_host(object);
-    if (g) return g;
+    if (g || (g = objc_block_to_guest(object))) return g;
     bypass_hooks = 1;
     int created = 0;
     g = handle_for_created(object, &created);
@@ -750,6 +750,7 @@ id objc_from_guest(uint32_t value)
     if (object) return object;
     object = objc_const_string(value);
     if (!object) object = (id)guest_protocol_host(value);
+    if (!object) object = objc_host_block(value);
     if (!object && value < 0x10000) object = (id)(uintptr_t)value;
     return object;
 }

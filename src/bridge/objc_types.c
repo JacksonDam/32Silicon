@@ -47,6 +47,19 @@ static const char *skip_offset(const char *t)
     return t;
 }
 
+/* the types a block takes, which newer compilers write behind it: @?<v@?@> */
+static const char *skip_block_types(const char *t)
+{
+    if (*t != '<') return t;
+    int depth = 0;
+    do {
+        if (*t == '<') ++depth;
+        else if (*t == '>') --depth;
+        ++t;
+    } while (*t && depth > 0);
+    return t;
+}
+
 const char *otype_next(const char *t)
 {
     t = otype_skip_qualifiers(t);
@@ -57,7 +70,7 @@ const char *otype_next(const char *t)
         return otype_next(t + 1);
     case '@':
         ++t;
-        if (*t == '?') return t + 1;
+        if (*t == '?') return skip_block_types(t + 1);
         if (*t == '"') return skip_quoted(t);
         return t;
     case '[':
@@ -619,8 +632,12 @@ static const char *synth(const char *t, int top, int wide, int dbl, struct out *
         return synth(t + 1, top, wide, dbl, o);
     case '@':
         put(o, *t++);
-        if (*t == '?') put(o, *t++);
-        else if (*t == '"') t = copy_quoted(t, o);
+        if (*t == '?') {
+            put(o, *t++);
+            t = skip_block_types(t);
+        } else if (*t == '"') {
+            t = copy_quoted(t, o);
+        }
         return t;
     case '[':
         put(o, *t++);
@@ -711,8 +728,12 @@ static const char *widen(const char *t, int geometry, struct out *o)
         return widen(t, 0, o);
     case '@':
         put(o, *t++);
-        if (*t == '?') put(o, *t++);
-        else if (*t == '"') t = copy_quoted(t, o);
+        if (*t == '?') {
+            put(o, *t++);
+            t = skip_block_types(t);
+        } else if (*t == '"') {
+            t = copy_quoted(t, o);
+        }
         return t;
     case '{': case '(': {
         char close = c == '{' ? '}' : ')';

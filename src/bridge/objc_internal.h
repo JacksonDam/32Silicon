@@ -193,6 +193,9 @@ id objc_old_exception(id exception);
 id objc_full_screen_content_view(id window);
 id objc_lost_content_view(id window);
 
+id objc_host_block(uint32_t value);
+uint32_t objc_block_to_guest(id object);
+
 int otype_pair_differs(const char *htype, const char *gtype);
 const char *otype_skip_qualifiers(const char *type);
 const char *otype_next(const char *type);

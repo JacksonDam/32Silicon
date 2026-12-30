@@ -1,0 +1,9 @@
+sum 5
+four 7 8 9 10
+half 3.50
+big 3298534883328
+text A TEXT, 6 letters
+range 2 4
+twice 21
+raised Tired
+refused NSInvalidArgumentException

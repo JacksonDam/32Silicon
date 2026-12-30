@@ -1280,7 +1280,6 @@ int objc_guest_owns(uint32_t value)
 @interface S32GuestBlock : NSObject {
 @public
     uint32_t block;
-    char *signature;
 }
 @end
 
@@ -1288,91 +1287,345 @@ int objc_guest_owns(uint32_t value)
 - (void)dealloc
 {
     if (block && block_symbols[4]) cpu_call(block_symbols[4], &block, 1);
-    free(signature);
     [super dealloc];
 }
 @end
 
-static uintptr_t call_guest_block(S32GuestBlock *holder, const uintptr_t *in)
+/* A block's signature gives the types of what it takes. Both ways of calling need them: this Mac calls a program's
+   block through a closure of libffi that has them, and a program calls one of this Mac's through a bridge. */
+enum { BLOCK_ARGS = 24, BLOCK_WORDS = 96 };
+enum { BLOCK_RET_WORD, BLOCK_RET_VOID, BLOCK_RET_FLOAT, BLOCK_RET_MEMORY, BLOCK_RET_SMALL };
+
+struct block_shape {
+    ffi_cif cif;
+    void *code;                                         /* the closure */
+    uint32_t descriptor;                                /* for a program */
+    int count;                                          /* 0 is the result, 1 the block */
+    int result;
+    char *guest[BLOCK_ARGS], *host[BLOCK_ARGS];
+    char *gpointee[BLOCK_ARGS], *hpointee[BLOCK_ARGS]; /* of a pointer whose target has to be converted */
+    uint32_t gpointee_size[BLOCK_ARGS], hpointee_size[BLOCK_ARGS];
+    uint32_t offset[BLOCK_ARGS], bytes;
+    uint8_t maybe_wide[BLOCK_ARGS];                     /* an integer that may be a long here */
+};
+
+struct host_block_head {
+    void *isa;
+    int flags, reserved;
+    void *invoke, *descriptor;
+    S32GuestBlock *holder;
+};
+
+struct __attribute__((packed, aligned(4))) guest_block_head {
+    uint32_t isa, flags, reserved, invoke, descriptor;
+    uint64_t host, shape;
+};
+
+static struct smap guest_shapes, host_shapes;
+static struct umap shape_codes;
+static void *plain_invoke;
+static uint32_t host_block_invoke, host_block_invoke_memory;
+
+static ffi_type *ffi_for(const char **types);
+static void block_called(ffi_cif *cif, void *ret, void **args, void *data);
+
+static struct block_shape *make_shape(const char *signature, int from_guest)
 {
-    uint32_t words[16] = {holder->block};
-    unsigned count = 1;
-    const char *parts[16];
-    int n = holder->signature ? otype_method_args(holder->signature, parts, 16) : 0;
-    char host[256];
-    uint32_t temps[6] = {0};
-    void *targets[6] = {0};
-    char pointees[6][256];
-    if (n >= 2) {
-        uint32_t offset = 0;
-        for (int i = 2; i < n && i - 2 < 6; ++i) {
-            char guest[256];
-            otype_copy(parts[i], guest, sizeof(guest));
-            otype_host_from_guest(guest, host, sizeof(host));
-            const char *g = otype_skip_qualifiers(guest);
-            void *pointer = (void *)in[i - 2];
-            uint32_t pointee_size = *g == '^' ? otype_size(g + 1, 1, NULL) : 0;
-            if (*g == '*' && pointer && !h_in_guest(pointer)) {
-                size_t length = strnlen(pointer, 65535) + 1;
-                temps[i - 2] = gcalloc(1, (uint32_t)length);
-                memcpy(g2h(temps[i - 2]), pointer, length);
-                targets[i - 2] = pointer;
-                snprintf(pointees[i - 2], sizeof(pointees[i - 2]), "[%zuc]", length);
-                memcpy((uint8_t *)&words[1] + offset, &temps[i - 2], 4);
-            } else if (pointee_size && pointer && !h_in_guest(pointer)) {
-                const char *h = otype_skip_qualifiers(host);
-                otype_copy(g + 1, pointees[i - 2], sizeof(pointees[i - 2]));
-                temps[i - 2] = gcalloc(1, pointee_size + 8);
-                targets[i - 2] = pointer;
-                otype_h2g(h + 1, pointer, pointees[i - 2], g2h(temps[i - 2]));
-                memcpy((uint8_t *)&words[1] + offset, &temps[i - 2], 4);
-            } else {
-                otype_h2g(host, &in[i - 2], guest, (uint8_t *)&words[1] + offset);
+    const char *parts[BLOCK_ARGS + 1];
+    const int n = otype_method_args(signature, parts, BLOCK_ARGS + 1);
+    if (n < 2 || n > BLOCK_ARGS) return NULL;
+    struct block_shape *s = calloc(1, sizeof(*s));
+    ffi_type **list = calloc((size_t)n, sizeof(*list)), *result = NULL;
+    s->count = n;
+#if defined(__arm64__)
+    int registers = 8;
+#else
+    int registers = 6;
+#endif
+    for (int i = 0; i < n; ++i) {
+        const size_t room = strlen(parts[i]) * 2 + 64;
+        char *given = malloc(room), *other = malloc(room);
+        otype_copy(otype_skip_qualifiers(parts[i]), given, room);
+        if (from_guest) otype_host_from_guest(given, other, room);
+        else otype_synthesize_guest(given, 0, 1, other, room); /* an integer of 64 bits is an NSInteger more often than not */
+        s->guest[i] = from_guest ? given : other;
+        s->host[i] = from_guest ? other : given;
+        const char *at = s->host[i], kind = *s->host[i];
+        ffi_type *type = kind == '[' ? &ffi_type_pointer : ffi_for(&at);
+        const uint32_t size = type == &ffi_type_void ? 0 : otype_size(s->host[i], 0, NULL);
+        if (!type) goto unknown;
+        if (!i) {
+            result = type;
+            s->result = kind == 'v' ? BLOCK_RET_VOID : kind == 'f' || kind == 'd' || kind == 'D' ? BLOCK_RET_FLOAT : BLOCK_RET_WORD;
+            if (from_guest && strchr("il", kind)) result = &ffi_type_sint64; /* an NSComparisonResult is a long here */
+            if (kind == '{') {
+                const uint32_t g = otype_size(s->guest[0], 1, NULL);
+                s->result = g == 1 || g == 2 || g == 4 || g == 8 ? BLOCK_RET_SMALL : BLOCK_RET_MEMORY;
             }
-            offset += (otype_size(guest, 1, NULL) + 3) & ~3u;
+            continue;
         }
-        count = 1 + offset / 4;
-    } else {
-        for (int i = 0; i < 6; ++i) {
-            words[count++] = in[i] >= 0x100000000ull ? objc_to_guest((id)in[i]) : (uint32_t)in[i];
+        if (type->type == FFI_TYPE_STRUCT) registers -= size > 16 ? 1 : (int)(size + 7) / 8;
+        else if (type->type != FFI_TYPE_FLOAT && type->type != FFI_TYPE_DOUBLE) --registers;
+        if (from_guest && strchr("iIlL", kind) && registers >= 0) {
+            s->maybe_wide[i] = 1;
+            type = &ffi_type_uint64;
+        }
+        list[i - 1] = type;
+        s->offset[i] = s->bytes;
+        s->bytes += kind == '[' ? 4 : (otype_size(s->guest[i], 1, NULL) + 3) & ~3u;
+        if (kind == '^' && s->host[i][1] != 'v' && s->host[i][1] != '?') {
+            s->gpointee[i] = s->guest[i] + 1;
+            s->hpointee[i] = s->host[i] + 1;
+            s->gpointee_size[i] = otype_size(s->gpointee[i], 1, NULL);
+            s->hpointee_size[i] = otype_size(s->hpointee[i], 0, NULL);
         }
     }
-    uint64_t r = cpu_call(gr32(holder->block + 12), words, count);
-    for (int i = 0; i < 6; ++i) {
+    if (s->bytes > 4 * (BLOCK_WORDS - 2) || ffi_prep_cif(&s->cif, FFI_DEFAULT_ABI, (unsigned)n - 1, result, list) != FFI_OK) goto unknown;
+    if (from_guest) {
+        ffi_closure *closure = ffi_closure_alloc(sizeof(*closure), &s->code);
+        if (!closure || ffi_prep_closure_loc(closure, &s->cif, block_called, s, s->code) != FFI_OK) goto unknown;
+        umap_put(&shape_codes, (uintptr_t)s->code, 1);
+    }
+    return s;
+unknown:
+    free(list);
+    free(s);
+    return NULL;
+}
+
+static struct block_shape *shape_for(const char *signature, int from_guest)
+{
+    static char none;
+    struct smap *known = from_guest ? &guest_shapes : &host_shapes;
+    s32_rlock_lock(&objc_lock);
+    void *found = smap_get(known, signature);
+    if (!found) {
+        found = make_shape(signature, from_guest);
+        smap_put(known, signature, found ? found : &none);
+    }
+    s32_rlock_unlock(&objc_lock);
+    return found == &none ? NULL : found;
+}
+
+static void run_guest_block(const struct block_shape *s, uint32_t block, void **in, void *ret)
+{
+    uint32_t words[BLOCK_WORDS] = {0}, temps[BLOCK_ARGS] = {0}, hidden = 0;
+    unsigned first = 0;
+    if (s->result == BLOCK_RET_MEMORY) words[first++] = hidden = gcalloc(1, otype_size(s->guest[0], 1, NULL) + 16);
+    uint8_t *to = (uint8_t *)&words[first];
+    memcpy(to, &block, 4);
+    for (int i = 2; i < s->count; ++i) {
+        const void *value = in[i - 1];
+        void *pointer = NULL;
+        if (*s->host[i] == '^' || *s->host[i] == '*') memcpy(&pointer, value, sizeof(pointer));
+        if (pointer && !h_in_guest(pointer) && (*s->host[i] == '*' || s->gpointee_size[i])) {
+            if (*s->host[i] == '*') {
+                temps[i] = gstrdup(pointer);
+            } else {
+                temps[i] = gcalloc(1, s->gpointee_size[i] + 8);
+                otype_h2g(s->hpointee[i], pointer, s->gpointee[i], g2h(temps[i]));
+            }
+            memcpy(to + s->offset[i], &temps[i], 4);
+        } else if (s->maybe_wide[i]) {
+            uint64_t wide;
+            memcpy(&wide, value, sizeof(wide));
+            const uint32_t narrow = wide == INT64_MAX ? INT32_MAX : (uint32_t)wide;
+            memcpy(to + s->offset[i], &narrow, 4);
+        } else {
+            otype_h2g(s->host[i], value, s->guest[i], to + s->offset[i]);
+        }
+    }
+    const uint32_t function = gr32(block + 12);
+    const unsigned count = first + s->bytes / 4;
+    uint64_t word = 0;
+    double number = 0;
+    if (s->result == BLOCK_RET_FLOAT) number = cpu_call_fp(function, words, count);
+    else word = cpu_call(function, words, count);
+    for (int i = 2; i < s->count; ++i) {
         if (!temps[i]) continue;
-        char widened[256];
-        otype_host_from_guest(pointees[i], widened, sizeof(widened));
-        otype_g2h(pointees[i], g2h(temps[i]), widened, targets[i]);
+        void *pointer;
+        memcpy(&pointer, in[i - 1], sizeof(pointer));
+        if (*s->host[i] == '^') {
+            otype_g2h(s->gpointee[i], g2h(temps[i]), s->hpointee[i], pointer);
+        } else {
+            /* text, or the BOOL that ends an enumeration */
+            const size_t length = strlen(pointer) + 1;
+            if (memcmp(pointer, g2h(temps[i]), length)) memcpy(pointer, g2h(temps[i]), length);
+        }
         gfree(temps[i]);
     }
-    if (n < 1) return (uintptr_t)(uint32_t)r;
-    char guest_ret[256];
-    otype_copy(parts[0], guest_ret, sizeof(guest_ret));
-    otype_host_from_guest(guest_ret, host, sizeof(host));
-    uint64_t out = 0;
-    if (otype_size(host, 0, NULL) <= 8) otype_g2h(guest_ret, &r, host, &out);
-    return (uintptr_t)host_word(host, &out);
+    switch (s->result) {
+    case BLOCK_RET_VOID: break;
+    case BLOCK_RET_FLOAT:
+        if (*s->host[0] == 'f') *(float *)ret = (float)number;
+        else if (*s->host[0] == 'd') *(double *)ret = number;
+        else *(long double *)ret = number;
+        break;
+    case BLOCK_RET_MEMORY: otype_g2h(s->guest[0], g2h(hidden), s->host[0], ret); break;
+    case BLOCK_RET_SMALL: otype_g2h(s->guest[0], &word, s->host[0], ret); break;
+    default: {
+        uint64_t out = 0;
+        otype_g2h(s->guest[0], &word, s->host[0], &out);
+        *(uint64_t *)ret = host_word(s->host[0], &out);
+    }
+    }
+    if (hidden) gfree(hidden);
+}
+
+static void block_called(ffi_cif *cif, void *ret, void **args, void *data)
+{
+    (void)cif;
+    run_guest_block(data, (*(struct host_block_head **)args[0])->holder->block, args, ret);
+}
+
+static uintptr_t call_plain_block(S32GuestBlock *holder, const uintptr_t *in)
+{
+    uint32_t words[7] = {holder->block};
+    for (int i = 0; i < 6; ++i) words[i + 1] = in[i] >= 0x100000000ull ? objc_to_guest((id)in[i]) : (uint32_t)in[i];
+    return (uint32_t)cpu_call(gr32(holder->block + 12), words, 7);
+}
+
+id objc_host_block(uint32_t value)
+{
+    if (!guest_block(value) || !block_symbols[3]) return nil;
+    const struct guest_block_head *head = g2h(value);
+    if (host_block_invoke && (head->invoke == host_block_invoke || head->invoke == host_block_invoke_memory))
+        return (id)(uintptr_t)head->host;
+    S32GuestBlock *holder = [[S32GuestBlock alloc] init];
+    holder->block = (uint32_t)cpu_call(block_symbols[3], &value, 1);
+    uint32_t flags = gr32(value + 4), descriptor = gr32(value + 16), signature = 0;
+    if ((flags & (1u << 30)) && descriptor) signature = gr32(descriptor + ((flags & (1u << 25)) ? 16 : 8));
+    const struct block_shape *shape = signature ? shape_for(g2h(signature), 1) : NULL;
+    uintptr_t (^wrapper)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t) =
+        ^uintptr_t(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5) {
+            const uintptr_t in[6] = {a0, a1, a2, a3, a4, a5};
+            return call_plain_block(holder, in);
+        };
+    id copy = [[wrapper copy] autorelease];
+    struct host_block_head *made = (struct host_block_head *)copy;
+    __atomic_store_n(&plain_invoke, made->invoke, __ATOMIC_RELEASE);
+    if (shape && made->holder == holder) made->invoke = shape->code;
+    [holder release];
+    return copy;
 }
 
 static id host_block(uint32_t value)
 {
-    if (!guest_block(value)) return objc_from_guest(value);
-    if (!block_symbols[3]) return nil;
-    S32GuestBlock *holder = [[S32GuestBlock alloc] init];
-    holder->block = (uint32_t)cpu_call(block_symbols[3], &value, 1);
-    uint32_t flags = gr32(value + 4), descriptor = gr32(value + 16);
-    if ((flags & (1u << 30)) && descriptor) {
-        uint32_t signature = gr32(descriptor + ((flags & (1u << 25)) ? 16 : 8));
-        if (signature) holder->signature = strdup(g2h(signature));
+    id block = objc_host_block(value);
+    return block ? block : objc_from_guest(value);
+}
+
+static void host_block_called(struct gcall *c, unsigned first)
+{
+    const struct guest_block_head *head = g2h(A(c, first));
+    const struct block_shape *s = (const struct block_shape *)(uintptr_t)head->shape;
+    id block = (id)(uintptr_t)head->host;
+    const uint8_t *from = (const uint8_t *)&c->args[first];
+    void *values[BLOCK_ARGS], *temps[BLOCK_ARGS] = {0};
+    uint64_t room[BLOCK_ARGS][2], *heap[BLOCK_ARGS] = {0};
+    values[0] = &block;
+    for (int i = 2; i < s->count; ++i) {
+        const uint32_t size = otype_size(s->host[i], 0, NULL);
+        values[i - 1] = size > sizeof(room[i]) ? (heap[i] = calloc(1, size)) : memset(room[i], 0, sizeof(room[i]));
+        uint32_t pointer = 0;
+        if (s->gpointee_size[i]) memcpy(&pointer, from + s->offset[i], 4);
+        if (pointer && (s->gpointee_size[i] != s->hpointee_size[i] || *otype_skip_qualifiers(s->hpointee[i]) == '@')) {
+            temps[i] = calloc(1, s->hpointee_size[i] + 16);
+            otype_g2h(s->gpointee[i], g2h(pointer), s->hpointee[i], temps[i]);
+            memcpy(values[i - 1], &temps[i], sizeof(temps[i]));
+        } else if (*s->host[i] == '^' || *s->host[i] == '*') {
+            memcpy(&pointer, from + s->offset[i], 4);
+            void *host = pointer ? g2h(pointer) : NULL;
+            memcpy(values[i - 1], &host, sizeof(host));
+        } else {
+            otype_g2h(s->guest[i], from + s->offset[i], s->host[i], values[i - 1]);
+        }
     }
-    uintptr_t (^wrapper)(uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t) =
-        ^uintptr_t(uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3, uintptr_t a4, uintptr_t a5) {
-            const uintptr_t in[6] = {a0, a1, a2, a3, a4, a5};
-            return call_guest_block(holder, in);
-        };
-    id copy = [[wrapper copy] autorelease];
-    [holder release];
-    return copy;
+    const uint32_t result_size = s->result == BLOCK_RET_VOID ? 0 : otype_size(s->host[0], 0, NULL);
+    void *result = calloc(1, result_size + 32);
+    ffi_call((ffi_cif *)&s->cif, FFI_FN(((struct host_block_head *)block)->invoke), result, values);
+    for (int i = 2; i < s->count; ++i) {
+        if (temps[i]) otype_h2g(s->hpointee[i], temps[i], s->gpointee[i], g2h(gr32(h2g(from) + s->offset[i])));
+        free(temps[i]);
+        free(heap[i]);
+    }
+    uint64_t word = 0;
+    switch (s->result) {
+    case BLOCK_RET_VOID: break;
+    case BLOCK_RET_FLOAT: RD(c, *s->host[0] == 'f' ? *(float *)result : *(double *)result); break;
+    case BLOCK_RET_MEMORY:
+        otype_h2g(s->host[0], result, s->guest[0], g2h(A(c, 0)));
+        c->eax = A(c, 0);
+        c->pop = 4;
+        break;
+    default:
+        otype_h2g(s->host[0], result, s->guest[0], &word);
+        c->eax = (uint32_t)word;
+        c->edx = (uint32_t)(word >> 32);
+        if (strchr("cs", *s->guest[0])) c->eax = *s->guest[0] == 'c' ? (uint32_t)(int8_t)word : (uint32_t)(int16_t)word;
+    }
+    free(result);
+}
+
+BRIDGE(b_host_block_invoke) { host_block_called(c, 0); }
+BRIDGE(b_host_block_invoke_memory) { host_block_called(c, 1); }
+BRIDGE(b_host_block_copy)
+{
+    struct guest_block_head *to = AP(c, 0);
+    to->host = (uintptr_t)Block_copy((void *)(uintptr_t)to->host);
+}
+BRIDGE(b_host_block_dispose) { Block_release((void *)(uintptr_t)((struct guest_block_head *)AP(c, 0))->host); }
+
+/* what a program gets for a block of this Mac's: its block where it was one of its, else one that calls the other */
+uint32_t objc_block_to_guest(id object)
+{
+    static Class kinds[3];
+    if (!kinds[2]) {
+        kinds[0] = objc_getClass("__NSGlobalBlock__");
+        kinds[1] = objc_getClass("__NSStackBlock__");
+        kinds[2] = objc_getClass("__NSMallocBlock__");
+    }
+    const Class kind = object_getClass(object);
+    if (kind != kinds[2] && kind != kinds[0] && kind != kinds[1]) return 0;
+    const struct host_block_head *head = (const struct host_block_head *)object;
+    uint64_t known;
+    s32_rlock_lock(&objc_lock);
+    const int ours = head->invoke == __atomic_load_n(&plain_invoke, __ATOMIC_ACQUIRE) || umap_get(&shape_codes, (uintptr_t)head->invoke, &known);
+    s32_rlock_unlock(&objc_lock);
+    if (ours) return head->holder->block;
+    if (!(head->flags & (1 << 30)) || !head->descriptor) return 0;
+    const char *signature = *(const char *const *)((const uint8_t *)head->descriptor + (head->flags & (1 << 25) ? 32 : 16));
+    struct block_shape *shape = signature ? shape_for(signature, 0) : NULL;
+    resolve_block_symbols();
+    if (!shape || !block_symbols[3]) return 0;
+    s32_rlock_lock(&objc_lock);
+    if (!host_block_invoke) {
+        host_block_invoke_memory = bridge_callback(b_host_block_invoke_memory, "block invoke");
+        host_block_invoke = bridge_callback(b_host_block_invoke, "block invoke");
+    }
+    if (!shape->descriptor) {
+        char types[1024] = "";
+        for (int i = 0; i < shape->count; ++i) {
+            char part[600];
+            if (i) snprintf(part, sizeof(part), "%s%u", shape->guest[i], shape->offset[i]);
+            else snprintf(part, sizeof(part), "%s%u", shape->guest[i], shape->bytes);
+            strlcat(types, part, sizeof(types));
+        }
+        const uint32_t layout[5] = {0, sizeof(struct guest_block_head), bridge_callback(b_host_block_copy, "block copy"),
+                                    bridge_callback(b_host_block_dispose, "block dispose"), gstrdup(types)};
+        shape->descriptor = gmemdup(layout, sizeof(layout));
+    }
+    s32_rlock_unlock(&objc_lock);
+    const int memory = shape->result == BLOCK_RET_MEMORY;
+    const struct guest_block_head made = {block_symbols[0], 1u << 25 | 1u << 30 | (memory ? 1u << 29 : 0), 0,
+                                          memory ? host_block_invoke_memory : host_block_invoke, shape->descriptor,
+                                          (uintptr_t)object, (uintptr_t)shape};
+    const uint32_t first = gmemdup(&made, sizeof(made));
+    S32GuestBlock *keeper = [[S32GuestBlock alloc] init];
+    keeper->block = (uint32_t)cpu_call(block_symbols[3], &first, 1);
+    gfree(first);
+    [keeper autorelease];
+    return keeper->block;
 }
 
 static uint32_t items_covered(const struct plan *p, const struct parg *a, uint32_t args, id target)
@@ -2297,6 +2550,31 @@ static id alert_class;
 
 __attribute__((constructor)) static void find_alert_class(void) { alert_class = (id)objc_getClass("NSAlert"); }
 
+/* An object without the method may name another that has it: the program goes on in that object's method, with the
+   same arguments, as if it had sent the message there. */
+static int send_on(struct gcall *c, id target, SEL sel, uint32_t gsel, unsigned base)
+{
+    id other = nil;
+    @try {
+        other = [target respondsToSelector:@selector(forwardingTargetForSelector:)] ? [target forwardingTargetForSelector:sel] : nil;
+    } @catch (id exception) {
+        objc_throw_to_guest(c, exception);
+        return 1;
+    }
+    if (!other || other == target) return 0;
+    static uint32_t go_on;
+    if (!go_on) go_on = loader_lookup_global("_s32_objc_go_on");
+    if (!go_on) return 0;
+    const uint32_t value = objc_to_guest(other);
+    gw32(c->sp + 4 + 4 * base, value);
+    c->eax = objc_lookup_imp(value, gsel, (int)base);
+    c->edx = c->ret;
+    c->pop = 0;
+    c->ret = go_on;
+    gw32(c->sp, go_on);
+    return 1;
+}
+
 static void forward(struct gcall *c, int stret, int super)
 {
     unsigned base = stret ? 1 : 0;
@@ -2332,6 +2610,7 @@ static void forward(struct gcall *c, int stret, int super)
     if (start && sel == @selector(dealloc) && finish_explicit_dealloc(target)) return;
     if (start && target == focus_bracket && (sel == @selector(lockFocus) || sel == @selector(unlockFocus))) return;
     struct plan *p = plan_for_in(t, cls, sel, target);
+    if (!p && !start && send_on(c, target, sel, gsel, base)) return;
     if (!p) {
         @try {
             [target doesNotRecognizeSelector:sel];
@@ -3695,7 +3974,7 @@ void objc_implementation_changed(struct gmethod *m, uint32_t old)
     Class target = m->owner ? m->owner->shadow : Nil;
     if (!target || objc_is_forwarder(old) == objc_is_forwarder(m->imp)) return;
     if (objc_is_forwarder(m->imp) && m->host_types)
-        class_replaceMethod(target, sel_host(m->sel), (IMP)_objc_msgForward, m->host_types);
+        class_replaceMethod(target, sel_host(m->sel), forwarding_imp(m->host_types), m->host_types);
     else objc_install_method(target, m, class_getSuperclass(target), 1);
 }
 

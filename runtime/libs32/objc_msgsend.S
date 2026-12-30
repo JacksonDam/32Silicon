@@ -98,3 +98,10 @@ _s32_objc_throw_eax:
     pushl %eax
     call _objc_exception_throw
     ud2
+
+    /* goes on in the method at eax, whose caller is at edx */
+    .globl _s32_objc_go_on
+    .p2align 4, 0x90
+_s32_objc_go_on:
+    pushl %edx
+    jmp *%eax
