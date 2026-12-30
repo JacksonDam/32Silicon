@@ -1,0 +1,6 @@
+exit handler
+0 threads: exited 1, status 0
+worker runs on
+inner thread ends last
+exit handler
+1 threads: exited 1, status 0

@@ -670,6 +670,10 @@ static int thread_finished(uint32_t guest)
     return keep;
 }
 
+/* The process ends with its last thread, and the runtime's threads do not count. */
+static int running_threads, main_left;
+void bridge_guest_exit(int status) __attribute__((noreturn));
+
 static void run_cleanup_handlers(struct gthread *t)
 {
     for (int guard = 0; guard < 256; ++guard) {
@@ -689,6 +693,7 @@ static void thread_ended(struct gthread *t)
     uint32_t guest = t->tsd;
     run_key_destructors(t);
     if (body_finished) body_finished(body_opaque);
+    if (!__atomic_sub_fetch(&running_threads, 1, __ATOMIC_SEQ_CST) && main_left) bridge_guest_exit(0);
     t->keep_tsd = thread_finished(guest);
     gthread_detach();
 }
@@ -724,6 +729,7 @@ static void *thread_main(void *opaque)
 {
     pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
     guest_created = 1;
+    __atomic_add_fetch(&running_threads, 1, __ATOMIC_SEQ_CST);
     struct start_context *context = opaque;
     struct gthread *t = gthread_attach_sized(context->stack_size);
     uint32_t function = context->function, argument = context->argument;
@@ -971,14 +977,19 @@ static uint32_t l_equal(const uint32_t *a) { return a[0] == a[1]; }
 BRIDGE(b_equal) { R32(c, l_equal(c->args)); }
 BRIDGE(b_exit)
 {
-    if (guest_created) pthread_exit((void *)(uintptr_t)A(c, 0));
+    void *result = (void *)(uintptr_t)A(c, 0);
+    if (guest_created) pthread_exit(result);
     struct gthread *t = gthread_attach();
     uint32_t guest = t->tsd;
     run_cleanup_handlers(t);
     run_key_destructors(t);
+    if (pthread_main_np()) {
+        __atomic_store_n(&main_left, 1, __ATOMIC_SEQ_CST);
+        if (!__atomic_load_n(&running_threads, __ATOMIC_SEQ_CST)) bridge_guest_exit(0);
+    }
     t->keep_tsd = thread_finished(guest);
     gthread_detach();
-    pthread_exit((void *)(uintptr_t)A(c, 0));
+    pthread_exit(result);
 }
 
 BRIDGE(b_thread_resume) { R32(c, (uint32_t)thread_resume(A(c, 0))); }
