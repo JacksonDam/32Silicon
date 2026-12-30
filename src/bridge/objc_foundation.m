@@ -2277,6 +2277,21 @@ enum { NOT_LAUNCHING, LAUNCHING, LAUNCHED };
 static int launch;
 static NSEvent *early_activation;
 
+/* AppKit chooses the key window as the program becomes active. One that ran an event loop before it had launched was active
+   then, and the window it shows since would get no keys. */
+static void choose_key_window(void)
+{
+    NSWindow *found = s32_headless() ? front_shown(YES) : nil;
+    if (!s32_headless() && [NSApp isActive]) {
+        for (NSWindow *window in [NSApp orderedWindows]) {
+            if (!found && [window isVisible] && [window canBecomeKeyWindow]) found = window;
+        }
+    }
+    if (!found || [NSApp keyWindow]) return;
+    [found makeKeyWindow];
+    if (![NSApp mainWindow]) [found makeMainWindow];
+}
+
 @implementation NSApplication (S32Guest)
 - (BOOL)s32_guestIsActive
 {
@@ -2291,10 +2306,21 @@ static NSEvent *early_activation;
     }
     launch = LAUNCHED;
     if (early_activation) [self postEvent:early_activation atStart:YES];
+    else choose_key_window();
     [early_activation release];
     early_activation = nil;
 }
 @end
+
+static void watch_launch(void)
+{
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil
+                                                       queue:nil
+                                                  usingBlock:^(NSNotification *note) {
+                                                      (void)note;
+                                                      [NSApp s32_launched:@1];
+                                                  }];
+}
 
 static IMP original_send_event;
 
@@ -2477,12 +2503,7 @@ static void install_on_screen(void)
     original_window_event = replace(objc_getClass("NSWindow"), @selector(sendEvent:), (IMP)window_event);
     original_finish_launching = replace(objc_getClass("NSApplication"), @selector(finishLaunching), (IMP)finish_launching);
     original_send_event = replace(objc_getClass("NSApplication"), @selector(sendEvent:), (IMP)send_event);
-    [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil
-                                                       queue:nil
-                                                  usingBlock:^(NSNotification *note) {
-                                                      (void)note;
-                                                      [NSApp s32_launched:@1];
-                                                  }];
+    watch_launch();
     original_make_key_front = replace(objc_getClass("NSWindow"), @selector(makeKeyAndOrderFront:),
                                       (IMP)make_key_front_on_screen);
     Class window = objc_getClass("NSWindow");
@@ -2907,6 +2928,7 @@ static id hidden_board_with_name(id self, SEL _cmd, NSString *name)
 
 static void install_headless(void)
 {
+    watch_launch();
     Class board = object_getClass(objc_getClass("NSPasteboard"));
     original_board_with_name = replace(board, @selector(pasteboardWithName:), (IMP)hidden_board_with_name);
     replace(board, @selector(generalPasteboard), (IMP)hidden_general_board);

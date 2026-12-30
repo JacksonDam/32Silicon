@@ -97,8 +97,9 @@ static void handle_waiting_events(void)
     glVertex2f(0, 0.7f);
     glEnd();
     [[self openGLContext] flushBuffer];
-    if (++frames < 5 || stays) return;
-    printf("window %s, frames drawn, %s\n", [[self window] isVisible] ? "visible" : "not visible",
+    if (++frames < 5 || stays || (![[self window] isKeyWindow] && frames < 120)) return;
+    printf("window %s, %s the keys, frames drawn, %s\n", [[self window] isVisible] ? "visible" : "not visible",
+           [NSApp keyWindow] == [self window] ? "gets" : "does not get",
            early ? "some before the engine was ready" : "none before the engine was ready");
     exit(0);
 }
