@@ -1,5 +1,6 @@
 #import <AppKit/AppKit.h>
 #include <ApplicationServices/ApplicationServices.h>
+#include <IOKit/graphics/IOGraphicsTypes.h>
 
 #include "bridge.h"
 #include "iokit.h"
@@ -28,7 +29,7 @@ struct mode {
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 static struct mode native_mode;
-static uint32_t native_pixels[2];
+static uint32_t native_pixels[2], screen_pixels[2];
 static double camera_strip;
 static struct mode current_mode;
 static int switched;
@@ -64,6 +65,23 @@ NSRect s32_screen_area(NSScreen *screen)
     return area;
 }
 
+/* A scaled desktop can have more pixels than the screen: a 4K monitor that looks like 2560 x 1440 is drawn at 5120 x 2880.
+   macOS marks the modes of the screen's true size as native. */
+static void read_screen_pixels(uint32_t size[2])
+{
+    const void *key = kCGDisplayShowDuplicateLowResolutionModes, *yes = kCFBooleanTrue;
+    CFDictionaryRef options = CFDictionaryCreate(NULL, &key, &yes, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFArrayRef modes = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), options);
+    CFRelease(options);
+    for (CFIndex k = 0; modes && k < CFArrayGetCount(modes); ++k) {
+        CGDisplayModeRef mode = (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, k);
+        if (!(CGDisplayModeGetIOFlags(mode) & kDisplayModeNativeFlag) || CGDisplayModeGetPixelWidth(mode) <= size[0]) continue;
+        size[0] = (uint32_t)CGDisplayModeGetPixelWidth(mode);
+        size[1] = (uint32_t)CGDisplayModeGetPixelHeight(mode);
+    }
+    if (modes) CFRelease(modes);
+}
+
 static void ensure_native(void)
 {
     if (native_mode.width) return;
@@ -77,9 +95,10 @@ static void ensure_native(void)
         native_pixels[1] = (uint32_t)CGDisplayModeGetPixelHeight(mode);
         CGDisplayModeRelease(mode);
     }
+    uint32_t screen[2] = {0, 0};
     const char *pretend = s32_headless() ? getenv("S32_HEADLESS_SCREEN") : NULL;
     unsigned width, height, scale = 1;
-    if (pretend && sscanf(pretend, "%ux%u@%u", &width, &height, &scale) >= 2 && width && height) {
+    if (pretend && sscanf(pretend, "%ux%u@%u/%ux%u", &width, &height, &scale, &screen[0], &screen[1]) >= 2 && width && height) {
         native_mode.width = width;
         native_mode.height = height;
         native_pixels[0] = width * scale;
@@ -89,6 +108,9 @@ static void ensure_native(void)
         native_pixels[0] = native_mode.width;
         native_pixels[1] = native_mode.height;
     }
+    if (native_pixels[0] > native_mode.width && !s32_display_pretended()) read_screen_pixels(screen);
+    int larger = screen[0] >= native_mode.width && screen[1] >= native_mode.height && screen[0] < native_pixels[0] && screen[1] < native_pixels[1];
+    memcpy(screen_pixels, larger ? screen : native_pixels, sizeof(screen_pixels));
     native_mode.depth = 32;
     camera_strip = 0;
     if ((!s32_headless() && CGDisplayIsBuiltin(CGMainDisplayID())) || getenv("S32_CAMERA_STRIP")) {
@@ -98,6 +120,7 @@ static void ensure_native(void)
     }
     if (camera_strip < 0 || camera_strip > native_mode.height / 4) camera_strip = 0;
     native_pixels[1] -= (uint32_t)lround(camera_strip * native_pixels[1] / native_mode.height);
+    screen_pixels[1] -= (uint32_t)lround(camera_strip * screen_pixels[1] / native_mode.height);
     native_mode.height -= (uint32_t)camera_strip;
     if (camera_strip > 0) s32_debug("display: the %.0f points beside the camera are left out", camera_strip);
     if (!current_mode.width) current_mode = native_mode;
@@ -145,8 +168,8 @@ void s32_display_pixels(uint32_t *width, uint32_t *height)
 {
     pthread_mutex_lock(&lock);
     ensure_native();
-    *width = native_pixels[0];
-    *height = native_pixels[1];
+    *width = screen_pixels[0];
+    *height = screen_pixels[1];
     pthread_mutex_unlock(&lock);
 }
 
@@ -556,9 +579,9 @@ static int size_list(uint32_t out[][2], int max)
     int n = 0;
     const size_t standard = sizeof(standard_sizes) / sizeof(standard_sizes[0]);
     for (size_t k = 0; k < standard + 2 && n < max; ++k) {
-        const uint32_t own[2][2] = {{native_mode.width, native_mode.height}, {native_pixels[0], native_pixels[1]}};
+        const uint32_t own[2][2] = {{native_mode.width, native_mode.height}, {screen_pixels[0], screen_pixels[1]}};
         const uint32_t *size = k < standard ? standard_sizes[k] : own[k - standard];
-        int seen = size[0] > native_pixels[0] || size[1] > native_pixels[1];
+        int seen = size[0] > screen_pixels[0] || size[1] > screen_pixels[1];
         for (int j = 0; j < n && !seen; ++j) seen = out[j][0] == size[0] && out[j][1] == size[1];
         if (seen) continue;
         out[n][0] = size[0];
