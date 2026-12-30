@@ -137,6 +137,7 @@ BRIDGE(b_BZ2_bzWrite) { BZ2_bzWrite(AP(c, 0), file_at(A(c, 1)), AP(c, 2), (int)A
 
 BRIDGE(b_BZ2_bzReadClose)
 {
+    handle_detach(A(c, 1));
     BZ2_bzReadClose(AP(c, 0), file_at(A(c, 1)));
     if (A(c, 1)) handle_drop(A(c, 1));
 }
@@ -154,12 +155,14 @@ BRIDGE(b_BZ2_bzReadGetUnused)
 
 BRIDGE(b_BZ2_bzWriteClose)
 {
+    handle_detach(A(c, 1));
     BZ2_bzWriteClose(AP(c, 0), file_at(A(c, 1)), (int)A(c, 2), AP(c, 3), AP(c, 4));
     if (A(c, 1)) handle_drop(A(c, 1));
 }
 
 BRIDGE(b_BZ2_bzWriteClose64)
 {
+    handle_detach(A(c, 1));
     BZ2_bzWriteClose64(AP(c, 0), file_at(A(c, 1)), (int)A(c, 2), AP(c, 3), AP(c, 4), AP(c, 5), AP(c, 6));
     if (A(c, 1)) handle_drop(A(c, 1));
 }
@@ -172,6 +175,7 @@ BRIDGE(b_BZ2_bzflush) { R32(c, (uint32_t)BZ2_bzflush(file_at(A(c, 0)))); }
 
 BRIDGE(b_BZ2_bzclose)
 {
+    handle_detach(A(c, 0));
     BZ2_bzclose(file_at(A(c, 0)));
     if (A(c, 0)) handle_drop(A(c, 0));
 }

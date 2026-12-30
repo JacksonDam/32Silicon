@@ -291,9 +291,9 @@ def generate(sdk):
             skipped.append(name)
             continue
         if name.startswith('gluDelete') and params and params[0].base in GLU_OPAQUE:
-            code += ' handle_drop(A(c, 0));'
+            code = 'handle_detach(A(c, 0)); ' + code + ' handle_drop(A(c, 0));'
         if name == 'glDeleteSync':
-            code += ' handle_drop(A(c, 0));'
+            code = 'handle_detach(A(c, 0)); ' + code + ' handle_drop(A(c, 0));'
         emitted.append((name, code))
     emitted_names = {n for n, _ in emitted}
     aliases = []

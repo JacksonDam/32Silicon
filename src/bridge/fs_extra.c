@@ -208,6 +208,7 @@ BRIDGE(b_FSDisposeVolumeOperation)
 {
     FSVolumeOperation op = opaque(A(c, 0));
     if (!op) FAIL(c, paramErr);
+    handle_detach(A(c, 0));
     OSStatus err = FSDisposeVolumeOperation(op);
     if (err == noErr) handle_drop(A(c, 0));
     R32(c, (uint32_t)err);

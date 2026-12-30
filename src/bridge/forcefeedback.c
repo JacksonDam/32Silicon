@@ -170,6 +170,7 @@ BRIDGE(b_FFCreateDevice)
 BRIDGE(b_FFReleaseDevice)
 {
     FFDeviceObjectReference device = device_arg(c, 0);
+    handle_detach(A(c, 0));
     HRESULT r = FFReleaseDevice(device);
     if (r == FF_OK && device) handle_drop(A(c, 0));
     R32(c, (uint32_t)r);

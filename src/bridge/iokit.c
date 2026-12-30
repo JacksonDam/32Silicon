@@ -167,8 +167,8 @@ BRIDGE(b_IONotificationPortDestroy)
 {
     IONotificationPortRef port = handle_host(A(c, 0));
     if (!port) return;
-    IONotificationPortDestroy(port);
     handle_drop(A(c, 0));
+    IONotificationPortDestroy(port);
 }
 
 BRIDGE(b_SCDynamicStoreCopyProxies) { R32(c, guest_cf(SCDynamicStoreCopyProxies(NULL))); }

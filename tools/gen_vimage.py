@@ -83,7 +83,7 @@ def bridge(name, result, parameters):
             raise SystemExit("%s: what is %s?" % (name, kind))
     call = "%s(%s)" % (name, ", ".join(passed))
     if result == "void":
-        body = before + [call + ";"] + ["handle_drop(A(c, 0));"] + after
+        body = before + ["handle_detach(A(c, 0));", call + ";", "handle_drop(A(c, 0));"] + after
     elif result in ("ResamplingFilter", "GammaFunction"):
         body = before + ["R32(c, made_out(%s));" % call] + after
     else:

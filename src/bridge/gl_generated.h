@@ -439,7 +439,7 @@ BRIDGE(g_glDeleteRenderbuffers) { glDeleteRenderbuffers((GLsizei)A(c, 0), gp(A(c
 BRIDGE(g_glDeleteRenderbuffersEXT) { glDeleteRenderbuffersEXT((GLsizei)A(c, 0), gp(A(c, 1))); }
 BRIDGE(g_glDeleteSamplers) { glDeleteSamplers((GLsizei)A(c, 0), gp(A(c, 1))); }
 BRIDGE(g_glDeleteShader) { glDeleteShader((GLuint)A(c, 0)); }
-BRIDGE(g_glDeleteSync) { glDeleteSync((GLsync)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(g_glDeleteSync) { handle_detach(A(c, 0)); glDeleteSync((GLsync)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
 BRIDGE(g_glDeleteTextures) { glDeleteTextures((GLsizei)A(c, 0), gp(A(c, 1))); }
 BRIDGE(g_glDeleteTransformFeedbacks) { glDeleteTransformFeedbacks((GLsizei)A(c, 0), gp(A(c, 1))); }
 BRIDGE(g_glDeleteVertexArrays) { glDeleteVertexArrays((GLsizei)A(c, 0), gp(A(c, 1))); }
@@ -1489,9 +1489,9 @@ BRIDGE(g_gluBuild3DMipmapLevels) { R32(c, (uint32_t)gluBuild3DMipmapLevels((GLen
 BRIDGE(g_gluBuild3DMipmaps) { R32(c, (uint32_t)gluBuild3DMipmaps((GLenum)A(c, 0), (GLint)A(c, 1), (GLsizei)A(c, 2), (GLsizei)A(c, 3), (GLsizei)A(c, 4), (GLenum)A(c, 5), (GLenum)A(c, 6), gp(A(c, 7)))); }
 BRIDGE(g_gluCheckExtension) { R32(c, (uint32_t)gluCheckExtension(gp(A(c, 0)), gp(A(c, 1)))); }
 BRIDGE(g_gluCylinder) { gluCylinder((GLUquadric *)handle_host(A(c, 0)), AD(c, 1), AD(c, 3), AD(c, 5), (GLint)A(c, 7), (GLint)A(c, 8)); }
-BRIDGE(g_gluDeleteNurbsRenderer) { gluDeleteNurbsRenderer((GLUnurbs *)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
-BRIDGE(g_gluDeleteQuadric) { gluDeleteQuadric((GLUquadric *)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
-BRIDGE(g_gluDeleteTess) { gluDeleteTess((GLUtesselator *)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(g_gluDeleteNurbsRenderer) { handle_detach(A(c, 0)); gluDeleteNurbsRenderer((GLUnurbs *)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(g_gluDeleteQuadric) { handle_detach(A(c, 0)); gluDeleteQuadric((GLUquadric *)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(g_gluDeleteTess) { handle_detach(A(c, 0)); gluDeleteTess((GLUtesselator *)handle_host(A(c, 0))); handle_drop(A(c, 0)); }
 BRIDGE(g_gluDisk) { gluDisk((GLUquadric *)handle_host(A(c, 0)), AD(c, 1), AD(c, 3), (GLint)A(c, 5), (GLint)A(c, 6)); }
 BRIDGE(g_gluEndCurve) { gluEndCurve((GLUnurbs *)handle_host(A(c, 0))); }
 BRIDGE(g_gluEndPolygon) { gluEndPolygon((GLUtesselator *)handle_host(A(c, 0))); }

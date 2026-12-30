@@ -32,8 +32,8 @@ BRIDGE(b_destroy_fftsetup)
 {
     FFTSetup setup = handle_host(A(c, 0));
     if (!setup) return;
-    vDSP_destroy_fftsetup(setup);
     handle_drop(A(c, 0));
+    vDSP_destroy_fftsetup(setup);
 }
 
 BRIDGE(b_create_fftsetupD)
@@ -46,8 +46,8 @@ BRIDGE(b_destroy_fftsetupD)
 {
     FFTSetupD setup = handle_host(A(c, 0));
     if (!setup) return;
-    vDSP_destroy_fftsetupD(setup);
     handle_drop(A(c, 0));
+    vDSP_destroy_fftsetupD(setup);
 }
 
 BRIDGE(b_vgathra)

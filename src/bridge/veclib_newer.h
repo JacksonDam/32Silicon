@@ -2,8 +2,8 @@
 BRIDGE(v_vDSP_DCT_CreateSetup) { const void *setup = vDSP_DCT_CreateSetup(handle_host(A(c, 0)), A(c, 1), (int)A(c, 2)); R32(c, setup ? handle_for_opaque((void *)setup) : 0); }
 BRIDGE(v_vDSP_DCT_Execute) { if (!A(c, 0)) return; vDSP_DCT_Execute(handle_host(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
 BRIDGE(v_vDSP_DFT_CreateSetup) { const void *setup = vDSP_DFT_CreateSetup(handle_host(A(c, 0)), A(c, 1)); R32(c, setup ? handle_for_opaque((void *)setup) : 0); }
-BRIDGE(v_vDSP_DFT_DestroySetup) { if (!handle_host(A(c, 0))) return; vDSP_DFT_DestroySetup(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
-BRIDGE(v_vDSP_DFT_DestroySetupD) { if (!handle_host(A(c, 0))) return; vDSP_DFT_DestroySetupD(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(v_vDSP_DFT_DestroySetup) { if (!handle_host(A(c, 0))) return; handle_detach(A(c, 0)); vDSP_DFT_DestroySetup(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(v_vDSP_DFT_DestroySetupD) { if (!handle_host(A(c, 0))) return; handle_detach(A(c, 0)); vDSP_DFT_DestroySetupD(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
 BRIDGE(v_vDSP_DFT_Execute) { if (!A(c, 0)) return; vDSP_DFT_Execute(handle_host(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3)), gp(A(c, 4))); }
 BRIDGE(v_vDSP_DFT_ExecuteD) { if (!A(c, 0)) return; vDSP_DFT_ExecuteD(handle_host(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3)), gp(A(c, 4))); }
 BRIDGE(v_vDSP_DFT_zop) { if (!A(c, 0)) return; vDSP_DFT_zop(handle_host(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), stride(A(c, 3)), gp(A(c, 4)), gp(A(c, 5)), stride(A(c, 6)), (int)A(c, 7)); }
@@ -19,8 +19,8 @@ BRIDGE(v_vDSP_biquad) { if (!A(c, 0)) return; vDSP_biquad(handle_host(A(c, 0)), 
 BRIDGE(v_vDSP_biquadD) { if (!A(c, 0)) return; vDSP_biquadD(handle_host(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), stride(A(c, 3)), gp(A(c, 4)), stride(A(c, 5)), A(c, 6)); }
 BRIDGE(v_vDSP_biquad_CreateSetup) { const void *setup = vDSP_biquad_CreateSetup(gp(A(c, 0)), A(c, 1)); R32(c, setup ? handle_for_opaque((void *)setup) : 0); }
 BRIDGE(v_vDSP_biquad_CreateSetupD) { const void *setup = vDSP_biquad_CreateSetupD(gp(A(c, 0)), A(c, 1)); R32(c, setup ? handle_for_opaque((void *)setup) : 0); }
-BRIDGE(v_vDSP_biquad_DestroySetup) { if (!handle_host(A(c, 0))) return; vDSP_biquad_DestroySetup(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
-BRIDGE(v_vDSP_biquad_DestroySetupD) { if (!handle_host(A(c, 0))) return; vDSP_biquad_DestroySetupD(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(v_vDSP_biquad_DestroySetup) { if (!handle_host(A(c, 0))) return; handle_detach(A(c, 0)); vDSP_biquad_DestroySetup(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
+BRIDGE(v_vDSP_biquad_DestroySetupD) { if (!handle_host(A(c, 0))) return; handle_detach(A(c, 0)); vDSP_biquad_DestroySetupD(handle_host(A(c, 0))); handle_drop(A(c, 0)); }
 BRIDGE(v_vDSP_distancesq) { vDSP_distancesq(gp(A(c, 0)), stride(A(c, 1)), gp(A(c, 2)), stride(A(c, 3)), gp(A(c, 4)), A(c, 5)); }
 BRIDGE(v_vDSP_distancesqD) { vDSP_distancesqD(gp(A(c, 0)), stride(A(c, 1)), gp(A(c, 2)), stride(A(c, 3)), gp(A(c, 4)), A(c, 5)); }
 BRIDGE(v_vDSP_dotpr2) { vDSP_dotpr2(gp(A(c, 0)), stride(A(c, 1)), gp(A(c, 2)), stride(A(c, 3)), gp(A(c, 4)), stride(A(c, 5)), gp(A(c, 6)), gp(A(c, 7)), A(c, 8)); }

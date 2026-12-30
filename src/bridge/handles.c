@@ -280,6 +280,18 @@ const struct handle_class *handle_class_of(uint32_t handle)
     return cls;
 }
 
+/* For the moment before the host frees something: another thread may be given the same address at once, and needs a new
+   handle for it. This one still leads to the host. */
+void handle_detach(uint32_t handle)
+{
+    if (!handle_is(handle)) return;
+    pthread_mutex_lock(&lock);
+    const void **cell = host_cell(handle, 0);
+    struct slot *s = cell && *cell ? find_locked(*cell) : NULL;
+    if (s && s->handle == handle) remove_locked(*cell);
+    pthread_mutex_unlock(&lock);
+}
+
 void handle_drop(uint32_t handle)
 {
     if (!handle_is(handle)) return;

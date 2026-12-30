@@ -638,6 +638,7 @@ static void close_with(struct gcall *c, int (*close)(gzFile file))
         R32(c, (uint32_t)Z_STREAM_ERROR);
         return;
     }
+    handle_detach(A(c, 0));
     const int status = close(f);
     if (close == gzclose || status != Z_STREAM_ERROR) handle_drop(A(c, 0));
     R32(c, (uint32_t)status);

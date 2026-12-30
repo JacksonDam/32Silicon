@@ -1103,6 +1103,7 @@ BRIDGE(b_catclose)
         R32(c, (uint32_t)-1);
         return;
     }
+    handle_detach(A(c, 0));
     failed(c, catclose(handle_host(A(c, 0))));
     handle_drop(A(c, 0));
 }

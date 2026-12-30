@@ -580,6 +580,7 @@ BRIDGE(b_sem_close)
         R32(c, (uint32_t)-1);
         return;
     }
+    handle_detach(A(c, 0));
     int r = sem_close(s);
     if (!r) handle_drop(A(c, 0));
     fail(c, r);
