@@ -115,6 +115,33 @@ static NSWindow *window_under_pointer(void)
     return window;
 }
 
+static double moved_h, moved_v;
+static pthread_mutex_t delta_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static void take_moved(NSEventType type, double *h, double *v)
+{
+    int moves = type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged || type == NSEventTypeRightMouseDragged ||
+                type == NSEventTypeOtherMouseDragged;
+    pthread_mutex_lock(&delta_lock);
+    *h = moves ? moved_h : 0;
+    *v = moves ? moved_v : 0;
+    moved_h = moved_v = 0;
+    pthread_mutex_unlock(&delta_lock);
+}
+
+static NSEvent *with_delta(NSEvent *event, double h, double v)
+{
+    CGEventRef moved = h || v ? CGEventCreateCopy([event CGEvent]) : NULL;
+    if (!moved) return event;
+    CGEventSetIntegerValueField(moved, kCGMouseEventDeltaX, (int64_t)lround(h));
+    CGEventSetIntegerValueField(moved, kCGMouseEventDeltaY, (int64_t)lround(v));
+    CGEventSetIntegerValueField(moved, kCGMouseEventWindowUnderMousePointer, [event windowNumber]);
+    CGEventSetIntegerValueField(moved, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, [event windowNumber]);
+    NSEvent *result = [NSEvent eventWithCGEvent:moved];
+    CFRelease(moved);
+    return result && [result window] == [event window] ? result : event;
+}
+
 static struct cwindow *carbon_target(NSWindow *window)
 {
     return s32_headless() && window ? carbon_window_for_ns(window) : NULL;
@@ -131,6 +158,12 @@ static void post_carbon_mouse(NSEventType type, NSInteger clicks)
                                                         : kEventMouseMoved;
     uint32_t event = carbon_mouse_event(kind, h, v, right ? kEventMouseButtonSecondary : kEventMouseButtonPrimary, 0,
                                         clicks > 0 ? (uint32_t)clicks : 1);
+    double dh, dv;
+    take_moved(type, &dh, &dv);
+    float delta[2] = {(float)dh, (float)dv};
+    if (kind == kEventMouseMoved || kind == kEventMouseDragged)
+        carbon_event_set_param(event, kEventParamMouseDelta, typeHIPoint, 8, delta);
+    if (dh || dv) s32_hid_feed_moved(dh, dv);
     carbon_event_post(event);
     carbon_event_release(event);
 }
@@ -186,24 +219,6 @@ static void focus_view(NSView *view)
     if (view != [window firstResponder] && [view acceptsFirstResponder]) [window makeFirstResponder:view];
 }
 
-static NSEvent *with_delta(NSEvent *event)
-{
-    static NSPoint last;
-    static int known;
-    double dx = known ? pointer.x - last.x : 0, dy = known ? last.y - pointer.y : 0;
-    last = pointer;
-    known = 1;
-    CGEventRef moved = CGEventCreateCopy([event CGEvent]);
-    if (!moved) return event;
-    CGEventSetIntegerValueField(moved, kCGMouseEventDeltaX, (int64_t)lround(dx));
-    CGEventSetIntegerValueField(moved, kCGMouseEventDeltaY, (int64_t)lround(dy));
-    CGEventSetIntegerValueField(moved, kCGMouseEventWindowUnderMousePointer, [event windowNumber]);
-    CGEventSetIntegerValueField(moved, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent, [event windowNumber]);
-    NSEvent *result = [NSEvent eventWithCGEvent:moved];
-    CFRelease(moved);
-    return result && [result window] == [event window] ? result : event;
-}
-
 static int native_events;
 
 static void post_mouse(NSEventType type, NSInteger clicks)
@@ -232,13 +247,16 @@ static void post_mouse(NSEventType type, NSInteger clicks)
                                        timestamp:[[NSProcessInfo processInfo] systemUptime]
                                     windowNumber:window ? [window windowNumber] : 0 context:nil eventNumber:0
                                       clickCount:clicks pressure:pressed ? 1 : 0];
-    if (!s32_headless() && (type == NSEventTypeMouseMoved || type == NSEventTypeLeftMouseDragged)) event = with_delta(event);
+    double h, v;
+    take_moved(type, &h, &v);
+    event = with_delta(event, h, v);
     if (!window || !s32_headless() || native_events || type == NSEventTypeMouseMoved || type == NSEventTypeRightMouseDown ||
         type == NSEventTypeRightMouseUp || in_mouse_down) {
         s32_event_poll_reset();
         [NSApp postEvent:event atStart:NO];
         return;
     }
+    if (h || v) s32_hid_feed_moved(h, v); /* no NSEvent tells the HID mouse */
     NSView *content = carbon_guest_view_for_ns(window);
     NSView *frame = [content superview] ? [content superview] : content;
     NSView *target = [frame hitTest:[frame convertPoint:location fromView:nil]];
@@ -373,7 +391,6 @@ static void type_text(const char *text)
 }
 
 static double last_h = NAN, last_v = NAN, delta_h, delta_v;
-static pthread_mutex_t delta_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void s32_input_script_take_delta(int32_t *dx, int32_t *dy)
 {
@@ -388,10 +405,10 @@ void s32_input_script_take_delta(int32_t *dx, int32_t *dy)
 static void add_delta(double h, double v)
 {
     pthread_mutex_lock(&delta_lock);
-    if (!isnan(last_h)) {
-        delta_h += h - last_h;
-        delta_v += v - last_v;
-    }
+    moved_h = isnan(last_h) ? 0 : h - last_h;
+    moved_v = isnan(last_v) ? 0 : v - last_v;
+    delta_h += moved_h;
+    delta_v += moved_v;
     last_h = h;
     last_v = v;
     pthread_mutex_unlock(&delta_lock);
@@ -483,8 +500,9 @@ void s32_input_post_mouse(uint32_t kind, uint32_t button, uint32_t modifiers, ui
     pthread_mutex_lock(&delta_lock);
     delta_h += dx;
     delta_v += dy;
+    moved_h = dx;
+    moved_v = dy;
     pthread_mutex_unlock(&delta_lock);
-    if (dx || dy) s32_hid_feed_moved(dx, dy);
     NSWindow *window = window_under_pointer();
     if (window ? !carbon_target(window) : (s32_cocoa_loop || [NSApp isRunning]) && s32_cgl_fullscreen_contexts()) {
         static const NSEventType types[3][4] = {
@@ -492,10 +510,12 @@ void s32_input_post_mouse(uint32_t kind, uint32_t button, uint32_t modifiers, ui
             {NSEventTypeRightMouseDown, NSEventTypeRightMouseUp, NSEventTypeMouseMoved, NSEventTypeRightMouseDragged},
             {NSEventTypeOtherMouseDown, NSEventTypeOtherMouseUp, NSEventTypeMouseMoved, NSEventTypeOtherMouseDragged},
         };
+        if ((dx || dy) && (kind == kEventMouseDown || kind == kEventMouseUp)) s32_hid_feed_moved(dx, dy);
         int column = kind == kEventMouseDown ? 0 : kind == kEventMouseUp ? 1 : kind == kEventMouseMoved ? 2 : 3;
         post_mouse(types[button <= 1 ? 0 : button == 2 ? 1 : 2][column], (NSInteger)clicks);
         return;
     }
+    if (dx || dy) s32_hid_feed_moved(dx, dy);
     struct carbon_input *input = carbon_input_state();
     float delta[2] = {dx, dy};
     uint32_t event = carbon_mouse_event(kind, input->h, input->v, button, modifiers, clicks);

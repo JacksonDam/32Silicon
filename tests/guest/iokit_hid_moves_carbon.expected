@@ -1,0 +1,4 @@
+open 0
+a scripted move: the events by 30,-10, the HID mouse by 30,-10
+a move: the events by 5,-3, the HID mouse by 5,-3
+a drag: the events by 4,6, the HID mouse by 4,6
