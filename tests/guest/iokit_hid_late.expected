@@ -1,0 +1,11 @@
+open 0
+ten pictures of 10 ms: moved 100, button presses 10, key presses 10
+ten pictures of 80 ms: moved 100, button presses 10, key presses 10
+down, up and down again, and the program looks while the button is down: 9/1=1 | 9/1=0 9/1=1
+up: 9/1=0 |
+a move by 60: 1/30=60 |
+a move by 60, but the screen ends after 40: 1/30=40 | 1/30=20
+there and back by 20: 1/30=20 1/30=-20 |
+the program moves the pointer:
+a person moves it by 7, and the program puts it back: 1/30=7 1/30=7 1/30=7 1/30=7
+events after a warp: 1/30=5 1/30=4

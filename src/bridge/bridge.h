@@ -137,6 +137,7 @@ void s32_hid_feed_moved(double x, double y);
 void s32_hid_feed_key(uint32_t code, int down);
 int s32_hid_feed_usage(uint32_t usage, int down);
 void s32_hid_events_taken(void);
+void s32_hid_warp(double h, double v, double host_x, double host_y, void (^warp)(void));
 int s32_event_poll_skip(void);
 void s32_event_poll_done(int got_event);
 void s32_event_poll_reset(void);

@@ -11,7 +11,7 @@
    Input Monitoring permission, which it asks the person for, and the programs here come from before that. These two report what
    the events of the program's windows say. */
 
-enum { BUTTONS = 8, KEYS_FROM = 0x04, KEYS_TO = 0xa4, CODES = 6, KEY_REPORT = 2 + CODES + 21, STALE = 60000000, AGAIN = 2000000 };
+enum { BUTTONS = 8, KEYS_FROM = 0x04, KEYS_TO = 0xa4, CODES = 6, KEY_REPORT = 2 + CODES + 21, STALE = 60000000, AGAIN = 2000000, WARPS = 256 };
 
 static const uint8_t mouse_descriptor[] = {
     0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x09, 0x01, 0xa1, 0x00,
@@ -48,6 +48,11 @@ static double left_x, left_y, left_wheel, left_pan;
 static uint64_t looked, asked, placed; /* when the events were last taken, and buttons, keys and place last read without them */
 static double place_h, place_v;
 static int active;
+/* What was reported from such a read and comes again with an event: changes of each key and button, and ways along each axis. */
+static uint32_t keys_ahead[256], buttons_ahead[BUTTONS + 1];
+static double ways_ahead[2][2];
+static struct { uint64_t when; double x, y; } warps[WARPS];
+static unsigned warp_count;
 
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
@@ -82,18 +87,68 @@ static void report_keys(void)
     pads_report(keyboard, r, sizeof(r));
 }
 
-static int press(uint32_t usage, int down)
+static void press(uint32_t usage, int down)
 {
-    uint8_t bit = (uint8_t)(1u << (usage & 7)), was = held[usage >> 3];
-    held[usage >> 3] = down ? was | bit : was & (uint8_t)~bit;
-    return held[usage >> 3] != was;
+    uint8_t bit = (uint8_t)(1u << (usage & 7));
+    held[usage >> 3] = down ? held[usage >> 3] | bit : held[usage >> 3] & (uint8_t)~bit;
 }
 
-static int press_button(uint32_t button, int down)
+static int is_pressed(uint32_t button) { return buttons >> (button - 1) & 1; }
+static void press_button(uint32_t button, int down) { buttons = down ? buttons | 1u << (button - 1) : buttons & ~(1u << (button - 1)); }
+
+/* A change that is read before its event comes, and one that an event brings: whether it is to be reported. */
+static int seen(int is, int down, uint32_t *ahead)
 {
-    uint32_t was = buttons, bit = button >= 1 && button <= BUTTONS ? 1u << (button - 1) : 0;
-    buttons = down ? was | bit : was & ~bit;
-    return buttons != was;
+    if (is == down) return 0;
+    ++*ahead;
+    return 1;
+}
+
+static int came(int is, int down, uint32_t *ahead, double when)
+{
+    if (when > asked) *ahead = 0;
+    if (down == (is ^ (int)(*ahead & 1))) return 0;
+    if (!*ahead) return 1;
+    --*ahead;
+    return 0;
+}
+
+static int key_seen(uint32_t usage, int down)
+{
+    if (!seen(is_held(usage), down, &keys_ahead[usage])) return 0;
+    press(usage, down);
+    return 1;
+}
+
+static int key_came(uint32_t usage, int down, double when)
+{
+    if (!came(is_held(usage), down, &keys_ahead[usage], when)) return 0;
+    press(usage, down);
+    return 1;
+}
+
+static int button_seen(uint32_t button, int down)
+{
+    if (button < 1 || button > BUTTONS || !seen(is_pressed(button), down, &buttons_ahead[button])) return 0;
+    press_button(button, down);
+    return 1;
+}
+
+static int button_came(uint32_t button, int down, double when)
+{
+    if (button < 1 || button > BUTTONS || !came(is_pressed(button), down, &buttons_ahead[button], when)) return 0;
+    press_button(button, down);
+    return 1;
+}
+
+static void way_seen(int axis, double by) { ways_ahead[axis][by < 0] += fabs(by); }
+
+static double way_came(int axis, double by, double when)
+{
+    if (when > asked) ways_ahead[axis][0] = ways_ahead[axis][1] = 0;
+    double *ahead = &ways_ahead[axis][by < 0], had = fmin(fabs(by), *ahead);
+    *ahead -= had;
+    return by < 0 ? by + had : by - had;
 }
 
 void s32_hid_feed_button(uint32_t button, int down)
@@ -101,7 +156,7 @@ void s32_hid_feed_button(uint32_t button, int down)
     if (!mouse) return;
     pthread_mutex_lock(&lock);
     asked = now();
-    if (press_button(button, down)) report_mouse(0, 0, 0, 0);
+    if (button_seen(button, down)) report_mouse(0, 0, 0, 0);
     pthread_mutex_unlock(&lock);
 }
 
@@ -110,6 +165,7 @@ void s32_hid_feed_moved(double x, double y)
     if (!mouse) return;
     pthread_mutex_lock(&lock);
     placed = 0;
+    warp_count = 0;
     report_mouse(x, y, 0, 0);
     pthread_mutex_unlock(&lock);
 }
@@ -119,7 +175,7 @@ int s32_hid_feed_usage(uint32_t usage, int down)
     if (!keyboard || usage < KEYS_FROM || usage > 0xe7) return 0;
     pthread_mutex_lock(&lock);
     asked = now();
-    if (press(usage, down)) report_keys();
+    if (key_seen(usage, down)) report_keys();
     pthread_mutex_unlock(&lock);
     return pads_listeners(keyboard);
 }
@@ -132,52 +188,100 @@ void s32_hid_feed_key(uint32_t code, int down)
 static void let_go(void)
 {
     pthread_mutex_lock(&lock);
-    memset(held, 0, sizeof(held));
-    buttons = 0;
+    asked = now();
+    for (uint32_t usage = 0; usage < 256; ++usage) key_seen(usage, 0);
+    for (uint32_t button = 1; button <= BUTTONS; ++button) button_seen(button, 0);
     report_keys();
     report_mouse(0, 0, 0, 0);
     pthread_mutex_unlock(&lock);
 }
 
-static void flags_changed(NSEvent *event)
+static void flags_changed(NSEvent *event, double when)
 {
     static const struct { uint16_t code; uint32_t flag; } keys[] = {{54, 0x10}, {55, 0x08}, {56, 0x02}, {57, NSEventModifierFlagCapsLock},
                                                                    {58, 0x20}, {59, 0x01}, {60, 0x04}, {61, 0x40}, {62, 0x2000}};
     int news = 0;
     for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); ++k)
-        if ([event keyCode] == keys[k].code) news = press(usages[keys[k].code], ([event modifierFlags] & keys[k].flag) != 0);
+        if ([event keyCode] == keys[k].code) news = key_came(usages[keys[k].code], ([event modifierFlags] & keys[k].flag) != 0, when);
     if (news) report_keys();
+}
+
+/* The first event after a warp counts from where the pointer was before it, which a mouse knows nothing about. */
+static void moved(NSEvent *event, double when)
+{
+    double x = [event deltaX], y = [event deltaY];
+    unsigned past = 0;
+    while (past < warp_count && warps[past].when < when) ++past;
+    CGEventRef native = past ? [event CGEvent] : NULL;
+    if (native) {
+        CGPoint at = CGEventGetLocation(native);
+        x = at.x - warps[past - 1].x;
+        y = at.y - warps[past - 1].y;
+        warp_count -= past;
+        memmove(warps, warps + past, warp_count * sizeof(warps[0]));
+    }
+    x = way_came(0, x, when);
+    y = way_came(1, y, when);
+    placed = 0;
+    if (x || y) report_mouse(x, y, 0, 0);
 }
 
 static void event_came(NSEvent *event)
 {
     NSEventType type = [event type];
     double when = [event timestamp] * 1e9;
-    int old = when <= asked; /* the state read since then has it already */
     pthread_mutex_lock(&lock);
     switch (type) {
     case NSEventTypeLeftMouseDown: case NSEventTypeRightMouseDown: case NSEventTypeOtherMouseDown:
     case NSEventTypeLeftMouseUp: case NSEventTypeRightMouseUp: case NSEventTypeOtherMouseUp: {
         int second = type == NSEventTypeRightMouseDown || type == NSEventTypeRightMouseUp;
         int down = type == NSEventTypeLeftMouseDown || type == NSEventTypeRightMouseDown || type == NSEventTypeOtherMouseDown;
-        if (!old && press_button(second ? 2 : (uint32_t)[event buttonNumber] + 1, down)) report_mouse(0, 0, 0, 0);
+        if (button_came(second ? 2 : (uint32_t)[event buttonNumber] + 1, down, when)) report_mouse(0, 0, 0, 0);
         break;
     }
     case NSEventTypeMouseMoved: case NSEventTypeLeftMouseDragged: case NSEventTypeRightMouseDragged: case NSEventTypeOtherMouseDragged:
-        if (when > placed && ([event deltaX] || [event deltaY])) report_mouse([event deltaX], [event deltaY], 0, 0);
+        moved(event, when);
         break;
     case NSEventTypeScrollWheel:
         if ([event deltaX] || [event deltaY]) report_mouse(0, 0, [event deltaY], -[event deltaX]);
         break;
     case NSEventTypeKeyDown: case NSEventTypeKeyUp:
-        if (!old && [event keyCode] < 128 && usages[[event keyCode]] && press(usages[[event keyCode]], type == NSEventTypeKeyDown)) report_keys();
+        if ([event keyCode] < 128 && usages[[event keyCode]] && key_came(usages[[event keyCode]], type == NSEventTypeKeyDown, when)) report_keys();
         break;
     case NSEventTypeFlagsChanged:
-        if (!old) flags_changed(event);
+        flags_changed(event, when);
         break;
     default:
         break;
     }
+    pthread_mutex_unlock(&lock);
+}
+
+/* The program puts the pointer somewhere, which is no movement of the mouse. The place is given as the program and as macOS count. */
+void s32_hid_warp(double h, double v, double x, double y, void (^warp)(void))
+{
+    double from_h, from_v, to_h, to_v;
+    if (!mouse) {
+        warp();
+        return;
+    }
+    carbon_live_mouse_moved();
+    carbon_live_mouse(&from_h, &from_v);
+    warp();
+    carbon_live_mouse_moved();
+    carbon_live_mouse(&to_h, &to_v);
+    if (from_h == to_h && from_v == to_v) {
+        if (fabs(h - from_h) <= 2 && fabs(v - from_v) <= 2) return;
+        to_h = h;
+        to_v = v;
+    }
+    pthread_mutex_lock(&lock);
+    place_h += to_h - from_h;
+    place_v += to_v - from_v;
+    if (warp_count == WARPS) memmove(warps, warps + 1, --warp_count * sizeof(warps[0]));
+    warps[warp_count].when = now();
+    warps[warp_count].x = x;
+    warps[warp_count++].y = y;
     pthread_mutex_unlock(&lock);
 }
 
@@ -188,26 +292,32 @@ void s32_hid_events_taken(void)
 
 static void read_without_events(uint64_t at)
 {
+    struct live_input held_by_script;
+    double h, v;
+    uint8_t keys[16];
+    int sees_pointer = pthread_main_np() || s32_input_held(&held_by_script), news = 0;
     pthread_mutex_lock(&lock);
     asked = at;
-    uint32_t down = carbon_live_buttons() & ((1u << BUTTONS) - 1), modifiers = 0;
-    int news = 0;
-    uint8_t keys[16];
+    uint32_t down = carbon_live_buttons();
     carbon_live_keys(keys);
-    modifiers = (keys[54 >> 3] >> (54 & 7) | keys[55 >> 3] >> (55 & 7)) & 1;
+    uint32_t modifiers = (keys[54 >> 3] >> (54 & 7) | keys[55 >> 3] >> (55 & 7)) & 1;
     for (uint32_t code = 0; code < 128; ++code) {
         int is_modifier = code >= 54 && code <= 62;
-        if (usages[code] && (is_modifier || !modifiers)) news |= press(usages[code], keys[code >> 3] >> (code & 7) & 1);
+        if (usages[code] && (is_modifier || !modifiers)) news |= key_seen(usages[code], keys[code >> 3] >> (code & 7) & 1);
     }
     if (news) report_keys();
-    news = down != buttons;
-    buttons = down;
-    double h = place_h, v = place_v;
-    carbon_live_mouse(&place_h, &place_v);
-    int moved = placed > looked && (h != place_h || v != place_v);
-    placed = at;
-    if (moved) report_mouse(place_h - h, place_v - v, 0, 0);
-    else if (news) report_mouse(0, 0, 0, 0);
+    news = 0;
+    for (uint32_t button = 1; button <= BUTTONS; ++button) news |= button_seen(button, down >> (button - 1) & 1);
+    if (sees_pointer) carbon_live_mouse(&h, &v);
+    double x = sees_pointer && placed > looked ? h - place_h : 0, y = sees_pointer && placed > looked ? v - place_v : 0;
+    if (sees_pointer) {
+        placed = at;
+        place_h = h;
+        place_v = v;
+    }
+    way_seen(0, x);
+    way_seen(1, y);
+    if (x || y || news) report_mouse(x, y, 0, 0);
     pthread_mutex_unlock(&lock);
 }
 

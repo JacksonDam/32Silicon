@@ -968,7 +968,9 @@ BRIDGE(b_CGSetLocalEventsSuppressionInterval)
 static void warp_now(CGPoint to)
 {
     if ([NSApp isActive]) {
-        CGWarpMouseCursorPosition(to);
+        double h, v;
+        s32_display_to_guest(to.x, to.y, &h, &v);
+        s32_hid_warp(h, v, to.x, to.y, ^{ CGWarpMouseCursorPosition(to); });
         if (warps_without_pause && !pointer_detached) CGAssociateMouseAndMouseCursorPosition(true);
     }
     carbon_live_mouse_moved();
@@ -992,8 +994,10 @@ static void warp(double x, double y)
     x = fmin(fmax(x, 0), m.width - 1.0);
     y = fmin(fmax(y, 0), m.height - 1.0);
     if (s32_headless() || s32_input_scripted()) {
-        s32_input_hold_point(x, y);
-        s32_input_warp(x, y);
+        s32_hid_warp(x, y, x, y, ^{
+            s32_input_hold_point(x, y);
+            s32_input_warp(x, y);
+        });
         return;
     }
     double hx, hy;
