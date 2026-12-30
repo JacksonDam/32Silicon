@@ -142,6 +142,8 @@ uint32_t loader_lookup_global(const char *name);
 const struct gsection *loader_section(const struct gimage *image, const char *segname,
                                       const char *sectname);
 struct gimage *loader_image_at(uint32_t address);
+struct gimage *loader_closed_image_at(uint32_t address);
+void loader_each_library(void (*use)(const struct gimage *image, int closed));
 int loader_only_code_below(uint32_t end);
 unsigned loader_image_count(void);
 uint32_t loader_dyld_image(void);

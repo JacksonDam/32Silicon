@@ -40,6 +40,8 @@ int cpu_available(enum cpu_kind kind)
     return kind == CPU_INTERP;
 }
 
+static void describe(char *out, size_t size, uint32_t address);
+
 int cpu_init(enum cpu_kind kind)
 {
     if (!cpu_available(kind)) {
@@ -70,6 +72,8 @@ int cpu_init(enum cpu_kind kind)
         return -1;
     }
     s32_debug("cpu: %s backend", backend->name);
+    gheap_name_hook = describe;
+    gheap_damage_hook = cpu_report_current;
     return 0;
 }
 
@@ -225,7 +229,7 @@ static void describe(char *out, size_t size, uint32_t address)
 {
     uint32_t offset = 0;
     const char *symbol = loader_symbol_for(address, &offset);
-    struct gimage *image = loader_image_at(address);
+    struct gimage *image = loader_image_at(address), *closed = image ? NULL : loader_closed_image_at(address);
     const char *name = image ? strrchr(image->path, '/') : NULL;
     name = name ? name + 1 : image ? image->path : NULL;
     if (address >= STUB_BASE && address < STUB_END) {
@@ -234,6 +238,9 @@ static void describe(char *out, size_t size, uint32_t address)
         snprintf(out, size, "%s+0x%x (%s)", symbol, offset, name);
     } else if (name) {
         snprintf(out, size, "%s+0x%x", name, address - image->low);
+    } else if (closed) {
+        name = strrchr(closed->path, '/');
+        snprintf(out, size, "%s+0x%x, unloaded", name ? name + 1 : closed->path, address - closed->low);
     } else {
         snprintf(out, size, "?");
     }
@@ -330,6 +337,12 @@ static void report_threads(void)
     free(w);
 }
 
+static void report_library(const struct gimage *image, int closed)
+{
+    const char *name = image->path ? strrchr(image->path, '/') : NULL;
+    fprintf(stderr, "    %08x-%08x %s%s\n", image->low, image->high, name ? name + 1 : image->path ? image->path : "?", closed ? ", unloaded" : "");
+}
+
 static void report_state(const char *title, const char *what, uint32_t eip, const uint32_t regs[8],
                          uint32_t eflags, uint32_t fault_address);
 
@@ -342,6 +355,10 @@ void cpu_report_crash(const char *what, uint32_t eip, const uint32_t regs[8],
     if (loader_image_at(eip)) print_code(eip, 64, 32);
     else if (gmem_is_mapped(regs[4], 4)) print_code(gr32(regs[4]), 64, 32);
     report_threads();
+    fprintf(stderr, "  libraries:\n");
+    loader_each_library(report_library);
+    char damage[600];
+    if (!gheap_check(damage, sizeof(damage))) fprintf(stderr, "  %s\n", damage);
 }
 
 /* A program that handles its faults says little about a jump that went wrong: a return left its address below esp, a

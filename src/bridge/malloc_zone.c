@@ -516,7 +516,14 @@ BRIDGE(z_batch_free)
 
 BRIDGE(z_enumerator) { R32(c, KERN_FAILURE_VALUE); }
 BRIDGE(z_good_size) { R32(c, gmalloc_good_size(A(c, 1))); }
-BRIDGE(z_true) { R32(c, 1); }
+static int whole(void)
+{
+    char what[600];
+    int fine = gheap_check(what, sizeof(what));
+    if (!fine) s32_warn("%s", what);
+    return fine;
+}
+BRIDGE(z_check) { R32(c, (uint32_t)whole()); }
 BRIDGE(z_nothing) { R32(c, 0); }
 
 BRIDGE(z_statistics)
@@ -641,7 +648,7 @@ static uint64_t intro_call(uint32_t zone, unsigned offset, uint32_t a1, unsigned
     uint32_t intro = gr32(zone + Z_INTROSPECT);
     if (!intro) return 0;
     uint32_t f = gr32(intro + offset);
-    if (!f || f == own_intro[offset / 4]) return offset == I_CHECK;
+    if (!f || f == own_intro[offset / 4]) return offset == I_CHECK && whole();
     return call_guest(f, zone, a1, 0, 0, count);
 }
 
@@ -822,7 +829,7 @@ void bridge_malloc_register(void)
     own[Z_FREE_DEFINITE / 4] = bridge_callback(z_free_definite_size, "malloc zone free_definite_size");
     own_intro[I_ENUMERATOR / 4] = bridge_callback(z_enumerator, "malloc zone enumerator");
     own_intro[I_GOOD_SIZE / 4] = bridge_callback(z_good_size, "malloc zone good_size");
-    own_intro[I_CHECK / 4] = bridge_callback(z_true, "malloc zone check");
+    own_intro[I_CHECK / 4] = bridge_callback(z_check, "malloc zone check");
     own_intro[I_PRINT / 4] = bridge_callback(z_nothing, "malloc zone print");
     own_intro[I_LOG / 4] = bridge_callback(z_nothing, "malloc zone log");
     own_intro[I_FORCE_LOCK / 4] = bridge_callback(z_nothing, "malloc zone force_lock");

@@ -2131,6 +2131,21 @@ struct gimage *loader_image_at(uint32_t address)
     return around;
 }
 
+/* their memory is kept, so an address in one can still be named */
+struct gimage *loader_closed_image_at(uint32_t address)
+{
+    for (struct gimage *image = closed_images; image; image = image->closed)
+        if (holds(image, address)) return image;
+    return NULL;
+}
+
+void loader_each_library(void (*use)(const struct gimage *image, int closed))
+{
+    for (const struct gimage *image = loader_images; image; image = image->next)
+        if (!image->runtime) use(image, 0);
+    for (const struct gimage *image = closed_images; image; image = image->closed) use(image, 1);
+}
+
 unsigned loader_image_count(void)
 {
     return (unsigned)image_count;

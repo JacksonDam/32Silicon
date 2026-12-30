@@ -24,6 +24,7 @@ static uint32_t free_from[RUN_CLASSES];
 /* heap_lock comes first, then the lock of gmem_code_hook, then map_lock */
 static os_unfair_lock heap_lock = OS_UNFAIR_LOCK_INIT;
 static os_unfair_lock map_lock = OS_UNFAIR_LOCK_INIT;
+static int heap_check_every;
 
 /* It is held for a few instructions, much shorter than it takes to sleep and be woken. */
 static inline void take_heap_lock(void)
@@ -175,6 +176,8 @@ static int host_prot(int prot)
 
 int gmem_init(void)
 {
+    const char *every = getenv("S32_HEAP_CHECK");
+    if (every) heap_check_every = atoi(every) > 0 ? atoi(every) : 0;
     host_page = (size_t)getpagesize();
     for (unsigned k = 0; k < RUN_CLASSES; ++k) free_from[k] = GMEM_MMAP_LOW >> 12;
     pthread_atfork(gmem_hold, gmem_let_go, gmem_after_fork);
@@ -845,9 +848,128 @@ static unsigned heap_arena_count;
 
 static void heap_arena_added(uint32_t arena)
 {
-    if (!gmem_kinds) return;
-    gmem_note(arena, HEAP_ARENA, GKIND_HEAP);
     if (heap_arena_count < 1024) heap_arenas[heap_arena_count++] = arena;
+    if (gmem_kinds) gmem_note(arena, HEAP_ARENA, GKIND_HEAP);
+}
+
+void (*gheap_name_hook)(char *out, size_t size, uint32_t address);
+void (*gheap_damage_hook)(const char *what);
+
+static const char *heap_name(char out[256], uint32_t address)
+{
+    snprintf(out, 256, "?");
+    if (gheap_name_hook) gheap_name_hook(out, 256, address);
+    return out;
+}
+
+static int heap_readable(uint32_t address)
+{
+    return address >= GMEM_PAGE && (pages[address >> 12] & (PAGE_MAPPED | GPROT_R)) == (PAGE_MAPPED | GPROT_R);
+}
+
+static int heap_waits(uint32_t pointer, uint32_t capacity)
+{
+    if (!pointer) return 1;
+    if ((pointer & 15) || pointer < HEAP_HEADER || !heap_readable(pointer - HEAP_HEADER) || !heap_readable(pointer)) return 0;
+    const struct heap_header *header = heap_header_of(pointer);
+    return header->magic == HEAP_FREE && header->capacity == capacity;
+}
+
+struct heap_damage {
+    uint32_t block, capacity, found, expected, before, before_size;
+    int header;
+};
+
+/* the link of a freed small block is in its first word, where programs write by mistake, and again in its header */
+static uint32_t heap_next_locked(uint32_t pointer, uint32_t capacity, struct heap_damage *damage)
+{
+    const struct heap_header *header = heap_header_of(pointer);
+    uint32_t next = gr32(pointer), kept = header->offset;
+    if (__builtin_expect(next == kept && header->magic == HEAP_FREE, 1)) return next;
+    *damage = (struct heap_damage){.block = pointer, .capacity = capacity, .found = next, .expected = kept, .header = header->magic != HEAP_FREE};
+    return heap_waits(kept, capacity) ? kept : heap_waits(next, capacity) ? next : 0;
+}
+
+static void heap_tell(const struct heap_damage *d, char *out, size_t size)
+{
+    char name[256];
+    if (d->header)
+        snprintf(out, size, "the program wrote over the heap in front of the block at 0x%08x: 0x%08x (%s), behind the block of %u bytes at 0x%08x",
+                 d->block, d->found, heap_name(name, d->found), d->before_size, d->before);
+    else
+        snprintf(out, size, "the program wrote 0x%08x (%s) into the freed block of %u bytes at 0x%08x", d->found, heap_name(name, d->found),
+                 d->capacity, d->block);
+}
+
+static int heap_look_locked(struct heap_damage *d)
+{
+    for (unsigned k = 0; k < heap_arena_count; ++k) {
+        uint32_t at = heap_arenas[k], end = heap_limit == at + HEAP_ARENA ? heap_cursor : at + HEAP_ARENA, before = 0;
+        while (at + HEAP_HEADER < end && heap_readable(at)) {
+            const struct heap_header *h = g2h(at);
+            uint32_t capacity = 0;
+            if (h->capacity && h->capacity <= HEAP_LARGE) heap_class(h->capacity, &capacity);
+            if ((h->magic != HEAP_LIVE && h->magic != HEAP_FREE) || capacity != h->capacity) {
+                /* the rest of an arena too small for the block that was wanted */
+                if (!h->magic && !h->capacity && heap_limit != heap_arenas[k] + HEAP_ARENA) break;
+                *d = (struct heap_damage){.block = at + HEAP_HEADER, .found = h->magic == HEAP_LIVE || h->magic == HEAP_FREE ? h->capacity : h->magic,
+                                          .before = before, .before_size = before ? heap_header_of(before)->requested : 0, .header = 1};
+                return 0;
+            }
+            before = at + HEAP_HEADER;
+            at = before + capacity;
+        }
+    }
+    for (unsigned cls = 0; cls < HEAP_CLASSES; ++cls) {
+        uint32_t most = 1u << 28;
+        for (uint32_t at = heap_free_lists[cls]; at && most--;) {
+            if (!heap_readable(at) || !heap_readable(at - HEAP_HEADER)) break;
+            d->block = 0;
+            at = heap_next_locked(at, heap_header_of(at)->capacity, d);
+            if (d->block) return 0;
+        }
+    }
+    return 1;
+}
+
+/* A block that another thread is just being given has no header yet, so damage has to be there still a moment later.
+   After a crash the lock may never come free. */
+int gheap_check(char *out, size_t size)
+{
+    struct heap_damage damage = {0}, first = {0};
+    for (int look = 0; look < 3; ++look) {
+        if (look) usleep(200);
+        for (int wait = 0; !os_unfair_lock_trylock(&heap_lock); ++wait) {
+            if (wait == 500) return 1;
+            usleep(200);
+        }
+        int fine = heap_look_locked(&damage);
+        os_unfair_lock_unlock(&heap_lock);
+        if (fine) return 1;
+        if (!look) first = damage;
+        else if (first.block != damage.block || first.found != damage.found) return 1;
+    }
+    heap_tell(&damage, out, size);
+    return 0;
+}
+
+__attribute__((noinline)) static void heap_check_call(void)
+{
+    static int calls;
+    char what[600];
+    if (__atomic_add_fetch(&calls, 1, __ATOMIC_RELAXED) % heap_check_every || gheap_check(what, sizeof(what))) return;
+    heap_check_every = 0;
+    s32_warn("%s", what);
+    if (gheap_damage_hook) gheap_damage_hook(what);
+}
+
+static void heap_damaged(const struct heap_damage *damage)
+{
+    static int told;
+    char what[600];
+    if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) >= 8) return;
+    heap_tell(damage, what, sizeof(what));
+    s32_warn("%s", what);
 }
 
 /* how much of the arenas lies in whole host pages without a live block */
@@ -1028,14 +1150,16 @@ static uint32_t heap_alloc(size_t size, size_t alignment, enum heap_content cont
 {
     if (size > 0xf0000000u) return 0;
     uint32_t good = gmalloc_good_size((uint32_t)size);
+    if (__builtin_expect(heap_check_every, 0)) heap_check_call();
     if (alignment <= 16 && good + HEAP_HEADER <= HEAP_LARGE) {
+        struct heap_damage damage = {0};
         uint32_t capacity;
         unsigned cls = heap_class(good, &capacity);
         take_heap_lock();
         uint32_t pointer = heap_free_lists[cls];
         int reused = pointer != 0;
         if (pointer) {
-            heap_free_lists[cls] = gr32(pointer);
+            heap_free_lists[cls] = heap_next_locked(pointer, capacity, &damage);
         } else {
             uint32_t block = heap_carve_locked(capacity + HEAP_HEADER);
             pointer = block ? block + HEAP_HEADER : 0;
@@ -1043,6 +1167,7 @@ static uint32_t heap_alloc(size_t size, size_t alignment, enum heap_content cont
         if (pointer) heap_count_locked(&heap_small, good);
         os_unfair_lock_unlock(&heap_lock);
         if (!pointer) return 0;
+        if (__builtin_expect(damage.block != 0, 0)) heap_damaged(&damage);
         if (reused) memset(g2h(pointer + filled), 0, capacity - filled);
         else if (content == HEAP_CLEAR) memset(g2h(pointer), 0, size);
         struct heap_header *header = heap_header_of(pointer);
@@ -1137,9 +1262,11 @@ void gfree(uint32_t pointer)
 {
     if (!pointer) return;
     if (!heap_valid(pointer)) {
-        s32_warn("free of a pointer the guest heap does not own: 0x%08x", pointer);
+        char name[256];
+        s32_warn("free of a pointer the guest heap does not own: 0x%08x (%s)", pointer, heap_name(name, pointer));
         return;
     }
+    if (__builtin_expect(heap_check_every, 0)) heap_check_call();
     struct heap_header *header = heap_header_of(pointer);
     uint32_t good = gmalloc_good_size(header->requested);
     if (header->offset) {
@@ -1160,6 +1287,7 @@ void gfree(uint32_t pointer)
     header->magic = HEAP_FREE;
     take_heap_lock();
     heap_uncount_locked(&heap_small, good);
+    header->offset = heap_free_lists[cls];
     gw32(pointer, heap_free_lists[cls]);
     heap_free_lists[cls] = pointer;
     os_unfair_lock_unlock(&heap_lock);
@@ -1175,7 +1303,8 @@ static uint32_t heap_resize(uint32_t pointer, size_t size, enum heap_content con
 {
     if (!pointer) return heap_alloc(size, 16, content, 0);
     if (!heap_valid(pointer)) {
-        s32_warn("realloc of a pointer the guest heap does not own: 0x%08x", pointer);
+        char name[256];
+        s32_warn("realloc of a pointer the guest heap does not own: 0x%08x (%s)", pointer, heap_name(name, pointer));
         return 0;
     }
     struct heap_header *header = heap_header_of(pointer);

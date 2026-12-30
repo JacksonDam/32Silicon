@@ -170,6 +170,10 @@ uint32_t gmemalign_as_is(size_t alignment, size_t size);
 uint32_t grealloc_as_is(uint32_t pointer, size_t size);
 uint32_t gmalloc_good_size(uint32_t size);
 void gheap_statistics(uint32_t out[4]);
+/* 0 and what is wrong when the program wrote where no block of its is */
+int gheap_check(char *out, size_t size);
+extern void (*gheap_name_hook)(char *out, size_t size, uint32_t address);
+extern void (*gheap_damage_hook)(const char *what);
 uint32_t gmemalign(size_t alignment, size_t size);
 uint32_t gstrdup(const char *string);
 uint32_t gmemdup(const void *bytes, size_t size);
