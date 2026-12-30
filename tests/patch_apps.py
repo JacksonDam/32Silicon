@@ -1273,6 +1273,13 @@ def check_installer(shop):
     if results != expected:
         raise SystemExit(f'exported installers: {results}')
 
+    help = app('Help', 'Install', 'example.s32.Install').parent / 'payloads/AdobeHelp/InstallAdobeHelp'
+    help.parent.mkdir(parents=True)
+    help.write_text('not the program whose certificate was revoked')
+    shop.run(TOOL, '--export', shop.root / 'Help/Install.app', shop.root / 'out/Help.app')
+    if not (shop.root / 'out/Help.app/Contents/SharedSupport/32Silicon/Guest/payloads/AdobeHelp/InstallAdobeHelp').is_file():
+        raise SystemExit('the export left out a file it does not know')
+
     disc = app('Again', 'Install', 'example.s32.Install').parent
     (disc / 'pack/core.pimx').write_text('x' * 3000000)
     grown = []
