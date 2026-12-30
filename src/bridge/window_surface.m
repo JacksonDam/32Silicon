@@ -261,7 +261,7 @@ static void present(S32WindowSurface *s)
     atomic_store(&s->waiting, 0);
     if (s->under || !painted(s)) return;
     if ([NSThread isMainThread]) place(s);
-    else if (!s->view) dispatch_async(dispatch_get_main_queue(), ^{ place(s); });
+    else if (!s->view) s32_main_turn(^{ place(s); });
     NSRect frame = s32_mode_guest_frame(s->window), content = [s->window contentRectForFrameRect:frame];
     int left = (int)(NSMinX(content) - NSMinX(frame)), low = (int)(NSMinY(content) - NSMinY(frame));
     int width = MIN((int)NSWidth(content), s->width - left), height = MIN((int)NSHeight(content), s->height - low);
@@ -298,7 +298,7 @@ static void present(S32WindowSurface *s)
 static void present_later(S32WindowSurface *s)
 {
     if (atomic_exchange(&s->waiting, 1)) return;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    s32_main_turn(^{
         if (objc_loadWeak(&s->held) && atomic_load(&s->waiting)) present(s);
     });
 }

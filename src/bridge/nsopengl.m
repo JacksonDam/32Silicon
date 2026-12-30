@@ -145,7 +145,7 @@ static void on_main(dispatch_block_t block)
         return;
     }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
-    dispatch_async(dispatch_get_main_queue(), ^{
+    s32_main_turn(^{
         block();
         dispatch_semaphore_signal(done);
     });
@@ -317,7 +317,7 @@ static void replacement_update(id self, SEL _cmd)
 #endif
     if (!s32_headless() && !pthread_main_np()) {
         [self retain];
-        dispatch_async(dispatch_get_main_queue(), ^{
+        s32_main_turn(^{
             original_update(self, _cmd);
             note_view_size(self, original_view(self, @selector(view)));
             [self release];

@@ -243,9 +243,13 @@ static inline void s32_time_field_to_host(void *base, size_t offset)
     memcpy((char *)base + offset, &v, 8);
 }
 int s32_try_on_main(void (^block)(void));
-int s32_main_run_loop(void (*work)(void)); /* runs it from the run loop the main thread is in */
+void s32_main_run_loop(void (*work)(void)); /* the main thread's next run loop does it */
 void s32_main_later(void (^block)(void));
 void s32_main_now(void (^block)(void)); /* waits for it */
+void s32_main_turn(void (^block)(void)); /* dispatch_async for the main queue, also when the program's main loop runs in there */
+void s32_main_turn_after(double seconds, void (^block)(void));
+int s32_main_queue_enter(void); /* around the program's work from the main queue */
+void s32_main_queue_leave(int entered);
 int s32_main_lock(pthread_mutex_t *mutex);
 void s32_main_unlocked(void);
 void s32_main_waits(pthread_mutex_t *mutex, pthread_cond_t *cond);

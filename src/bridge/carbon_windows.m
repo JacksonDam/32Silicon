@@ -1291,7 +1291,7 @@ static void dump_window(struct cwindow *w)
 {
     if (!window_dump_enabled()) return;
     uint32_t ref = w->ref;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{
+    s32_main_turn_after(0.5, ^{
         dump_now(carbon_window(ref));
     });
 }
@@ -2646,7 +2646,7 @@ static void set_title(struct cwindow *w, CFStringRef title)
     NSWindow *ns = w->ns;
     NSString *text = (NSString *)copy;
     if (pthread_main_np()) [ns setTitle:text];
-    else dispatch_async(dispatch_get_main_queue(), ^{ [ns setTitle:text]; });
+    else s32_main_turn(^{ [ns setTitle:text]; });
     carbon_send_window_event(w->ref, kEventWindowTitleChanged);
 }
 
@@ -3333,7 +3333,7 @@ void s32_display_port_present(const uint8_t *pixels, int width, int height, int3
     CGImageRef old = atomic_exchange(&display_waiting, image);
     CGImageRelease(old);
     if (old) return;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    s32_main_turn(^{
         CGImageRef latest = atomic_exchange(&display_waiting, NULL);
         if (!latest) return;
         if (!display_window) {
@@ -3354,7 +3354,7 @@ void s32_display_port_hide(void)
     if (s32_headless()) return;
     display_shown = 0;
     CGImageRelease(atomic_exchange(&display_waiting, NULL));
-    dispatch_async(dispatch_get_main_queue(), ^{
+    s32_main_turn(^{
         if (!display_shown) [display_window orderOut:nil];
     });
 }

@@ -14,7 +14,7 @@ static NSMutableDictionary *overlays;
 static void on_main(dispatch_block_t block)
 {
     if (pthread_main_np()) block();
-    else dispatch_async(dispatch_get_main_queue(), block);
+    else s32_main_turn(block);
 }
 
 int qt_window_port_is_cocoa(uint32_t port)

@@ -388,7 +388,7 @@ BRIDGE(b_NSShowAnimationEffect)
     if (!s32_headless()) NSShowAnimationEffect(A(c, 0), NSMakePoint(AF(c, 1), AF(c, 2)), NSMakeSize(AF(c, 3), AF(c, 4)), nil, NULL, NULL);
     uint32_t delegate = A(c, 5), sel = A(c, 6), context = A(c, 7);
     if (!delegate || !sel) return;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (s32_headless() ? 0 : 400) * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+    s32_main_turn_after(s32_headless() ? 0 : 0.4, ^{
         uint32_t imp = objc_lookup_imp(delegate, sel, 0);
         const uint32_t args[] = {delegate, sel, context};
         if (imp) cpu_call(imp, args, 3);

@@ -774,13 +774,10 @@ BRIDGE(b_CFMessagePortSetDispatchQueue)
     if (port) CFMessagePortSetDispatchQueue(port, s32_dispatch_queue_host(A(c, 1)));
 }
 
-int s32_main_run_loop(void (*work)(void))
+void s32_main_run_loop(void (*work)(void))
 {
-    CFStringRef mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
-    if (!mode) return 0;
-    CFRelease(mode);
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ work(); });
-    return 1;
+    CFRunLoopWakeUp(CFRunLoopGetMain());
 }
 
 BRIDGE(b_CFRunLoopPerformBlock)

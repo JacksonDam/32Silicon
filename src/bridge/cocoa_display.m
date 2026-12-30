@@ -212,7 +212,7 @@ static void mode_changed(void *unused)
 {
     (void)unused;
     if (!pthread_main_np()) {
-        dispatch_async(dispatch_get_main_queue(), ^{ mode_changed(NULL); });
+        s32_main_turn(^{ mode_changed(NULL); });
         return;
     }
     static NSSize last;

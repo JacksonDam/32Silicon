@@ -1,0 +1,9 @@
+dispatch_sync of a thread: windows 3, other work 0
+dispatch_async: windows 3, other work 0
+timer: windows 3, other work 0
+operation: windows 3, other work 0
+dispatch_sync of a thread, polled: windows 3, other work 0
+dispatch_async, polled: windows 3, other work 0
+timer, polled: windows 3, other work 0
+operation, polled: windows 3, other work 0
+other work in the end 1

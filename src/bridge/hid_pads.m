@@ -1640,7 +1640,7 @@ int pads_test_press(const char *what, double seconds)
     else if (pull) *pull = (uint8_t)lround(fmin(fmax(amount, 0), 1) * 255);
     else p->pressed.buttons |= button;
     send_pressed(p);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    s32_main_turn_after(seconds, ^{
         if (axis) *axis = 0;
         else if (pull) *pull = 0;
         else p->pressed.buttons &= ~button;

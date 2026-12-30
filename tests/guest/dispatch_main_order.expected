@@ -1,0 +1,46 @@
+sources
+  work before the event
+  event 3
+  event 4
+  work after the event
+  work before the cancel
+  cancelled
+  work after the cancel
+operations
+  work before it
+  operation
+  operation
+  work after it
+a queue on the main queue
+  its first work suspends it
+  resumed
+  its second
+a group
+  in the group
+  work after it
+  the group is done
+work that gives work
+  first
+  second
+  third
+a run loop inside work
+  work begins
+  block of the run loop
+  selector
+  the run loop in it: 3
+  work ends
+  other work
+  event
+  operation
+  operation begins
+  the run loop in it: 3
+  work given in the operation
+how the run loop ends
+  work stops it
+  more work
+  2
+  work for one turn
+  4
+a thread
+  work a thread waits for
+  the thread goes on

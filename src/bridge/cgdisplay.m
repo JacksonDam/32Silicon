@@ -718,12 +718,12 @@ static void place_shield(void)
 
 void s32_display_order_cover(void)
 {
-    dispatch_async(dispatch_get_main_queue(), ^{ place_shield(); });
+    s32_main_turn(^{ place_shield(); });
 }
 
 static void show_shield(int on)
 {
-    dispatch_async(dispatch_get_main_queue(), ^{
+    s32_main_turn(^{
         shield_on = on;
         if (!on) {
             [shield orderOut:nil];
@@ -778,7 +778,7 @@ static void capture(void)
     if (!captured && !covered) show_shield(1);
     if (!captured) {
         s32_screen_memory_hold(1);
-        if (!s32_headless()) dispatch_async(dispatch_get_main_queue(), ^{ s32_make_room_when_left(); });
+        if (!s32_headless()) s32_main_turn(^{ s32_make_room_when_left(); });
     }
     captured = 1;
 }
@@ -935,14 +935,14 @@ BRIDGE(b_CGAssociateMouseAndMouseCursorPosition)
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             s32_at_exit(reattach_at_exit);
-            dispatch_async(dispatch_get_main_queue(), ^{
+            s32_main_turn(^{
                 NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
                 for (NSString *name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification])
                     [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { apply_association(); }];
             });
         });
         s32_debug("display: pointer %s", pointer_detached ? "detached from mouse motion while active" : "follows the mouse");
-        dispatch_async(dispatch_get_main_queue(), ^{ apply_association(); });
+        s32_main_turn(^{ apply_association(); });
     }
     R32(c, kCGErrorSuccess);
 }

@@ -720,7 +720,7 @@ static void metal_want(S32MetalSurface *surface, NSView *parent, NSRect frame, i
     surface->placed = 0;
     pthread_mutex_unlock(&lock);
     if ([NSThread isMainThread]) metal_place(surface, parent);
-    else dispatch_async(dispatch_get_main_queue(), ^{ metal_place(surface, parent); });
+    else s32_main_turn(^{ metal_place(surface, parent); });
 }
 
 static void metal_release(struct cgl_ctx *ctx)
@@ -732,7 +732,7 @@ static void metal_release(struct cgl_ctx *ctx)
     if (!surface) return;
     metal_want(surface, nil, NSZeroRect, 0);
     if ([NSThread isMainThread]) [surface release];
-    else dispatch_async_f(dispatch_get_main_queue(), surface, release_object);
+    else s32_main_turn(^{ release_object(surface); });
     if (ctx->kind == DRAWABLE_VIEW) ctx->kind = DRAWABLE_NONE;
 }
 
@@ -1651,7 +1651,7 @@ static void note_window_shot(void)
     if (now < next) return;
     next = now + every;
     unsigned shot = ++shots;
-    dispatch_async(dispatch_get_main_queue(), ^{ shoot_windows(prefix, shot); });
+    s32_main_turn(^{ shoot_windows(prefix, shot); });
 }
 
 static void log_frame(void)

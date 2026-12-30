@@ -815,12 +815,12 @@ static void perform(const char *action, const char *argument)
         const char *comma = strchr(argument, ',');
         double seconds = comma ? atof(comma + 1) : 1;
         queue_key(code, 0);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ queue_key(code, 1); });
+        s32_main_turn_after(seconds, ^{ queue_key(code, 1); });
     } else if (!strcmp(action, "hidkey")) {
         uint32_t usage = (uint32_t)strtoul(argument, NULL, 0);
         int delivered = s32_hid_feed_usage(usage, 1);
         s32_debug("input script: hidkey 0x%x reached %d HID listener%s", usage, delivered, delivered == 1 ? "" : "s");
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 12), dispatch_get_main_queue(), ^{ s32_hid_feed_usage(usage, 0); });
+        s32_main_turn_after(1.0 / 12, ^{ s32_hid_feed_usage(usage, 0); });
     } else if (!strcmp(action, "pad")) {
         char what[32];
         const char *comma = strchr(argument, ',');

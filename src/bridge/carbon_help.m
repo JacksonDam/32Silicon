@@ -634,7 +634,7 @@ BRIDGE(b_HMHideTagWithOptions)
     tag_hide();
     if (delayed) {
         panel = p;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.75 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        s32_main_turn_after(0.75, ^{
             if (!tag.active) [p orderOut:nil];
         });
     }

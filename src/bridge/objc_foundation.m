@@ -763,7 +763,7 @@ static int in_front_unnoticed(void)
 
 static void see_that_it_is_active(int rounds, int ask)
 {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 4), dispatch_get_main_queue(), ^{
+    s32_main_turn_after(0.25, ^{
         static int unnoticed;
         if ([NSApp isActive] || (ask && app_was_active)) {
             unnoticed = 0;
@@ -1392,11 +1392,11 @@ static void begin_sheet(struct gcall *c, NSAlertStyle style)
     if (s32_headless()) {
         s32_warn("alert sheet (headless, answering the default button): %s: %s", [title UTF8String] ?: "",
                  [message UTF8String] ?: "");
-        dispatch_async(dispatch_get_main_queue(), ^{ finish(NSAlertFirstButtonReturn); });
+        s32_main_turn(^{ finish(NSAlertFirstButtonReturn); });
     } else if ([window isKindOfClass:[NSWindow class]]) {
         [alert beginSheetModalForWindow:window completionHandler:finish];
     } else {
-        dispatch_async(dispatch_get_main_queue(), ^{ finish([alert runModal]); });
+        s32_main_turn(^{ finish([alert runModal]); });
     }
 }
 
@@ -1825,7 +1825,7 @@ static void headless_toggle_fullscreen(id self, SEL _cmd, id sender)
     static const char key = 0;
     BOOL entering = ![objc_getAssociatedObject(self, &key) boolValue];
     objc_setAssociatedObject(self, &key, @(entering), OBJC_ASSOCIATION_RETAIN);
-    dispatch_async(dispatch_get_main_queue(), ^{
+    s32_main_turn(^{
         NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
         id<NSWindowDelegate> delegate = [(NSWindow *)self delegate];
         if (entering && [delegate respondsToSelector:@selector(window:willUseFullScreenContentSize:)])
@@ -2100,7 +2100,7 @@ struct sheet_end {
 static void end_sheet(struct sheet_end *e, NSModalResponse code)
 {
     if (e->delegate && e->did_end) {
-        dispatch_async(dispatch_get_main_queue(), ^{
+        s32_main_turn(^{
             ((void (*)(id, SEL, id, NSInteger, void *))objc_msgSend)(e->delegate, e->did_end, e->panel, code, e->context);
             [e->panel release];
             [e->delegate release];
@@ -2523,8 +2523,7 @@ static void finish_launching(id self, SEL _cmd)
 {
     if (launch == NOT_LAUNCHING) {
         launch = LAUNCHING;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(),
-                       ^{ [NSApp s32_launched:@0]; });
+        s32_main_turn_after(2, ^{ [NSApp s32_launched:@0]; });
     }
     ((void (*)(id, SEL))original_finish_launching)(self, _cmd);
     static int requested;
@@ -3021,11 +3020,11 @@ static void install_headless(void)
         class_addMethod(open, sel_registerName("filenames"), class_getMethodImplementation(open, @selector(s32_answeredFilenames)), "@@:");
     [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidHideNotification object:nil queue:nil
                                                   usingBlock:^(NSNotification *note) {
-        dispatch_async(dispatch_get_main_queue(), ^{ [NSApp unhideWithoutActivation]; });
+        s32_main_turn(^{ [NSApp unhideWithoutActivation]; });
     }];
     [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidFinishLaunchingNotification object:nil
                                                        queue:nil usingBlock:^(NSNotification *note) {
-        dispatch_async(dispatch_get_main_queue(), ^{
+        s32_main_turn(^{
             static int activated;
             if (activated++) return;
             NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
@@ -3144,9 +3143,19 @@ static id pict_rep(id self, SEL _cmd, NSData *data)
     return ((id(*)(id, SEL, NSData *))original_pict_rep)(self, _cmd, picture_file_data(data));
 }
 
+static IMP original_operation_start;
+
+static void operation_start(id self, SEL _cmd)
+{
+    int entered = s32_main_queue_enter();
+    ((void (*)(id, SEL))original_operation_start)(self, _cmd);
+    s32_main_queue_leave(entered);
+}
+
 void objc_foundation_register(void)
 {
     bridge_register(objc_foundation_bridges, sizeof(objc_foundation_bridges) / sizeof(objc_foundation_bridges[0]));
+    original_operation_start = replace(objc_getClass("NSOperation"), @selector(start), (IMP)operation_start);
     Method bundle = objc_find_method_quietly(object_getClass((id)objc_getClass("NSBundle")), @selector(mainBundle));
     if (bundle) {
         original_main_bundle = method_getImplementation(bundle);

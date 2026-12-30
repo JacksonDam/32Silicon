@@ -777,7 +777,7 @@ static void ask_host(NSString *avtype, int *asked)
     [AVCaptureDevice requestAccessForMediaType:avtype
                              completionHandler:^(BOOL granted) {
                                if (!granted) return;
-                               dispatch_async(dispatch_get_main_queue(), ^{
+                               s32_main_turn(^{
                                  pthread_mutex_lock(&devices_lock);
                                  NSUInteger before = [connected_devices count];
                                  list_host_type(avtype, [avtype isEqualToString:AVMediaTypeVideo] ? QTMediaTypeVideo : QTMediaTypeSound, NO);
@@ -2352,7 +2352,7 @@ static BOOL attach(QTCaptureSession *session, id item, QTCaptureSession **owner,
     [_preview s32setFrames:^(S32Media *m) {
       CGImageRef image = media_image(m);
       NSSize size = NSMakeSize(m->width, m->height);
-      dispatch_async(dispatch_get_main_queue(), ^{
+      s32_main_turn(^{
         if (view->_image) CGImageRelease(view->_image);
         view->_image = image;
         view->_imageSize = size;
@@ -2488,7 +2488,7 @@ static QTCaptureVideoPreviewOutput *layer_preview(id layer)
         id target = layer;
         [p s32setFrames:^(S32Media *m) {
           CGImageRef image = media_image(m);
-          dispatch_async(dispatch_get_main_queue(), ^{
+          s32_main_turn(^{
             ((void (*)(id, SEL, id))objc_msgSend)(target, sel_registerName("setContents:"), (id)image);
             if (image) CGImageRelease(image);
           });
