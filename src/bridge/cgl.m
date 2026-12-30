@@ -11,6 +11,7 @@
 
 #include "bridge.h"
 #include "cgdisplay.h"
+#include "cfm.h"
 #include "glcontext.h"
 #include "../record.h"
 #include "handles.h"
@@ -866,6 +867,7 @@ void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another)
 {
     struct cgl_ctx *ctx = s32_cgl_from_host(host);
     if (!ctx || !ctx->mgl) return;
+    s32_pbuffer_leave(ctx);
     if (!view) {
         metal_release(ctx);
         return;
@@ -1045,6 +1047,7 @@ static void leave_fullscreen(struct cgl_ctx *ctx)
 
 void s32_cgl_attach_view(struct cgl_ctx *ctx, NSView *parent, const int *rect)
 {
+    s32_pbuffer_leave(ctx);
     leave_fullscreen(ctx);
     void (^attach)(void) = ^{
         NSRect bounds = [parent bounds];
@@ -1088,6 +1091,7 @@ int s32_cgl_is_surface_view(NSView *view)
 
 void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height)
 {
+    s32_pbuffer_leave(ctx);
     leave_fullscreen(ctx);
     ctx->vdf.offscreen_base = 0;
     attach_vdf(ctx, width, height);
@@ -1171,6 +1175,7 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program)
         observing = 1;
         s32_display_add_observer(display_changed, NULL);
     }
+    s32_pbuffer_leave(ctx);
     leave_fullscreen(ctx);
     ctx->fullscreen = 1;
     __atomic_add_fetch(&fullscreen_contexts, 1, __ATOMIC_RELAXED);
@@ -1186,6 +1191,7 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program)
 
 void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowbytes, uint32_t base)
 {
+    s32_pbuffer_leave(ctx);
     leave_fullscreen(ctx);
     attach_vdf(ctx, width, height);
     ctx->vdf.offscreen_base = base;
@@ -1199,6 +1205,7 @@ void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowby
 void s32_cgl_detach(struct cgl_ctx *ctx)
 {
     if (ctx->fullscreen) s32_debug("gl: context %08x leaves full screen", ctx->guest);
+    s32_pbuffer_leave(ctx);
     leave_fullscreen(ctx);
     vdf_release(ctx);
     view_release(ctx);
@@ -1855,6 +1862,7 @@ CGLError s32_cgl_make_current(struct cgl_ctx *ctx)
 
 static void destroy_record(struct cgl_ctx *ctx)
 {
+    s32_pbuffer_leave(ctx);
     pthread_mutex_lock(&lock);
     for (struct cgl_ctx **link = &contexts; *link; link = &(*link)->next) {
         if (*link == ctx) {

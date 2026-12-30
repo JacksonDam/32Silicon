@@ -1,0 +1,28 @@
+screen 64 32 target de1 format 1908 levels 0
+one levels 1, cube 8513, rectangle 84f5 1907
+no size 0, uneven cube 0
+before 0
+after 1 face 0 level 1
+cube face 851a
+one
+  left 00ff00ff error 0
+  right ff8000ff error 0
+  next level 0000ffff error 0
+two
+  middle ff00ffff error 0
+cube
+  0 000000ff
+  1 ff0000ff
+  2 00ff00ff
+  3 ffff00ff
+  4 0000ffff
+  5 ff00ffff
+depth
+  0.250 error 0
+drawn again
+  left ffffffff error 0
+the drawing context is gone
+  left 00ffffff error 0
+raw error 0: 16 16 de1 1908 1
+same 16 1
+copied 0.25 0.50 0.75 blend 1 point 1

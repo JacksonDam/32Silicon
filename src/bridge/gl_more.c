@@ -19,7 +19,7 @@
 
 #define W(v) ((uint32_t)(uintptr_t)(v))
 
-enum { PBUFFER_MAGIC = 0x53335042u };
+enum { PBUFFER_MAGIC = 0x53335042u, PBUFFER_LEVELS = 16 };
 #define S32_GL_INVALID_INDEX 0xFFFFFFFFu
 
 struct s32_pbuffer {
@@ -30,6 +30,7 @@ struct s32_pbuffer {
     GLint max_level;
     int refs;
     struct cgl_ctx *attached;
+    void *kept[6][PBUFFER_LEVELS]; /* what was drawn into the faces and levels no context draws into now */
 };
 
 struct binding {
@@ -52,14 +53,14 @@ struct s32_pbuffer *s32_pbuffer_from_handle(uint32_t handle)
 int s32_pbuffer_create(GLsizei width, GLsizei height, GLenum target, GLenum internal, GLint max_level, uint32_t *out)
 {
     *out = 0;
-    if (width <= 0 || height <= 0 || max_level < 0) return kCGLBadValue;
+    if (width <= 0 || height <= 0 || max_level < 0 || max_level >= PBUFFER_LEVELS) return kCGLBadValue;
     if (target != GL_TEXTURE_2D && target != GL_TEXTURE_RECTANGLE_EXT && target != GL_TEXTURE_CUBE_MAP)
         return kCGLBadValue;
-    if (internal != GL_RGB && internal != GL_RGBA) return kCGLBadValue;
+    if (internal != GL_RGB && internal != GL_RGBA && internal != GL_DEPTH_COMPONENT) return kCGLBadValue;
     if (target == GL_TEXTURE_CUBE_MAP && width != height) return kCGLBadValue;
     if (target == GL_TEXTURE_RECTANGLE_EXT && max_level) return kCGLBadValue;
     struct s32_pbuffer *pb = calloc(1, sizeof(*pb));
-    *pb = (struct s32_pbuffer){PBUFFER_MAGIC, 0, width, height, target, internal, max_level, 1, NULL};
+    *pb = (struct s32_pbuffer){PBUFFER_MAGIC, 0, width, height, target, internal, max_level, 1, NULL, {{NULL}}};
     pb->handle = handle_for_opaque(pb);
     *out = pb->handle;
     return kCGLNoError;
@@ -80,6 +81,7 @@ void s32_pbuffer_release(struct s32_pbuffer *pb)
     if (!gone) return;
     pb->magic = 0;
     handle_drop(pb->handle);
+    for (int k = 0; k < 6 * PBUFFER_LEVELS; ++k) free(pb->kept[0][k]);
     free(pb);
 }
 
@@ -111,29 +113,6 @@ static struct binding *binding_of(struct cgl_ctx *ctx, int unlink)
     return b;
 }
 
-int s32_pbuffer_attach(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum face, GLint level, GLint screen)
-{
-    if (level < 0 || level > pb->max_level) return kCGLBadValue;
-    if (pb->target == GL_TEXTURE_CUBE_MAP && (face < GL_TEXTURE_CUBE_MAP_POSITIVE_X || face > GL_TEXTURE_CUBE_MAP_NEGATIVE_Z))
-        return kCGLBadValue;
-    GLsizei w = pb->width >> level, h = pb->height >> level;
-    pthread_mutex_lock(&pb_lock);
-    struct binding *old = binding_of(ctx, 1);
-    if (old) {
-        if (old->pb->attached == ctx) old->pb->attached = NULL;
-        s32_pbuffer_release(old->pb);
-        free(old);
-    }
-    struct binding *b = calloc(1, sizeof(*b));
-    *b = (struct binding){ctx, pb, face, level, screen, bindings};
-    bindings = b;
-    s32_pbuffer_retain(pb);
-    pb->attached = ctx;
-    pthread_mutex_unlock(&pb_lock);
-    s32_cgl_attach_offscreen(ctx, w > 0 ? w : 1, h > 0 ? h : 1);
-    return kCGLNoError;
-}
-
 int s32_pbuffer_get(struct cgl_ctx *ctx, uint32_t *pbuffer, GLenum *face, GLint *level, GLint *screen)
 {
     pthread_mutex_lock(&pb_lock);
@@ -147,50 +126,131 @@ int s32_pbuffer_get(struct cgl_ctx *ctx, uint32_t *pbuffer, GLenum *face, GLint 
     return b != NULL;
 }
 
-struct pack_state {
-    GLint alignment, row, skip_rows, skip_pixels, buffer;
+struct pixel_state {
+    GLint alignment, row, skip_rows, skip_pixels, swap, buffer;
 };
 
 #ifdef S32_MGL
 void *s32_cgl_mgl_for_host(CGLContextObj host);
-int s32_mgl_read_frame(void *ctx, int width, int height, uint8_t *rgba);
-void s32_mgl_tex_image(void *ctx, GLenum target, GLenum internal, int width, int height, const void *rgba);
+int s32_mgl_read_buffer(void *ctx, GLenum buffer, GLenum format, GLenum type, int width, int height, void *pixels);
+void s32_mgl_tex_image(void *ctx, GLenum target, int level, GLenum internal, int width, int height, GLenum format, GLenum type,
+                       const void *pixels);
 #endif
 
-static void read_pixels(struct cgl_ctx *src, GLsizei w, GLsizei h, GLubyte *pixels)
+static struct pixel_state plain_pixels(int pack)
 {
-    CGLContextObj host = s32_cgl_host(src);
+    static const GLenum names[2][5] = {
+        {GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_ROWS, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SWAP_BYTES},
+        {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS, GL_PACK_SWAP_BYTES}};
+    struct pixel_state p;
+    GLint *values = &p.alignment;
+    for (int k = 0; k < 5; ++k) {
+        glGetIntegerv(names[pack][k], values + k);
+        glPixelStorei(names[pack][k], k == 0);
+    }
+    glGetIntegerv(pack ? GL_PIXEL_PACK_BUFFER_BINDING_ARB : GL_PIXEL_UNPACK_BUFFER_BINDING_ARB, &p.buffer);
+    glBindBufferARB(pack ? GL_PIXEL_PACK_BUFFER_ARB : GL_PIXEL_UNPACK_BUFFER_ARB, 0);
+    return p;
+}
+
+static void restore_pixels(int pack, const struct pixel_state *p)
+{
+    glPixelStorei(pack ? GL_PACK_ALIGNMENT : GL_UNPACK_ALIGNMENT, p->alignment);
+    glPixelStorei(pack ? GL_PACK_ROW_LENGTH : GL_UNPACK_ROW_LENGTH, p->row);
+    glPixelStorei(pack ? GL_PACK_SKIP_ROWS : GL_UNPACK_SKIP_ROWS, p->skip_rows);
+    glPixelStorei(pack ? GL_PACK_SKIP_PIXELS : GL_UNPACK_SKIP_PIXELS, p->skip_pixels);
+    glPixelStorei(pack ? GL_PACK_SWAP_BYTES : GL_UNPACK_SWAP_BYTES, p->swap);
+    glBindBufferARB(pack ? GL_PIXEL_PACK_BUFFER_ARB : GL_PIXEL_UNPACK_BUFFER_ARB, (GLuint)p->buffer);
+}
+
+static GLenum pixel_format(const struct s32_pbuffer *pb) { return pb->internal == GL_DEPTH_COMPONENT ? GL_DEPTH_COMPONENT : GL_RGBA; }
+static GLenum pixel_type(const struct s32_pbuffer *pb) { return pb->internal == GL_DEPTH_COMPONENT ? GL_FLOAT : GL_UNSIGNED_BYTE; }
+static GLsizei side(GLsizei size, GLint level) { return size >> level ? size >> level : 1; }
+
+static void *read_pixels(struct s32_pbuffer *pb, struct cgl_ctx *src, GLint level, GLenum source)
+{
+    GLsizei w = side(pb->width, level), h = side(pb->height, level);
+    void *pixels = calloc((size_t)w * (size_t)h, 4);
+    CGLContextObj host = s32_cgl_host(src), previous = CGLGetCurrentContext();
 #ifdef S32_MGL
     void *metal = s32_cgl_mgl_for_host(host);
     if (metal) {
-        s32_mgl_read_frame(metal, w, h, pixels);
-        return;
+        s32_mgl_read_buffer(metal, source, pixel_format(pb), pixel_type(pb), w, h, pixels);
+        return pixels;
     }
 #endif
+    (void)source;
     CGLSetCurrentContext(host);
     struct s32_vdf *v = s32_gl_vdf_current();
     GLint read = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &read);
-    struct pack_state p;
-    glGetIntegerv(GL_PACK_ALIGNMENT, &p.alignment);
-    glGetIntegerv(GL_PACK_ROW_LENGTH, &p.row);
-    glGetIntegerv(GL_PACK_SKIP_ROWS, &p.skip_rows);
-    glGetIntegerv(GL_PACK_SKIP_PIXELS, &p.skip_pixels);
-    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING_ARB, &p.buffer);
+    struct pixel_state p = plain_pixels(1);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, v ? v->fbo : 0);
-    glBindBufferARB(GL_PIXEL_PACK_BUFFER_ARB, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
     glFinish();
-    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    glPixelStorei(GL_PACK_ALIGNMENT, p.alignment);
-    glPixelStorei(GL_PACK_ROW_LENGTH, p.row);
-    glPixelStorei(GL_PACK_SKIP_ROWS, p.skip_rows);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, p.skip_pixels);
-    glBindBufferARB(GL_PIXEL_PACK_BUFFER_ARB, (GLuint)p.buffer);
+    glReadPixels(0, 0, w, h, pixel_format(pb), pixel_type(pb), pixels);
+    restore_pixels(1, &p);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, (GLuint)read);
+    CGLSetCurrentContext(previous);
+    return pixels;
+}
+
+static int face_index(const struct s32_pbuffer *pb, GLenum face)
+{
+    return pb->target == GL_TEXTURE_CUBE_MAP ? (int)(face - GL_TEXTURE_CUBE_MAP_POSITIVE_X) : 0;
+}
+
+/* The context gets another drawable or goes away. */
+void s32_pbuffer_leave(struct cgl_ctx *ctx)
+{
+    if (!__atomic_load_n(&bindings, __ATOMIC_RELAXED)) return;
+    pthread_mutex_lock(&pb_lock);
+    struct binding *b = binding_of(ctx, 1);
+    if (b && b->pb->attached == ctx) {
+        struct s32_pbuffer *pb = b->pb;
+        pb->attached = NULL;
+        if (pb->refs > 1) {
+            void **kept = &pb->kept[face_index(pb, b->face)][b->level];
+            free(*kept);
+            *kept = read_pixels(pb, ctx, b->level, GL_BACK);
+        }
+    }
+    if (b) s32_pbuffer_release(b->pb);
+    free(b);
+    pthread_mutex_unlock(&pb_lock);
+}
+
+int s32_pbuffer_attach(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum face, GLint level, GLint screen)
+{
+    if (level < 0 || level > pb->max_level) return kCGLBadValue;
+    if (pb->target == GL_TEXTURE_CUBE_MAP && (face < GL_TEXTURE_CUBE_MAP_POSITIVE_X || face > GL_TEXTURE_CUBE_MAP_NEGATIVE_Z))
+        return kCGLBadValue;
+    s32_pbuffer_retain(pb);
+    s32_cgl_attach_offscreen(ctx, side(pb->width, level), side(pb->height, level));
+    pthread_mutex_lock(&pb_lock);
+    struct binding *b = calloc(1, sizeof(*b));
+    *b = (struct binding){ctx, pb, face, level, screen, bindings};
+    bindings = b;
+    pb->attached = ctx;
+    pthread_mutex_unlock(&pb_lock);
+    return kCGLNoError;
+}
+
+static void upload(struct cgl_ctx *ctx, const struct s32_pbuffer *pb, GLenum target, GLint level, const void *pixels)
+{
+    GLsizei w = side(pb->width, level), h = side(pb->height, level);
+#ifdef S32_MGL
+    void *metal = s32_cgl_mgl_for_host(s32_cgl_host(ctx));
+    if (metal) {
+        s32_mgl_tex_image(metal, target, level, pb->internal, w, h, pixel_format(pb), pixel_type(pb), pixels);
+        return;
+    }
+#endif
+    CGLContextObj previous = CGLGetCurrentContext();
+    CGLSetCurrentContext(s32_cgl_host(ctx));
+    struct pixel_state p = plain_pixels(0);
+    glTexImage2D(target, level, (GLint)pb->internal, w, h, 0, pixel_format(pb), pixel_type(pb), pixels);
+    restore_pixels(0, &p);
+    CGLSetCurrentContext(previous);
 }
 
 int s32_pbuffer_tex_image(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum source)
@@ -200,39 +260,21 @@ int s32_pbuffer_tex_image(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum so
         return kCGLBadValue;
     pthread_mutex_lock(&pb_lock);
     struct cgl_ctx *src = pb->attached;
-    GLenum face = 0;
     struct binding *b = src ? binding_of(src, 0) : NULL;
-    if (b) face = b->face;
-    pthread_mutex_unlock(&pb_lock);
-    GLsizei w = pb->width, h = pb->height;
-    GLubyte *pixels = calloc((size_t)w * (size_t)h, 4);
-    CGLContextObj previous = CGLGetCurrentContext();
-    if (src) read_pixels(src, w, h, pixels);
-#ifdef S32_MGL
-    void *metal = s32_cgl_mgl_for_host(s32_cgl_host(ctx));
-    if (metal) {
-        GLenum target = pb->target == GL_TEXTURE_CUBE_MAP ? (face ? face : GL_TEXTURE_CUBE_MAP_POSITIVE_X) : pb->target;
-        s32_mgl_tex_image(metal, target, pb->internal, w, h, pixels);
-        CGLSetCurrentContext(previous);
-        free(pixels);
-        return kCGLNoError;
+    if (b && b->pb == pb) {
+        void **kept = &pb->kept[face_index(pb, b->face)][b->level];
+        free(*kept);
+        *kept = read_pixels(pb, src, b->level, source);
     }
-#endif
-    CGLSetCurrentContext(s32_cgl_host(ctx));
-    GLint unpack = 0, alignment = 4, row = 0;
-    glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING_ARB, &unpack);
-    glGetIntegerv(GL_UNPACK_ALIGNMENT, &alignment);
-    glGetIntegerv(GL_UNPACK_ROW_LENGTH, &row);
-    glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, 0);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
-    GLenum target = pb->target == GL_TEXTURE_CUBE_MAP ? (face ? face : GL_TEXTURE_CUBE_MAP_POSITIVE_X) : pb->target;
-    glTexImage2D(target, 0, (GLint)pb->internal, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment);
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, row);
-    glBindBufferARB(GL_PIXEL_UNPACK_BUFFER_ARB, (GLuint)unpack);
-    CGLSetCurrentContext(previous);
-    free(pixels);
+    int cube = pb->target == GL_TEXTURE_CUBE_MAP;
+    void *empty = calloc((size_t)pb->width * (size_t)pb->height, 4);
+    for (int face = 0; face < (cube ? 6 : 1); ++face)
+        for (int level = 0; level <= pb->max_level; ++level) {
+            const void *pixels = pb->kept[face][level] ? pb->kept[face][level] : level ? NULL : empty;
+            if (pixels) upload(ctx, pb, cube ? (GLenum)(GL_TEXTURE_CUBE_MAP_POSITIVE_X + face) : pb->target, level, pixels);
+        }
+    free(empty);
+    pthread_mutex_unlock(&pb_lock);
     return kCGLNoError;
 }
 

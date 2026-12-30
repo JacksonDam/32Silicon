@@ -230,6 +230,8 @@ static const struct special specials[] = {
     {"standardUserDefaults", SP_REPLACE, 0, -1, "s32_standardUserDefaults"},
     {"initWithAttributes:", SP_REPLACE, 0, -1, "s32_guestInitWithAttributes:"},
     {"setView:", SP_REPLACE, 0, -1, "s32_guestSetView:"},
+    {"CGLPBufferObj", SP_REPLACE, 0, -1, "s32_guestPBuffer"},
+    {"initWithCGLPBufferObj:", SP_REPLACE, 0, -1, "s32_guestInitWithPBuffer:"},
     {"mouseLocation", SP_REPLACE, 0, -1, "s32_guestMouseLocation"},
     {"mainScreen", SP_MODE, 0, -1, "s32_modeMainScreen"},
     {"frame", SP_MODE, 0, -1, "s32_modeFrame"},

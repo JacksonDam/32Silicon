@@ -5,6 +5,7 @@
 #include <pthread.h>
 
 #include "bridge.h"
+#include "cfm.h"
 #include "glcontext.h"
 #include "handles.h"
 #include "window.h"
@@ -441,6 +442,152 @@ static void replacement_clear_drawable(id self, SEL _cmd)
     s32_gl_drawable_cleared([(NSOpenGLContext *)self CGLContextObj]);
 }
 
+static void (*original_copy)(id, SEL, NSOpenGLContext *, GLbitfield);
+
+static void replacement_copy(id self, SEL _cmd, NSOpenGLContext *source, GLbitfield mask)
+{
+    struct cgl_ctx *from = record_of(source), *to = record_of(self);
+    if (!from || !to) {
+        original_copy(self, _cmd, source, mask);
+        return;
+    }
+    s32_gl_changed();
+    s32_cgl_copy(from, to, mask);
+}
+
+/* CGLCreatePBuffer fails on current systems, and AppKit's pixel buffers with it: here they are those of gl_more.c. */
+@interface S32PixelBuffer : NSObject {
+  @public
+    struct s32_pbuffer *pb;
+    uint32_t handle;
+}
+@end
+@implementation S32PixelBuffer
+- (void)dealloc
+{
+    s32_pbuffer_release(pb);
+    [super dealloc];
+}
+@end
+
+struct pixel_buffer_facts {
+    int width, height, level;
+    unsigned target, format;
+};
+
+static char pixel_buffer_key;
+static IMP original_pixel_buffer;
+
+static S32PixelBuffer *pixel_buffer(id object)
+{
+    return object ? objc_getAssociatedObject(object, &pixel_buffer_key) : nil;
+}
+
+static struct pixel_buffer_facts facts_of(id object)
+{
+    struct pixel_buffer_facts f = {0};
+    S32PixelBuffer *mine = pixel_buffer(object);
+    if (mine) s32_pbuffer_describe(mine->pb, &f.width, &f.height, &f.target, &f.format, &f.level);
+    return f;
+}
+
+static id with_pixel_buffer(id self, uint32_t handle)
+{
+    struct s32_pbuffer *pb = s32_pbuffer_from_handle(handle);
+    if (!pb) {
+        [self release];
+        return nil;
+    }
+    S32PixelBuffer *mine = [S32PixelBuffer new];
+    mine->pb = pb;
+    mine->handle = handle;
+    objc_setAssociatedObject(self, &pixel_buffer_key, mine, OBJC_ASSOCIATION_RETAIN);
+    [mine release];
+    return self;
+}
+
+static id replacement_new_buffer(id self, SEL _cmd, GLenum target, GLenum format, GLint level, GLsizei width, GLsizei height)
+{
+    (void)_cmd;
+    uint32_t handle = 0;
+    s32_pbuffer_create(width, height, target, format, level, &handle);
+    return with_pixel_buffer(self, handle);
+}
+
+static GLsizei replacement_wide(id self, SEL _cmd) { return (void)_cmd, facts_of(self).width; }
+static GLsizei replacement_high(id self, SEL _cmd) { return (void)_cmd, facts_of(self).height; }
+static GLenum replacement_target(id self, SEL _cmd) { return (void)_cmd, facts_of(self).target; }
+static GLenum replacement_format(id self, SEL _cmd) { return (void)_cmd, facts_of(self).format; }
+static GLint replacement_level(id self, SEL _cmd) { return (void)_cmd, facts_of(self).level; }
+
+@interface NSObject (S32PixelBuffer)
+@end
+@implementation NSObject (S32PixelBuffer)
+- (uint32_t)s32_guestPBuffer
+{
+    S32PixelBuffer *mine = pixel_buffer(self);
+    return mine ? mine->handle : 0;
+}
+- (id)s32_guestInitWithPBuffer:(uint32_t)handle
+{
+    struct s32_pbuffer *pb = s32_pbuffer_from_handle(handle);
+    if (pb) s32_pbuffer_retain(pb);
+    return with_pixel_buffer(self, handle);
+}
+@end
+
+static char drawn_buffer;
+
+static void replacement_set_buffer(id self, SEL _cmd, id buffer, GLenum face, GLint level, GLint screen)
+{
+    (void)_cmd;
+    struct cgl_ctx *ctx = record_of(self);
+    S32PixelBuffer *mine = pixel_buffer(buffer);
+    if (!ctx || !mine) return;
+    s32_gl_changed();
+    leave_view(self);
+    if (!s32_pbuffer_attach(ctx, mine->pb, face, level, screen))
+        objc_setAssociatedObject(self, &drawn_buffer, buffer, OBJC_ASSOCIATION_RETAIN);
+}
+
+static id attached_buffer(id self, unsigned *face, int *level)
+{
+    struct cgl_ctx *ctx = record_of(self);
+    uint32_t handle = 0;
+    int screen;
+    if (ctx) s32_pbuffer_get(ctx, &handle, face, level, &screen);
+    return handle ? objc_getAssociatedObject(self, &drawn_buffer) : nil;
+}
+
+static id replacement_buffer(id self, SEL _cmd)
+{
+    unsigned face;
+    int level;
+    return (void)_cmd, attached_buffer(self, &face, &level);
+}
+
+static GLenum replacement_buffer_face(id self, SEL _cmd)
+{
+    unsigned face = 0;
+    int level;
+    return (void)_cmd, attached_buffer(self, &face, &level), face;
+}
+
+static GLint replacement_buffer_level(id self, SEL _cmd)
+{
+    unsigned face;
+    int level = 0;
+    return (void)_cmd, attached_buffer(self, &face, &level), level;
+}
+
+static void replacement_buffer_image(id self, SEL _cmd, id buffer, GLenum source)
+{
+    (void)_cmd;
+    struct cgl_ctx *ctx = record_of(self);
+    S32PixelBuffer *mine = pixel_buffer(buffer);
+    if (ctx && mine) s32_pbuffer_tex_image(ctx, mine->pb, source);
+}
+
 static void (*original_set_values)(id, SEL, const GLint *, NSOpenGLContextParameter);
 
 static void replacement_set_values(id self, SEL _cmd, const GLint *values, NSOpenGLContextParameter param)
@@ -595,6 +742,29 @@ __attribute__((constructor)) static void install_nsopengl_hooks(void)
     swap_method(cls, @selector(view), (IMP)replacement_view, &original_view);
     swap_method(cls, @selector(update), (IMP)replacement_update, &original_update);
     swap_method(cls, @selector(setValues:forParameter:), (IMP)replacement_set_values, &original_set_values);
+    swap_method(cls, @selector(copyAttributesFromContext:withMask:), (IMP)replacement_copy, &original_copy);
+    static const struct {
+        const char *name;
+        IMP replacement;
+    } of_context[] = {
+        {"setPixelBuffer:cubeMapFace:mipMapLevel:currentVirtualScreen:", (IMP)replacement_set_buffer},
+        {"pixelBuffer", (IMP)replacement_buffer},
+        {"pixelBufferCubeMapFace", (IMP)replacement_buffer_face},
+        {"pixelBufferMipMapLevel", (IMP)replacement_buffer_level},
+        {"setTextureImageToPixelBuffer:colorBuffer:", (IMP)replacement_buffer_image},
+    }, of_buffer[] = {
+        {"initWithTextureTarget:textureInternalFormat:textureMaxMipMapLevel:pixelsWide:pixelsHigh:", (IMP)replacement_new_buffer},
+        {"pixelsWide", (IMP)replacement_wide},
+        {"pixelsHigh", (IMP)replacement_high},
+        {"textureTarget", (IMP)replacement_target},
+        {"textureInternalFormat", (IMP)replacement_format},
+        {"textureMaxMipMapLevel", (IMP)replacement_level},
+    };
+    for (size_t k = 0; k < sizeof(of_context) / sizeof(of_context[0]); ++k)
+        swap_method(cls, sel_registerName(of_context[k].name), of_context[k].replacement, &original_pixel_buffer);
+    for (size_t k = 0; k < sizeof(of_buffer) / sizeof(of_buffer[0]); ++k)
+        swap_method(objc_getClass("NSOpenGLPixelBuffer"), sel_registerName(of_buffer[k].name), of_buffer[k].replacement,
+                    &original_pixel_buffer);
     swap_method(objc_getClass("NSOpenGLView"), @selector(openGLContext), (IMP)replacement_view_context,
                 &original_view_context);
     Class backing = objc_getClass("_NSOpenGLViewBackingLayer");

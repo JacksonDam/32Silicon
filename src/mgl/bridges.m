@@ -975,23 +975,66 @@ int s32_mgl_dump_texture(void *opaque, unsigned name, const char *path)
     return 1;
 }
 
-void s32_mgl_tex_image(void *opaque, GLenum target, GLenum internal, int width, int height, const void *rgba)
+int s32_mgl_read_buffer(void *opaque, GLenum buffer, GLenum format, GLenum type, int width, int height, void *pixels)
+{
+    struct mgl_ctx *previous = mgl_current, *ctx = opaque;
+    mgl_w_drain(ctx);
+    mgl_current = ctx;
+    mgl_imm_sync();
+    GLint alignment = ctx->pack_alignment, row = ctx->pack_row_length, rows = ctx->pack_skip_rows, left = ctx->pack_skip_pixels;
+    GLboolean swap = ctx->pack_swap;
+    struct mgl_buffer *pack = ctx->pack_buffer;
+    struct mgl_framebuffer *read = ctx->read_fb;
+    GLenum from = ctx->default_fb.read_buffer, error = ctx->error;
+    int transfer = ctx->transfer_touched;
+    ctx->transfer_touched = 0;
+    ctx->pack_alignment = 1;
+    ctx->pack_row_length = ctx->pack_skip_rows = ctx->pack_skip_pixels = 0;
+    ctx->pack_swap = 0;
+    ctx->pack_buffer = NULL;
+    ctx->read_fb = &ctx->default_fb;
+    ctx->default_fb.read_buffer = buffer;
+    ctx->error = 0;
+    mgl_glReadPixels(0, 0, width, height, format, type, pixels);
+    int done = !ctx->error;
+    ctx->pack_alignment = alignment;
+    ctx->pack_row_length = row;
+    ctx->pack_skip_rows = rows;
+    ctx->pack_skip_pixels = left;
+    ctx->pack_swap = swap;
+    ctx->transfer_touched = transfer;
+    ctx->pack_buffer = pack;
+    ctx->read_fb = read;
+    ctx->default_fb.read_buffer = from;
+    ctx->error = error;
+    mgl_current = previous;
+    return done;
+}
+
+void s32_mgl_tex_image(void *opaque, GLenum target, int level, GLenum internal, int width, int height, GLenum format, GLenum type,
+                       const void *data)
 {
     struct mgl_ctx *previous = mgl_current, *ctx = opaque;
     mgl_w_drain(ctx);
     mgl_current = ctx;
     GLint alignment = ctx->unpack_alignment, row = ctx->unpack_row_length, rows = ctx->unpack_skip_rows,
           pixels = ctx->unpack_skip_pixels;
+    GLboolean swap = ctx->unpack_swap;
+    int transfer = ctx->transfer_touched;
+    ctx->transfer_touched = 0;
     struct mgl_buffer *unpack = ctx->unpack_buffer;
     ctx->unpack_alignment = 1;
     ctx->unpack_row_length = ctx->unpack_skip_rows = ctx->unpack_skip_pixels = 0;
+    ctx->unpack_swap = 0;
     ctx->unpack_buffer = NULL;
     mgl_imm_sync();
-    mgl_glTexImage2D(target, 0, (GLint)internal, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    mgl_glTexImage2D(target, level, (GLint)internal, width, height, 0, format, type, data);
     ctx->unpack_alignment = alignment;
     ctx->unpack_row_length = row;
     ctx->unpack_skip_rows = rows;
     ctx->unpack_skip_pixels = pixels;
+    ctx->unpack_swap = swap;
+    ctx->transfer_touched = transfer;
     ctx->unpack_buffer = unpack;
     mgl_current = previous;
 }
