@@ -1,0 +1,8 @@
+window: alpha 1.0, clicks taken
+visible 1, on the user's screen 0
+alpha 0.5, clicks ignored, on the user's screen 0
+ordered out: visible 0, on the user's screen 0
+panel: alpha 1.0, clicks taken
+visible 1, on the user's screen 0
+alpha 0.5, clicks ignored, on the user's screen 0
+ordered out: visible 0, on the user's screen 0

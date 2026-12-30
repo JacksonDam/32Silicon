@@ -2172,21 +2172,59 @@ static void app_send_event(id self, SEL _cmd, NSEvent *event)
     else ((void (*)(id, SEL, id))original_app_send_event)(self, _cmd, event);
 }
 
+static const char guest_alpha_key = 0, guest_ignores_key = 0;
+static IMP original_init_window, original_set_alpha, original_set_ignores;
+static int ordering_out;
+
+static id init_window(id self, SEL _cmd, NSRect content, NSWindowStyleMask mask, NSBackingStoreType backing, BOOL defer)
+{
+    self = ((id (*)(id, SEL, NSRect, NSWindowStyleMask, NSBackingStoreType, BOOL))original_init_window)(self, _cmd, content, mask, backing, defer);
+    if (!self) return nil;
+    /* runModalSession: puts its window on the screen by itself */
+    ((void (*)(id, SEL, CGFloat))original_set_alpha)(self, @selector(setAlphaValue:), 0);
+    ((void (*)(id, SEL, BOOL))original_set_ignores)(self, @selector(setIgnoresMouseEvents:), YES);
+    return self;
+}
+
+static void set_alpha(id self, SEL _cmd, CGFloat alpha)
+{
+    objc_setAssociatedObject(self, &guest_alpha_key, [NSNumber numberWithDouble:alpha], OBJC_ASSOCIATION_RETAIN);
+}
+
+static CGFloat guest_alpha(id self, SEL _cmd)
+{
+    NSNumber *alpha = objc_getAssociatedObject(self, &guest_alpha_key);
+    if (ordering_out) return 0; /* AppKit hands this to the window server again */
+    return alpha ? [alpha doubleValue] : 1;
+}
+
+static void set_ignores(id self, SEL _cmd, BOOL ignores)
+{
+    objc_setAssociatedObject(self, &guest_ignores_key, ignores ? @YES : nil, OBJC_ASSOCIATION_RETAIN);
+}
+
+static BOOL guest_ignores(id self, SEL _cmd) { return objc_getAssociatedObject(self, &guest_ignores_key) != nil; }
+
 static IMP original_order_window;
 static IMP original_set_visible;
 
 static void order_window(id self, SEL _cmd, NSWindowOrderingMode place, NSInteger other)
 {
-    mark_shown(self, place != NSWindowOut);
     if (place == NSWindowOut && original_order_window) {
+        ordering_out++;
         ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))original_order_window)(self, _cmd, place, other);
+        ordering_out--;
     }
+    mark_shown(self, place != NSWindowOut);
 }
 
 static void set_visible(id self, SEL _cmd, BOOL visible)
 {
     mark_shown(self, visible);
-    if (!visible && original_set_visible) ((void (*)(id, SEL, BOOL))original_set_visible)(self, _cmd, visible);
+    if (visible || !original_set_visible) return;
+    ordering_out++;
+    ((void (*)(id, SEL, BOOL))original_set_visible)(self, _cmd, visible);
+    ordering_out--;
 }
 
 static BOOL headless_is_visible(id self, SEL _cmd)
@@ -3141,6 +3179,11 @@ static void install_headless(void)
     replace(window, @selector(miniaturize:), (IMP)miniaturize);
     replace(window, @selector(deminiaturize:), (IMP)deminiaturize);
     replace(window, @selector(isMiniaturized), (IMP)is_miniaturized);
+    original_set_alpha = replace(window, @selector(setAlphaValue:), (IMP)set_alpha);
+    replace(window, @selector(alphaValue), (IMP)guest_alpha);
+    original_set_ignores = replace(window, @selector(setIgnoresMouseEvents:), (IMP)set_ignores);
+    replace(window, @selector(ignoresMouseEvents), (IMP)guest_ignores);
+    original_init_window = replace(window, @selector(initWithContentRect:styleMask:backing:defer:), (IMP)init_window);
     original_order_window = replace(window, @selector(orderWindow:relativeTo:), (IMP)order_window);
     original_set_visible = replace(window, @selector(setIsVisible:), (IMP)set_visible);
     replace(window, @selector(isVisible), (IMP)headless_is_visible);
