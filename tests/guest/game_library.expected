@@ -1,0 +1,61 @@
+dlopen
+    init 300 run 2400
+    ends after 1
+    close 0
+    init 300 run 2400
+    ends after 1
+    close 0
+    init 300 run 2400
+    ends after 1
+    close 0
+  damaged 0 heap 1
+CFBundle, unloaded
+    init 300 run 2400
+    ends after 1
+    still loaded 0
+    init 300 run 2400
+    ends after 1
+    still loaded 0
+    init 300 run 2400
+    ends after 1
+    still loaded 0
+  damaged 0 heap 1
+CFBundle, unloaded and released
+    init 300 run 2400
+    ends after 1
+    init 300 run 2400
+    ends after 1
+    init 300 run 2400
+    ends after 1
+  damaged 0 heap 1
+CFBundle, only released
+    init 300 run 2400
+    ends after 1
+    init 300 run 2400
+    ends after 1
+    init 300 run 2400
+    ends after 1
+  damaged 0 heap 1
+module from a file
+    init 300 run 2400
+    ends after 1
+    unlink 1
+    init 300 run 2400
+    ends after 1
+    unlink 1
+    init 300 run 2400
+    ends after 1
+    unlink 1
+  damaged 0 heap 1
+module from memory
+    init 300 run 2400
+    ends after 1
+    unlink 1
+    init 300 run 2400
+    ends after 1
+    unlink 1
+    init 300 run 2400
+    ends after 1
+    unlink 1
+  damaged 0 heap 1
+the end

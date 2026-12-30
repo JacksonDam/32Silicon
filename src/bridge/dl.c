@@ -197,11 +197,11 @@ BRIDGE(b_dlopen)
     const char *path = AS(c, 0);
     int flags = (int)A(c, 1);
     problem[0] = '\0';
-    pthread_mutex_lock(&lock);
+    loader_lock();
     struct gimage *requester = loader_image_at(c->ret);
     uint32_t handle = path ? open_library(path, flags, requester ? requester : loader_main) : loader_main ? handle_of(loader_main) : 1;
     if (!handle && flags & RTLD_NOLOAD) problem[0] = '\0';
-    pthread_mutex_unlock(&lock);
+    loader_unlock();
     R32(c, handle);
 }
 
@@ -280,11 +280,11 @@ BRIDGE(b_dlclose)
     uint32_t handle = A(c, 0);
     int result = (s32_host && s32_host->steamclient_handle(handle)) || (handle >= HANDLE_HOST && handle < HANDLE_HOST + library_count) ? 0 : -1;
     problem[0] = '\0';
-    pthread_mutex_lock(&lock);
+    loader_lock();
     struct gimage *image = result ? loader_images : NULL;
     while (image && handle_of(image) != handle) image = image->next;
     if (image) result = loader_dlclose(image);
-    pthread_mutex_unlock(&lock);
+    loader_unlock();
     if (result) snprintf(problem, sizeof(problem), image ? "dlclose() called too many times" : "invalid handle passed to dlclose()");
     R32(c, (uint32_t)result);
 }

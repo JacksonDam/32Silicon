@@ -96,8 +96,10 @@ struct gimage {
     unsigned order;   /* when it was initialized */
     struct gimage **uses; /* libraries it found symbols in without linking to them */
     unsigned nuses;
+    int by_bundle;        /* one of those is a CFBundle's */
     uint32_t guest_path;
     struct gimage *next;
+    struct gimage *closed; /* the one that was closed before this one */
 };
 
 struct gprocess {
@@ -117,6 +119,11 @@ extern struct gimage *loader_images;
 extern struct gimage *loader_main;
 extern struct gprocess loader_process;
 extern int loader_check_only;
+extern unsigned loader_changes; /* counts what comes and goes in loader_images */
+
+/* held while a library comes or goes, also while its code runs for that */
+void loader_lock(void);
+void loader_unlock(void);
 
 int loader_load_main(const char *path);
 char *loader_runtime_file(const char *name);

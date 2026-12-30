@@ -5,6 +5,7 @@
 
 #include <dirent.h>
 #include <limits.h>
+#include <mach-o/loader.h>
 #include <pthread.h>
 #include <stdlib.h>
 
@@ -99,26 +100,88 @@ static struct gimage *image_in(const char *directory)
     return NULL;
 }
 
+static int executable_path(CFBundleRef b, char *out, size_t size)
+{
+    CFURLRef exe = CFBundleCopyExecutableURL(b);
+    if (!exe) return 0;
+    Boolean ok = CFURLGetFileSystemRepresentation(exe, true, (UInt8 *)out, (CFIndex)size);
+    CFRelease(exe);
+    char resolved[PATH_MAX];
+    if (ok && realpath(out, resolved)) snprintf(out, size, "%s", resolved);
+    return ok;
+}
+
+static struct gimage *bundle_image(CFBundleRef b)
+{
+    char path[PATH_MAX];
+    if (b == cf_main_bundle()) return loader_main;
+    if (!executable_path(b, path, sizeof(path))) return bundle_path(b, path, sizeof(path)) ? image_in(path) : NULL;
+    for (struct gimage *image = loader_images; image; image = image->next)
+        if (image->path && !strcmp(image->path, path)) return image;
+    return NULL;
+}
+
+static int bundles_loaded;
+
 static struct gimage *load_bundle_image(CFBundleRef b)
 {
     char path[PATH_MAX];
-    if (!bundle_path(b, path, sizeof(path))) return NULL;
-    struct gimage *image = image_in(path);
-    if (image) return image;
-    CFURLRef exe = CFBundleCopyExecutableURL(b);
-    if (!exe) return NULL;
-    char exe_path[PATH_MAX];
-    Boolean ok = CFURLGetFileSystemRepresentation(exe, true, (UInt8 *)exe_path, sizeof(exe_path));
-    CFRelease(exe);
-    if (!ok) return NULL;
+    loader_lock();
+    struct gimage *image = bundle_image(b);
     int created = 0;
-    image = loader_dlopen(exe_path, loader_main, &created);
-    if (image) image->permanent = 1;
-    if (image && created) {
+    if (!image && executable_path(b, path, sizeof(path))) image = loader_dlopen(path, loader_main, &created);
+    if (!image && bundle_path(b, path, sizeof(path))) image = image_in(path);
+    if (image && image != loader_main && !image->by_bundle) {
+        image->by_bundle = 1;
+        ++image->opened;
+        __atomic_add_fetch(&bundles_loaded, 1, __ATOMIC_RELAXED);
+    }
+    if (created) {
         loader_run_initializers(image);
         bridge_notify_image_added(image);
     }
+    loader_unlock();
     return image;
+}
+
+/* CoreFoundation unloads libraries, unlike what is a bundle by its file type, only for programs made for 10.5 or later. */
+static void unload_bundle_image(CFBundleRef b)
+{
+    enum { LEOPARD_SYSTEM = 111 << 16 };
+    loader_lock();
+    struct gimage *image = bundle_image(b);
+    if (image && image->by_bundle && (image->filetype != MH_DYLIB || s32_linked_version(loader_main, "System") >= LEOPARD_SYSTEM)) {
+        image->by_bundle = 0;
+        __atomic_sub_fetch(&bundles_loaded, 1, __ATOMIC_RELAXED);
+        loader_dlclose(image);
+    }
+    loader_unlock();
+}
+
+/* macOS keeps every bundle for good now. In the time of these programs a bundle went with its last reference, and its
+   executable with it, unless it was a plug-in, which its factories hold. */
+static CFIndex held_by_macos = INT32_MAX;
+
+static void note_new_bundle(CFBundleRef b)
+{
+    CFIndex others = CFGetRetainCount(b) - 1;
+    pthread_mutex_lock(&bundle_lock);
+    if (others < held_by_macos) held_by_macos = others;
+    pthread_mutex_unlock(&bundle_lock);
+}
+
+static int last_reference(CFBundleRef b)
+{
+    return CFGetRetainCount(b) - 1 == held_by_macos && !cf_is_immortal(b) &&
+           !CFBundleGetValueForInfoDictionaryKey(b, CFSTR("CFPlugInFactories")) &&
+           !CFBundleGetValueForInfoDictionaryKey(b, CFSTR("CFPlugInDynamicRegistration"));
+}
+
+void cf_bundle_releasing(const void *object)
+{
+    if (!__atomic_load_n(&bundles_loaded, __ATOMIC_RELAXED) || CFGetTypeID(object) != CFBundleGetTypeID()) return;
+    CFBundleRef b = (CFBundleRef)(uintptr_t)object;
+    if (last_reference(b)) unload_bundle_image(b);
 }
 
 static int is_system_bundle(CFBundleRef b)
@@ -249,7 +312,10 @@ BRIDGE(b_CFBundleGetAllBundles) { RCF(c, CFBundleGetAllBundles()); }
 BRIDGE(b_CFBundleCreate)
 {
     CFURLRef url = obj(c, 1);
-    RGIVE(c, url ? CFBundleCreate(ALLOC(0), url) : NULL);
+    CFBundleRef b = url ? CFBundleCreate(ALLOC(0), url) : NULL;
+    if (b) note_new_bundle(b);
+    if (b) cf_bundle_releasing(b);
+    RGIVE(c, b);
 }
 
 BRIDGE(b_CFBundleCreateBundlesFromDirectory)
@@ -432,8 +498,7 @@ BRIDGE(b_CFBundleIsExecutableLoaded)
         RBOOL(c, 0);
         return;
     }
-    char path[PATH_MAX];
-    RBOOL(c, is_system_bundle(b) || (bundle_path(b, path, sizeof(path)) && image_in(path)));
+    RBOOL(c, is_system_bundle(b) || bundle_image(b));
 }
 
 BRIDGE(b_CFBundleLoadExecutable)
@@ -453,7 +518,11 @@ BRIDGE(b_CFBundleLoadExecutableAndReturnError)
     RBOOL(c, ok);
 }
 
-BRIDGE(b_CFBundleUnloadExecutable) { (void)c; }
+BRIDGE(b_CFBundleUnloadExecutable)
+{
+    CFBundleRef b = BUNDLE(0);
+    if (b) unload_bundle_image(b);
+}
 
 static uint32_t symbol_in(CFBundleRef b, CFStringRef name, int data)
 {

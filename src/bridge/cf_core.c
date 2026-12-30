@@ -668,6 +668,7 @@ BRIDGE(b_CFRelease)
     }
     if (cf_is_immortal(host)) return;
     if (!handle_is_opaque(A(c, 0))) {
+        cf_bundle_releasing(host);
         CFRelease(host);
         if (__atomic_load_n(&pads_managers, __ATOMIC_RELAXED)) pads_manager_released(host);
         return;

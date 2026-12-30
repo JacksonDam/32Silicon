@@ -1,0 +1,37 @@
+one file, two modules
+different 1
+first 12 13 second 12
+listed 2 by its name 0, module 1
+  parts end at 13, holding nothing
+  removed a bundle 1
+unlink 1
+second 13 listed 1
+first 12 second 14
+  parts end at 12, holding nothing
+  removed a bundle 1
+unlink 1
+  parts end at 14, holding nothing
+  removed a bundle 1
+unlink 1
+listed 0 destroy 1
+nothing to unlink 0
+from memory
+not started 11 listed 1 destroy 1
+still there 12
+  removed a bundle 1
+unlink 1
+memory of both
+next 12 key 0
+  parts leave at 12
+  parts end at 13, holding the program's block
+  removed a bundle 1
+close 0
+from the library, 5000 bytes at least
+next 12
+two owners
+same 1 next 13
+close 0 next 14
+  parts end at 14, holding nothing
+  removed a bundle 1
+close 0
+listed 0 heap 1

@@ -19,6 +19,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <mach/machine.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,8 @@ static struct gimage *images_tail;
 static struct gimage *closed_images;
 static int image_count;
 static unsigned initialized_count;
+unsigned loader_changes;
+static pthread_mutex_t images_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 void (*loader_closing_hook)(struct gimage *image);
 
 struct term_func {
@@ -53,6 +56,9 @@ struct term_func {
     struct term_func *next;
 };
 static struct term_func *terminators;
+
+void loader_lock(void) { pthread_mutex_lock(&images_lock); }
+void loader_unlock(void) { pthread_mutex_unlock(&images_lock); }
 
 static int fail(const char *path, const char *message)
 {
@@ -1419,6 +1425,7 @@ static void append_image(struct gimage *image)
 {
     image->index = image_count++;
     image->next = NULL;
+    ++loader_changes;
     if (images_tail) images_tail->next = image;
     else loader_images = image;
     images_tail = image;
@@ -1464,15 +1471,10 @@ static int same_file(const struct gimage *image, const struct stat *st)
 
 /* A closed library's memory stays where it is, so nothing that still points there can do harm. Opened again, it starts
    from the file's contents. */
-static struct gimage *reopen_image(const char *path, struct gimage *parent)
+static struct gimage *reopen_image(struct gimage **link, struct gimage *parent)
 {
-    struct stat st;
-    if (!closed_images || stat(path, &st)) return NULL;
-    struct gimage **link = &closed_images;
-    while (*link && (strcmp((*link)->path, path) || !same_file(*link, &st))) link = &(*link)->next;
     struct gimage *image = *link;
-    if (!image) return NULL;
-    *link = image->next;
+    *link = image->closed;
     image->shared = 0;
     for (unsigned k = 0; k < image->nsegments; ++k) {
         const struct gsegment *s = &image->segments[k];
@@ -1487,13 +1489,31 @@ static struct gimage *reopen_image(const char *path, struct gimage *parent)
     image->initialized = image->bound = image->protected_ = image->observed = 0;
     image->nuses = 0;
     append_image(image);
-    s32_debug("loader: %s starts afresh at 0x%08x", path, image->low);
+    s32_debug("loader: %s starts afresh at 0x%08x", image->path, image->low);
     return image;
+}
+
+static struct gimage *reopen_file(const char *path, struct gimage *parent)
+{
+    struct stat st;
+    if (!closed_images || stat(path, &st)) return NULL;
+    struct gimage **link = &closed_images;
+    while (*link && (strcmp((*link)->path, path) || (*link)->heap_mapping || !same_file(*link, &st))) link = &(*link)->closed;
+    return *link ? reopen_image(link, parent) : NULL;
+}
+
+static struct gimage *reopen_bytes(const char *name, const void *bytes, size_t size, struct gimage *parent)
+{
+    struct gimage **link = &closed_images;
+    while (*link && (strcmp((*link)->path, name) || !(*link)->heap_mapping || (*link)->mapping_size != size ||
+                     memcmp((*link)->mapping, bytes, size)))
+        link = &(*link)->closed;
+    return *link ? reopen_image(link, parent) : NULL;
 }
 
 static struct gimage *open_image(const char *path, struct gimage *parent, int is_main)
 {
-    struct gimage *again = is_main ? NULL : reopen_image(path, parent);
+    struct gimage *again = is_main ? NULL : reopen_file(path, parent);
     if (again) return again;
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
@@ -1818,12 +1838,15 @@ int loader_load_main(const char *path)
 
 struct gimage *loader_load_memory(const char *name, const void *bytes, size_t size, struct gimage *requester)
 {
-    void *copy = malloc(size);
-    if (!copy) return NULL;
-    memcpy(copy, bytes, size);
-    struct gimage *image = open_bytes(name, copy, size, 1, 0, requester, 0);
-    if (!image) return NULL;
-    image->permanent = 1;
+    struct gimage *image = reopen_bytes(name, bytes, size, requester);
+    if (!image) {
+        void *copy = malloc(size);
+        if (!copy) return NULL;
+        memcpy(copy, bytes, size);
+        image = open_bytes(name, copy, size, 1, 0, requester, 0);
+        if (!image) return NULL;
+    }
+    image->opened = 1;
     if (load_dependencies(image) != 0 || bind_all() != 0) return NULL;
     return image;
 }
@@ -2037,7 +2060,8 @@ static void remove_image(struct gimage *image)
     else loader_images = image->next;
     if (images_tail == image) images_tail = before;
     --image_count;
-    image->next = closed_images;
+    ++loader_changes;
+    image->closed = closed_images;
     closed_images = image;
 }
 

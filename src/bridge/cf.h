@@ -54,6 +54,7 @@ CFStringRef cf_format(CFStringRef format, uint32_t args, const void *locale);
 void cf_append_format(CFMutableStringRef out, CFStringRef format, uint32_t args, const void *locale);
 
 CFBundleRef cf_main_bundle(void);
+void cf_bundle_releasing(const void *object);
 CFURLRef cf_copy_system_file_url(CFURLRef url);
 CFStringRef cf_current_application(void);
 

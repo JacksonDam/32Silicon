@@ -388,16 +388,15 @@ BRIDGE(b_NSGetEnviron) { R32(c, loader_process.environ_cell); }
 BRIDGE(b_NSGetProgname) { R32(c, loader_process.progname_cell); }
 BRIDGE(b_NSGetMachExecuteHeader) { R32(c, loader_main ? loader_main->header : 0); }
 
-static pthread_mutex_t image_infos_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
 uint32_t s32_dyld_all_image_infos(void)
 {
     static uint32_t infos, array;
-    static unsigned array_count;
-    pthread_mutex_lock(&image_infos_lock);
+    static unsigned array_changes;
+    loader_lock();
     if (!infos) infos = gcalloc(1, 0x100);
     unsigned count = loader_image_count();
-    if (count != array_count) {
+    if (!array || loader_changes != array_changes) {
         if (array) gfree(array);
         array = gcalloc(count ? count : 1, 12);
         for (unsigned k = 0; k < count; ++k) {
@@ -405,14 +404,14 @@ uint32_t s32_dyld_all_image_infos(void)
             gw32(array + 12 * k, image->header);
             gw32(array + 12 * k + 4, s32_guest_image_name(image));
         }
-        array_count = count;
+        array_changes = loader_changes;
     }
     gw32(infos, 1);
     gw32(infos + 4, count);
     gw32(infos + 8, array);
     gw8(infos + 0x11, 1);
     gw32(infos + 0x14, loader_dyld_image());
-    pthread_mutex_unlock(&image_infos_lock);
+    loader_unlock();
     return infos;
 }
 
@@ -447,30 +446,30 @@ BRIDGE(b_dyld_get_image_header_containing_address)
 struct object_file_image {
     void *bytes;
     size_t size;
-    char *path;
-    uint32_t guest;
+    char *path; /* NULL for one from memory, which is at given */
+    uint32_t given, guest, handle;
+    struct object_file_image *next;
 };
+static struct object_file_image *object_files;
 
-static struct object_file_image object_files[64];
-
-static uint32_t new_object_file(void *bytes, size_t size, const char *path)
+static uint32_t new_object_file(void *bytes, size_t size, const char *path, uint32_t given)
 {
-    for (uint32_t k = 0; k < 64; ++k) {
-        if (object_files[k].bytes) continue;
-        object_files[k] = (struct object_file_image){bytes, size, strdup(path), 0};
-        uint32_t handle = gmalloc(4);
-        gw32(handle, k);
-        return handle;
-    }
-    free(bytes);
-    return 0;
+    struct object_file_image *file = calloc(1, sizeof(*file));
+    *file = (struct object_file_image){bytes, size, path ? strdup(path) : NULL, given, 0, gcalloc(1, 4), NULL};
+    loader_lock();
+    file->next = object_files;
+    object_files = file;
+    loader_unlock();
+    return file->handle;
 }
 
 static struct object_file_image *object_file(uint32_t handle)
 {
-    if (!handle) return NULL;
-    uint32_t k = gr32(handle);
-    return k < 64 && object_files[k].bytes ? &object_files[k] : NULL;
+    loader_lock();
+    struct object_file_image *file = object_files;
+    while (file && file->handle != handle) file = file->next;
+    loader_unlock();
+    return file;
 }
 
 static int object_file_ok(const void *bytes, size_t size)
@@ -514,8 +513,7 @@ BRIDGE(b_ns_create_object_file_image_from_memory)
     if (result == 1) {
         void *copy = malloc(size);
         memcpy(copy, g2h(address), size);
-        uint32_t handle = new_object_file(copy, size, "memory image");
-        if (!handle) result = 0;
+        uint32_t handle = new_object_file(copy, size, NULL, address);
         if (A(c, 2)) gw32(A(c, 2), handle);
     }
     R32(c, (uint32_t)result);
@@ -536,8 +534,7 @@ BRIDGE(b_ns_create_object_file_image_from_file)
     close(fd);
     int result = got == st.st_size && object_file_ok(bytes, (size_t)st.st_size) == 1 ? 1 : 2;
     if (result == 1) {
-        uint32_t handle = new_object_file(bytes, (size_t)st.st_size, path);
-        if (!handle) result = 0;
+        uint32_t handle = new_object_file(bytes, (size_t)st.st_size, path, 0);
         if (A(c, 1)) gw32(A(c, 1), handle);
     } else {
         free(bytes);
@@ -547,15 +544,21 @@ BRIDGE(b_ns_create_object_file_image_from_file)
 
 BRIDGE(b_ns_destroy_object_file_image)
 {
-    struct object_file_image *file = object_file(A(c, 0));
-    if (file) {
-        free(file->bytes);
-        free(file->path);
-        if (file->guest) gfree(file->guest);
-        *file = (struct object_file_image){0};
-        gfree(A(c, 0));
-    }
+    loader_lock();
+    struct object_file_image **link = &object_files;
+    while (*link && (*link)->handle != A(c, 0)) link = &(*link)->next;
+    struct object_file_image *file = *link;
+    if (file) *link = file->next;
+    loader_unlock();
     R32(c, file ? 1 : 0);
+    if (!file) return;
+    if (file->guest) gfree(file->guest);
+    if (gmalloc_size(file->given)) gfree(file->given);
+    else if (file->given) gmem_unmap(file->given & ~(uint32_t)(GMEM_PAGE - 1), (uint32_t)file->size + (file->given & (GMEM_PAGE - 1)));
+    gfree(file->handle);
+    free(file->bytes);
+    free(file->path);
+    free(file);
 }
 
 /* the i386 part of the file, where the program can read it */
@@ -651,15 +654,15 @@ BRIDGE(b_ns_link_module)
         R32(c, 0);
         return;
     }
-    pthread_mutex_lock(&image_infos_lock);
+    loader_lock();
     struct gimage *requester = loader_image_at(c->ret);
-    struct gimage *image = loader_load_memory(name && *name ? name : file->path, file->bytes, file->size,
+    struct gimage *image = loader_load_memory(file->path ? file->path : name && *name ? name : "memory image", file->bytes, file->size,
                                               requester ? requester : loader_main);
     if (image) {
-        loader_run_initializers(image);
+        if (!(A(c, 2) & NSLINKMODULE_OPTION_DONT_CALL_MOD_INIT_ROUTINES)) loader_run_initializers(image);
         bridge_notify_image_added(image);
     }
-    pthread_mutex_unlock(&image_infos_lock);
+    loader_unlock();
     R32(c, image ? image->header : 0);
 }
 
@@ -673,7 +676,17 @@ static struct gimage *module_image(uint32_t module)
     return NULL;
 }
 
-BRIDGE(b_ns_unlink_module) { R32(c, 1); }
+BRIDGE(b_ns_unlink_module)
+{
+    loader_lock();
+    struct gimage *image = A(c, 0) ? module_image(A(c, 0)) : NULL;
+    if (image && image->opened) {
+        image->opened = 1;
+        loader_dlclose(image);
+    }
+    loader_unlock();
+    R32(c, image != NULL || s32_bridged_library_name(A(c, 0)));
+}
 
 BRIDGE(b_ns_lookup_symbol_in_module)
 {
@@ -788,9 +801,9 @@ static uint32_t add_image(struct gcall *c, const char *path, uint32_t options, s
 static void add_library(struct gcall *c)
 {
     struct gimage *image;
-    pthread_mutex_lock(&image_infos_lock);
+    loader_lock();
     R32(c, AS(c, 0) && add_image(c, AS(c, 0), NSADDIMAGE_OPTION_RETURN_ON_ERROR, &image) != 0);
-    pthread_mutex_unlock(&image_infos_lock);
+    loader_unlock();
 }
 
 BRIDGE(b_ns_add_library) { add_library(c); }
@@ -897,7 +910,7 @@ BRIDGE(b_ns_add_image)
         leaf = start;
         fallbacks = frameworks;
     }
-    pthread_mutex_lock(&image_infos_lock);
+    loader_lock();
     struct gimage *image = NULL;
     char tried[PATH_MAX];
     snprintf(tried, sizeof(tried), "%s", path);
@@ -906,7 +919,7 @@ BRIDGE(b_ns_add_image)
         snprintf(tried, sizeof(tried), "%s%s", fallbacks[k], leaf);
         header = add_image(c, tried, options, &image);
     }
-    pthread_mutex_unlock(&image_infos_lock);
+    loader_unlock();
     s32_debug("dyld: NSAddImage(%s, %x) -> %s %s", path, options, image ? "guest image" : header ? "host library" : "none",
               header ? tried : "");
     if (!header) {
