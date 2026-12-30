@@ -237,6 +237,71 @@ static void reset(struct gcall *c, int deflating)
 BRIDGE(b_inflateReset) { reset(c, 0); }
 BRIDGE(b_deflateReset) { reset(c, 1); }
 
+/* What came with zlib 1.2.4 and later. */
+static struct zstream *stream_of_kind(struct gcall *c, int deflating)
+{
+    struct zstream *z = stream_for(A(c, 0));
+    if (z && z->deflating == deflating) return z;
+    R32(c, (uint32_t)Z_STREAM_ERROR);
+    return NULL;
+}
+
+static void changed(struct gcall *c, struct zstream *z, int status)
+{
+    store(z, A(c, 0), NULL, NULL);
+    R32(c, (uint32_t)status);
+}
+
+BRIDGE(b_inflateReset2)
+{
+    struct zstream *z = stream_of_kind(c, 0);
+    if (z) changed(c, z, inflateReset2(&z->host, (int)A(c, 1)));
+}
+BRIDGE(b_inflateResetKeep)
+{
+    struct zstream *z = stream_of_kind(c, 0);
+    if (z) changed(c, z, inflateResetKeep(&z->host));
+}
+BRIDGE(b_deflateResetKeep)
+{
+    struct zstream *z = stream_of_kind(c, 1);
+    if (z) changed(c, z, deflateResetKeep(&z->host));
+}
+BRIDGE(b_inflateUndermine)
+{
+    struct zstream *z = stream_of_kind(c, 0);
+    if (z) R32(c, (uint32_t)inflateUndermine(&z->host, (int)A(c, 1)));
+}
+BRIDGE(b_inflateValidate)
+{
+    struct zstream *z = stream_of_kind(c, 0);
+    if (z) R32(c, (uint32_t)inflateValidate(&z->host, (int)A(c, 1)));
+}
+BRIDGE(b_inflateMark)
+{
+    struct zstream *z = stream_for(A(c, 0));
+    R32(c, z && !z->deflating ? (uint32_t)inflateMark(&z->host) : (uint32_t)-1 << 16);
+}
+BRIDGE(b_inflateCodesUsed)
+{
+    struct zstream *z = stream_for(A(c, 0));
+    R32(c, z && !z->deflating ? (uint32_t)inflateCodesUsed(&z->host) : UINT32_MAX);
+}
+BRIDGE(b_deflatePending)
+{
+    struct zstream *z = stream_of_kind(c, 1);
+    if (z) R32(c, (uint32_t)deflatePending(&z->host, A(c, 1) ? AP(c, 1) : Z_NULL, A(c, 2) ? AP(c, 2) : Z_NULL));
+}
+static void get_dictionary(struct gcall *c, int deflating)
+{
+    struct zstream *z = stream_of_kind(c, deflating);
+    uInt *length = A(c, 2) ? AP(c, 2) : Z_NULL;
+    if (z) R32(c, (uint32_t)(deflating ? deflateGetDictionary(&z->host, guest_buffer(A(c, 1)), length)
+                                       : inflateGetDictionary(&z->host, guest_buffer(A(c, 1)), length)));
+}
+BRIDGE(b_deflateGetDictionary) { get_dictionary(c, 1); }
+BRIDGE(b_inflateGetDictionary) { get_dictionary(c, 0); }
+
 BRIDGE(b_inflateSetDictionary)
 {
     struct zstream *z = stream_for(A(c, 0));
@@ -566,16 +631,28 @@ BRIDGE(b_gztell)
 }
 BRIDGE(b_gzeof) { R32(c, (uint32_t)(GZ(c, 0) ? gzeof(GZ(c, 0)) : 0)); }
 BRIDGE(b_gzdirect) { R32(c, (uint32_t)(GZ(c, 0) ? gzdirect(GZ(c, 0)) : 0)); }
-BRIDGE(b_gzclose)
+static void close_with(struct gcall *c, int (*close)(gzFile file))
 {
     gzFile f = GZ(c, 0);
     if (!f) {
         R32(c, (uint32_t)Z_STREAM_ERROR);
         return;
     }
-    handle_drop(A(c, 0));
-    R32(c, (uint32_t)gzclose(f));
+    const int status = close(f);
+    if (close == gzclose || status != Z_STREAM_ERROR) handle_drop(A(c, 0));
+    R32(c, (uint32_t)status);
 }
+BRIDGE(b_gzclose) { close_with(c, gzclose); }
+BRIDGE(b_gzclose_r) { close_with(c, gzclose_r); }
+BRIDGE(b_gzclose_w) { close_with(c, gzclose_w); }
+BRIDGE(b_gzbuffer) { R32(c, (uint32_t)(GZ(c, 0) ? gzbuffer(GZ(c, 0), A(c, 1)) : -1)); }
+BRIDGE(b_gzoffset)
+{
+    z_off_t r = GZ(c, 0) ? gzoffset(GZ(c, 0)) : -1;
+    R32(c, (uint32_t)(r > INT32_MAX ? -1 : r));
+}
+BRIDGE(b_gzfread) { R32(c, (uint32_t)(GZ(c, 3) ? gzfread(guest_buffer(A(c, 0)), A(c, 1), A(c, 2), GZ(c, 3)) : 0)); }
+BRIDGE(b_gzfwrite) { R32(c, (uint32_t)(GZ(c, 3) ? gzfwrite(guest_buffer(A(c, 0)), A(c, 1), A(c, 2), GZ(c, 3)) : 0)); }
 BRIDGE(b_gzerror)
 {
     int code = 0;
@@ -657,6 +734,23 @@ static const struct bridge_def defs[] = {
     BFN("_deflateReset", b_deflateReset),
     BFN("_deflateSetDictionary", b_deflateSetDictionary),
     BFN("_deflateParams", b_deflateParams),
+    BFN("_inflateReset2", b_inflateReset2),
+    BFN("_inflateResetKeep", b_inflateResetKeep),
+    BFN("_deflateResetKeep", b_deflateResetKeep),
+    BFN("_inflateUndermine", b_inflateUndermine),
+    BFN("_inflateValidate", b_inflateValidate),
+    BFN("_inflateMark", b_inflateMark),
+    BFN("_inflateCodesUsed", b_inflateCodesUsed),
+    BFN("_deflatePending", b_deflatePending),
+    BFN("_deflateGetDictionary", b_deflateGetDictionary),
+    BFN("_inflateGetDictionary", b_inflateGetDictionary),
+    BFN("_gzclose_r", b_gzclose_r),
+    BFN("_gzclose_w", b_gzclose_w),
+    BFN("_gzbuffer", b_gzbuffer),
+    BFN("_gzoffset", b_gzoffset),
+    BFN("_gzfread", b_gzfread),
+    BFN("_gzfwrite", b_gzfwrite),
+    BFN("_gzgetc_", b_gzgetc),
     BFN("_deflateBound", b_deflateBound),
     BFN("_crc32", b_crc32),
     BFN("_adler32", b_adler32),

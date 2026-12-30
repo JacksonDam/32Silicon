@@ -1,0 +1,23 @@
+deflate 0, pending 0: 1, 1
+dictionary 0 of 3000, right 1
+deflate 1, reset 0, total 0, end 0
+init 0
+inflate 1, 3000 bytes, right 1
+dictionary 0 0
+mark -65536, codes 1
+deflate 0, pending 0: 1, 1
+dictionary 0 of 3000, right 1
+deflate 1, reset 0, total 0, end 0
+raw 0
+inflate 1, 3000 bytes, right 1
+deflate 0, pending 0: 0, 1
+dictionary 0 of 3000, right 1
+deflate 1, reset 0, total 0, end 0
+gzip 0, bad -2
+inflate 1, 3000 bytes, right 1
+keep 0, total 0, validate 0, undermine 1
+end 0, then -2
+buffer 0, items 30, wrong close -2, close 0
+characters 1 1
+items 29, right 1, offset 1
+at the end -1, close 0
