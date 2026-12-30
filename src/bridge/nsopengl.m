@@ -443,6 +443,7 @@ static void replacement_make_current(id self, SEL _cmd)
 
 static void replacement_clear_current(id self, SEL _cmd)
 {
+    s32_gl_forget_thread_bindings();
     s32_surface_texture_entering(NULL);
     original_clear_current(self, _cmd);
     s32_surface_texture_entered();

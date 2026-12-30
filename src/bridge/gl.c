@@ -2692,6 +2692,18 @@ BRIDGE(b_glCopyTexImage2D)
     g_glCopyTexImage2D(c);
 }
 
+BRIDGE(b_glCompressedTexImage2D)
+{
+    if (s32_surface_textures) s32_surface_texture_defined((GLenum)A(c, 0));
+    g_glCompressedTexImage2D(c);
+}
+
+BRIDGE(b_glTexStorage2D)
+{
+    if (s32_surface_textures) s32_surface_texture_defined((GLenum)A(c, 0));
+    g_glTexStorage2D(c);
+}
+
 BRIDGE(b_glDeleteRenderbuffers)
 {
     mip_chain_break();
@@ -3552,6 +3564,9 @@ static const struct bridge_def gl_defs[] = {
     BFN("_glTexImage2D", b_glTexImage2D),
     BFN("_glCopyTexImage2D", b_glCopyTexImage2D),
     BFN("_glCopyTexImage2DEXT", b_glCopyTexImage2D),
+    BFN("_glCompressedTexImage2D", b_glCompressedTexImage2D),
+    BFN("_glCompressedTexImage2DARB", b_glCompressedTexImage2D),
+    BFN("_glTexStorage2D", b_glTexStorage2D),
     BFN("_glBegin", b_glBegin),
     BFN("_glEnd", b_glEnd),
     BFN("_glNewList", b_glNewList),

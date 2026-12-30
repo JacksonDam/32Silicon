@@ -1,0 +1,9 @@
+tied: 00ff00 and 00ff00, width 64
+compressed: ff0000 and ff0000, width 4
+tied again: ffff00 and ffff00, width 64
+swapped: ff00ff and ff00ff, width 64
+tied: 00ff00 and 00ff00, width 64
+copied: 00ffff and 00ffff, width 8
+tied again: ffff00 and ffff00, width 64
+swapped: ff00ff and ff00ff, width 64
+errors 0 0
