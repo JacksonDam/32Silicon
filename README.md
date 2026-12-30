@@ -7,7 +7,8 @@ https://github.com/user-attachments/assets/121be7f8-c2bb-42a1-93a8-7e384b772020
 In 2019, macOS stopped running 32-bit programs, and a large part of Mac gaming history stopped with it. **32Silicon runs those programs again on today's Macs.** It takes the Intel Mac version you already own, from Steam or from an old disk, and runs it on Apple silicon without Rosetta, without Wine and without changing the program itself.
 
 - **For any program.** 32Silicon rebuilds the 32-bit side of macOS instead of adapting one game at a time.
-- **Native.** The program's code is translated to arm64 while it runs, and its OpenGL is drawn with Metal. Nothing depends on Rosetta, which Apple is winding down.
+- **Native-feeling performance.** The program's code is translated to arm64 while it runs, and its OpenGL is drawn with Metal. Nothing depends on Rosetta, which Apple is winding down.
+The translation layer is so efficient that high-refresh and 4K gaming is possible in many titles and perfomrnace is excellent on M1 and A18 Pro systems.
 - **Works with Steam.** Patched games start from Steam as before, with your saves, and **Restore** undoes the patch.
 
 [Install](#install), [Speed](#speed), [What runs](#what-runs), [How it works](#how-it-works), [Other ways to run old games](#other-ways-to-run-old-games), [Known limits](#known-limits)
