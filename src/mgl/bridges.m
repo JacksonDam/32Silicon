@@ -1218,9 +1218,11 @@ int s32_mgl_draws_whole(void *opaque)
 void s32_mgl_set_surface(void *opaque, int width, int height, int depth, int stencil, int samples)
 {
     struct mgl_ctx *ctx = opaque;
-    int drawing_here = mgl_current == ctx; /* else AppKit resized a view another thread may be in the middle of drawing */
-    if (drawing_here && !(ctx->surface_w == width && ctx->surface_h == height && ctx->fb0_color)) mgl_w_drain(ctx);
-    if (ctx->surface_w == width && ctx->surface_h == height && ctx->fb0_color) return;
+    int drawing_here = s32_mgl_sync() == ctx; /* else AppKit resized a view another thread may be in the middle of drawing */
+    int same = ctx->surface_w == width && ctx->surface_h == height && ctx->fb0_color;
+    if (drawing_here && __atomic_load_n(&ctx->surface_pending, __ATOMIC_ACQUIRE)) same = 0;
+    if (same) return;
+    if (drawing_here) mgl_w_drain(ctx);
     ctx->surface_w = width;
     ctx->surface_h = height;
     ctx->surface_depth = depth;
@@ -1240,8 +1242,7 @@ void s32_mgl_set_surface(void *opaque, int width, int height, int depth, int ste
 void s32_mgl_fill_view(void *opaque)
 {
     struct mgl_ctx *ctx = opaque;
-    int drawing_here = mgl_current == ctx;
-    if (drawing_here) mgl_w_drain(ctx);
+    mgl_w_drain(ctx);
     __atomic_store_n(&ctx->full_view, 1, __ATOMIC_RELEASE);
-    if (drawing_here) mgl_fill_view(ctx);
+    if (s32_mgl_sync() == ctx) mgl_fill_view(ctx);
 }
