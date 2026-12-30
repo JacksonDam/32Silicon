@@ -1963,7 +1963,7 @@ static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t
             if ([signature methodReturnLength] && p->ret_kind != R_VOID) [invocation getReturnValue:hret];
         }
     } @catch (id e) {
-        *exception = e;
+        *exception = [[e retain] autorelease];
         return -1;
     }
     return 0;
@@ -1991,7 +1991,7 @@ static void call_host_simple(struct gcall *c, const struct plan *p, id target, C
             r = ((int_msg)objc_msgSend)(target, sel, w[0], w[1], w[2], w[3], w[4], w[5]);
         }
     } @catch (id e) {
-        exception = e;
+        exception = [[e retain] autorelease];
     }
     if (exception) {
         objc_throw_to_guest(c, exception);
@@ -2080,7 +2080,7 @@ static void fast_enumeration(struct gcall *c, id target, uint32_t args)
     @try {
         n = [target countByEnumeratingWithState:&s->host objects:buffer count:length];
     } @catch (id e) {
-        exception = e;
+        exception = [[e retain] autorelease];
     }
     if (exception) {
         free(buffer);
@@ -2134,7 +2134,7 @@ static int pointer_return(struct gcall *c, const struct plan *p, id target, Clas
             }
         }
     } @catch (id e) {
-        exception = e;
+        exception = [[e retain] autorelease];
     }
     if (exception) {
         objc_throw_to_guest(c, exception);
@@ -2413,7 +2413,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             if (setting) [(NSBitmapImageRep *)target setPixel:host atX:x y:y];
             else [(NSBitmapImageRep *)target getPixel:host atX:x y:y];
         } @catch (id e) {
-            exception = e;
+            exception = [[e retain] autorelease];
         }
         for (NSInteger k = 0; !setting && pixel && k < count; ++k) gw32(pixel + 4 * (uint32_t)k, (uint32_t)host[k]);
         if (exception) objc_throw_to_guest(c, exception);
@@ -2431,7 +2431,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             else if (in_place) [(NSMutableArray *)target sortUsingFunction:guest_compare context:&sort];
             else result = [(NSArray *)target sortedArrayUsingFunction:guest_compare context:&sort];
         } @catch (id e) {
-            exception = e;
+            exception = [[e retain] autorelease];
         }
         if (exception) objc_throw_to_guest(c, exception);
         else R32(c, in_place ? 0 : objc_to_guest(result));
@@ -2483,7 +2483,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
                 result = ((id(*)(id, SEL, id *, NSUInteger))objc_msgSend)(target, p->replacement, objects, items);
             }
         } @catch (id e) {
-            exception = e;
+            exception = [[e retain] autorelease];
         }
         free(objects);
         free(keys);
@@ -2505,7 +2505,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             }
             result = ((id(*)(id, SEL, id, id))objc_msgSend)(target, p->replacement, first, second);
         } @catch (id e) {
-            exception = e;
+            exception = [[e retain] autorelease];
         }
         if (exception) objc_throw_to_guest(c, exception);
         else R32(c, objc_to_guest(result));
@@ -2543,7 +2543,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             result = [(NSGradient *)target initWithColors:colors atLocations:locations
                                                colorSpace:[NSColorSpace genericRGBColorSpace]];
         } @catch (id e) {
-            exception = e;
+            exception = [[e retain] autorelease];
         }
         if (exception) objc_throw_to_guest(c, exception);
         else R32(c, objc_to_guest(result));
@@ -2697,7 +2697,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         @try {
             objc_code_values(target, args, p->special_arg);
         } @catch (id e) {
-            exception = e;
+            exception = [[e retain] autorelease];
         }
         if (exception) objc_throw_to_guest(c, exception);
         return 1;
