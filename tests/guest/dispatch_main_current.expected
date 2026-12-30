@@ -1,0 +1,7 @@
+main: current is main, value 7
+a queue apart: current is apart, value 0
+a queue on main: current is mine, value 7
+with a value: current is mine, value 8
+a global queue: current is another, value 0
+main from there: current is main, value 7
+mine from there: current is mine, value 8

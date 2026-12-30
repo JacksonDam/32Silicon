@@ -251,6 +251,7 @@ static struct work *async_function(uint32_t context, uint32_t function)
    loop in there, and today's AppKit and this runtime need the host's queue to go on meanwhile. The program's other work for
    the queue waits until then, as on a Mac. */
 struct main_work {
+    dispatch_queue_t queue;
     dispatch_function_t function;
     void *context;
     dispatch_semaphore_t done;
@@ -260,6 +261,7 @@ struct main_work {
 
 static struct main_work *main_first, **main_last = &main_first;
 static int main_busy;
+static dispatch_queue_t main_now; /* the queue whose work is in hand: the main queue, or one that hands its work on to it */
 static int queues_on_main;
 
 static void run_main_work(void)
@@ -269,12 +271,15 @@ static void run_main_work(void)
     while (main_first) {
         struct main_work *m = main_first;
         if (!(main_first = m->next)) main_last = &main_first;
+        main_now = m->queue;
         m->function(m->context);
+        main_now = NULL;
         if (m->done) dispatch_semaphore_signal(m->done);
         if (m->group) {
             dispatch_group_leave(m->group);
             dispatch_release(m->group);
         }
+        dispatch_release(m->queue);
         free(m);
     }
     main_busy = 0;
@@ -290,9 +295,10 @@ static void hand_over(void *opaque)
     if (!host || !pthread_main_np() || !host->main_run_loop(run_main_work)) run_main_work(); /* dispatch_main has no run loop */
 }
 
-static struct main_work *main_work(void *context, dispatch_function_t function)
+static struct main_work *main_work(dispatch_queue_t queue, void *context, dispatch_function_t function)
 {
     struct main_work *m = calloc(1, sizeof(*m));
+    dispatch_retain(m->queue = queue);
     m->context = context;
     m->function = function;
     return m;
@@ -308,7 +314,7 @@ static int is_main(void *queue)
 
 static void submit(dispatch_queue_t queue, struct work *w)
 {
-    if (is_main(queue)) dispatch_async_f(queue, main_work(w, run_work), hand_over);
+    if (is_main(queue)) dispatch_async_f(queue, main_work(queue, w, run_work), hand_over);
     else dispatch_async_f(queue, w, run_work);
 }
 
@@ -320,7 +326,7 @@ static void submit_barrier(dispatch_queue_t queue, struct work *w)
 
 static void submit_later(dispatch_time_t when, dispatch_queue_t queue, struct work *w)
 {
-    if (is_main(queue)) dispatch_after_f(when, queue, main_work(w, run_work), hand_over);
+    if (is_main(queue)) dispatch_after_f(when, queue, main_work(queue, w, run_work), hand_over);
     else dispatch_after_f(when, queue, w, run_work);
 }
 
@@ -330,7 +336,7 @@ static void submit_in_group(dispatch_group_t group, dispatch_queue_t queue, stru
         dispatch_group_async_f(group, queue, w, run_work);
         return;
     }
-    struct main_work *m = main_work(w, run_work);
+    struct main_work *m = main_work(queue, w, run_work);
     dispatch_retain(m->group = group);
     dispatch_group_enter(group);
     dispatch_async_f(queue, m, hand_over);
@@ -338,7 +344,7 @@ static void submit_in_group(dispatch_group_t group, dispatch_queue_t queue, stru
 
 static void submit_after_group(dispatch_group_t group, dispatch_queue_t queue, struct work *w)
 {
-    if (is_main(queue)) dispatch_group_notify_f(group, queue, main_work(w, run_work), hand_over);
+    if (is_main(queue)) dispatch_group_notify_f(group, queue, main_work(queue, w, run_work), hand_over);
     else dispatch_group_notify_f(group, queue, w, run_work);
 }
 
@@ -349,7 +355,7 @@ static void submit_and_wait(dispatch_queue_t queue, struct work *w, int barrier)
         else dispatch_sync_f(queue, w, run_work_sync);
         return;
     }
-    struct main_work *m = main_work(w, run_work_sync);
+    struct main_work *m = main_work(queue, w, run_work_sync);
     dispatch_semaphore_t done = m->done = dispatch_semaphore_create(0);
     dispatch_async_f(queue, m, hand_over);
     dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
@@ -465,7 +471,14 @@ BRIDGE(b_dispatch_once) { run_once(A(c, 0), 0, 0, A(c, 1)); }
 BRIDGE(b_dispatch_once_f) { run_once(A(c, 0), A(c, 2), A(c, 1), 0); }
 
 BRIDGE(b_dispatch_get_global_queue) { R32(c, to_guest(dispatch_get_global_queue((long)(int32_t)A(c, 0), A(c, 1)))); }
-BRIDGE(b_dispatch_get_current_queue) { R32(c, to_guest(dispatch_get_current_queue())); }
+/* what the host takes for the main queue */
+static dispatch_queue_t current_queue(void)
+{
+    dispatch_queue_t q = dispatch_get_current_queue();
+    return q == dispatch_get_main_queue() && pthread_main_np() && main_now ? main_now : q;
+}
+
+BRIDGE(b_dispatch_get_current_queue) { R32(c, to_guest(current_queue())); }
 
 BRIDGE(b_dispatch_queue_create)
 {
@@ -563,7 +576,9 @@ BRIDGE(b_dispatch_queue_get_specific)
 }
 BRIDGE(b_dispatch_get_specific)
 {
-    struct specific *s = dispatch_get_specific((void *)(uintptr_t)A(c, 0));
+    void *key = (void *)(uintptr_t)A(c, 0);
+    struct specific *s = pthread_main_np() && main_now ? dispatch_queue_get_specific(current_queue(), key) : NULL;
+    if (!s) s = dispatch_get_specific(key);
     R32(c, s ? s->context : 0);
 }
 
@@ -678,7 +693,7 @@ static void source_event(void *opaque)
     dispatch_suspend(r->host);
     r->late_data = dispatch_source_get_data(r->host);
     r->late = 1;
-    hand_over(main_work(r, late_source_event));
+    hand_over(main_work(dispatch_get_main_queue(), r, late_source_event));
 }
 
 static void run_source_cancel(struct gobj *r)
@@ -704,7 +719,7 @@ static void source_cancel(void *opaque)
         return;
     }
     dispatch_retain(r->host);
-    hand_over(main_work(r, late_source_cancel));
+    hand_over(main_work(dispatch_get_main_queue(), r, late_source_cancel));
 }
 
 static void set_handler(struct gcall *c, int cancel, int is_block)
