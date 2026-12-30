@@ -1,0 +1,6 @@
+new: port 0,0 300x200 window's port 0,0 300x200 (1) content 120,100 0,0 is at 120,100
+moved origin: port 1395,1576 300x200 window's port 1395,1576 300x200 (1) content 120,100 0,0 is at -1275,-1476
+shown: port 1395,1576 300x200 window's port 1395,1576 300x200 (1) content 120,100 0,0 is at -1275,-1476
+smaller: port 1395,1576 200x150 window's port 1395,1576 200x150 (1) content 120,100 0,0 is at -1275,-1476
+elsewhere: port 1395,1576 200x150 window's port 1395,1576 200x150 (1) content 40,60 0,0 is at -1355,-1516
+still drawn after putting the origin back: 1400,1580 100x120

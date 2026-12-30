@@ -2528,9 +2528,17 @@ BRIDGE(b_NewGWorld)
     int depth = (int16_t)A(c, 1);
     uint32_t flags = A(c, 5) | (depth ? 0 : kNativeEndianPixMap), format = depth_format(depth, flags), table = 0;
     if (!A(c, 3) && depth > 32) table = qd_standard_table(depth - 32);
-    int32_t err = !format                 ? cDepthErr
-                  : empty_bounds(A(c, 2)) ? paramErr
-                                          : create_gworld(A(c, 0), format, A(c, 2), table ? table : A(c, 3), 0, 0, A(c, 4), flags);
+    uint32_t bounds = A(c, 2), local = 0;
+    if (!depth && !empty_bounds(bounds)) { /* a place on the screen, only the size is kept */
+        int16_t r[4];
+        qd_read_rect(bounds, r);
+        bounds = local = gmalloc(8);
+        qd_write_rect(local, (const int16_t[4]){0, 0, (int16_t)(r[2] - r[0]), (int16_t)(r[3] - r[1])});
+    }
+    int32_t err = !format                ? cDepthErr
+                  : empty_bounds(bounds) ? paramErr
+                                         : create_gworld(A(c, 0), format, bounds, table ? table : A(c, 3), 0, 0, A(c, 4), flags);
+    if (local) gfree(local);
     s32_handle_dispose(table);
     if (err && A(c, 0)) gw32(A(c, 0), 0);
     qd_set_error(err == paramErr ? noErr : err);

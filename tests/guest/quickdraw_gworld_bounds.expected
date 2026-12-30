@@ -1,0 +1,11 @@
+new with depth 0: 0, port 0,0 100x100, pixels 0,0 100x100 of 32 bits, device 0,0 100x100
+updated with depth 0: 180000, port 30,20 140x120, pixels 30,20 140x120 of 32 bits, device 30,20 140x120
+new with depth 32: 0, port 193,153 100x100, pixels 193,153 100x100 of 32 bits, device 193,153 100x100
+updated with depth 32: 180000, port 30,20 140x120, pixels 30,20 140x120 of 32 bits, device 30,20 140x120
+new with depth 16: 0, port 193,153 100x100, pixels 193,153 100x100 of 16 bits, device 193,153 100x100
+updated with depth 16: 180000, port 30,20 140x120, pixels 30,20 140x120 of 16 bits, device 30,20 140x120
+new with depth 8: 0, port 193,153 100x100, pixels 193,153 100x100 of 8 bits, device 193,153 100x100
+updated with depth 8: 180000, port 30,20 140x120, pixels 30,20 140x120 of 8 bits, device 30,20 140x120
+temporary memory: 0, port 0,0 100x100, pixels 0,0 100x100 of 32 bits, device 0,0 100x100
+the screen's device: 0, port 0,0 100x100, pixels 0,0 100x100 of 32 bits, the screen's device
+beside every screen: 0, port 0,0 100x100, pixels 0,0 100x100 of 32 bits, device 0,0 100x100

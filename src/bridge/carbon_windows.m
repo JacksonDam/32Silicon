@@ -2555,7 +2555,7 @@ BRIDGE(b_GetWindowPortBounds)
     if (!w && !cocoa) return;
     int16_t r[4];
     if (cocoa) cocoa_port_rect(cocoa, r);
-    else content_local_rect(w, r);
+    else wm_port_rect(w->port, r);
     write_rect(A(c, 1), r);
     R32(c, A(c, 1));
 }
