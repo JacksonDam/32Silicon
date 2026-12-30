@@ -1,5 +1,6 @@
 #import "carbon_controls.h"
 
+#include "image_data.h"
 #include "../log.h"
 
 #include <math.h>
@@ -1333,7 +1334,7 @@ static void image_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     if (!d->opaque) CGContextSetAlpha(cg, d->alpha);
     CGContextTranslateCTM(cg, r.origin.x, r.origin.y + r.size.height);
     CGContextScaleCTM(cg, 1, -1);
-    CGContextDrawImage(cg, CGRectMake(0, 0, r.size.width, r.size.height), image);
+    s32_draw_image(cg, CGRectMake(0, 0, r.size.width, r.size.height), image);
     CGContextRestoreGState(cg);
     if (transformed) CGImageRelease(transformed);
 }

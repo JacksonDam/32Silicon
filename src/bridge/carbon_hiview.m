@@ -1083,6 +1083,7 @@ BRIDGE(b_HIViewSetNeedsDisplay)
     struct hiobject *v = view(c, 0);
     if (!v) {
         if (carbon_nib_is_control(A(c, 0))) {
+            if (A(c, 1) & 0xff) carbon_nib_draw_again(A(c, 0));
             R32(c, noErr);
             return;
         }
@@ -1737,7 +1738,7 @@ CGImageRef ctl_transformed_image(CGImageRef image, uint32_t transform)
     if (!cg) return NULL;
     CGRect all = CGRectMake(0, 0, width, height);
     if (transform == kHITransformDisabled) CGContextSetAlpha(cg, 0.5);
-    CGContextDrawImage(cg, all, image);
+    s32_draw_image(cg, all, image);
     if (transform == kHITransformSelected) {
         CGContextSetBlendMode(cg, kCGBlendModeSourceAtop);
         CGContextSetRGBFillColor(cg, 0, 0, 0, 0.5);

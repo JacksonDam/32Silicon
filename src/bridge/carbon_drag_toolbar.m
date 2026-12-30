@@ -4,6 +4,7 @@
 #include "carbon_files.h"
 #include "cf.h"
 #include "icon_internal.h"
+#include "image_data.h"
 
 #include "../log.h"
 #include "../record.h"
@@ -777,9 +778,9 @@ static struct window_extra *extra_of(struct cwindow *w)
     [ns setLabel:item->label ? (NSString *)item->label : @""];
     if (item->short_help) [ns setToolTip:(NSString *)item->short_help];
     CGImageRef icon = !item->image && item->icon ? icon_ref_image(item->icon, t->size == kHIToolbarDisplaySizeSmall ? 24 : 32) : NULL;
-    if (item->image || icon)
-        [ns setImage:[[[NSImage alloc] initWithCGImage:item->image ? item->image : icon size:NSZeroSize] autorelease]];
-    if (icon) CGImageRelease(icon);
+    if (item->image) icon = s32_image_now(item->image, 0, SIZE_MAX);
+    if (icon) [ns setImage:[[[NSImage alloc] initWithCGImage:icon size:NSZeroSize] autorelease]];
+    CGImageRelease(icon);
     [ns setEnabled:!(item->attributes & kHIToolbarItemDisabled)];
     [ns setTag:index];
     [ns setTarget:self];
@@ -2348,9 +2349,8 @@ BRIDGE(b_SetApplicationDockTileImage)
         R32(c, (uint32_t)paramErr);
         return;
     }
-    CGImageRetain(image);
     if (dock_image) CGImageRelease(dock_image);
-    dock_image = image;
+    dock_image = s32_image_now(image, 0, SIZE_MAX);
     show_dock_image();
     R32(c, noErr);
 }
@@ -2364,7 +2364,7 @@ BRIDGE(b_OverlayApplicationDockTileImage)
     }
     CGContextRef cg = dock_bitmap(128, 128);
     if (cg) {
-        CGContextDrawImage(cg, CGRectMake(0, 0, 128, 128), image);
+        s32_draw_image(cg, CGRectMake(0, 0, 128, 128), image);
         adopt_context(cg);
         CGContextRelease(cg);
     }

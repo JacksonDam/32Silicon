@@ -1,0 +1,4 @@
+first: image view ff0000, disabled one red, segment red, transformed ffff0000
+changed: image view 00ff00, disabled one green, segment green, transformed ff00ff00
+changed again: image view 0000ff, disabled one blue, segment blue, transformed ff0000ff
+set again: image view ff0000, disabled one red, segment red, transformed ffff0000

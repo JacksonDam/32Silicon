@@ -326,6 +326,7 @@ void carbon_toolbox_class_release(uint32_t class_ref);
 uint32_t carbon_nib_find_control(uint32_t window, uint32_t signature, int32_t id);
 int carbon_nib_set_text(uint32_t control, uint32_t tag, uint32_t size, uint32_t data);
 int carbon_nib_set_image(uint32_t control, CGImageRef image);
+void carbon_nib_draw_again(uint32_t control);
 int carbon_nib_is_control(uint32_t control);
 int32_t hiobject_default_handler(struct hiobject *o, uint32_t event);
 int32_t ctl_view_builtin(uint32_t target, uint32_t event, void *data);

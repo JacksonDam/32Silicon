@@ -1,4 +1,5 @@
 #import "carbon_controls.h"
+#include "image_data.h"
 #include "objc_internal.h"
 
 #include "../log.h"
@@ -576,7 +577,7 @@ static void seg_draw(struct hiobject *v, CGContextRef cg, int16_t part)
                 CGContextSaveGState(cg);
                 CGContextTranslateCTM(cg, at.origin.x, at.origin.y + h);
                 CGContextScaleCTM(cg, 1, -1);
-                CGContextDrawImage(cg, CGRectMake(0, 0, w, h), image);
+                s32_draw_image(cg, CGRectMake(0, 0, w, h), image);
                 CGContextRestoreGState(cg);
                 inner.origin.x += w + 4;
                 inner.size.width -= w + 4;

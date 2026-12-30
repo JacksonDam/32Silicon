@@ -5,6 +5,7 @@
 #include "cf.h"
 #include "cgdisplay.h"
 #include "cocoa_display.h"
+#include "image_data.h"
 #include "screen_memory.h"
 #include "thread_alert.h"
 #include "window_surface.h"
@@ -3736,14 +3737,23 @@ int carbon_nib_set_image(uint32_t control, CGImageRef image)
 {
     struct cview *v = nib_view(control);
     if (!v) return 0;
+    CGImageRetain(image);
     if (v->image) CGImageRelease(v->image);
-    v->image = image ? CGImageRetain(image) : NULL;
+    v->image = image;
     if (v->ns && [v->ns isKindOfClass:[NSImageView class]]) {
-        NSImage *picture = image ? [[NSImage alloc] initWithCGImage:image size:NSZeroSize] : nil;
+        CGImageRef now = s32_image_now(image, 0, SIZE_MAX);
+        NSImage *picture = now ? [[NSImage alloc] initWithCGImage:now size:NSZeroSize] : nil;
         [(NSImageView *)v->ns setImage:picture];
         [picture release];
+        CGImageRelease(now);
     }
     return 1;
+}
+
+void carbon_nib_draw_again(uint32_t control)
+{
+    struct cview *v = nib_view(control);
+    if (v && v->image) carbon_nib_set_image(control, v->image);
 }
 
 struct cnib {
