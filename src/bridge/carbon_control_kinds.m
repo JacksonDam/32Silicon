@@ -111,8 +111,11 @@ struct overhang {
 
 static struct overhang button_overhang(ThemeButtonKind kind, int height)
 {
-    static struct overhang cache[3][40];
-    int k = kind == kThemePushButtonSmall ? 1 : kind == kThemePushButtonMini ? 2 : 0;
+    static struct overhang cache[6][40];
+    static const ThemeButtonKind kinds[6] = {kThemePushButton,  kThemePushButtonSmall,  kThemePushButtonMini,
+                                             kThemePopupButton, kThemePopupButtonSmall, kThemePopupButtonMini};
+    int k = 0;
+    while (k < 5 && kinds[k] != kind) ++k;
     struct overhang o = {1, 0, 0, 0};
     if (height < 1 || height >= 40) return o;
     if (cache[k][height].known) return cache[k][height];
@@ -141,6 +144,11 @@ static int is_push(ThemeButtonKind kind)
     return kind == kThemePushButton || kind == kThemePushButtonSmall || kind == kThemePushButtonMini;
 }
 
+static int is_popup(ThemeButtonKind kind)
+{
+    return kind == kThemePopupButton || kind == kThemePopupButtonSmall || kind == kThemePopupButtonMini;
+}
+
 /* The theme's push buttons are a little taller than the controls: rows of the plain middle are left out. */
 static void draw_push(CGContextRef cg, CGRect r, const HIThemeButtonDrawInfo *info, HIRect *label)
 {
@@ -153,6 +161,13 @@ static void draw_push(CGContextRef cg, CGRect r, const HIThemeButtonDrawInfo *in
         return;
     }
     int excess = o.top + o.bottom;
+    if (is_popup(info->kind)) {
+        inner.origin.y += excess > 1 ? o.top - (int)(excess / 2) : o.top > 0 ? o.top : -o.bottom;
+        HIThemeDrawButton(&inner, info, cg, kHIThemeOrientationNormal, label);
+        label->origin.y = r.origin.y;
+        label->size.height = height - 1;
+        return;
+    }
     double up = o.top, down = o.bottom;
     if (excess <= 0) up = down = o.top > 0 ? o.top : -o.bottom;
     else down = -down;
@@ -192,7 +207,7 @@ void ctl_draw_button(struct hiobject *v, CGContextRef cg, CGRect r, ThemeButtonK
     info.value = button_value(value);
     info.adornment = adornment;
     HIRect label = r;
-    if (is_push(kind)) draw_push(cg, r, &info, &label);
+    if (is_push(kind) || is_popup(kind)) draw_push(cg, r, &info, &label);
     else HIThemeDrawButton(&r, &info, cg, kHIThemeOrientationNormal, &label);
     if (label_out) *label_out = label;
     if (title) {

@@ -1,4 +1,5 @@
 #import "data_browser.h"
+#include "icon_internal.h"
 
 #include "../log.h"
 
@@ -41,14 +42,7 @@ static CFStringRef date_text(int64_t mac, uint32_t flags)
 
 static void plot_icon(CGContextRef cg, CGRect r, uint32_t icon, uint32_t transform)
 {
-    if (!icon) return;
-    uint32_t rect = gcalloc(1, 16);
-    float f[4] = {(float)r.origin.x, (float)r.origin.y, (float)r.size.width, (float)r.size.height};
-    memcpy(g2h(rect), f, 16);
-    uint32_t args[7] = {s32_cf_to_guest(cg), rect, 0, transform & 0xFFFF, 0, 0, icon};
-    int ok = 0;
-    ctl_guest_call("_PlotIconRefInContext", args, 7, &ok);
-    gfree(rect);
+    if (icon) icon_content_draw(cg, r, kControlContentIconRef, icon, 0, (int16_t)transform, 1);
 }
 
 static void draw_track(CGContextRef cg, CGRect r, ThemeTrackKind kind, int32_t min, int32_t max, int32_t value, int horizontal,

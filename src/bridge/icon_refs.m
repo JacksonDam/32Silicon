@@ -1140,8 +1140,15 @@ BRIDGE(b_PlotIconRefInContext)
         label.red = label16[0], label.green = label16[1], label.blue = label16[2];
     }
     if (host_only(r)) {
+        CGContextSaveGState(cg);
+        if (icon_ref_upright && icon_cg_flipped(cg)) {
+            CGContextTranslateCTM(cg, rect.origin.x, rect.origin.y + rect.size.height);
+            CGContextScaleCTM(cg, 1, -1);
+            rect.origin = CGPointZero;
+        }
         OSStatus err = PlotIconRefInContext(cg, &rect, (IconAlignmentType)align, (IconTransformType)transform,
                                             A(c, 4) ? &label : NULL, (PlotIconRefFlags)flags, shown(r)->host);
+        CGContextRestoreGState(cg);
         DONE(err);
     }
     int w = (int)lround(rect.size.width), h = (int)lround(rect.size.height);

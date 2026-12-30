@@ -778,7 +778,7 @@ static void draw_text(const uint8_t *text, int n, int32_t slop, uint32_t numer, 
     struct qt_pen pen;
     qt_port_pen(port, &pen);
     qd_pic_text(port, pen.h, pen.v, text, n);
-    if (scale.down->font) render(port, scale.down, &st, text, n, x, pen.h, pen.v, advance, scale.stretch);
+    if (scale.down->font && pen.visible >= 0) render(port, scale.down, &st, text, n, x, pen.h, pen.v, advance, scale.stretch);
     free(x);
     qt_port_pen(port, &pen);
     pen.h = (int16_t)(pen.h + advance);

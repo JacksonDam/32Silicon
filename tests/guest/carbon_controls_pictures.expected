@@ -1,0 +1,20 @@
+classic
+place 0
+picture green red
+image well green red
+bevel button green red
+recording draws 0
+caution icon drawn 1 upright 1
+text below 1
+text beside the icon 0
+clock white 1
+compositing
+place 0
+picture green red
+image well green red
+bevel button green red
+recording draws 0
+caution icon drawn 1 upright 1
+text below 1
+text beside the icon 0
+clock white 1

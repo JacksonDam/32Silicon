@@ -134,17 +134,91 @@ static int icon_content(int16_t type)
            type == kControlContentIconRef;
 }
 
-static void draw_content(CGContextRef cg, const uint8_t content[10], CGRect r, int scale, int16_t transform)
+static uint32_t content_picture(const uint8_t content[10])
+{
+    int16_t type, id;
+    uint32_t ref;
+    memcpy(&type, content, 2);
+    memcpy(&id, content + 2, 2);
+    memcpy(&ref, content + 2, 4);
+    return type == kControlContentPictHandle ? ref : type == kControlContentPictRes ? carbon_get_resource('PICT', id) : 0;
+}
+
+static int picture_size(uint32_t picture, CGSize *size)
+{
+    uint32_t p = picture ? gr32(picture) : 0;
+    if (!p) return 0;
+    int16_t frame[4];
+    for (int k = 0; k < 4; ++k) frame[k] = (int16_t)OSSwapInt16(gr16(p + 2 + 2 * (uint32_t)k));
+    *size = CGSizeMake(frame[3] - frame[1], frame[2] - frame[0]);
+    return size->width > 0 && size->height > 0;
+}
+
+/* QuickDraw paints into the pixels of the view's context: the current port has the view's coordinates. */
+static void draw_picture(struct hiobject *v, CGContextRef cg, uint32_t picture, CGRect at, CGRect clip)
+{
+    uint32_t port = ctl_current_port();
+    if (!picture || !gr32(picture) || !ctl_window(v) || !port) return;
+    CGContextFlush(cg);
+    CGPoint o = ctl_local_to_event(v, at.origin), k = ctl_local_to_event(v, clip.origin);
+    int16_t q[4], c[4];
+    ctl_rect_to_qd(CGRectMake(o.x, o.y, at.size.width, at.size.height), q);
+    ctl_rect_to_qd(CGRectMake(k.x, k.y, clip.size.width, clip.size.height), c);
+    struct qrgn *area = wm_rgn_new();
+    wm_rgn_rect(area, c);
+    struct ctl_port_state *saved = ctl_port_save(port);
+    ctl_port_clip_to(port, area);
+    uint32_t rect = gmemdup(q, 8);
+    uint32_t args[2] = {picture, rect};
+    int ok = 0;
+    ctl_guest_call("_DrawPicture", args, 2, &ok);
+    gfree(rect);
+    ctl_port_restore(saved, port);
+    ctl_port_state_free(saved);
+    wm_rgn_free(area);
+}
+
+static CGSize content_size(const uint8_t content[10], CGSize room, int scale)
 {
     int16_t type;
     uint32_t ref;
     memcpy(&type, content, 2);
     memcpy(&ref, content + 2, 4);
+    CGSize size = CGSizeZero;
+    if (picture_size(content_picture(content), &size)) return size;
+    if ((type == kControlContentCGImageRef || type == kHIViewContentCGImageRef) && ref) {
+        CFTypeRef o = s32_cf_from_guest(ref);
+        if (o && CFGetTypeID(o) == CGImageGetTypeID())
+            size = CGSizeMake(CGImageGetWidth((CGImageRef)o), CGImageGetHeight((CGImageRef)o));
+        if (scale) size = room;
+    } else if (icon_content(type) && ref) {
+        double side = fmin(room.width, room.height), pick = 16;
+        static const double sizes[] = {128, 48, 32};
+        for (int k = 2; k >= 0; --k)
+            if (sizes[k] <= side) pick = sizes[k];
+        if (scale) pick = fmax(side, 0);
+        size = CGSizeMake(pick, pick);
+    }
+    return size;
+}
+
+static void draw_content(struct hiobject *v, CGContextRef cg, const uint8_t content[10], CGRect r, int scale, int16_t transform)
+{
+    int16_t type;
+    uint32_t ref;
+    memcpy(&type, content, 2);
+    memcpy(&ref, content + 2, 4);
+    uint32_t picture = content_picture(content);
+    CGSize size;
     if ((type == kControlContentCGImageRef || type == kHIViewContentCGImageRef) && ref) {
         CFTypeRef o = s32_cf_from_guest(ref);
         if (o && CFGetTypeID(o) == CGImageGetTypeID()) draw_image(cg, (CGImageRef)o, r, scale);
     } else if (icon_content(type) && ref) {
         icon_content_draw(cg, r, type, ref, kAlignNone, transform, scale);
+    } else if (picture_size(picture, &size)) {
+        CGRect at = scale ? r : CGRectMake(floor(r.origin.x + (r.size.width - size.width) / 2),
+                                           floor(r.origin.y + (r.size.height - size.height) / 2), size.width, size.height);
+        draw_picture(v, cg, picture, at, r);
     }
 }
 
@@ -557,14 +631,64 @@ static void bevel_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     CGRect b = ctl_bounds(v), label = b;
     int font = ctl_text_font_id(v, kThemeSmallSystemFont);
     ctl_draw_button(v, cg, b, bevel_theme_kind(v), cv->value, kThemeAdornmentNone, NULL, font, &label);
-    CGRect inner = label;
-    if ((d->behavior & kControlBehaviorOffsetContents) && cv->hilite) inner = CGRectOffset(inner, 1, 1);
-    draw_content(cg, d->content, CGRectInset(inner, 2, 2), d->scale, d->transform);
-    if (cv->title) {
-        int flush = d->text_align == kControlBevelButtonAlignTextFlushLeft  ? kHIThemeTextHorizontalFlushLeft
-                  : d->text_align == kControlBevelButtonAlignTextFlushRight ? kHIThemeTextHorizontalFlushRight
+    CGRect inner = CGRectInset(label, 2, 2), text = inner;
+    if ((d->behavior & kControlBehaviorOffsetContents) && cv->hilite) inner = text = CGRectOffset(inner, 1, 1);
+    CGSize graphic = content_size(d->content, inner.size, d->scale);
+    int hflush = d->text_align == teFlushLeft || d->text_align == teJustLeft ? kHIThemeTextHorizontalFlushLeft
+               : d->text_align == teFlushRight                              ? kHIThemeTextHorizontalFlushRight
                                                                             : kHIThemeTextHorizontalFlushCenter;
-        ctl_draw_text(v, cg, cv->title, CGRectOffset(inner, d->text_offset, 0), flush, kHIThemeTextVerticalFlushCenter, font, 1);
+    int vflush = kHIThemeTextVerticalFlushCenter;
+    if (graphic.width > 0 && graphic.height > 0) {
+        int align = d->graphic_align == kControlBevelButtonAlignSysDirection ? kControlBevelButtonAlignLeft : d->graphic_align;
+        int place = !cv->title || !CFStringGetLength(cv->title) ? kControlBevelButtonPlaceNormally
+                    : d->placement == kControlBevelButtonPlaceSysDirection ? kControlBevelButtonPlaceToRightOfGraphic
+                                                                           : d->placement;
+        double tw = 0, th = 0, base = 0;
+        if (place != kControlBevelButtonPlaceNormally) ctl_text_size(cv->title, font, 0, &tw, &th, &base);
+        int beside = place == kControlBevelButtonPlaceToRightOfGraphic || place == kControlBevelButtonPlaceToLeftOfGraphic;
+        int over = place == kControlBevelButtonPlaceBelowGraphic || place == kControlBevelButtonPlaceAboveGraphic;
+        double width = graphic.width + (beside ? tw + 3 : 0), height = graphic.height + (over ? th + 1 : 0);
+        int left = align == kControlBevelButtonAlignLeft || align == kControlBevelButtonAlignTopLeft ||
+                   align == kControlBevelButtonAlignBottomLeft;
+        int right = align == kControlBevelButtonAlignRight || align == kControlBevelButtonAlignTopRight ||
+                    align == kControlBevelButtonAlignBottomRight;
+        int top = align == kControlBevelButtonAlignTop || align == kControlBevelButtonAlignTopLeft ||
+                  align == kControlBevelButtonAlignTopRight;
+        int bottom = align == kControlBevelButtonAlignBottom || align == kControlBevelButtonAlignBottomLeft ||
+                     align == kControlBevelButtonAlignBottomRight;
+        CGRect group = CGRectMake(left ? inner.origin.x : right ? CGRectGetMaxX(inner) - width : floor(CGRectGetMidX(inner) - width / 2),
+                                  top ? inner.origin.y : bottom ? CGRectGetMaxY(inner) - height : floor(CGRectGetMidY(inner) - height / 2),
+                                  width, height);
+        CGRect at = CGRectMake(group.origin.x, group.origin.y, graphic.width, graphic.height);
+        if (place == kControlBevelButtonPlaceToLeftOfGraphic) at.origin.x = CGRectGetMaxX(group) - graphic.width;
+        else if (beside) at.origin.y = group.origin.y;
+        if (place == kControlBevelButtonPlaceAboveGraphic) at.origin.y = CGRectGetMaxY(group) - graphic.height;
+        if (over) at.origin.x = left ? group.origin.x : right ? CGRectGetMaxX(group) - graphic.width : group.origin.x;
+        at = CGRectOffset(at, right ? -d->graphic_offset[1] : d->graphic_offset[1], bottom ? -d->graphic_offset[0] : d->graphic_offset[0]);
+        if (place == kControlBevelButtonPlaceToRightOfGraphic) {
+            text.origin.x = CGRectGetMaxX(at) + 3;
+            text.size.width = CGRectGetMaxX(inner) - text.origin.x;
+        } else if (place == kControlBevelButtonPlaceToLeftOfGraphic) {
+            text.size.width = at.origin.x - 3 - text.origin.x;
+        } else if (place == kControlBevelButtonPlaceBelowGraphic) {
+            text.origin.y = CGRectGetMaxY(at) + 1;
+            text.size.height = fmax(CGRectGetMaxY(inner), CGRectGetMaxY(at) + 1 + th) - text.origin.y;
+            vflush = kHIThemeTextVerticalFlushTop;
+        } else if (place == kControlBevelButtonPlaceAboveGraphic) {
+            text.origin.y = fmin(text.origin.y, at.origin.y - 1 - th);
+            text.size.height = at.origin.y - 1 - text.origin.y;
+            vflush = kHIThemeTextVerticalFlushBottom;
+        }
+        if (beside && hflush == kHIThemeTextHorizontalFlushCenter)
+            hflush = place == kControlBevelButtonPlaceToRightOfGraphic ? kHIThemeTextHorizontalFlushLeft : kHIThemeTextHorizontalFlushRight;
+        CGContextSaveGState(cg);
+        CGContextClipToRect(cg, CGRectInset(b, 1, 1));
+        draw_content(v, cg, d->content, at, 1, d->transform);
+        CGContextRestoreGState(cg);
+    }
+    if (cv->title && text.size.width > 0 && text.size.height > 0) {
+        double by = hflush == kHIThemeTextHorizontalFlushRight ? -d->text_offset : d->text_offset;
+        ctl_draw_text(v, cg, cv->title, CGRectOffset(text, by, 0), hflush, vflush, font, 1);
     }
     if (d->menu) {
         CGRect glyph = d->menu_right || !d->center_glyph
@@ -714,7 +838,7 @@ static void round_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     CGRect r = round_rect(v), label = r;
     ctl_draw_button(v, cg, r, ctl_size_of(v) == kControlRoundButtonLargeSize ? kThemeRoundButtonLarge : kThemeRoundButton, 0,
                     kThemeAdornmentNone, NULL, kThemeSystemFont, &label);
-    draw_content(cg, d->content, label, 1, kTransformNone);
+    draw_content(v, cg, d->content, label, 1, kTransformNone);
 }
 
 static int16_t round_hit(struct hiobject *v, CGPoint p) { return CGRectContainsPoint(round_rect(v), p) ? kControlButtonPart : 0; }
@@ -1946,7 +2070,16 @@ static void well_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     info.kind = kThemeBevelButton;
     info.value = kThemeButtonOff;
     HIThemeDrawGenericWell(&b, &info, cg, kHIThemeOrientationNormal);
-    draw_content(cg, d->content, CGRectInset(b, 4, 4), 0, d->transform);
+    CGRect inner = CGRectInset(b, 4, 4);
+    CGSize size;
+    int fits = !picture_size(content_picture(d->content), &size) || (size.width <= inner.size.width && size.height <= inner.size.height);
+    if (!fits) {
+        double scale = fmin(inner.size.width / size.width, inner.size.height / size.height);
+        size = CGSizeMake(floor(size.width * scale), floor(size.height * scale));
+        inner = CGRectMake(floor(CGRectGetMidX(inner) - size.width / 2), floor(CGRectGetMidY(inner) - size.height / 2), size.width,
+                           size.height);
+    }
+    draw_content(v, cg, d->content, inner, !fits, d->transform);
 }
 
 static int16_t well_hit(struct hiobject *v, CGPoint p) { return whole(v, p, kControlImageWellPart); }
@@ -2013,7 +2146,7 @@ static void icon_draw(struct hiobject *v, CGContextRef cg, int16_t part)
         if (ref) icon_content_draw(cg, b, type, ref, d->alignment, d->transform, 1);
         return;
     }
-    draw_content(cg, d->content, b, 1, d->transform);
+    draw_content(v, cg, d->content, b, 1, d->transform);
 }
 
 static int16_t icon_hit(struct hiobject *v, CGPoint p) { return whole(v, p, kControlIconPart); }
@@ -2065,22 +2198,7 @@ static void pict_classic(struct hiobject *v, int16_t variant)
 static void pict_draw(struct hiobject *v, CGContextRef cg, int16_t part)
 {
     (void)part;
-    (void)cg;
-    struct cview *cv = cvw(v);
-    struct image_ctl *d = imgc_of(v);
-    uint32_t pic = d->picture;
-    if (!pic || !gr32(pic) || ctl_compositing(v) || !ctl_window(v)) return;
-    uint32_t p = gr32(pic);
-    int16_t frame[4];
-    for (int k = 0; k < 4; ++k) frame[k] = (int16_t)gr16(p + 2 + 2 * (uint32_t)k);
-    int16_t q[4];
-    ctl_rect_to_qd(cv->frame, q);
-    int16_t at[4] = {q[0], q[1], (int16_t)(q[0] + frame[2] - frame[0]), (int16_t)(q[1] + frame[3] - frame[1])};
-    uint32_t rect = gmemdup(at, 8);
-    uint32_t args[2] = {pic, rect};
-    int ok = 0;
-    ctl_guest_call("_DrawPicture", args, 2, &ok);
-    gfree(rect);
+    draw_picture(v, cg, imgc_of(v)->picture, ctl_bounds(v), ctl_bounds(v));
 }
 
 static int16_t pict_hit(struct hiobject *v, CGPoint p) { return whole(v, p, kControlPicturePart); }
@@ -2217,6 +2335,9 @@ static void clock_draw(struct hiobject *v, CGContextRef cg, int16_t part)
     if (clock_arrows(d)) field.size.width -= 15;
     HIThemeFrameDrawInfo frame = {0, kHIThemeFrameTextFieldSquare, ctl_theme_state(v) == kThemeStatePressed ? kThemeStateActive : ctl_theme_state(v),
                                   cv->focus_part != 0};
+    field = CGRectInset(field, 1, 1);
+    CGContextSetRGBFillColor(cg, 1, 1, 1, 1);
+    CGContextFillRect(cg, field);
     HIThemeDrawFrame(&field, &frame, cg, kHIThemeOrientationNormal);
     int16_t parts[4];
     CGRect rects[4];

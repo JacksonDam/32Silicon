@@ -858,7 +858,7 @@ Choices made where the sources are silent. Add to this list when you make one.
 - **Custom transfer procs** are called per horizontal run with 32-bit ARGB buffers.
 - **Phase 1 implementation.**
   - **Thin ovals.** The middle row (or two rows) and the middle column (or two columns) of the rectangle always belong to the oval, as well as the pixels the pixel-centre test admits. Without this a 2-pixel-wide, 20-pixel-tall oval would leave its top and bottom rows empty and not touch its rectangle. Round-rect corners and wedges use the same ovals. For ordinary ovals the extra rule adds nothing.
-  - **A hidden pen hides every verb.** While `pnVis` < 0, frame, paint, erase, invert and fill draw nothing, and neither do lines. `OpenPicture`, `OpenRgn` and `OpenPoly` hide the pen so that what they collect isn't drawn, and that includes erasing and filling. `CopyBits` and text still draw.
+  - **A hidden pen hides every verb.** While `pnVis` < 0, frame, paint, erase, invert and fill draw nothing, and neither do lines. `OpenPicture`, `OpenRgn` and `OpenPoly` hide the pen so that what they collect isn't drawn, and that includes erasing and filling. Text advances the pen but draws nothing either. `CopyBits` still draws.
   - **`FramePoly`** paints the union of its segments' pen regions once, so `patXor` doesn't cancel itself where segments meet. It doesn't close the polygon; `PaintPoly` and the other verbs do.
   - **`srcXor`/`notSrcXor` on indexed pixels** XOR the destination index with the source's index or its complement. Black is the all-ones index of the standard tables, so a black source inverts, as the direct rule says.
   - **`transparent`** compares the source pixel with the background colour converted to the source's own format.
