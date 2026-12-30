@@ -3994,6 +3994,12 @@ static int set_keyed_ivar(id self, id value, NSString *key)
 static void shadow_set_undefined(id self, SEL _cmd, id value, NSString *key)
 {
     if (set_keyed_ivar(self, value, key)) return;
+    uint32_t gself = 0;
+    struct gmethod *m = guest_method_for(self, _cmd, &gself);
+    if (m) {
+        call_guest_method(hplan_for(m), m, gself, (void *[]){&value, &key}, NULL);
+        return;
+    }
     IMP imp = objc_native_imp(self, _cmd);
     if (imp) ((void (*)(id, SEL, id, NSString *))imp)(self, _cmd, value, key);
 }
@@ -4022,6 +4028,13 @@ static id shadow_get_undefined(id self, SEL _cmd, NSString *key)
         NSValue *value = boxed_struct(type, g2h(at));
         if (value) return value;
     }
+    }
+    uint32_t gself = 0;
+    struct gmethod *m = guest_method_for(self, _cmd, &gself);
+    if (m) {
+        id found = nil;
+        call_guest_method(hplan_for(m), m, gself, (void *[]){&key}, &found);
+        return found;
     }
     IMP imp = objc_native_imp(self, _cmd);
     return imp ? ((id(*)(id, SEL, NSString *))imp)(self, _cmd, key) : nil;
