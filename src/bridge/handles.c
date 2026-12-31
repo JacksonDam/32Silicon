@@ -181,13 +181,32 @@ static int related(Class a, Class b)
     return a == b || class_getSuperclass(a) == b || class_getSuperclass(b) == a;
 }
 
+static int mapped_by_an_image(const void *p)
+{
+    Dl_info info;
+    return dladdr(p, &info) != 0;
+}
+
+/* The memory holds something else than the object the handle was made for. */
+static int changed(const void *host, const void *isa)
+{
+    const void *now = class_of(host);
+    if (now == isa) return 0;
+    return !now || (!malloc_size(now) && !mapped_by_an_image(now)) || !related((Class)now, (Class)isa);
+}
+
+static int object_was_there(const void *host, const struct slot *s)
+{
+    return !s->opaque && s->isa && changed(host, s->isa);
+}
+
 static uint32_t make_handle(const void *host, int object, int *created)
 {
     if (!host) return 0;
     pthread_mutex_lock(&lock);
     struct slot *s = find_locked(host);
     uint32_t isa = 0, size = 0;
-    if (s && !(object && s->opaque)) {
+    if (s && !(object ? (int)s->opaque : object_was_there(host, s))) {
         uint32_t handle = s->handle;
         Class now = object && !s->opaque && s->isa ? class_of(host) : NULL;
         int other = now && now != (Class)s->isa && !related(now, (Class)s->isa) && isa_provider;
@@ -249,12 +268,6 @@ static int is_tagged(const void *p)
 #endif
 }
 
-static int mapped_by_an_image(const void *p)
-{
-    Dl_info info;
-    return dladdr(p, &info) != 0;
-}
-
 /* The object behind a handle was freed, or its memory holds something else by now. */
 int handle_object_gone(uint32_t handle)
 {
@@ -266,10 +279,7 @@ int handle_object_gone(uint32_t handle)
     const void *isa = s && s->handle == handle && !s->opaque ? s->isa : NULL;
     pthread_mutex_unlock(&lock);
     if (!isa || is_tagged(host) || h_in_guest(host) || mapped_by_an_image(host)) return 0;
-    if (!malloc_size(host)) return 1;
-    const void *now = class_of(host);
-    if (now == isa) return 0;
-    return !now || (!malloc_size(now) && !mapped_by_an_image(now)) || !related((Class)now, (Class)isa);
+    return !malloc_size(host) || changed(host, isa);
 }
 
 int handle_is_opaque(uint32_t handle)
@@ -322,9 +332,13 @@ void handle_drop(uint32_t handle)
     pthread_mutex_lock(&lock);
     const void **cell = host_cell(handle, 0);
     const void *host = cell ? *cell : NULL;
-    struct slot *s = host ? find_locked(host) : NULL;
+    if (!host) {
+        pthread_mutex_unlock(&lock);
+        return;
+    }
+    struct slot *s = find_locked(host);
     if (s && s->handle == handle) remove_locked(host);
-    if (cell) __atomic_store_n(cell, NULL, __ATOMIC_RELEASE);
+    __atomic_store_n(cell, NULL, __ATOMIC_RELEASE);
     gw32(handle, 0);
     gw32(handle + 8, free_lists[more[index_of(handle)]]);
     free_lists[more[index_of(handle)]] = handle;

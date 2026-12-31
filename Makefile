@@ -204,6 +204,7 @@ unit:
 	set -o pipefail; xz -dc tests/reference/x87.rec.xz | tests/unit/build/x87_test_arm64 --replay -
 	$(MAKE) -f tests/unit/sse.mk build/tests/sse_test_arm64
 	build/tests/sse_test_arm64 --check-digest tests/reference/sse.digest
+	$(MAKE) -f tests/unit/handles.mk handles-check
 	$(MAKE) arm64
 	$(MAKE) -f tests/unit/qt.mk qt-check
 
