@@ -34,26 +34,53 @@ static int give(struct x64_cpu *c, int64_t value)
     return 0;
 }
 
-int x64_is_intel(const char *path)
+enum { INTEL = 1, ARM = 2 };
+
+static int made_for(const char *path)
 {
     union {
         struct mach_header_64 one;
         struct fat_header many;
         uint8_t bytes[4096];
     } head = {0};
-    int file = open(path, O_RDONLY | O_CLOEXEC), intel = 0, arm = 0;
+    int file = open(path, O_RDONLY | O_CLOEXEC), found = 0;
     if (file < 0) return 0;
     ssize_t size = read(file, &head, sizeof(head));
     close(file);
     if (size < (ssize_t)sizeof(head.one)) return 0;
-    if (head.one.magic == MH_MAGIC_64) return head.one.cputype == CPU_TYPE_X86_64 && head.one.filetype == MH_EXECUTE;
+    if (head.one.magic == MH_MAGIC_64) return head.one.filetype != MH_EXECUTE ? 0 : head.one.cputype == CPU_TYPE_X86_64 ? INTEL : ARM;
     if (head.many.magic != FAT_CIGAM) return 0;
     const struct fat_arch *arch = (const void *)(&head.many + 1);
     for (uint32_t k = 0; k < OSSwapBigToHostInt32(head.many.nfat_arch) && (const uint8_t *)(arch + k + 1) <= head.bytes + size; ++k) {
-        intel |= (cpu_type_t)OSSwapBigToHostInt32((uint32_t)arch[k].cputype) == CPU_TYPE_X86_64;
-        arm |= (cpu_type_t)OSSwapBigToHostInt32((uint32_t)arch[k].cputype) == CPU_TYPE_ARM64;
+        cpu_type_t type = (cpu_type_t)OSSwapBigToHostInt32((uint32_t)arch[k].cputype);
+        found |= type == CPU_TYPE_X86_64 ? INTEL : type == CPU_TYPE_ARM64 ? ARM : 0;
     }
-    return intel && !arm;
+    return found;
+}
+
+int x64_is_intel(const char *path) { return made_for(path) == INTEL; }
+
+/* The program asks for Intel's half of a program that has both. The system's do the same as arm64. */
+static int wants_intel(const posix_spawnattr_t *attributes, const char *path)
+{
+    static const char *const system[] = {"/bin/", "/sbin/", "/usr/bin/", "/usr/sbin/", "/usr/libexec/", "/System/"};
+    cpu_type_t wanted[4] = {0};
+    size_t types = 0;
+    if (!attributes || posix_spawnattr_getbinpref_np(attributes, 4, wanted, &types) || !types || wanted[0] != CPU_TYPE_X86_64) return 0;
+    for (unsigned k = 0; k < sizeof(system) / sizeof(system[0]); ++k) if (!strncmp(path, system[k], strlen(system[k]))) return 0;
+    return made_for(path) & INTEL;
+}
+
+static int spawn_as_arm(pid_t *pid, const char *program, const posix_spawn_file_actions_t *actions, const posix_spawnattr_t *attributes, char *const *argv, char *const *envp,
+                        int (*with)(pid_t *, const char *, const posix_spawn_file_actions_t *, const posix_spawnattr_t *, char *const *, char *const *))
+{
+    cpu_type_t wanted[4], arm = CPU_TYPE_ARM64;
+    size_t types = 0, set;
+    if (attributes) posix_spawnattr_getbinpref_np(attributes, 4, wanted, &types);
+    if (types) posix_spawnattr_setbinpref_np((posix_spawnattr_t *)attributes, 1, &arm, &set);
+    int error = with(pid, program, actions, attributes, argv, envp);
+    if (types) posix_spawnattr_setbinpref_np((posix_spawnattr_t *)attributes, types, wanted, &set);
+    return error;
 }
 
 /* The first line of a script: 1, and what is started for it */
@@ -92,8 +119,6 @@ int x64_start(pid_t *pid, const char *program, const posix_spawn_file_actions_t 
     short flags = 0;
     posix_spawnattr_t plain;
     const char *home = NULL, *fixed = NULL;
-    cpu_type_t wanted[4], arm = CPU_TYPE_ARM64;
-    size_t types = 0;
     if (_NSGetExecutablePath(here, &size)) return ENAMETOOLONG;
     while (envp && envp[count]) ++count;
     char **all = malloc((count + OURS + 1) * sizeof(*all));
@@ -116,10 +141,7 @@ int x64_start(pid_t *pid, const char *program, const posix_spawn_file_actions_t 
     }
     posix_spawnattr_getflags(attributes, &flags);
     posix_spawnattr_setflags((posix_spawnattr_t *)attributes, (short)(flags | more | NO_RANDOM_ADDRESSES));
-    posix_spawnattr_getbinpref_np(attributes, 4, wanted, &types);
-    if (types) posix_spawnattr_setbinpref_np((posix_spawnattr_t *)attributes, 1, &arm, &(size_t){0});
-    int error = posix_spawn(pid, here, actions, attributes, argv, all);
-    if (types) posix_spawnattr_setbinpref_np((posix_spawnattr_t *)attributes, types, wanted, &(size_t){0});
+    int error = spawn_as_arm(pid, here, actions, attributes, argv, all, posix_spawn);
     posix_spawnattr_setflags((posix_spawnattr_t *)attributes, flags);
     if (attributes == &plain) posix_spawnattr_destroy(&plain);
     free(all);
@@ -139,7 +161,7 @@ static int start_intel(pid_t *pid, const char *path, const posix_spawn_file_acti
 {
     char program[PATH_MAX], option[PATH_MAX];
     if (!path || access(path, X_OK)) return 0;
-    if (x64_is_intel(path)) {
+    if (x64_is_intel(path) || wants_intel(attributes, path)) {
         *error = x64_start(pid, path, actions, attributes, more, argv, envp, "run");
         return 1;
     }
@@ -235,7 +257,7 @@ static int spawn(struct x64_cpu *c, const char *path, int searched)
     int error;
     if (start_intel(pid, path, actions, attributes, 0, argv, envp, &error)) return give(c, error);
     path = (const char *)argument(c, 1);
-    return give(c, searched ? posix_spawnp(pid, path, actions, attributes, argv, envp) : posix_spawn(pid, path, actions, attributes, argv, envp));
+    return give(c, spawn_as_arm(pid, path, actions, attributes, argv, envp, searched ? posix_spawnp : posix_spawn));
 }
 
 static int do_spawn(struct x64_cpu *c) { return spawn(c, (const char *)argument(c, 1), 0); }

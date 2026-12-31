@@ -22,6 +22,8 @@ execv("/nowhere/at/all", arguments): 0, status 1
 posix_spawn: 0, status 7
   translated 0, path 1, MARK set, X64 0, first renamed: child a b
 posix_spawnp: 0, status 7
+0
+posix_spawn native, asked for Intel: 0, status 0
   native
 posix_spawnp native: 0, status 0
 posix_spawnp nothing: 2, status 0

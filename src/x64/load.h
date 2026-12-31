@@ -71,6 +71,7 @@ int x64_start(int *pid, const char *program, const posix_spawn_file_actions_t *a
               const char *how);
 void x64_started(const char *program);
 extern const struct x64_replacement x64_child_functions[];
+extern const struct x64_replacement x64_module_functions[]; /* modules.c */
 
 /* bundles.m */
 void x64_bundles_start(void);

@@ -1260,6 +1260,7 @@ static void start(void)
     x64_replace(x64_objc_functions);
     x64_replace(x64_bundle_functions);
     x64_replace(x64_child_functions);
+    x64_replace(x64_module_functions);
     x64_bundles_start();
 }
 

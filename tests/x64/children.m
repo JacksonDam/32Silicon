@@ -82,6 +82,9 @@ int main(int argc, char **argv)
     posix_spawn_file_actions_addinherit_np(&actions, 1);
     error = posix_spawnp(&pid, name, &actions, &attributes, arguments, environ);
     show("posix_spawnp", error, pid);
+    char *asked[] = {"sysctl", "-n", "sysctl.proc_translated", NULL};
+    error = posix_spawn(&pid, "/usr/sbin/sysctl", &actions, &attributes, asked, environ);
+    show("posix_spawn native, asked for Intel", error, pid);
     error = posix_spawnp(&pid, "echo", NULL, NULL, echo, environ);
     show("posix_spawnp native", error, pid);
     show("posix_spawnp nothing", posix_spawnp(&pid, "there is no such thing", NULL, NULL, echo, environ), 0);
