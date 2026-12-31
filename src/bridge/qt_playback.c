@@ -252,6 +252,7 @@ static int render_track_ports(struct playing *p, struct qt_movie *m, int64_t at,
                 qt_draw_frame(&img, whole, &dst, r, t->media->graphics_mode, t->media->op_color, 0,
                               (m->play_hints & QT_HINT_HIGH_QUALITY) != 0);
                 qt_port_drawn(t->port, r);
+                qt_port_display(t->port);
                 qt_image_free(&img);
             }
         }
@@ -407,6 +408,7 @@ static void render(struct playing *p, struct qt_movie *m, int force)
     if (clip) qt_dispose_region(clip);
     p->covered = covered;
     qt_port_drawn(port, box);
+    qt_port_display(port);
     qt_image_free(&img);
 }
 

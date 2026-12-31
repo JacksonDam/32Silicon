@@ -281,6 +281,7 @@ void qt_copy_pixels(const struct qt_pixels *src, const int16_t sr[4], const stru
                     int mode, uint32_t mask);
 int qt_pixmap_pixels(uint32_t pixmap, struct qt_pixels *out);
 void qt_port_drawn(uint32_t port, const int16_t r[4]);
+void qt_port_display(uint32_t port);
 uint32_t qt_standard_ctab(int gray);
 uint32_t qt_port_pixmap(uint32_t port);
 
