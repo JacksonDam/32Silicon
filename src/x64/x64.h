@@ -29,7 +29,7 @@ struct x64_cpu {
     volatile uint32_t wanted; /* not 0: a signal waits, and the engine calls x64_wanted before the next block */
     uint64_t handed_over; /* objc.m: an object on its way from one method to the next */
     uint64_t passing; /* throw.m: an exception of the program that is not an object, on its way through the system's frames */
-    uint64_t translated[8]; /* the engine's: what translated code hands to it and gets from it */
+    uint64_t translated[12]; /* the engine's: what translated code hands to it and gets from it */
 };
 
 /* What an Intel function sees and returns, for both directions of a call. */

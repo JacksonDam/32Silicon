@@ -240,6 +240,20 @@ void x64_code(uint64_t start, uint64_t size, int kind)
     give(mask);
 }
 
+static void untranslate_soon(struct jblock *t)
+{
+    struct xblock *b = in_table(t->start);
+    untranslate(t);
+    if (b && !b->translation) b->runs = threshold;
+}
+
+void x64_jit_other_kind(struct x64_cpu *c, uint64_t start)
+{
+    sigset_t mask = take();
+    if (x64_jit_change_kind(c, start)) x64_jit_drop(start, start + 1, untranslate_soon);
+    give(mask);
+}
+
 void x64_code_changed(uint64_t start, uint64_t size)
 {
     sigset_t mask = take();

@@ -46,7 +46,8 @@ typedef union __attribute__((may_alias)) {
 } xvec;
 
 /* made by the translator: the call for a variable of the thread, and code that is not what was translated (imm bytes) */
-enum { OP_THREAD_VARIABLE = 0x3ff, OP_CHANGED = 0x3fe };
+enum { OP_THREAD_VARIABLE = 0x3ff, OP_CHANGED = 0x3fe, OP_FP_KIND = 0x3fd };
+void x64_jit_other_kind(struct x64_cpu *c, uint64_t start); /* the code of the block that starts there does not fit */
 
 /* an x87 register as it lies in memory */
 struct f80 {

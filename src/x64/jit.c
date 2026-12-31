@@ -5,6 +5,7 @@
 #include <arm_acle.h>
 #include <libkern/OSCacheControl.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach/mach_vm.h>
 #include <pthread.h>
 #include <pthread/introspection.h>
@@ -39,6 +40,8 @@ static uint32_t room = HALF; /* X64_JIT_ROOM: MB, for tests */
 static unsigned turns; /* how often the other half was taken */
 static int all_flags; /* for the tests. 1: flags count as read when it is not known who comes next; 2: a signal handler may read them anywhere */
 static unsigned host_mark; /* the bit of FPCR that says that it is the program's */
+static int light_first; /* X64_LIGHT: what a block is until more is known */
+static int light_never; /* X64_LIGHT=0 */
 
 struct split { uint64_t stub, site; };
 
@@ -205,13 +208,75 @@ unsigned j_exit(struct jit *j, uint64_t rip)
     return j->exit[j->exits++].label = (uint16_t)j_label(j);
 }
 
+static const struct xinsn *keep(const struct xinsn *i);
+static void call_stub(struct jit *j, const uint32_t *stub, int link);
+
+/* before the first calculation */
 static void check_fp(struct jit *j)
 {
-    o(j, a_mrs_fpcr(T0));
-    o(j, a_tbz(1, T0, host_mark, 3));
-    o(j, a_ldr(8, T0, R_CPU, AT_J(JS_FPCR)));
-    o(j, a_msr_fpcr(T0));
+    uint64_t rip = j->in[j->k].rip;
+    struct xinsn i = {.rip = rip, .next = rip, .op = OP_FP_KIND, .len = 1, .imm = j->start, .base = 0xff, .index = 0xff};
+    unsigned change = j_label(j), other = j_label(j), back = j_label(j);
+    int kind = j->fk;
+    if (j->light) {
+        o(j, a_ldr(8, T0, R_CPU, AT_J(JS_MODES)));
+        j_branch(j, a_cbz(1, 1, T0, 0), other);
+    } else {
+        o(j, a_mrs_fpcr(T0));
+        o(j, a_tbz(1, T0, host_mark, 2));
+        j_branch(j, a_b(0), change);
+    }
+    j_place(j, back);
+    j_cold(j);
+    j_place(j, change);
+    if (!j->light) {
+        o(j, a_ldr(8, T0, R_CPU, AT_J(JS_FPCR)));
+        o(j, a_msr_fpcr(T0));
+        o(j, a_ldr(8, T0, R_CPU, AT_J(JS_CHANGES)));
+        o(j, a_addi(1, 1, 0, T0, T0, 1, 0));
+        o(j, a_str(8, T0, R_CPU, AT_J(JS_CHANGES)));
+        j_branch(j, a_cbz(1, 1, T0, 0), back);
+    }
+    j_place(j, other);
+    j_common(j, j->k ? j->live[j->k - 1] : LV_ALL);
+    j_const(j, T5, (uint64_t)keep(&i));
+    call_stub(j, stub_exec_out, 0);
+    j_hot(j);
+    j->fk = kind;
     j->fp = 1;
+}
+
+/* A change of FPCR takes as long as a hundred additions, and one is due whenever a calculation follows a call of the
+   system. Blocks between which they come thick and fast get code that is a little longer and does without. */
+enum { CHANGES = 1000, OFTEN = 200 /* ns */ };
+static struct { uint64_t start; int light; } kinds[1 << 12];
+
+static unsigned kind_at(uint64_t rip) { return (unsigned)((rip * 0x9e3779b97f4a7c15ull) >> 52); }
+
+static int is_light(uint64_t rip)
+{
+    unsigned k = kind_at(rip);
+    return kinds[k].start == rip ? kinds[k].light : light_first;
+}
+
+int x64_jit_change_kind(struct x64_cpu *c, uint64_t start)
+{
+    unsigned k = kind_at(start);
+    int light = is_light(start);
+    if (!c->translated[JS_MODES]) {
+        static mach_timebase_info_data_t base;
+        uint64_t now = mach_absolute_time(), since = now - c->translated[JS_CHANGED_AT];
+        if (!base.denom) mach_timebase_info(&base);
+        c->translated[JS_CHANGES] = CHANGES;
+        c->translated[JS_CHANGED_AT] = now;
+        if (light || light_never || kinds[k].start == start || since * base.numer / base.denom > CHANGES * OFTEN) return 0;
+    } else if (!light) {
+        c->translated[JS_CHANGES] = CHANGES;
+        return 0;
+    }
+    kinds[k].start = start;
+    kinds[k].light = !light;
+    return 1;
 }
 
 void j_need_fp(struct jit *j) { if (!j->fp) check_fp(j); }
@@ -517,6 +582,7 @@ void j_interpret(struct jit *j, const struct xinsn *i)
     j_const(j, T5, (uint64_t)keep(i));
     call_stub(j, stub_exec, 1);
     after_interpreter(j);
+    if (i->op == 0x1ae && j->light) j->fp = 0;
 }
 
 void j_interpret_cold(struct jit *j, const struct xinsn *i, unsigned from, unsigned back)
@@ -647,6 +713,7 @@ static void after_call(struct jit *j, unsigned back)
     j_place(j, back);
     j->fk = FK_SUB;
     j->fp = j->mmx = 0;
+    j->only8 = j->only4 = 0;
     forget_addresses(j);
 }
 
@@ -843,9 +910,14 @@ static void one(struct jit *j, const struct xinsn *i)
         return;
     }
     if (!control(j, i)) {
-        int done = 0;
-        done = j_int(j, i) || (i->op >= 0x100 && j_sse(j, i));
-        if (!done) j_interpret(j, i);
+        uint32_t only8 = j->only8, only4 = j->only4;
+        if (j_int(j, i)) {
+        } else if (i->op >= 0x100 && j_sse(j, i)) {
+            j_narrow(j, i, only8, only4);
+        } else {
+            j_interpret(j, i);
+            j->only8 = j->only4 = 0;
+        }
     }
     for (unsigned k = 0; k < 2; ++k) {
         struct jea *e = &j->ea[k];
@@ -899,6 +971,7 @@ static int emit(struct jit *j)
     j->code[0].n = j->code[1].n = 0;
     j->fk = FK_SUB;
     j->fp = j->mmx = 0;
+    j->only8 = j->only4 = 0;
     j->next_ea = 0;
     forget_addresses(j);
     find_live(j);
@@ -913,6 +986,7 @@ static int emit(struct jit *j)
     }
     j->entry_label = (uint16_t)j_label(j);
     j_place(j, j->entry_label);
+    j->k = 0;
     if (fp) check_fp(j);
     checked = (int)j->code[0].n;
     j->start_label = (uint16_t)j_label(j);
@@ -1002,7 +1076,7 @@ static void hand_over(struct jit *j, struct jblock *b)
         o(j, (uint32_t)(j->exit[k].rip >> 32));
         site_at[k] = cold->n + 1;
         for (unsigned f = 0; f < j->fixes; ++f) sites += j->fix[f].label == j->exit[k].label;
-        o(j, sites | (uint32_t)j->exit[k].fp << 31);
+        o(j, sites | (j->exit[k].fp ? j->light ? 2u : 1u : 0) << 30);
         for (unsigned f = 0; f < sites; ++f) o(j, 0);
     }
     uint32_t stale = cold->n;
@@ -1098,6 +1172,7 @@ struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit, in
     j->start = rip;
     j->limit = limit;
     j->compare = compare;
+    j->light = is_light(rip);
     if (compare) memcpy(j->text, (const void *)rip, limit - rip < sizeof(j->text) ? limit - rip : sizeof(j->text));
     page_asked = 0;
     for (unsigned most = JIT_INSNS; most; most /= 2) {
@@ -1118,6 +1193,7 @@ struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit, in
         }
         b->entry = b->hot;
         b->checked = b->hot + checked;
+        b->light = (uint8_t)j->light;
         b->spots = (uint16_t)j->spots;
         b->cold_spots = (uint16_t)j->cold_spots;
         memcpy(b->spot, j->spot, j->spots * sizeof(struct jspot));
@@ -1133,7 +1209,7 @@ struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit, in
         for (struct jblock *old = *gone_at(rip); old; old = old->next) {
             if (old->start != rip) continue;
             change(old->entry, a_b(b->entry - old->entry));
-            if (old->checked != old->entry) change(old->checked, a_b(b->checked - old->checked));
+            if (old->checked != old->entry) change(old->checked, a_b((old->light == b->light ? b->checked : b->entry) - old->checked));
         }
         allow_writing(0);
         b->next = *known_at(rip);
@@ -1309,9 +1385,15 @@ void x64_raw_store(struct x64_cpu *c, uint64_t f)
 static uint64_t fpcr_for(uint32_t mxcsr)
 {
     static const uint8_t mode[4] = {0, 2, 1, 3};
-    uint64_t v = 1ull << host_mark | (uint64_t)mode[mxcsr >> 13 & 3] << 22 | (mxcsr & 0x8000 ? 1u << 24 : 0);
+    uint64_t v = 1ull << host_mark | (uint64_t)mode[mxcsr >> 13 & 3] << 22 | (mxcsr & (x64_afp ? 0x8000 : 0x8040) ? 1u << 24 : 0); /* without AFP one of them does what both do */
     if (x64_afp) v |= 1 << 2 | (mxcsr & 0x40 ? 1 : 0);
     return v;
+}
+
+static void set_modes(struct x64_cpu *c)
+{
+    c->translated[JS_FPCR] = fpcr_for(c->mxcsr);
+    c->translated[JS_MODES] = c->mxcsr & 0xe040;
 }
 
 /* X64_JIT_COUNTS: how often the interpreter carried out which instruction */
@@ -1340,7 +1422,7 @@ static int carry_out(struct x64_cpu *c, const struct xinsn *i)
         x64_raw_store(c, x64_flags(c));
         e->lf_op = LF_RAW;
     }
-    if (i->op == 0x1ae) c->translated[JS_FPCR] = fpcr_for(c->mxcsr);
+    if (i->op == 0x1ae) set_modes(c);
     int changed = e->changed;
     e->changed = 0;
     return changed;
@@ -1367,10 +1449,10 @@ static const uint32_t *find_target(struct x64_cpu *c, uint64_t rip)
 void x64_jit_link(uint32_t *data, const struct jblock *b)
 {
     uint32_t *slot = data - 2;
-    const uint32_t *to = data[2] >> 31 ? b->checked : b->entry;
+    const uint32_t *to = data[2] >> 30 == (b->light ? 2 : 1) ? b->checked : b->entry;
     allow_writing(1);
     change(slot, a_b(to - slot));
-    for (unsigned n = data[2] & 0x7fffffff, k = 0; k < n; ++k) {
+    for (unsigned n = data[2] & 0x3fffffff, k = 0; k < n; ++k) {
         uint32_t *site = data + 3 + k + (int32_t)data[3 + k];
         if (reaches(*site, to - site)) change(site, distance(*site, to - site));
     }
@@ -1941,6 +2023,7 @@ static void make_stubs(struct jit *j)
 
     /* T5: the instruction */
     stub_exec = here(j);
+    o(j, a_stp_pre(EA0, EA1, SP, -16));
     o(j, a_stp_pre(R_LR, T5, SP, -16));
     put_registers(j, 0);
     o(j, a_mrs_fpcr(T0));
@@ -1957,10 +2040,11 @@ static void make_stubs(struct jit *j)
     o(j, a_ldr(8, T0, R_CPU, AT_J(JS_FPCR)));
     o(j, a_msr_fpcr(T0));
     put_registers(j, 1);
-    o(j, a_addi(1, 0, 0, SP, SP, 16, 0));
+    o(j, a_ldp(EA0, EA1, SP, 16));
+    o(j, a_addi(1, 0, 0, SP, SP, 32, 0));
     o(j, a_ret(R_LR));
     j_place(j, leave);
-    o(j, a_addi(1, 0, 0, SP, SP, 16, 0));
+    o(j, a_addi(1, 0, 0, SP, SP, 32, 0));
     call_stub(j, stub_leave, 0);
 
     stub_exec_out = here(j);
@@ -2059,7 +2143,8 @@ void x64_jit_ready(struct x64_cpu *c)
     if (e->lf_op != LF_RAW) x64_raw_store(c, x64_flags(c));
     e->lf_op = LF_RAW;
     e->at = NULL;
-    c->translated[JS_FPCR] = fpcr_for(c->mxcsr);
+    set_modes(c);
+    if (!c->translated[JS_CHANGES]) c->translated[JS_CHANGES] = CHANGES;
 }
 
 void x64_jit_run(struct x64_cpu *c, const uint32_t *code)
@@ -2154,6 +2239,8 @@ void x64_jit_init(void)
     x64_afp = has("hw.optional.arm.FEAT_AFP") && !off("X64_AFP");
     x64_ordered = has("hw.optional.arm.FEAT_LRCPC2") && !off("X64_ORDER");
     host_mark = x64_afp ? 1 : 19; /* AH, or a bit that only numbers of 16 bits mind */
+    light_first = getenv("X64_LIGHT") ? atoi(getenv("X64_LIGHT")) : !x64_afp;
+    light_never = off("X64_LIGHT");
     all_flags = getenv("X64_ALL_FLAGS") ? atoi(getenv("X64_ALL_FLAGS")) : 0;
     if (off("X64_PRIVATE")) private = 0;
     if (off("X64_PLAN")) plan = 0;

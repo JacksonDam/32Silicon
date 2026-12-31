@@ -626,6 +626,7 @@ void x64_exec(struct x64_cpu *c, const struct xinsn *i)
     if (op >= 0x100) {
         if (op == OP_THREAD_VARIABLE) x64_thread_variable(c);
         else if (op == OP_CHANGED) x64_code_changed(i->rip, (uint64_t)i->imm);
+        else if (op == OP_FP_KIND) x64_jit_other_kind(c, (uint64_t)i->imm);
         else two_byte(c, i);
         return;
     }
