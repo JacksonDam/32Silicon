@@ -372,6 +372,9 @@ struct mgl_share {
     uint32_t *leaving; /* buffers that the program has deleted and a worker hasn't yet */
     _Atomic uint32_t nleaving;
     pthread_mutex_t updates;
+    pthread_mutex_t ahead_lock;
+    struct mgl_exec *ahead[4]; /* the contexts that record (ahead.m) */
+    _Atomic int nahead;
     struct mgl_ctx *_Atomic updating; /* the context whose queue may hold updates of textures */
 };
 
@@ -494,6 +497,9 @@ struct mgl_ctx {
     id<MTLCommandBuffer> upload_cmd;
     id<MTLBlitCommandEncoder> upload_blit;
     struct mgl_exec *exec;
+    struct mgl_exec *ahead_exec; /* exec while new pipelines keep coming (ahead.m) */
+    int ahead_wanted;
+    unsigned ahead_last; /* the frame with the last new pipeline */
     struct mgl_exec *worker;
     unsigned deferred_store, resolve_now;
     uint64_t pass_id;
@@ -819,6 +825,7 @@ int mgl_draw_ready(struct mgl_ctx *ctx);
 int mgl_draw_samples(struct mgl_ctx *ctx);
 void mgl_draw_again(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *src, GLsizei instances);
 struct mgl_program *mgl_vertex_stage(struct mgl_ctx *ctx);
+struct mgl_program *mgl_vertex_translated(struct mgl_ctx *ctx); /* the same, perhaps before Metal has compiled it */
 int mgl_draw_counts(struct mgl_ctx *ctx);
 int mgl_lines_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *indices, GLsizei instances);
 id<MTLFunction> mgl_program_line_function(struct mgl_ctx *ctx, struct mgl_program *p);
@@ -881,10 +888,24 @@ void mgl_transform_bind(struct mgl_ctx *ctx, GLuint index, struct mgl_buffer *b,
 int mgl_transform_get(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, GLint *out);
 int mgl_transform_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *indices, GLsizei instances);
 id<MTLFunction> mgl_compile_msl(struct mgl_ctx *ctx, const char *msl);
+NSOperationQueue *mgl_builders(void);
+struct mgl_build *mgl_build_new(id<MTLDevice> device, const char *msl, int stage, const char *program);
+struct mgl_build *mgl_build_share(struct mgl_build *b);
 struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, const char *program);
 id<MTLLibrary> mgl_build_finish(struct mgl_build *b, char **log);
 void mgl_build_drop(struct mgl_build *b);
 id<MTLLibrary> mgl_library(id<MTLDevice> device, const char *msl, const char *name, char **log);
+char *mgl_program_fragment_text(struct mgl_program *p, int no_depth, unsigned broadcast, int coverage, unsigned variant, struct mgl_program *vp);
+int mgl_ahead_on(struct mgl_ctx *ctx);
+id mgl_ahead_begin(struct mgl_ctx *ctx, MTLRenderPipelineDescriptor *d, struct mgl_program *p, struct mgl_program *fp, const char *fragment_text,
+                   int alpha_test);
+int mgl_ahead_is(id cached);
+int mgl_ahead_done(id cached);
+id<MTLRenderPipelineState> mgl_ahead_state(id cached);
+void mgl_ahead_created(struct mgl_ctx *ctx);
+void mgl_ahead_others(struct mgl_ctx *ctx);
+void mgl_ahead_leave(struct mgl_ctx *ctx);
+void mgl_ahead_frame(struct mgl_ctx *ctx);
 void mgl_program_finish(struct mgl_program *p);
 uint8_t *mgl_read_texels(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w, GLsizei h, size_t *row);
 int mgl_texel_bytes(MTLPixelFormat f);

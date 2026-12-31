@@ -85,6 +85,7 @@ struct mgl_exec {
     id<MTLCommandBuffer> cmd[2];
     id<MTLRenderCommandEncoder> enc;
     id<MTLBlitCommandEncoder> blit[2];
+    int refused; /* the pipeline that is set: its draws are left out */
 };
 
 static size_t align16(size_t n) { return (n + 15) & ~(size_t)15; }
@@ -546,7 +547,13 @@ static int execute(struct mgl_exec *x, const struct header *h)
         [o->obj release];
         break;
     case OP_PIPE:
-        [x->enc setRenderPipelineState:o->obj];
+        if (mgl_ahead_is(o->obj)) {
+            id<MTLRenderPipelineState> state = mgl_ahead_state(o->obj);
+            if (!(x->refused = !state)) [x->enc setRenderPipelineState:state];
+        } else {
+            x->refused = 0;
+            [x->enc setRenderPipelineState:o->obj];
+        }
         [o->obj release];
         break;
     case OP_DS:
@@ -616,6 +623,7 @@ static int execute(struct mgl_exec *x, const struct header *h)
     }
     case OP_DRAW: {
         const struct draw_args *d = p;
+        if (x->refused) break;
         if (d->instances == 1 && d->base_instance == 0)
             [x->enc drawPrimitives:d->prim vertexStart:d->start vertexCount:d->count];
         else
@@ -637,6 +645,10 @@ static int execute(struct mgl_exec *x, const struct header *h)
     }
     case OP_DRAW_INDEXED: {
         const struct draw_indexed_args *d = p;
+        if (x->refused) {
+            [d->buffer release];
+            break;
+        }
         if (d->instances == 1 && d->base_vertex == 0 && d->base_instance == 0)
             [x->enc drawIndexedPrimitives:d->prim
                                indexCount:d->count
@@ -727,7 +739,7 @@ struct mgl_exec *mgl_exec_create(id<MTLCommandQueue> queue)
 }
 
 /* until the worker has done what is in the queue now; from any thread */
-static void catch_up(struct mgl_exec *x)
+void mgl_exec_catch_up(struct mgl_exec *x)
 {
     size_t written = atomic_load(&x->written);
     if ((ptrdiff_t)(atomic_load(&x->tail) - written) >= 0) return;
@@ -747,7 +759,7 @@ void mgl_exec_drain(struct mgl_exec *x)
 {
     if (!x) return;
     ++x->drains;
-    catch_up(x);
+    mgl_exec_catch_up(x);
 }
 
 void mgl_exec_destroy(struct mgl_exec *x)
@@ -867,7 +879,7 @@ void mgl_w_take_updates(struct mgl_ctx *ctx, struct mgl_ctx *next)
     struct mgl_ctx *other = atomic_load(&s->updating);
     if (other && other != ctx) {
         atomic_store(&s->updating, (struct mgl_ctx *)&taking);
-        catch_up(other->worker);
+        mgl_exec_catch_up(other->worker);
     }
     if (next || other != ctx) atomic_store(&s->updating, next);
     pthread_mutex_unlock(&s->updates);

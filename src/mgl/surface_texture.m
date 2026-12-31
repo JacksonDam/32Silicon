@@ -126,7 +126,8 @@ static void leave_workers(struct mgl_ctx *ctx)
     mgl_w_leave(ctx, "it shares a surface with a texture");
     if (!ctx->exec) return;
     mgl_finish(ctx);
-    mgl_exec_destroy(ctx->exec);
+    if (ctx->exec == ctx->ahead_exec) mgl_ahead_leave(ctx);
+    else mgl_exec_destroy(ctx->exec);
     ctx->exec = NULL;
 }
 
