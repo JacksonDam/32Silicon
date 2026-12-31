@@ -668,14 +668,6 @@ static int32_t dialog_handler(struct dialog *d, uint32_t event)
     uint32_t cls = carbon_event_class(event), kind = carbon_event_kind(event);
     if (cls != kEventClassWindow) return eventNotHandledErr;
     switch (kind) {
-    case kEventWindowUpdate:
-        DG("_BeginUpdate", d->window);
-        draw_dialog(d, NULL);
-        DG("_EndUpdate", d->window);
-        return noErr;
-    case kEventWindowDrawContent:
-        draw_dialog(d, NULL);
-        return noErr;
     case kEventWindowActivated:
     case kEventWindowDeactivated: {
         int on = kind == kEventWindowActivated;
