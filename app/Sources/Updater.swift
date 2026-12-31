@@ -156,13 +156,33 @@ enum MadeApps {
     /// and into some folders, so apps there are only updated when they are dropped on the window.
     private static func started() -> [URL] {
         let fileManager = FileManager.default
-        let links = Settings.store.deletingLastPathComponent().appendingPathComponent("Apps")
         let home = fileManager.homeDirectoryForCurrentUser.path
         let asking = (override == nil ? ["/Volumes/"] : []) + ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map { "\(home)/\($0)/" }
-        return ((try? fileManager.contentsOfDirectory(atPath: links.path)) ?? []).sorted().compactMap { name in
-            guard let path = try? fileManager.destinationOfSymbolicLink(atPath: links.appendingPathComponent(name).path),
-                  let inside = path.range(of: "/Contents/SharedSupport/32Silicon/Guest"), !asking.contains(where: path.hasPrefix) else { return nil }
-            return URL(fileURLWithPath: String(path[..<inside.lowerBound]))
+        return linkFolders.flatMap { folder -> [URL] in
+            ((try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []).sorted().compactMap { name in
+                guard let path = try? fileManager.destinationOfSymbolicLink(atPath: folder.appendingPathComponent(name).path),
+                      let inside = path.range(of: "/Contents/SharedSupport/32Silicon/Guest"), !asking.contains(where: path.hasPrefix) else { return nil }
+                return URL(fileURLWithPath: String(path[..<inside.lowerBound]))
+            }
+        }
+    }
+
+    /// The places of show_by_link in src/launch.c, and the one of older versions.
+    private static var linkFolders: [URL] {
+        let environment = ProcessInfo.processInfo.environment
+        let home = environment["HOME"] ?? NSHomeDirectory()
+        var folders = [Settings.store.deletingLastPathComponent().appendingPathComponent("Apps"), URL(fileURLWithPath: home + "/Library/32Silicon")]
+        let real = getpwuid(geteuid()).map { String(cString: $0.pointee.pw_dir) }
+        if let shared = environment["S32_SHARED_FOLDER"] ?? (home == real ? "/Users/Shared" : nil) {
+            folders.append(URL(fileURLWithPath: "\(shared)/32Silicon-\(geteuid())"))
+        }
+        var place = [CChar](repeating: 0, count: Int(PATH_MAX))
+        if override == nil, confstr(_CS_DARWIN_USER_DIR, &place, place.count) > 0 {
+            folders.append(URL(fileURLWithPath: String(cString: place) + "32Silicon"))
+        }
+        return folders.filter {
+            var info = stat()
+            return lstat($0.path, &info) == 0 && info.st_mode & S_IFMT == S_IFDIR && info.st_uid == geteuid()
         }
     }
 }

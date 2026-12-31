@@ -836,6 +836,51 @@ def check_colon_paths(shop):
     print('folders named with colons passed')
 
 
+def check_resource_forks(shop):
+    """programs of the Mac OS 9 days keep pictures and sounds in resource forks, and types in the Finder's information"""
+    program = shop.build('forks', 'int puts(const char *);\nint main(void) { return puts(":Fork Files:Graphics") < 0; }\n')
+    shelf = shop.app('Fork Game', program).parent.parent.rename(shop.common / 'Forks')
+    (shelf / 'Fork Files').mkdir()
+    files = {'Fork Files/Graphics': 300000, 'Fork Files/Locked': 40, 'Fork Game.app/Contents/Resources/Old.rsrc': 5000,
+             'Fork Game.app/Contents/MacOS/Game': 700}
+    kind = '5054424E 3F3F3F3F' + ' 00' * 24
+    for name, size in files.items():
+        file = shelf / name
+        file.parent.mkdir(exist_ok=True)
+        if not file.exists():
+            file.write_text('')
+        (file / '..namedfork/rsrc').write_bytes(bytes(k * 7 % 251 for k in range(size)))
+        subprocess.run(['/usr/bin/xattr', '-wx', 'com.apple.FinderInfo', kind, file], check=True)
+    (shelf / 'Fork Files/Locked').chmod(0o444)
+
+    def look(folder, when):
+        for name, size in files.items():
+            file = folder / name
+            fork = file / '..namedfork/rsrc'
+            if not os.path.exists(fork) or fork.read_bytes() != bytes(k * 7 % 251 for k in range(size)):
+                raise SystemExit(f'{when}: the resource fork of {name} is gone')
+            info = subprocess.run(['/usr/bin/xattr', '-px', 'com.apple.FinderInfo', file], capture_output=True, text=True).stdout
+            if info.split() != kind.replace('5054424E', '50 54 42 4E').replace('3F3F3F3F', '3F 3F 3F 3F').split():
+                raise SystemExit(f"{when}: the Finder's information of {name} is {info}")
+        if (folder / 'Fork Files/Locked').stat().st_mode & 0o777 != 0o444:
+            raise SystemExit(f'{when}: a file is not locked any more')
+
+    exported = shop.root / 'Exported Forks.app'
+    shop.run(TOOL, '--export', shelf / 'Fork Game.app', exported)
+    inside = exported / 'Contents/SharedSupport/32Silicon'
+    look(inside / 'Guest', 'exported')
+    if ':Fork Files:Graphics' not in shop.run(exported / 'Contents/MacOS/Exported Forks'):
+        raise SystemExit('the exported app with resource forks does not run')
+    (inside / 'Runtime/Version').unlink()
+    update(shop, exported)
+    look(inside / 'Guest', 'updated')
+    if [path.name for path in exported.parent.iterdir() if path.name.startswith('.32silicon-forks')]:
+        raise SystemExit('the forks were left beside the app')
+    subprocess.run(['/usr/bin/codesign', '--verify', exported], check=True)
+    shutil.rmtree(exported)
+    print('resource forks passed')
+
+
 def check_plain_addresses(shop):
     """macOS refuses http:// to a program built today unless its Info.plist asks for it"""
     program = shop.build('plain', 'int main(void) { return 0; }\n')
@@ -2054,7 +2099,15 @@ def check_made_apps(shop):
     def listed():
         return sorted(tuple(line.split('\t')[:2]) for line in shop.run(TOOL, '--scan-apps').splitlines())
 
-    if listed() != [('One', 'exported'), ('Three', 'exported'), ('Two', 'exported with an older version, out of date')]:
+    # one that an older version started, and one with its link in /Users/Shared
+    for name, links in (('Older', home / 'Library/Application Support/32Silicon/Apps'), ('Short', shop.root / f'32Silicon-{os.geteuid()}')):
+        made = shop.root / f'Elsewhere/{name}.app'
+        shutil.copytree(shop.root / 'Elsewhere/Never ran.app', made, symlinks=True)
+        links.mkdir(parents=True)
+        (links / '0a1b2').symlink_to(made / 'Contents/SharedSupport/32Silicon/Guest')
+    shop.env['S32_SHARED_FOLDER'] = str(shop.root)
+    if listed() != [('Older', 'exported'), ('One', 'exported'), ('Short', 'exported'), ('Three', 'exported'),
+                    ('Two', 'exported with an older version, out of date')]:
         raise SystemExit(f'the exported apps are {listed()}')
     update(shop, folder / 'Games/Two.app')
     shutil.rmtree(shop.root / 'Elsewhere')
@@ -2281,7 +2334,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
