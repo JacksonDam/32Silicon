@@ -21,9 +21,12 @@ struct stage_info {
     unsigned writes = 0;
 };
 
+enum { COLOR_OUTPUT = 1, DATA_OUTPUTS = 2 };
+
 bool legacy_source(const std::string &source, int *version);
 stage_info scan(int stage, const std::string &source);
-std::string rewrite(int stage, const std::string &source, unsigned extra_outputs, std::set<std::string> *rect = nullptr);
+std::string rewrite(int stage, const std::string &source, unsigned extra_outputs, std::set<std::string> *rect = nullptr,
+                    unsigned idle_outputs = 0);
 
 }
 

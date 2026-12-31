@@ -106,11 +106,11 @@ static void drop_unused_subroutine_types(std::string &text)
             if (text[k] != '\n') text[k] = ' ';
 }
 
-static std::string prepared(int stage, const char *source, unsigned extra, std::set<std::string> *rect = nullptr)
+static std::string prepared(int stage, const char *source, unsigned extra, std::set<std::string> *rect = nullptr, unsigned idle = 0)
 {
     std::string text = source;
     drop_unused_subroutine_types(text);
-    if (mgl_glsl::legacy_source(text, nullptr)) return mgl_glsl::rewrite(stage, text, extra, rect);
+    if (mgl_glsl::legacy_source(text, nullptr)) return mgl_glsl::rewrite(stage, text, extra, rect, idle);
     size_t at = text.find("#version");
     if (at == std::string::npos) return "#version 150\n" + text;
     int version = atoi(text.c_str() + at + 8);
@@ -148,6 +148,89 @@ static int compile_check_uncached(int stage, const char *source, char **log)
     bool ok = shader.parse(GetDefaultResources(), 150, ENoProfile, false, false, messages);
     if (log) *log = copy(shader.getInfoLog());
     return ok;
+}
+
+static unsigned written_outputs(const std::vector<uint32_t> &words)
+{
+    std::map<uint32_t, std::string> names;
+    std::map<uint32_t, uint32_t> base;
+    std::map<uint32_t, bool> constants;
+    std::map<uint32_t, std::vector<uint32_t>> next, stores;
+    uint32_t function = 0, block = 0, start = 0;
+    for (size_t at = 5; at < words.size(); at += words[at] >> 16) {
+        const uint32_t *w = &words[at];
+        const uint32_t n = w[0] >> 16;
+        if (!n || at + n > words.size()) break;
+        switch (w[0] & 0xffff) {
+        case spv::OpName: names[w[1]] = std::string((const char *)(w + 2), strnlen((const char *)(w + 2), 4 * (n - 2))); break;
+        case spv::OpConstantTrue: constants[w[2]] = true; break;
+        case spv::OpConstantFalse: constants[w[2]] = false; break;
+        case spv::OpFunction:
+            function = w[2];
+            block = 0;
+            if (names[function] == "mgl_user_main(") start = function;
+            break;
+        case spv::OpLabel:
+            if (!block) next[function].push_back(w[1]);
+            block = w[1];
+            break;
+        case spv::OpInBoundsAccessChain:
+        case spv::OpAccessChain: base[w[2]] = w[3]; break;
+        case spv::OpStore:
+        case spv::OpCopyMemory: stores[block].push_back(w[1]); break;
+        case spv::OpFunctionCall:
+            next[block].push_back(w[3]);
+            stores[block].insert(stores[block].end(), w + 4, w + n);
+            break;
+        case spv::OpBranch: next[block].push_back(w[1]); break;
+        case spv::OpBranchConditional: {
+            auto known = constants.find(w[1]);
+            if (known == constants.end() || known->second) next[block].push_back(w[2]);
+            if (known == constants.end() || !known->second) next[block].push_back(w[3]);
+            break;
+        }
+        case spv::OpSwitch:
+            for (uint32_t k = 2; k < n; k += 2) next[block].push_back(w[k]);
+            break;
+        }
+    }
+    unsigned written = 0;
+    std::set<uint32_t> seen = {start};
+    for (std::vector<uint32_t> todo = {start}; !todo.empty();) {
+        uint32_t id = todo.back();
+        todo.pop_back();
+        for (uint32_t p : stores[id]) {
+            for (auto b = base.find(p); b != base.end(); b = base.find(p)) p = b->second;
+            const std::string &name = names[p];
+            if (name == "mgl_FragColor") written |= mgl_glsl::COLOR_OUTPUT;
+            else if (!name.compare(0, strlen("mgl_FragData"), "mgl_FragData")) written |= mgl_glsl::DATA_OUTPUTS;
+        }
+        for (uint32_t to : next[id])
+            if (seen.insert(to).second) todo.push_back(to);
+    }
+    return written;
+}
+
+/* A shader may name both gl_FragColor and gl_FragData, as long as it writes only one of them. */
+static bool one_output(const char *source, unsigned *idle)
+{
+    if (!strstr(source, "gl_FragColor") || !strstr(source, "gl_FragData") || !mgl_glsl::legacy_source(source, nullptr)) return true;
+    std::string text = prepared(MGL_FRAGMENT, source, 0);
+    const char *strings[1] = {text.c_str()};
+    glslang::TShader shader(EShLangFragment);
+    glslang::TProgram program;
+    shader.setStrings(strings, 1);
+    configure(shader, EShLangFragment);
+    if (!shader.parse(GetDefaultResources(), 150, ENoProfile, false, false, messages)) return true;
+    program.addShader(&shader);
+    if (!program.link(messages) || !program.mapIO()) return true;
+    std::vector<uint32_t> spirv;
+    glslang::SpvOptions options;
+    options.disableOptimizer = true;
+    glslang::GlslangToSpv(*program.getIntermediate(EShLangFragment), spirv, &options);
+    unsigned written = written_outputs(spirv);
+    *idle = written & mgl_glsl::COLOR_OUTPUT ? mgl_glsl::DATA_OUTPUTS : mgl_glsl::COLOR_OUTPUT;
+    return written != (mgl_glsl::COLOR_OUTPUT | mgl_glsl::DATA_OUTPUTS);
 }
 
 static unsigned scalar_type(const SPIRType &t)
@@ -572,14 +655,18 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
     std::unique_ptr<glslang::TShader> shaders[MGL_STAGES];
     glslang::TProgram program;
     std::string log;
-    unsigned extra = 0;
+    unsigned extra = 0, idle = 0;
     std::set<std::string> rect;
+    if (sources[MGL_FRAGMENT] && !one_output(sources[MGL_FRAGMENT], &idle)) {
+        out->log = copy("ERROR: Cannot mix builtin fragment outputs 'gl_FragColor' and 'gl_FragData'.\n");
+        return 0;
+    }
     if (sources[MGL_VERTEX] && sources[MGL_FRAGMENT] && mgl_glsl::legacy_source(sources[MGL_VERTEX], nullptr) &&
         mgl_glsl::legacy_source(sources[MGL_FRAGMENT], nullptr))
         extra = mgl_glsl::scan(MGL_FRAGMENT, sources[MGL_FRAGMENT]).reads & ~mgl_glsl::scan(MGL_VERTEX, sources[MGL_VERTEX]).writes;
     for (int s = 0; s < MGL_STAGES; ++s) {
         if (!sources[s]) continue;
-        text[s] = prepared(s, sources[s], s == MGL_VERTEX ? extra : 0, &rect);
+        text[s] = prepared(s, sources[s], s == MGL_VERTEX ? extra : 0, &rect, s == MGL_FRAGMENT ? idle : 0);
         const char *strings[1] = {text[s].c_str()};
         shaders[s].reset(new glslang::TShader(language(s)));
         shaders[s]->setStrings(strings, 1);

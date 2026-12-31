@@ -490,6 +490,7 @@ private:
 public:
     std::set<std::string> rect_;
     std::string matrix_copies_;
+    unsigned idle_ = 0;
 
 private:
 
@@ -501,7 +502,7 @@ private:
     bool redeclaration(size_t k, size_t end, size_t *stop) const;
     std::string matrix_array(size_t k, size_t end, size_t *stop);
     void merge(const rewriter &o);
-    bool writes_color0() const;
+    const char *color0() const;
     bool writes_colors() const;
     std::string epilogue() const;
     std::string blocks_source() const;
@@ -805,9 +806,10 @@ bool rewriter::writes_colors() const
     return false;
 }
 
-bool rewriter::writes_color0() const
+const char *rewriter::color0() const
 {
-    return outputs_.count("mgl_FragColor") || frag_data_.count(0) || frag_data_dynamic_;
+    if (outputs_.count("mgl_FragColor") && !(idle_ & COLOR_OUTPUT)) return "mgl_FragColor";
+    return (frag_data_.count(0) || frag_data_dynamic_) && !(idle_ & DATA_OUTPUTS) ? "mgl_FragData0" : nullptr;
 }
 
 std::string rewriter::epilogue() const
@@ -830,12 +832,9 @@ std::string rewriter::epilogue() const
         }
     } else {
         e += matrix_copies_ + "    mgl_user_main();\n";
-        if (frag_data_dynamic_)
+        if (frag_data_dynamic_ && !(idle_ & DATA_OUTPUTS))
             for (int k = 0; k < 8; ++k) e += "    mgl_FragData" + std::to_string(k) + " = mgl_FragData[" + std::to_string(k) + "];\n";
-        if (writes_color0()) {
-            const char *color = outputs_.count("mgl_FragColor") ? "mgl_FragColor" : "mgl_FragData0";
-            e += std::string("    if (mgl_alpha_testing) mgl_alpha_test(") + color + ".a);\n";
-        }
+        if (const char *color = color0()) e += std::string("    if (mgl_alpha_testing) mgl_alpha_test(") + color + ".a);\n";
     }
     return e + "}\n";
 }
@@ -869,7 +868,7 @@ std::string rewriter::run()
     std::string body = expression(0, toks_.size() - 1) + toks_.back().pre;
     std::string tail = has_main_ ? epilogue() : "";
     std::string support;
-    if (stage_ == MGL_FRAGMENT && writes_color0())
+    if (stage_ == MGL_FRAGMENT && color0())
         support += "void mgl_alpha_test(float a)\n{\n"
                    "    int f = int(mgl_AlphaRef.y) - 512;\n"
                    "    float r = clamp(mgl_AlphaRef.x, 0.0, 1.0);\n"
@@ -903,13 +902,14 @@ std::string rewriter::run()
                  (v.bit == VARYING_TEXCOORD ? "[8];\n" : ";\n");
     if (stage_ == MGL_VERTEX && writes_colors()) h += "uniform vec4 mgl_ColorClamp;\n";
     if (stage_ == MGL_FRAGMENT) {
-        if (outputs_.count("mgl_FragColor")) h += "out vec4 mgl_FragColor;\n";
-        for (int k : frag_data_) h += "out vec4 mgl_FragData" + std::to_string(k) + ";\n";
+        const std::string color = idle_ & COLOR_OUTPUT ? "vec4 " : "out vec4 ", data = idle_ & DATA_OUTPUTS ? "vec4 " : "out vec4 ";
+        if (outputs_.count("mgl_FragColor")) h += color + "mgl_FragColor;\n";
+        for (int k : frag_data_) h += data + "mgl_FragData" + std::to_string(k) + ";\n";
         if (frag_data_dynamic_) {
-            for (int k = 0; k < 8; ++k) h += "out vec4 mgl_FragData" + std::to_string(k) + ";\n";
+            for (int k = 0; k < 8; ++k) h += data + "mgl_FragData" + std::to_string(k) + ";\n";
             h += "vec4 mgl_FragData[8];\n";
         }
-        if (writes_color0()) h += "layout(constant_id = 0) const bool mgl_alpha_testing = false;\n";
+        if (color0()) h += "layout(constant_id = 0) const bool mgl_alpha_testing = false;\n";
     }
     for (const std::string &g : globals_) h += "vec4 " + g + ";\n";
     std::set<std::string> used;
@@ -941,9 +941,10 @@ stage_info scan(int stage, const std::string &source)
     return r.info;
 }
 
-std::string rewrite(int stage, const std::string &source, unsigned extra_outputs, std::set<std::string> *rect)
+std::string rewrite(int stage, const std::string &source, unsigned extra_outputs, std::set<std::string> *rect, unsigned idle_outputs)
 {
     rewriter r(stage, source, extra_outputs);
+    r.idle_ = idle_outputs;
     std::string out = r.run();
     if (rect) rect->insert(r.rect_.begin(), r.rect_.end());
     return out;
