@@ -66,8 +66,8 @@ double x64_from_long_double(const void *ten_bytes);
 void x64_to_long_double(double value, void *ten_bytes);
 
 /* entry.S */
-void x64_invoke(uint64_t function, struct x64_host *h, const void *stack, size_t bytes);
-void x64_invoke_plain(struct x64_cpu *c, uint64_t function);
+void x64_invoke(uint64_t function, struct x64_host *h, const void *stack, size_t bytes, uint64_t take);
+void x64_invoke_plain(struct x64_cpu *c, uint64_t function, uint64_t take);
 extern const char x64_entry_page[], x64_entry_common[];
 
 /* call.c */

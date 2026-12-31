@@ -14,6 +14,10 @@
 extern void _objc_map_images(unsigned count, const char *const *paths, const struct mach_header *const *headers);
 extern void _objc_load_image(const char *path, const struct mach_header *header);
 extern char _objc_empty_cache;
+extern id objc_retain(id object);
+extern void objc_release(id object);
+extern id objc_autorelease(id object);
+extern id objc_retainAutorelease(id object);
 extern void *_NSConcreteStackBlock[];
 extern void *objc_ehtype_vtable[];
 
@@ -485,6 +489,75 @@ static int run_block_code(struct x64_cpu *c)
     return 1;
 }
 
+/* ---- results on their way from one method to the next ---- */
+
+/* Compiled code gives a result with one of these and takes it with the other. When they follow each other directly, the
+   object is handed over as it is, without a stay in the autorelease pool: programs notice when it goes away late. */
+static _Thread_local uint64_t handed_over;
+
+static int run_take_result(struct x64_cpu *c);
+static int run_claim_result(struct x64_cpu *c);
+
+void x64_give_result(uint64_t object) { handed_over = object; }
+
+int x64_takes_result(uint64_t at)
+{
+    int32_t distance;
+    static const uint8_t to_argument[] = {0x48, 0x89, 0xc7}; /* movq %rax, %rdi */
+    const uint8_t *p = (const uint8_t *)at;
+    if (memcmp(p, to_argument, sizeof(to_argument)) || !x64_is_code(at)) return 0;
+    p += sizeof(to_argument);
+    if (p[0] == 0xe8) { /* call of a stub */
+        memcpy(&distance, p + 1, 4);
+        p += 5 + distance;
+        if (!x64_is_code((uint64_t)p) || p[0] != 0xff || p[1] != 0x25) return 0;
+    } else if (p[0] != 0xff || p[1] != 0x15) { /* call through a pointer */
+        return 0;
+    }
+    memcpy(&distance, p + 2, 4);
+    uint64_t target;
+    memcpy(&target, p + 6 + distance, 8);
+    return target == (uint64_t)run_take_result || target == (uint64_t)run_claim_result;
+}
+
+static int give_result(struct x64_cpu *c, id (*otherwise)(id))
+{
+    uint64_t object = c->r[X_RDI];
+    if (x64_takes_result(*(const uint64_t *)c->r[X_RSP])) {
+        if (otherwise == objc_retainAutorelease) objc_retain((id)object);
+        x64_give_result(object);
+        c->r[X_RAX] = object;
+    } else {
+        c->r[X_RAX] = (uint64_t)otherwise((id)object);
+    }
+    return 0;
+}
+
+static int run_give_result(struct x64_cpu *c) { return give_result(c, objc_autorelease); }
+static int run_give_retained_result(struct x64_cpu *c) { return give_result(c, objc_retainAutorelease); }
+
+static int take(struct x64_cpu *c)
+{
+    uint64_t object = c->r[X_RDI];
+    int mine = object && handed_over == object;
+    handed_over = 0;
+    c->r[X_RAX] = object;
+    return mine;
+}
+
+static int run_take_result(struct x64_cpu *c)
+{
+    if (!take(c)) objc_retain((id)c->r[X_RDI]);
+    return 0;
+}
+
+static int run_claim_result(struct x64_cpu *c)
+{
+    if (!take(c)) return 0;
+    x64_call_host_as(c, (uint64_t)objc_release, NULL); /* may run a dealloc of the program */
+    return 1;
+}
+
 const struct x64_replacement x64_objc_functions[] = {
     {"_objc_msgSend", run_send},
     {"_objc_msgSend_stret", run_send_stret},
@@ -515,6 +588,11 @@ const struct x64_replacement x64_objc_functions[] = {
     {"_method_setImplementation", run_set_code},
     {"_method_getImplementation", run_get_code},
     {"_imp_implementationWithBlock", run_block_code},
+    {"_objc_autoreleaseReturnValue", run_give_result},
+    {"_objc_retainAutoreleaseReturnValue", run_give_retained_result},
+    {"_objc_retainAutoreleasedReturnValue", run_take_result},
+    {"_objc_claimAutoreleasedReturnValue", run_take_result},
+    {"_objc_unsafeClaimAutoreleasedReturnValue", run_claim_result},
     {"__Block_copy", x64_run_block_copy},
     {"_objc_retainBlock", x64_run_block_copy},
     {"__Block_object_assign", x64_run_block_assign},

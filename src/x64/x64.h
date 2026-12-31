@@ -80,6 +80,8 @@ extern const struct x64_replacement x64_objc_functions[]; /* ends with a name of
 uint64_t x64_objc_symbol(const char *name); /* asked first for _OBJC_IVAR_$_... */
 void x64_block_out(uint64_t block, const struct x64_signature *how); /* the system is about to get this block */
 const struct x64_signature *x64_block_signature(struct x64_cpu *c, uint64_t function); /* when function belongs to the block in rdi */
+int x64_takes_result(uint64_t return_address); /* the program takes over the object that comes back, instead of the autorelease pool */
+void x64_give_result(uint64_t object); /* and here it is, retained */
 int x64_guarded(struct x64_cpu *c, void (*call)(void *), void *context); /* 1: something was thrown, rip and rsp are set */
 
 #endif
