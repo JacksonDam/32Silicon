@@ -439,15 +439,19 @@ struct SettingsView: View {
         }
     }
 
+    private func label(_ text: String) -> some View { Text(text).frame(width: 72, alignment: .leading) }
+
     private var frames: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Frames").font(.headline)
             HStack(spacing: 8) {
+                label("Frame limit:")
                 Picker("Frame limit:", selection: model.limitChoice) {
                     Text("None").tag(0)
                     ForEach(SettingsModel.limits, id: \.self) { Text("\($0) per second").tag($0) }
                     Text("Other…").tag(-1)
                 }
+                .labelsHidden()
                 .fixedSize()
                 if model.typesLimit {
                     TextField("", text: model.limitText)
@@ -456,16 +460,20 @@ struct SettingsView: View {
                         .compatAccessibilityLabel("Frames per second")
                     Text("per second")
                     if model.typedLimit == nil {
-                        Text("Type a number from \(Settings.limits.lowerBound) to \(Settings.limits.upperBound).").foregroundColor(.secondary)
+                        Text(verbatim: "Type a number from \(Settings.limits.lowerBound) to \(Settings.limits.upperBound).").foregroundColor(.secondary)
                     }
                 }
             }
-            Picker("V-Sync:", selection: model.binding(\.sync)) {
-                Text("As the game asks").tag(Settings.asGameAsks)
-                Text("Always on").tag(1)
-                Text("Always off").tag(0)
+            HStack(spacing: 8) {
+                label("V-Sync:")
+                Picker("V-Sync:", selection: model.binding(\.sync)) {
+                    Text("As the game asks").tag(Settings.asGameAsks)
+                    Text("Always on").tag(1)
+                    Text("Always off").tag(0)
+                }
+                .labelsHidden()
+                .fixedSize()
             }
-            .fixedSize()
             Text("With a limit the game draws less, so the Mac stays cooler and quieter. V-Sync shows each frame in step with the display.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
