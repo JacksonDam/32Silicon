@@ -505,7 +505,7 @@ Also: `DisposePixMap`, `DisposePixPat`, `GetCTSeed`, `QDGetCGDirectDisplayID`.
     - `ResizePalette(p, n)` truncates or appends `pmCourteous` black entries.
   - **Entries.** `GetEntryColor`/`SetEntryColor` and `GetEntryUsage`/`SetEntryUsage` read and write entries.
   - **Converting.** `CTab2Palette(ctab, p, usage, tolerance)` resizes `p` to the table and copies it. `Palette2CTab(p, ctab)` resizes `ctab` to the palette and copies the colours, with `value` = index.
-  - **Windows.** `SetPalette`/`NSetPalette(window, p, updates)` attach a palette to a window (or a GWorld port) and store the update mode. `GetPalette(window)` returns it, or NULL. `GetPalette((WindowRef)-1)` returns the application palette, NULL unless set by `SetPalette((WindowRef)-1, …)`. `ActivatePalette` changes nothing visible.
+  - **Windows.** `SetPalette`/`NSetPalette(window, p, updates)` attach a palette to a window (or a GWorld port) and store the update mode. `GetPalette(window)` returns it, or NULL. `GetPalette((WindowRef)-1)` returns the application palette: the one `SetPalette((WindowRef)-1, …)` set, else the application's `'pltt'` resource 0, else white and black. Windows without a palette of their own use it. `ActivatePalette` changes nothing visible.
   - **Drawing colours.** `PmForeColor(i)`/`PmBackColor(i)` set the current port's foreground or background colour to entry i of the current port's palette, or of the application palette. With no palette they use black and white.
   - **Saving colours.** `SaveFore`/`SaveBack` store the current RGB colour in a `ColorSpec` with `value` 0. `RestoreFore`/`RestoreBack` set it back.
   - **`Entry2Index(i)`** returns `Color2Index` of entry i on the current device.

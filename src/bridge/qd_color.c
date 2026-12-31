@@ -750,10 +750,21 @@ BRIDGE(b_NSetPalette)
     if (A(c, 1) && gr32(A(c, 1))) gw16(gr32(A(c, 1)) + 2, (uint16_t)A(c, 2));
 }
 
+/* The application's 'pltt' resource 0 is its default palette until it sets another. */
+static uint32_t application_palette(void)
+{
+    static int looked;
+    uint32_t p = attached_palette(DEFAULT_PALETTE);
+    if (p || looked) return p;
+    looked = 1;
+    if ((p = palette_from_resource(0))) attach(DEFAULT_PALETTE, p);
+    return p;
+}
+
 static uint32_t default_palette(void)
 {
     static uint32_t made;
-    uint32_t p = attached_palette(DEFAULT_PALETTE);
+    uint32_t p = application_palette();
     if (p) return p;
     pthread_mutex_lock(&lock);
     if (!made && (made = s32_handle_new(PALETTE_HEADER + PALETTE_ENTRY * 2, 1))) {
@@ -856,7 +867,7 @@ BRIDGE(b_Palette2CTab)
 static uint32_t current_palette(void)
 {
     uint32_t port = qt_current_port(), p = attached_palette(port);
-    if (!p) p = attached_palette(DEFAULT_PALETTE);
+    if (!p) p = application_palette();
     return p || !s32_window_for_port(port) ? p : default_palette();
 }
 
