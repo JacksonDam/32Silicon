@@ -1,0 +1,22 @@
+table new: delegate 1 source 1 target 1 action none double none row 17 spacing 3 2 header 1 corner 1
+  source none, delegate none
+table set: delegate 1 source 1 target 1 action act: double copy: row 23 spacing 4 5 header 1 corner 1
+  source one, delegate two
+column alone: first width 77 from 20 to 300, table 0 cells 1 1
+column added: first width 78 from 20 to 300, table 1 cells 1 1
+the program's source is asked: 1
+table without: delegate 1 source 1 target 1 action act: double copy: row 24 spacing 4 5 header 1 corner 1
+  source none, delegate two
+view alone: frame 10 20 30 40 bounds 0 0 30 40 window 0 superview 0
+view moved: frame 10 20 30 40 bounds 0 0 30 40 window 1 superview 1
+view sized: frame 10 20 50 60 bounds 0 0 50 60 window 1 superview 1
+view scaled: frame 10 20 50 60 bounds 1 2 25 30 window 1 superview 1
+view placed: frame 11 21 50 60 bounds 1 2 25 30 window 1 superview 1
+window set: delegate 1 responder 1
+window focused: delegate 1 responder 1
+view moved: frame 11 21 50 60 bounds 1 2 25 30 window 0 superview 0
+view removed: frame 11 21 50 60 bounds 1 2 25 30 window 0 superview 0
+cell set: tag 42 target 1 action act:
+text: colours 1 1
+grid set: 3 by 2, cells 31 17 apart 2 3, selected 2 1 1, target 1
+grid longer: 4 by 2, cells 31 17 apart 2 3, selected 2 1 1, target 1

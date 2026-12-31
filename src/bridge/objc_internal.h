@@ -98,6 +98,7 @@ struct gclass {
     int host_category;
     int forgotten;
     struct gprops *properties;
+    struct variable_list *variables;
     struct gclass *next;
 };
 
@@ -139,6 +140,10 @@ uint32_t twin_guest(id object);
 id twin_host(uint32_t guest);
 uint32_t twin_detach(id object);
 void twin_free(uint32_t block);
+void twin_refresh(uint32_t block);
+int objc_has_variables(Class cls);
+void objc_fill_variables(id object, uint32_t block, struct gclass *g, SEL called);
+void objc_forget_variables(struct gclass *g, uint32_t block);
 void objc_dispose(id object);
 uint32_t objc_leaving_block(id object);
 int twin_is_block(uint32_t guest);

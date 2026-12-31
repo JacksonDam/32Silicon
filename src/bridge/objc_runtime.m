@@ -618,6 +618,16 @@ uint32_t twin_detach(id object)
     return (uint32_t)v;
 }
 
+void twin_refresh(uint32_t block)
+{
+    s32_rlock_lock(&objc_lock);
+    uint64_t v = 0;
+    umap_get(&twin_g2h, block, &v);
+    s32_rlock_unlock(&objc_lock);
+    struct gclass *g = v ? gclass_at(gr32(block)) : NULL;
+    if (g) objc_fill_variables((id)(uintptr_t)v, block, g, NULL);
+}
+
 void twin_free(uint32_t block)
 {
     s32_rlock_lock(&objc_lock);
@@ -625,6 +635,7 @@ void twin_free(uint32_t block)
     s32_rlock_unlock(&objc_lock);
     struct gclass *g = gclass_at(gr32(block));
     if (g && (gr32(g->addr + GC_INFO) & GCLS_HAS_CXX_STRUCTORS)) gclass_destruct(g, block);
+    objc_forget_variables(g, block);
     gfree(block);
 }
 

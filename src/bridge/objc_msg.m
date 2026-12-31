@@ -107,7 +107,7 @@ struct plan {
     char ret_float;
     int ret_cgl;
     int ret_cf;
-    int changes_windows, changes_menus;
+    int changes_windows, changes_menus, changes_object;
     void (*fresh)(id);
     id (*adopt)(id);
     IMP original;
@@ -1110,6 +1110,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
     p->guest_bytes = offset;
     p->changes_windows = changes_windows(sel);
     p->changes_menus = changes_menus(sel);
+    p->changes_object = objc_has_variables(cls) && (p->ret_kind == R_VOID || !strncmp(name, "init", 4) || !strncmp(name, "make", 4));
     uint64_t v;
     if (umap_get(&special_by_sel, (uintptr_t)(void *)sel, &v)) {
         const struct special *s = &specials[v - 1];
@@ -2938,6 +2939,7 @@ static void forward(struct gcall *c, int stret, int super)
     }
     call_host(c, p, target, start, sel, args, hidden, stret, nil);
     if (goes) goes->gone = 1;
+    else if (p->changes_object) twin_refresh(self);
 }
 
 BRIDGE(b_forward)
@@ -3670,7 +3672,10 @@ static struct gmethod *guest_method_for(id self, SEL sel, uint32_t *gself)
         *gself = block;
         struct gclass *g = gclass_at(gr32(block));
         struct gmethod *m = g ? find_cached(g, gsel) : NULL;
-        if (m) return m;
+        if (m) {
+            objc_fill_variables(self, block, g, sel);
+            return m;
+        }
     }
     struct gmethod *m = objc_host_category_find(self, gsel, 0);
     if (m) *gself = objc_to_guest(self);
