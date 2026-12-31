@@ -25,6 +25,7 @@ CFArrayRef s32_fonts_with_unlisted(CFArrayRef names, int by_family);
 CTFontRef s32_font_named(CFStringRef name, double size, const CGAffineTransform *matrix);
 CTFontRef s32_font_described(CTFontDescriptorRef descriptor, double size);
 void s32_font_guard_register(void);
+int s32_font_files(const char *path, CFMutableArrayRef out);
 CFStringRef s32_font_family_copy_name(int16_t id);
 int16_t s32_font_family_named(CFStringRef name);
 struct s32_glyph {

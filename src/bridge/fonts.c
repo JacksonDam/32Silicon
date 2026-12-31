@@ -1510,7 +1510,7 @@ struct activation {
 static struct activation *activations;
 static int activation_count;
 
-static int container_files(const char *path, CFMutableArrayRef out)
+int s32_font_files(const char *path, CFMutableArrayRef out)
 {
     struct stat st;
     if (stat(path, &st) != 0) return 0;
@@ -1559,7 +1559,7 @@ BRIDGE(b_FMActivateFonts)
     int16_t err = s32_spec_path(A(c, 0), path, sizeof(path));
     CFMutableArrayRef files = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
     if (err == noErr) s32_real_font(path, sizeof(path));
-    if (err == noErr && !container_files(path, files)) err = fnfErr;
+    if (err == noErr && !s32_font_files(path, files)) err = fnfErr;
     if (err != noErr) {
         CFRelease(files);
         R32(c, (uint32_t)(err == dirNFErr ? fnfErr : err));

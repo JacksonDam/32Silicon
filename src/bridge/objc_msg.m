@@ -61,6 +61,8 @@ enum {
     SP_PLACE,
     SP_PLACE_ORDER,
     SP_WRITES,
+    SP_KEPT,
+    SP_APPLICATION,
 };
 
 struct parg {
@@ -193,6 +195,8 @@ static const struct special specials[] = {
     {"loadAlternateHTMLString:baseURL:forUnreachableURL:", SP_WEB_ADDRESS, 1, -1, NULL},
     {"loadData:MIMEType:textEncodingName:baseURL:", SP_WEB_ADDRESS, 3, -1, NULL},
     {"abbreviation", SP_REPLACE, 0, -1, "s32_abbreviation"},
+    {"localTimeZone", SP_REPLACE, 0, -1, "s32_localTimeZone"},
+    {"sharedApplication", SP_APPLICATION, 0, -1, NULL},
     {"abbreviationForDate:", SP_REPLACE, 0, -1, "s32_abbreviationForDate:"},
     {"contentsOfDirectoryAtPath:error:", SP_REPLACE, 0, -1, "s32_contentsOfDirectoryAtPath:error:"},
     {"directoryContentsAtPath:", SP_REPLACE, 0, -1, "s32_directoryContentsAtPath:"},
@@ -1003,6 +1007,12 @@ static int changes_menus(SEL sel)
            !strcmp(name, "setItemArray:") || !strcmp(name, "setSubmenu:") || !strcmp(name, "setSubmenu:forItem:") || !strcmp(name, "setMainMenu:");
 }
 
+static int descends_from(Class cls, Class ancestor)
+{
+    while (cls && cls != ancestor) cls = class_getSuperclass(cls);
+    return cls != Nil;
+}
+
 static struct plan *build_plan(Class cls, SEL sel, const char *types)
 {
     const char *parts[48];
@@ -1108,6 +1118,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
         p->special_arg2 = s->arg2;
         p->replacement = s->replacement ? sel_registerName(s->replacement) : NULL;
     }
+    if ((sel == @selector(release) || sel == @selector(autorelease)) && descends_from(cls, [NSTimeZone class])) p->special = SP_KEPT;
     return p;
 }
 
@@ -2780,6 +2791,19 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             return 1;
         }
         /* fall through */
+    case SP_KEPT:
+        if (p->special == SP_KEPT) {
+            if (!cf_is_immortal(target)) return 0;
+            R32(c, self);
+            return 1;
+        }
+        /* fall through */
+    case SP_APPLICATION:
+        if (p->special == SP_APPLICATION) {
+            s32_before_app();
+            return 0;
+        }
+        /* fall through */
     case SP_MODE:
         if (p->special == SP_MODE && !s32_mode_answers(target, sel)) return 0;
         /* fall through */
@@ -3002,12 +3026,6 @@ static int variadic(const struct plan *p)
     int kind = p->special;
     return kind == SP_FORMAT || kind == SP_LIST || kind == SP_PAIRS || kind == SP_KEYED || kind == SP_GRADIENT || kind == SP_CODE_VALUES ||
            (kind == SP_PREDICATE && p->special_arg2 < 0);
-}
-
-static int descends_from(Class cls, Class ancestor)
-{
-    while (cls && cls != ancestor) cls = class_getSuperclass(cls);
-    return cls != Nil;
 }
 
 static void call_original(struct gcall *c, int stret)

@@ -230,7 +230,7 @@ ci_gl_context: opengl ^(objects|calls) image
 ink_manager: argument ^(\[crashes in Ink|([0-9.]+ )?\(.*InkInstanceText|flatten null|null text|modifiers )
 qd_port_context: argument ^(\[crashes in|no context)
 qd_port_context: machine ^(register|no mask) 
-ats_activate: better ^(memory|file): core text makes it
+ats_activate: better ^(memory|file|folder with a font|folder once more): core text makes it
 # lp-core: files, resources, memory, time, threads, Apple events, text, networking
 carbon_core_files: removed ^(desktop path|open inform|no comment yet|set comment|get comment|remove comment|add appl|get appl|second appl|remove appl|get removed appl|add icon|get icon|icon info|missing icon|flush 0 reset|dt info|close down|delete the startup volume's)
 carbon_core_files: better ^wait for a finished request

@@ -186,6 +186,7 @@ uint32_t objc_twin_with_extra(id object, uint32_t extra);
 void objc_set_mutation_handler(uint32_t handler);
 void objc_runtime_more_register(void);
 void objc_sync_app(void);
+void s32_before_app(void);
 void objc_note_exception(id exception);
 int objc_full_screen_state(id view);
 void (*objc_defaults_for(Class cls, const char *selector))(id);

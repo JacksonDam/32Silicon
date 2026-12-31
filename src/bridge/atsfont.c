@@ -278,9 +278,48 @@ BRIDGE(b_ATSFontGetGeneration) { R32(c, s32_font_valid(A(c, 0)) ? s32_font_gener
 static struct container **known;
 static int known_count;
 
+/* A folder stands for the files in it, for CoreText takes no folders */
+static CFArrayRef files_of(CFURLRef url)
+{
+    char path[PATH_MAX];
+    CFMutableArrayRef files = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    if (!CFURLHasDirectoryPath(url)) CFArrayAppendValue(files, url);
+    else if (CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path))) s32_font_files(path, files);
+    return files;
+}
+
+static CFArrayRef described_in(CFURLRef url)
+{
+    CFMutableArrayRef all = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    CFArrayRef files = files_of(url);
+    for (CFIndex i = 0; i < CFArrayGetCount(files); ++i) {
+        CFArrayRef some = CTFontManagerCreateFontDescriptorsFromURL(CFArrayGetValueAtIndex(files, i));
+        if (some) CFArrayAppendArray(all, some, CFRangeMake(0, CFArrayGetCount(some)));
+        if (some) CFRelease(some);
+    }
+    CFRelease(files);
+    return all;
+}
+
+/* 1 if every file went, which is no matter in a folder: other files lie there too */
+static int each_file(CFURLRef url, bool (*act)(CFURLRef, CTFontManagerScope, CFErrorRef *))
+{
+    CFArrayRef files = files_of(url);
+    int all = 1;
+    for (CFIndex i = 0; i < CFArrayGetCount(files); ++i) {
+        CFErrorRef error = NULL;
+        if (!act(CFArrayGetValueAtIndex(files, i), kCTFontManagerScopeProcess, &error) &&
+            !(error && CFErrorGetCode(error) == kCTFontManagerErrorAlreadyRegistered))
+            all = 0;
+        if (error) CFRelease(error);
+    }
+    CFRelease(files);
+    return all || CFURLHasDirectoryPath(url);
+}
+
 static uint32_t container_fonts(const struct container *k, uint32_t **out)
 {
-    CFArrayRef list = k->memory ? NULL : CTFontManagerCreateFontDescriptorsFromURL(k->url);
+    CFArrayRef list = k->memory ? NULL : described_in(k->url);
     CFIndex count = k->memory ? 1 : list ? CFArrayGetCount(list) : 0;
     uint32_t n = 0;
     *out = calloc((size_t)count + 1, sizeof(uint32_t));
@@ -474,11 +513,7 @@ BRIDGE(b_ATSFontActivateFromFileReference)
     if (!p || strlcpy(path, p, sizeof(path)) >= sizeof(path) || stat(path, &st) != 0) FAIL(c, fnfErr);
     s32_real_font(path, sizeof(path));
     CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)path, (CFIndex)strlen(path), S_ISDIR(st.st_mode));
-    CFErrorRef error = NULL;
-    int ok = url && CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, &error);
-    if (!ok && error && CFErrorGetCode(error) == kCTFontManagerErrorAlreadyRegistered) ok = 1;
-    if (error) CFRelease(error);
-    if (!ok) {
+    if (!url || !each_file(url, CTFontManagerRegisterFontsForURL)) {
         if (url) CFRelease(url);
         FAIL(c, kATSInvalidFontAccess);
     }
@@ -524,7 +559,7 @@ BRIDGE(b_ATSFontDeactivate)
     CFErrorRef error = NULL;
     uint32_t *fonts, n = container_fonts(k, &fonts);
     int ok = k->memory ? CTFontManagerUnregisterGraphicsFont(k->memory, &error)
-                       : CTFontManagerUnregisterFontsForURL(k->url, kCTFontManagerScopeProcess, &error);
+                       : each_file(k->url, CTFontManagerUnregisterFontsForURL);
     if (error) CFRelease(error);
     for (uint32_t i = 0; ok && i < n; ++i) s32_font_retire(fonts[i]);
     free(fonts);

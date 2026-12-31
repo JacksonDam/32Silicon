@@ -244,6 +244,18 @@ BUNDLE_URL(builtInPlugInsURL)
 @end
 
 @implementation NSTimeZone (S32Names)
+/* one for good, however often a program releases it */
++ (NSTimeZone *)s32_localTimeZone
+{
+    static NSTimeZone *local;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        local = [[NSTimeZone localTimeZone] retain];
+        cf_make_immortal(local);
+    });
+    return local;
+}
+
 - (NSString *)s32_abbreviationForDate:(NSDate *)date
 {
     return [(NSString *)cf_zone_abbreviation((CFTimeZoneRef)self, [date timeIntervalSinceReferenceDate]) autorelease];
@@ -869,6 +881,13 @@ static void start_cocoa_dump(void)
     dispatch_resume(timer);
 }
 
+/* AppKit makes its appearances once, and methods that the program replaced run meanwhile. Without an application objc_sync_app asks for
+   none of them there, which would wait for itself. */
+void s32_before_app(void)
+{
+    if (!NSApp) [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+}
+
 void objc_sync_app(void)
 {
     id app = NSApp;
@@ -934,6 +953,7 @@ void s32_request_activation(void)
 
 void s32_app_ensure(void)
 {
+    s32_before_app();
     if (!NSApp) [NSApplication sharedApplication];
     objc_sync_app();
 }
@@ -1642,6 +1662,7 @@ BRIDGE(b_NSApplicationMain)
     NSString *principal = [bundle objectForInfoDictionaryKey:@"NSPrincipalClass"];
     Class cls = principal ? NSClassFromString(principal) : Nil;
     if (!cls) cls = [NSApplication class];
+    s32_before_app();
     [cls sharedApplication];
     objc_sync_app();
     NSString *nib = [bundle objectForInfoDictionaryKey:@"NSMainNibFile"];

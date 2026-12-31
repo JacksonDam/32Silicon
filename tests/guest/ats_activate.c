@@ -5,6 +5,7 @@
 #include <Carbon/Carbon.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 CFTypeID AXTextMarkerGetTypeID(void);
@@ -140,6 +141,53 @@ static void activated(const char *label, ATSFontContainerRef container)
     DisposeGWorld(world);
 }
 
+static void put(const char *path, const void *bytes, size_t size)
+{
+    FILE *f = fopen(path, "wb");
+    fwrite(bytes, 1, size, f);
+    fclose(f);
+}
+
+static void folder(const char *label, const char *path)
+{
+    FSRef ref;
+    ATSFontContainerRef container = 0;
+    FSPathMakeRef((const UInt8 *)path, &ref, NULL);
+    OSStatus err = ATSFontActivateFromFileReference(&ref, kATSFontContextLocal, kATSFontFormatUnspecified, NULL, kATSOptionFlagsDefault, &container);
+    printf("%s: %d\n", label, (int)err);
+    if (!err) {
+        activated(label, container);
+        printf("deactivate %d\n", (int)ATSFontDeactivate(container, NULL, kATSOptionFlagsDefault));
+    }
+    look(label);
+}
+
+static void folders(CFDataRef file)
+{
+    char top[64], path[128], inner[128];
+    snprintf(top, sizeof(top), "/tmp/ats_activate.%d", (int)getpid());
+    mkdir(top, 0755);
+    folder("empty folder", top);
+    snprintf(path, sizeof(path), "%s/Read me.txt", top);
+    put(path, "no font", 7);
+    folder("folder without a font", top);
+    snprintf(inner, sizeof(inner), "%s/more", top);
+    mkdir(inner, 0755);
+    snprintf(path, sizeof(path), "%s/more/one.ttf", top);
+    put(path, CFDataGetBytePtr(file), (size_t)CFDataGetLength(file));
+    folder("font in a folder inside", top);
+    unlink(path);
+    rmdir(inner);
+    snprintf(path, sizeof(path), "%s/one.ttf", top);
+    put(path, CFDataGetBytePtr(file), (size_t)CFDataGetLength(file));
+    folder("folder with a font", top);
+    folder("folder once more", top);
+    unlink(path);
+    snprintf(path, sizeof(path), "%s/Read me.txt", top);
+    unlink(path);
+    rmdir(top);
+}
+
 static void activation(void)
 {
     CFDataRef file = font_file();
@@ -171,6 +219,7 @@ static void activation(void)
         look("after the file");
     }
     unlink(path);
+    folders(file);
 
     UInt8 junk[200];
     memset(junk, 7, sizeof(junk));

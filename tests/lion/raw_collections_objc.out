@@ -1,0 +1,14 @@
+set by function: function one, message one, other capitals one
+set by message: function two, message two, other capitals two
+missing: function nil, message nil
+count 2 2, kept more than 3
+allKeys alpha delta1
+allValues one two
+keyEnumerator letters 11
+for in letters 6
+copied 2 one
+removed: count 1, nil
+array: first second, by function second, index 1, contains 1
+joined first+second
+set: count 2, member uno, by function 1
+all let go 1

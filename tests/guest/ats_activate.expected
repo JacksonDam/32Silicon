@@ -19,6 +19,48 @@ file: quickdraw width 48 dark 1
 deactivate 0
 after the file: font 0 by name 1 family 0 atsui -8796 1 number 0
 after the file: core text makes it 0
+empty folder: 0
+empty folder: container 1 fonts 0 0 name 0
+empty folder: font 0 by name 1 family 0 atsui -8796 1 number 0
+empty folder: core text makes it 0
+empty folder: quickdraw width 35 dark 1
+deactivate 0
+empty folder: font 0 by name 1 family 0 atsui -8796 1 number 0
+empty folder: core text makes it 0
+folder without a font: 0
+folder without a font: container 1 fonts 0 0 name 0
+folder without a font: font 0 by name 1 family 0 atsui -8796 1 number 0
+folder without a font: core text makes it 0
+folder without a font: quickdraw width 35 dark 1
+deactivate 0
+folder without a font: font 0 by name 1 family 0 atsui -8796 1 number 0
+folder without a font: core text makes it 0
+font in a folder inside: 0
+font in a folder inside: container 1 fonts 0 0 name 0
+font in a folder inside: font 0 by name 1 family 0 atsui -8796 1 number 0
+font in a folder inside: core text makes it 0
+font in a folder inside: quickdraw width 35 dark 1
+deactivate 0
+font in a folder inside: font 0 by name 1 family 0 atsui -8796 1 number 0
+font in a folder inside: core text makes it 0
+folder with a font: 0
+folder with a font: container 1 fonts 0 1 name 1
+folder with a font: font 1 by name 1 family 1 atsui 0 1 number 1
+folder with a font: core text makes it 1
+folder with a font: metrics 0 ascent 1 advance 0
+folder with a font: quickdraw width 48 dark 1
+deactivate 0
+folder with a font: font 0 by name 1 family 0 atsui -8796 1 number 0
+folder with a font: core text makes it 0
+folder once more: 0
+folder once more: container 1 fonts 0 1 name 1
+folder once more: font 1 by name 1 family 1 atsui 0 1 number 1
+folder once more: core text makes it 1
+folder once more: metrics 0 ascent 1 advance 0
+folder once more: quickdraw width 48 dark 1
+deactivate 0
+folder once more: font 0 by name 1 family 0 atsui -8796 1 number 0
+folder once more: core text makes it 0
 junk works 0
 core graphics font 1 name 1 units 2048
 core graphics font of junk 0
