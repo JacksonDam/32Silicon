@@ -129,6 +129,7 @@ A a_stur(unsigned sz, unsigned t, unsigned n, int disp) { return a_store_ordered
 A a_ldr(unsigned sz, unsigned t, unsigned n, unsigned disp) { return 0x39400000u | a_log2(sz) << 30 | (disp >> a_log2(sz)) << 10 | n << 5 | t; }
 A a_str(unsigned sz, unsigned t, unsigned n, unsigned disp) { return 0x39000000u | a_log2(sz) << 30 | (disp >> a_log2(sz)) << 10 | n << 5 | t; }
 A a_str_pre(unsigned t, unsigned n, int disp) { return 0xf8000c00u | ((uint32_t)disp & 0x1ff) << 12 | n << 5 | t; }
+A a_ldrhx(unsigned t, unsigned n, unsigned m) { return 0x78607800u | m << 16 | n << 5 | t; } /* m counts halfwords */
 A a_ldr_post(unsigned t, unsigned n, int disp) { return 0xf8400400u | ((uint32_t)disp & 0x1ff) << 12 | n << 5 | t; }
 A a_ldp(unsigned t, unsigned t2, unsigned n, int disp) { return 0xa9400000u | ((uint32_t)(disp / 8) & 0x7f) << 15 | t2 << 10 | n << 5 | t; }
 A a_stp(unsigned t, unsigned t2, unsigned n, int disp) { return 0xa9000000u | ((uint32_t)(disp / 8) & 0x7f) << 15 | t2 << 10 | n << 5 | t; }

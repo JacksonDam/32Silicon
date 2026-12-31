@@ -234,6 +234,49 @@ static void compare(struct jit *j, unsigned d, unsigned a, unsigned b, unsigned 
 }
 
 /* the arithmetic of the 0f 5x row: base for vectors, for scalars */
+/* rcp and rsqrt: a table as in cpu_sse.c. Zeros, the largest and the smallest numbers and those that are none go to the
+   interpreter; bit 31 of T3 says so. */
+static int estimate(struct jit *j, const struct xinsn *i, unsigned p, unsigned d, int root)
+{
+    if (p == P_66 || p == P_F2) return 0;
+    unsigned lanes = p == P_F3 ? 1 : 4, s = from(j, i, p == P_F3 ? 4 : 16, V0), slow = j_label(j), back = j_label(j);
+    if (j_live(j)) j_common(j, j_live(j));
+    j_const(j, T4, (uint64_t)(root ? x64_rsqrt_table : x64_rcp_table));
+    o(j, a_movz(0, T5, root ? 254 : 253, 0));
+    if (root) o(j, a_movz(0, T6, 190, 0));
+    for (unsigned n = 0; n < lanes; ++n) {
+        o(j, a_umov(4, T0, s, n));
+        o(j, a_bfm(0, UBFM, T1, T0, 23, 30));
+        o(j, a_addi(0, 1, 0, T2, T1, 1, 0));
+        o(j, n ? a_logic(0, L_ORR, 0, T3, T3, T2, LSL, 0) : a_mov(0, T3, T2));
+        o(j, a_add(0, 1, 0, T2, T5, T1, LSL, 0));
+        if (root) {
+            o(j, a_logic(0, L_ORR, 0, T3, T3, T2, LSL, 0));
+            o(j, a_logic(0, L_ORR, 0, T3, T3, T0, LSL, 0));
+            o(j, a_addi(0, 0, 0, T1, T1, 1, 0));
+            o(j, a_add(0, 1, 0, T2, T6, T1, LSR, 1));
+            o(j, a_bfm(0, UBFM, T1, T0, 13, 23));
+            o(j, a_logici(0, L_EOR, T1, T1, a_bitmask(0, 0x400)));
+        } else {
+            o(j, a_addi(0, 1, 0, T1, T2, 1, 0));
+            o(j, a_logic(0, L_ORR, 0, T3, T3, T1, LSL, 0));
+            o(j, a_bfm(0, UBFM, T1, T0, 12, 22));
+            o(j, a_lsri(0, T0, T0, 31));
+        }
+        o(j, a_ldrhx(T1, T4, T1));
+        o(j, a_lsli(0, T1, T1, 11));
+        o(j, a_bfm(0, BFM, T1, T2, 9, 7));
+        if (!root) o(j, a_bfm(0, BFM, T1, T0, 1, 0));
+        o(j, a_insr(4, V1, n, T1));
+    }
+    o(j, a_lsri(0, T3, T3, 31));
+    j_branch(j, a_cbz(0, 1, T3, 0), slow);
+    o(j, lanes == 1 ? a_ins(4, d, 0, V1, 0) : a_vmov(d, V1));
+    j_interpret_cold(j, i, slow, back);
+    j_place(j, back);
+    return 1;
+}
+
 static int calculate(struct jit *j, const struct xinsn *i, unsigned p, unsigned d)
 {
     static const uint32_t vector[16] = {[1] = 0x6ea1f800, [8] = 0x4e20d400, [9] = 0x6e20dc00, [12] = 0x4ea0d400, [13] = 0x4ea0f400, [14] = 0x6e20fc00, [15] = 0x4e20f400};
@@ -585,6 +628,19 @@ static int later(struct jit *j, const struct xinsn *i, unsigned d)
         o(j, V3(UZP1, 2, V2, s, s));
         o(j, V3(0x0ea0c000u, 0, d, V1, V2));
         return 1;
+    case 0x241: /* the smallest of eight and its number */
+        s = from(j, i, 16, V0);
+        o(j, V2(0x6e31a800u, 1, V1, s)); /* uminv */
+        o(j, V2(0x4e020400u, 0, V2, V1)); /* dup */
+        o(j, V3(0x6e208c00u, 1, V2, V2, s));
+        o(j, V2(0x0e212800u, 0, V2, V2)); /* xtn */
+        o(j, a_fmov_from(1, T0, V2));
+        o(j, a_rbit(1, T0, T0));
+        o(j, a_clz(1, T0, T0));
+        o(j, a_umov(2, T1, V1, 0));
+        o(j, a_logic(0, L_ORR, 0, T0, T1, T0, LSL, 13));
+        o(j, a_fmov_to(0, d, T0));
+        return 1;
     case 0x22b:
         s = from(j, i, 16, V0);
         o(j, 0x2e612800u | d << 5 | V1);
@@ -732,6 +788,8 @@ int j_sse(struct jit *j, const struct xinsn *i)
         else o(j, V3(op == 0x154 ? V_AND : op == 0x156 ? V_ORR : V_EOR, 0, d, d, s));
         return 1;
     case 0x151: case 0x158: case 0x159: case 0x15c ... 0x15f: return calculate(j, i, p, d);
+    case 0x152: return estimate(j, i, p, d, 1);
+    case 0x153: return estimate(j, i, p, d, 0);
     case 0x17c:
         if (p != P_66 && p != P_F2) return 0;
         s = from(j, i, 16, V0);

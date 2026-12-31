@@ -126,6 +126,7 @@ uint64_t x64_raw_flags(struct x64_cpu *c);
 __attribute__((noreturn)) void x64_raise(struct x64_cpu *c, int kind);
 
 int x64_sse(struct x64_cpu *c, const struct xinsn *i);
+extern uint16_t x64_rcp_table[2048], x64_rsqrt_table[2048];
 void x64_x87(struct x64_cpu *c, const struct xinsn *i);
 void x87_reset(struct xengine *e);
 void x87_push(struct xengine *e, struct f80 v);

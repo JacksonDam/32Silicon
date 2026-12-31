@@ -144,17 +144,17 @@ static uint64_t f64_sqrt(uint64_t a, uint32_t mx)
    0x3f7ff000): the 12-bit rounded value at the midpoint of the input's top 11
    (rcp) or 10 + exponent parity (rsqrt) mantissa bits; denormal inputs count
    as zero and tiny results flush. */
-static uint16_t rcp_table[2048], rsqrt_table[2048];
+uint16_t x64_rcp_table[2048], x64_rsqrt_table[2048];
 
 /* The 12-bit approximations depend only on 11 bits of the input, so they are tabulated once. */
 __attribute__((constructor)) static void approx_tables(void)
 {
     for (uint32_t k = 0; k < 2048; k++) {
         uint32_t den = 4097 + 2 * k;
-        rcp_table[k] = (uint16_t)(((1u << 26) + den) / (2 * den) - 4096);
+        x64_rcp_table[k] = (uint16_t)(((1u << 26) + den) / (2 * den) - 4096);
         int odd = (int)(k >> 10);
         double m = (1.0 + ((double)(k & 0x3ff) + 0.5) / 1024.0) * (odd ? 2.0 : 1.0);
-        rsqrt_table[k] = (uint16_t)((uint32_t)floor(8192.0 / sqrt(m) + 0.5) - 4096);
+        x64_rsqrt_table[k] = (uint16_t)((uint32_t)floor(8192.0 / sqrt(m) + 0.5) - 4096);
     }
 }
 
@@ -164,7 +164,7 @@ static uint32_t f32_rcp(uint32_t a)
     if (nan32(a)) return a | QNAN32;
     if (e == 0) return s | EXP32;
     if (e >= 253) return s;
-    return s | ((253 - e) << 23) | ((uint32_t)rcp_table[(a >> 12) & 0x7ff] << 11);
+    return s | ((253 - e) << 23) | ((uint32_t)x64_rcp_table[(a >> 12) & 0x7ff] << 11);
 }
 
 static uint32_t f32_rsqrt(uint32_t a)
@@ -176,7 +176,7 @@ static uint32_t f32_rsqrt(uint32_t a)
     if (e == 0xff) return 0;
     int odd = !(e & 1);
     int ex = 126 - ((int)e - 127 - odd) / 2;
-    return ((uint32_t)ex << 23) | ((uint32_t)rsqrt_table[(uint32_t)odd << 10 | ((a >> 13) & 0x3ff)] << 11);
+    return ((uint32_t)ex << 23) | ((uint32_t)x64_rsqrt_table[(uint32_t)odd << 10 | ((a >> 13) & 0x3ff)] << 11);
 }
 
 static uint32_t f32_op(int op, uint32_t a, uint32_t b, uint32_t mx)
