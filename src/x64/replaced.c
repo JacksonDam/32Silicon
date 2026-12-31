@@ -129,12 +129,12 @@ static int do_dlopen(struct x64_cpu *c)
     void *system = NULL;
     if (!name) return give(c, (uint64_t)x64_program);
     x64_loader_lock(1);
-    struct x64_image *known = x64_images;
-    while (known && known->next) known = known->next;
-    image = x64_open_library(name, from, &system);
-    if (image) {
-        image = x64_load(image->path, from);
-        if (image && mode & RTLD_NOLOAD && known && known->next == image) image = NULL;
+    if (mode & RTLD_NOLOAD) {
+        int there;
+        image = x64_loaded(name, from, &there);
+        if (!there) system = dlopen(name, mode);
+    } else {
+        image = x64_load(name, from, &system);
     }
     if (image) {
         ++image->users;
@@ -217,11 +217,9 @@ static int do_dladdr(struct x64_cpu *c)
 
 static int do_dlopen_preflight(struct x64_cpu *c)
 {
-    void *system;
-    x64_loader_lock(1);
-    struct x64_image *image = x64_open_library((const char *)argument(c, 0), x64_image_at(caller(c)), &system);
-    x64_loader_lock(0);
-    return give(c, image || system);
+    int there;
+    x64_loaded((const char *)argument(c, 0), x64_image_at(caller(c)), &there);
+    return give(c, there || dlopen_preflight((const char *)argument(c, 0)));
 }
 
 /* The program's images come first, then those of the system without this runtime itself. */

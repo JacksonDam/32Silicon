@@ -407,12 +407,12 @@ uint64_t x64_export_linked(struct x64_image *image, const char *name)
     return found;
 }
 
-static const char *const supports[] = {"/usr/lib/libc++abi.dylib", "/usr/lib/system/libunwind.dylib"};
+static struct x64_image *supports[2];
+static int loading;
 
 /* What belongs to C++ and its unwinder must be the Intel one, also for a program that has no C++ library. */
 static uint64_t support_symbol(const char *name)
 {
-    static struct x64_image *image[2];
     static int tried;
     static const char *const starts[] = {"__Unwind_", "_unw_", "___cxa_", "___gxx_", "___register_frame", "___deregister_frame",
                                          "__ZTIN10__cxxabiv1", "__ZTVN10__cxxabiv1", "__Zn", "__Zd"};
@@ -421,11 +421,12 @@ static uint64_t support_symbol(const char *name)
     if (k == sizeof(starts) / sizeof(starts[0])) return 0;
     if (!tried) {
         tried = 1;
+        static const char *const names[] = {"/usr/lib/libc++abi.dylib", "/usr/lib/libunwind.dylib"};
         void *system;
-        for (int n = 0; n < 2; ++n) image[n] = x64_open_library(supports[n], x64_program, &system);
+        for (int n = 0; n < 2; ++n) supports[n] = loading ? x64_open_library(names[n], x64_program, &system) : x64_load(names[n], x64_program, &system);
     }
     for (int n = 0; n < 2; ++n) {
-        uint64_t found = image[n] ? x64_export(image[n], name) : 0;
+        uint64_t found = supports[n] ? x64_export(supports[n], name) : 0;
         if (found) return found;
     }
     return 0;
@@ -1023,30 +1024,43 @@ static void objc(struct x64_image *image)
     x64_objc_image(image->header, image->slide);
 }
 
-struct x64_image *x64_load(const char *path, struct x64_image *loader)
+struct x64_image *x64_load(const char *name, struct x64_image *loader, void **system)
 {
     x64_loader_lock(1);
+    ++loading;
     struct x64_image *last = x64_images;
     while (last && last->next) last = last->next;
-    struct x64_image *image = open_image(path, loader);
-    int failed = !image;
-    if (image && image == x64_images) support_symbol("___cxa_throw");
+    struct x64_image *image = system ? x64_open_library(name, loader, system) : open_image(name, loader);
+    int failed = !image && !(system && *system);
     for (struct x64_image *new = x64_images; !failed && new; new = new->next) {
         if (new->bound) continue;
+        new->bound = 1;
         thread_variables(new);
         failed = fix(new);
         if (!failed && new->info) failed = bind(new, new->info->weak_bind_off, new->info->weak_bind_size, 0, 1);
         announce_code(new, 1); /* a resolver of one image may be needed for the next */
-        new->bound = 1;
     }
     if (failed) {
         give_up(last);
-        x64_loader_lock(0);
-        return NULL;
+        image = NULL;
     }
-    for (struct x64_image *new = last ? last->next : x64_images; new; new = new->next) protect(new);
-    objc(image);
-    for (struct x64_image *new = last ? last->next : x64_images; x64_image_added && new; new = new->next) x64_image_added(new);
+    struct x64_image *first = last ? last->next : x64_images;
+    for (struct x64_image *new = first; new; new = new->next) protect(new);
+    if (image) objc(image);
+    for (struct x64_image *new = first; x64_image_added && new; new = new->next) x64_image_added(new);
+    --loading;
+    x64_loader_lock(0);
+    return image;
+}
+
+struct x64_image *x64_loaded(const char *name, struct x64_image *loader, int *there)
+{
+    x64_loader_lock(1);
+    struct x64_image *image = find_by_name(name);
+    char *path = image ? NULL : locate(name, loader);
+    if (path) image = find_loaded(path);
+    *there = image || path;
+    free(path);
     x64_loader_lock(0);
     return image;
 }
@@ -1082,6 +1096,8 @@ void x64_initialise(struct x64_image *image)
 {
     if (image->initialised) return;
     image->initialised = 1;
+    for (unsigned k = 0; k < 2; ++k)
+        if (supports[k]) x64_initialise(supports[k]);
     for (unsigned k = 0; k < image->nlibraries; ++k)
         if (image->library[k].image && !image->library[k].upward) x64_initialise(image->library[k].image);
     for (unsigned k = 0; k < image->nlibraries; ++k)
@@ -1151,8 +1167,7 @@ int x64_main(int argc, char **argv, char **envp)
     x64_signals_start();
     x64_replace(x64_functions);
     x64_replace(x64_objc_functions);
-    char *path = argv[0];
-    if (!x64_load(path, NULL)) {
+    if (!x64_load(argv[0], NULL, NULL)) {
         s32_error("%s", x64_load_error);
         return 66;
     }

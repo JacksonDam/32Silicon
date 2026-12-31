@@ -559,6 +559,17 @@ static int guarded(struct call *k, void (*how)(void *))
     return thrown;
 }
 
+/* A function pointer that the program gets: its own function, or one of the system's whose type is known from here. */
+static uint64_t function_in(uint64_t function, const struct x64_signature *how)
+{
+    uint64_t target = x64_entry_target((void *)function);
+    if (target || function < 4096 || !how || find(function) || x64_is_code(function)) return target ? target : function;
+    const struct x64_signature *named = x64_signature_of(function);
+    if (named) how = named;
+    remember((struct callee){.address = function, .kind = how->plain_out ? K_PLAIN : K_DESCRIBED, .how = how});
+    return function;
+}
+
 static void patch_callbacks(uint64_t structure, const struct x64_callbacks *list)
 {
     if (!structure) return;
@@ -673,6 +684,7 @@ static int call_described(struct x64_cpu *c, uint64_t function, const struct x64
             break;
         default:
             for (unsigned k = 0; k < s->back.count; ++k) memcpy((uint8_t *)c + s->back.move[k].to, (uint8_t *)&h + s->back.move[k].from, s->back.move[k].size);
+            if (s->back.count && s->back.move[0].kind == M_FUNCTION) c->r[X_RAX] = function_in(c->r[X_RAX], s->back.move[0].more);
         }
     }
     if (w.at != w.few) free(w.at);
@@ -833,7 +845,7 @@ void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *hos
             case M_LONG_DOUBLE: x64_to_long_double(*(const double *)from, to); break;
             case M_FUNCTION:
                 memcpy(&value, from, 8);
-                if (x64_entry_target((void *)value)) value = x64_entry_target((void *)value);
+                value = function_in(value, m->more);
                 memcpy(to, &value, 8);
                 break;
             case M_VA_LIST:
