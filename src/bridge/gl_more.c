@@ -801,6 +801,8 @@ CVReturn s32_cv_texture_create(CFAllocatorRef allocator, CVOpenGLTextureCacheRef
 {
     CVReturn r = CVOpenGLTextureCacheCreateTextureFromImage(allocator, cache, image, attributes, out);
     s32_gl_forget_textures();
+    /* CoreVideo crashes when a cache ends while another thread releases a texture from it */
+    if (!r && *out) CVBufferSetAttachment(*out, CFSTR("S32TextureCache"), cache, kCVAttachmentMode_ShouldNotPropagate);
 #ifdef S32_MGL
     if (r || !*out || CFGetTypeID(image) != CVPixelBufferGetTypeID()) return r;
     pthread_mutex_lock(&caches_lock);
