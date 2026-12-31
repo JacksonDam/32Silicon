@@ -42,12 +42,14 @@ build/arm64/32silicon "Some App.app"                          # runs the bundle'
 | `S32_JIT_DUMP=file` | Write every translated block, with its guest bytes, the offset of each guest instruction's code and its arm64 code in hex, to `file` |
 | `S32_FLAGS_ABI=0` | Keep the arithmetic flags live across calls and returns. By default they are taken as dead there, as compiled code leaves them (except across a call to the next instruction or to a `mov (%esp), reg; ret` thunk, which only read the program counter), so the flags of an instruction before a call or a return are not computed or stored; `call` or `ret` limits it to that side |
 | `S32_TRACE_CALLS=name,name` | Log every call into a bridged function whose name contains one of the texts, with its first five arguments, its caller and its result |
-| `S32_SWAP_INTERVAL=0` | Show frames without waiting for the display, whatever the program asks for (`1`: always wait) |
+| `S32_FRAME_LIMIT=60` | Show at most this many frames a second (1 to 1000, `0`: no limit), whatever the app's **Settings** say. It counts for OpenGL and DrawSprocket |
+| `S32_SWAP_INTERVAL=0` | Turn V-Sync off, whatever the program asks for and the app's **Settings** say (`1`: always on) |
 | `S32_BACKTRACE_AFTER=seconds`, `S32_BACKTRACE_COUNT=n` | Print every guest thread's registers and call stack after the given time, then once a second, n times |
 | `S32_SAMPLE_TRIGGER=file` | Print every guest thread's registers and call stack each time `file` appears (it is deleted); for looking inside a hung program |
 | `S32_OBJC_TRACE=1` | Log every Objective-C message that crosses between guest and host; `2` also logs messages the guest sends to its own classes |
 | `S32_PRESENT_STATS=seconds` | Print frames a second every given interval |
 | `S32_FRAME_LOG=file` | Write the time of every frame the program puts out, in nanoseconds of the Mac's uptime, one a line. Without V-Sync the display shows only some of them |
+| `S32_SHOWN_LOG=file` | Write when the display showed each frame of the Metal layer, on the same clock, and 0 for one it didn't show. macOS says it only for a window that can be seen |
 | `S32_TRACE_AT=seconds`, `S32_TRACE_FRAME=n`, `S32_TRACE_FRAME_COUNT=n` | Limit `S32_TRACE_CALLS` to the frames starting that many seconds after the first one is shown, or at frame n (default one frame) |
 | `S32_GL_PASS_TIMES=1` | In the traced frames, finish the GPU's work at every framebuffer change and print how long each pass took |
 | `S32_GL_GPU_TIMES=seconds` | Time each render pass (the draws and clears into one set of attachments) and each blit of the first presenting context on the GPU with `GL_TIME_ELAPSED` queries, and print every interval the average GPU time a frame spends in each, by position in the frame. The queries make Apple's GL slower (BioShock Infinite 65 → 50 fps) and leave out store/load and submission costs, so they rank passes rather than add up to the frame |

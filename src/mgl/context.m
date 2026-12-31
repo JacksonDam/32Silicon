@@ -761,6 +761,18 @@ static void commit_layer(void)
     if (!pthread_main_np()) [CATransaction flush];
 }
 
+/* S32_SHOWN_LOG: when the display showed each frame, 0 for one it left out */
+static void log_shown(id<CAMetalDrawable> drawable)
+{
+    static FILE *log;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *path = getenv("S32_SHOWN_LOG");
+        log = path && *path ? fopen(path, "w") : NULL;
+    });
+    if (log) [drawable addPresentedHandler:^(id<MTLDrawable> d) { fprintf(log, "%.0f\n", d.presentedTime * 1e9); }];
+}
+
 /* the newest frame that the GPU has finished; when that is on the screen already, the next one that it will finish */
 static int next_shown(struct mgl_presenter *p)
 {
@@ -816,6 +828,7 @@ static void presenter_run(void *opaque)
                 id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
                 [blit copyFromTexture:frame toTexture:t];
                 [blit endEncoding];
+                log_shown(drawable);
                 [cb presentDrawable:drawable];
                 [cb addCompletedHandler:^(id<MTLCommandBuffer> done) {
                     (void)done;
@@ -962,6 +975,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
             if (changed) commit_layer();
             if (drawable) {
                 mgl_present_texture(ctx, drawable.texture);
+                log_shown(drawable);
                 if (sync > 1) [mgl_command_buffer(ctx) presentDrawable:drawable afterMinimumDuration:sync / 1e6];
                 else [mgl_command_buffer(ctx) presentDrawable:drawable];
             }

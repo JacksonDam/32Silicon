@@ -7,6 +7,7 @@
 #include "iokit.h"
 #include "cf.h"
 #include "cgdisplay.h"
+#include "saved_settings.h"
 #include "screen_memory.h"
 #include "cocoa_display.h"
 #include "glcontext.h"
@@ -186,30 +187,6 @@ int s32_display_mapped(void)
 int s32_display_captured(void)
 {
     return captured;
-}
-
-/* An exported copy has its app's identifier behind a prefix; both have the same settings. */
-static NSString *settings_identifier(void)
-{
-    CFBundleRef bundle = CFBundleGetMainBundle();
-    NSString *name = bundle ? (NSString *)CFBundleGetIdentifier(bundle) : nil;
-    return [name hasPrefix:@"32silicon."] ? [name substringFromIndex:10] : name;
-}
-
-int s32_saved_setting(const char *name, int otherwise)
-{
-    const char *home = getenv("HOME");
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    NSDictionary *saved = home ? [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:
-        @"%s/Library/Application Support/32Silicon/Settings.plist", home]] : nil;
-    NSString *key = [NSString stringWithUTF8String:name], *game = settings_identifier();
-    NSDictionary *games = [saved objectForKey:@"Games"];
-    NSDictionary *own = game && [games isKindOfClass:[NSDictionary class]] ? [games objectForKey:game] : nil;
-    id value = [own isKindOfClass:[NSDictionary class]] ? [own objectForKey:key] : nil;
-    if (![value isKindOfClass:[NSNumber class]]) value = [saved objectForKey:key];
-    int on = [value isKindOfClass:[NSNumber class]] ? [value boolValue] : otherwise;
-    [pool release];
-    return on;
 }
 
 static int natural_size, sharp_pixels, stretched;

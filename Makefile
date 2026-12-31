@@ -17,7 +17,7 @@ SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c s
 	src/bridge/carbon_events.m src/bridge/carbon_windows.m src/bridge/carbon_menus.m src/bridge/carbon_menu_track.m src/bridge/carbon_menu_host.m src/bridge/carbon_help.m src/bridge/carbon_menu_extra.m src/bridge/carbon_menu_cocoa.m src/bridge/carbon_menu_drawn.m src/bridge/carbon_menu_defs.m src/bridge/carbon_displays.m src/bridge/carbon_hiobject.m src/bridge/carbon_wm.c src/bridge/carbon_drag_toolbar.m src/bridge/carbon_ui_misc.m \
 	src/bridge/carbon_collections.c src/bridge/carbon_ctl_qd.c src/bridge/carbon_controls.m src/bridge/carbon_control_draw.m src/bridge/carbon_control_events.m src/bridge/carbon_control_api.m src/bridge/carbon_control_kinds.m src/bridge/carbon_hiview.m src/bridge/carbon_control_text.m src/bridge/carbon_control_menu.m src/bridge/carbon_control_nib.m src/bridge/carbon_appearance.m src/bridge/carbon_control_views.m src/bridge/carbon_control_hiviews.m src/bridge/carbon_control_rest.m \
 	src/bridge/carbon_textedit.m src/bridge/carbon_dialogs.m src/bridge/carbon_lists.m src/bridge/carbon_tsm.m \
-	src/bridge/gl.c src/bridge/glprogram.c src/bridge/cgl.m src/bridge/cgdisplay.m src/bridge/screen_memory.m src/bridge/nsopengl.m src/bridge/cocoa_display.m \
+	src/bridge/gl.c src/bridge/glprogram.c src/bridge/cgl.m src/bridge/cgdisplay.m src/bridge/saved_settings.m src/bridge/frame_pace.c src/bridge/screen_memory.m src/bridge/nsopengl.m src/bridge/cocoa_display.m \
 	src/bridge/agl.m \
 	src/bridge/cgimage.c \
 	src/bridge/cf_core.c src/bridge/cf_string.c src/bridge/cf_collections.c src/bridge/cf_types.c \

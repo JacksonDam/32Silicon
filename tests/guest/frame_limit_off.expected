@@ -1,0 +1,6 @@
+NSOpenGLContext: more than 100 a second
+a slow frame now and then: more than 100 a second
+two contexts by turns: more than 100 a second
+CGL in full screen: more than 100 a second
+AGL in full screen: more than 100 a second
+DrawSprocket: more than 100 a second

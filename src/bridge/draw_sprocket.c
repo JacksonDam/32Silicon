@@ -4,6 +4,7 @@
 
 #include "bridge.h"
 #include "cgdisplay.h"
+#include "frame_pace.h"
 #include "qt_internal.h"
 #include "../cpu/cpu.h"
 #include "../gmem.h"
@@ -49,6 +50,7 @@ struct context {
     uint32_t used_width, used_height, back_depth, table;
     uint32_t window, back, shown;
     double swapped;
+    struct s32_pace pace;
     struct context *parent;
     int waiting;
 };
@@ -484,9 +486,11 @@ BRIDGE(b_DSpContext_SwapBuffers)
         R32(c, noErr);
         return;
     }
+    uint64_t period = s32_frame_limit() ? (uint64_t)(1e9 / s32_frame_limit()) : 0;
+    if (period) s32_pace_turn(&x->pace, period);
     if (x->shown) copy(x, x->back, x->shown);
     present(x, x->shown ? x->shown : x->back);
-    if (!(x->options & DONT_SYNC) && !s32_headless()) {
+    if ((s32_vsync() < 0 ? !(x->options & DONT_SYNC) : s32_vsync()) && !s32_headless()) {
         double now = (double)clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9, next = x->swapped + 1 / 60.0;
         if (next > now && next - now < 1 / 30.0) {
             s32_sleep((uint64_t)((next - now) * 1e9), NULL);
@@ -494,6 +498,7 @@ BRIDGE(b_DSpContext_SwapBuffers)
         }
         x->swapped = now;
     }
+    if (period) s32_pace_rest(&x->pace, period);
     R32(c, noErr);
 }
 

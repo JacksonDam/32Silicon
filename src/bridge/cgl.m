@@ -13,9 +13,11 @@
 #include "cgdisplay.h"
 #include "cfm.h"
 #include "cocoa_display.h"
+#include "frame_pace.h"
 #include "glcontext.h"
 #include "../record.h"
 #include "handles.h"
+#include "saved_settings.h"
 #include "surface_texture.h"
 #include "window.h"
 #include "window_surface.h"
@@ -242,10 +244,11 @@ struct cgl_ctx {
     int swap_interval, refresh; /* the refresh rate of its screen, 0 while unknown */
     uint32_t surface_id;
     GLint depth_bits, stencil_bits, samples; /* what its pixel format asks for */
+    struct s32_pace pace;
     struct cgl_ctx *next;
 };
 
-/* src/fixes/steady_frames.c: 60 frames a second on every display */
+/* src/fixes/steady_frames.c: 60 frames a second on every display, whatever the settings for the frame limit and V-Sync say */
 static int steady;
 
 int s32_cgl_steady_frames(void)
@@ -254,22 +257,25 @@ int s32_cgl_steady_frames(void)
     return steady = text && *text ? atoi(text) != 0 : s32_saved_setting("SteadyFramesDoom3Prey", 0);
 }
 
-/* How many refreshes of the display a steady frame stays, or 0 if 60 a second doesn't fit its rate */
-static int steady_refreshes(const struct cgl_ctx *ctx)
+static double frame_rate(void) { return steady ? 60 : s32_frame_limit(); }
+static int forced_sync(void) { return steady ? 1 : s32_vsync(); }
+
+/* How many refreshes of the display each frame stays, or 0 if that many frames a second don't fit its rate, which is a whole
+   number here: 59 also stands for 59.94 */
+static int refreshes(const struct cgl_ctx *ctx, double rate)
 {
     if (!ctx->refresh) return 1;
-    int n = (ctx->refresh + 30) / 60;
-    return n && abs(ctx->refresh - 60 * n) <= n ? n : 0;
+    int n = (int)lround(ctx->refresh / rate);
+    double over = n * rate - ctx->refresh;
+    return over >= 0 && over <= 1 ? n : 0;
 }
 
-/* Where 60 fits, the display keeps the time and this only stops a game whose window isn't shown, so it lets go a little early. */
-static void wait_for_turn(const struct cgl_ctx *ctx)
+/* Where the display keeps the time, the frames come a trace faster, so that never one is missing when it needs it. */
+static uint64_t frame_period(const struct cgl_ctx *ctx, int synced)
 {
-    static uint64_t due;
-    if (!steady) return;
-    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), next = due + (steady_refreshes(ctx) ? 16333333 : 16666667);
-    due = next > now ? next : now;
-    if (due > now) s32_sleep(due - now, NULL);
+    double rate = frame_rate();
+    if (!rate) return 0;
+    return (uint64_t)llround((synced && refreshes(ctx, rate) ? 0.9999e9 : 1e9) / rate);
 }
 
 #ifdef S32_MGL
@@ -956,17 +962,6 @@ void s32_cgl_set_backing_size(CGLContextObj host, int width, int height)
     ctx->want_size[1] = height;
     pthread_mutex_unlock(&lock);
     if (ctx->metal_surface) metal_push_surface(ctx);
-}
-
-/* S32_SWAP_INTERVAL: for measuring games that always wait for the display. */
-static int swap_interval(const struct cgl_ctx *ctx)
-{
-    static int forced = -2;
-    if (forced == -2) {
-        const char *text = getenv("S32_SWAP_INTERVAL");
-        forced = text && *text ? atoi(text) : -1;
-    }
-    return forced >= 0 ? forced : steady ? 1 : ctx->swap_interval;
 }
 
 void s32_cgl_set_swap_interval(CGLContextObj host, int interval)
@@ -1909,6 +1904,8 @@ static void follow_canvas(struct cgl_ctx *ctx)
     layout_fullscreen(ctx);
 }
 
+static int waits_for_display(const struct cgl_ctx *ctx) { return forced_sync() >= 0 ? forced_sync() : ctx->swap_interval != 0; }
+
 #ifdef S32_MGL
 static void follow_whole(struct cgl_ctx *ctx)
 {
@@ -1975,12 +1972,13 @@ static void present_mgl(struct cgl_ctx *ctx)
         }
     }
     if (ctx->kind == DRAWABLE_VIEW && ctx->metal_surface) {
-        int sw, sh, dw, dh, sync = swap_interval(ctx);
+        int sw, sh, dw, dh, sync = waits_for_display(ctx);
         id layer = nil;
         follow_whole(ctx);
         metal_surface(ctx, &sw, &sh, &dw, &dh, &layer);
         if (!layer) return;
-        if (sync) sync = steady && steady_refreshes(ctx) > 1 ? 16333 : 1;
+        int stays = sync && frame_rate() ? refreshes(ctx, frame_rate()) : 1;
+        if (sync) sync = stays > 1 ? (int)(stays * 980000.0 / ctx->refresh) : 1;
         else sync = ctx->covers_screen ? -1 : 0;
         s32_mgl_present_layer(ctx->mgl, layer, dw, dh, sync);
         [layer release];
@@ -1993,9 +1991,8 @@ static void present_mgl(struct cgl_ctx *ctx)
 }
 #endif
 
-static void present(struct cgl_ctx *ctx)
+static void show(struct cgl_ctx *ctx)
 {
-    wait_for_turn(ctx);
 #ifdef S32_MGL
     if (ctx->mgl) {
         present_mgl(ctx);
@@ -2093,12 +2090,20 @@ static void present(struct cgl_ctx *ctx)
             copy_out(ctx, ctx->vdf.offscreen_left);
         });
     } else {
-        GLint waits = 1;
-        if (steady && !CGLGetParameter(ctx->host, kCGLCPSwapInterval, &waits) && !waits)
-            CGLSetParameter(ctx->host, kCGLCPSwapInterval, (const GLint[]){1});
+        GLint waits, sync = forced_sync();
+        if (sync >= 0 && !CGLGetParameter(ctx->host, kCGLCPSwapInterval, &waits) && waits != sync)
+            CGLSetParameter(ctx->host, kCGLCPSwapInterval, &sync);
         CGLFlushDrawable(ctx->host);
         if (scaled) with_current(ctx, ^{ s32_gl_present_scaled_done(guest); });
     }
+}
+
+static void present(struct cgl_ctx *ctx)
+{
+    uint64_t period = frame_period(ctx, waits_for_display(ctx));
+    if (period) s32_pace_turn(&ctx->pace, period);
+    show(ctx);
+    if (period) s32_pace_rest(&ctx->pace, period);
 }
 
 void s32_cgl_flush(struct cgl_ctx *ctx)
@@ -2155,6 +2160,7 @@ static void destroy_record(struct cgl_ctx *ctx)
     if (ctx->pf) s32_cgl_pf_release(ctx->pf);
     pthread_mutex_destroy(&ctx->lock.mutex);
     pthread_cond_destroy(&ctx->lock.opened);
+    s32_pace_end(&ctx->pace);
     free(ctx);
 }
 
