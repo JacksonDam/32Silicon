@@ -191,6 +191,21 @@ void ctl_port_text(uint32_t port, int16_t *font, int16_t *face, int16_t *size, i
     if (mode) *mode = rec ? (int16_t)gr16(rec + P_TXMODE) : 0;
 }
 
+enum { TEXT_GRAYISH = 49 };
+
+/* The foreground colour, halfway to the background in the grayishTextOr mode */
+void ctl_port_text_rgb(uint32_t port, double rgb[3])
+{
+    uint32_t rec = qd_rec(port);
+    uint16_t fore[3] = {0, 0, 0}, back[3] = {0xffff, 0xffff, 0xffff};
+    if (rec) {
+        qd_port_fg_rgb(rec, fore);
+        qd_port_bk_rgb(rec, back);
+    }
+    int grey = rec && gr16(rec + P_TXMODE) == TEXT_GRAYISH;
+    for (int k = 0; k < 3; ++k) rgb[k] = (grey ? (fore[k] + back[k]) / 2.0 : fore[k]) / 65535.0;
+}
+
 void ctl_port_set_text(uint32_t port, int16_t font, int16_t face, int16_t size, int16_t mode)
 {
     uint32_t rec = qd_rec(port);

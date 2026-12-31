@@ -31,6 +31,7 @@ void ctl_port_bk(uint32_t port, uint16_t out[3]);
 void ctl_port_set_fg(uint32_t port, const uint16_t rgb[3]);
 void ctl_port_set_bk(uint32_t port, const uint16_t rgb[3]);
 void ctl_port_text(uint32_t port, int16_t *font, int16_t *face, int16_t *size, int16_t *mode);
+void ctl_port_text_rgb(uint32_t port, double rgb[3]);
 void ctl_port_set_text(uint32_t port, int16_t font, int16_t face, int16_t size, int16_t mode);
 void ctl_port_normalize(uint32_t port);
 uint32_t ctl_current_port(void);
