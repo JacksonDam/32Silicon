@@ -89,10 +89,12 @@ struct ctimer {
     int idle, idling, interrupted;
     double delay, interval;
     CFRunLoopTimerRef timer;
-    struct ctimer *next_idle;
+    struct ctimer *next_idle, *next;
 };
 
 static struct ctimer *idle_timers;
+static struct ctimer *timers;
+static pthread_mutex_t timers_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ctarget *targets;
 static uint32_t app_target, dispatcher_target, focus_target_ref;
 struct evloop {
@@ -3545,6 +3547,19 @@ static CFAbsoluteTime fire_date(double delay)
     return delay < 0 ? CFAbsoluteTimeGetCurrent() + 1e10 : CFAbsoluteTimeGetCurrent() + delay;
 }
 
+/* A program may remove a timer again that is gone: Scrabble does so four times a second, after a second change to or from full
+   screen. The handle can be something else's by then. */
+static struct ctimer *timer_for(uint32_t ref, int take)
+{
+    pthread_mutex_lock(&timers_lock);
+    struct ctimer **k = &timers;
+    while (*k && (*k)->ref != ref) k = &(*k)->next;
+    struct ctimer *t = *k;
+    if (t && take) *k = t->next;
+    pthread_mutex_unlock(&timers_lock);
+    return t;
+}
+
 static void install_timer(struct gcall *c, uint32_t loop, double delay, double interval, uint32_t proc, uint32_t user, uint32_t out,
                           int idle)
 {
@@ -3561,6 +3576,10 @@ static void install_timer(struct gcall *c, uint32_t loop, double delay, double i
     t->ref = handle_for_opaque(t);
     CFRunLoopTimerContext context = {0, t, NULL, NULL, NULL};
     t->timer = CFRunLoopTimerCreate(NULL, fire_date(delay), interval > 0 ? interval : 1e10, 0, 0, timer_fired, &context);
+    pthread_mutex_lock(&timers_lock);
+    t->next = timers;
+    timers = t;
+    pthread_mutex_unlock(&timers_lock);
     CFRunLoopRef on = copy_run_loop(idle ? 0 : loop);
     CFRunLoopAddTimer(on, t->timer, kCFRunLoopCommonModes);
     CFRelease(on);
@@ -3581,7 +3600,7 @@ BRIDGE(b_InstallEventLoopIdleTimer)
 
 BRIDGE(b_RemoveEventLoopTimer)
 {
-    struct ctimer *t = handle_host(A(c, 0));
+    struct ctimer *t = timer_for(A(c, 0), 1);
     if (!t) {
         R32(c, (uint32_t)paramErr);
         return;
@@ -3600,7 +3619,7 @@ BRIDGE(b_RemoveEventLoopTimer)
 
 BRIDGE(b_SetEventLoopTimerNextFireTime)
 {
-    struct ctimer *t = handle_host(A(c, 0));
+    struct ctimer *t = timer_for(A(c, 0), 0);
     if (!t) {
         R32(c, (uint32_t)paramErr);
         return;
