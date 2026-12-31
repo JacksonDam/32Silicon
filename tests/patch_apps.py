@@ -645,6 +645,24 @@ def check_nameless(shop):
     print('app without a program name passed')
 
 
+def check_capitals(shop):
+    """Info.plist says Enigma and the file is called enigma, or nothing names it and the app is Pingus.app"""
+    program = shop.build('capitals', 'int puts(const char *);\nint main(void) { return puts("started") < 0; }\n')
+    for name, named in (('Enigma', True), ('Pingus', False)):
+        contents = shop.app(name, program)
+        (contents / 'MacOS/Game').rename(contents / 'MacOS' / name.lower())
+        plist(contents / 'Info.plist', CFBundleIdentifier='example.s32.' + name, CFBundlePackageType='APPL', CFBundleName=name,
+              **({'CFBundleExecutable': name} if named else {}))
+        exported = shop.root / f'Exported {name}.app'
+        shop.run(TOOL, '--export', contents.parent, exported)
+        shop.run(TOOL, '--patch', contents.parent)
+        for path in (exported / 'Contents/MacOS' / exported.stem, contents / 'MacOS' / name):
+            if (said := shop.run(path)) != 'started\n':
+                raise SystemExit(f'{path} said {said!r}')
+        shutil.rmtree(exported)
+    print('program names in other capitals passed')
+
+
 ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
 #include <signal.h>
@@ -1373,7 +1391,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_capitals, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

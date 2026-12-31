@@ -157,8 +157,12 @@ enum Guest {
     static func programs(in bundle: URL, besides executable: URL) -> [(name: String, info: MachOInfo)] {
         let macOS = bundle.appendingPathComponent("Contents/MacOS")
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: macOS.path)) ?? []).sorted()
+        func number(_ file: URL) -> Int? {
+            (try? FileManager.default.attributesOfItem(atPath: file.resolvingSymlinksInPath().path))?[.systemFileNumber] as? Int
+        }
+        let main = number(executable)
         return names.compactMap { name in
-            guard name != executable.lastPathComponent, let info = MachOFile.inspect(macOS.appendingPathComponent(name)),
+            guard name != executable.lastPathComponent, main == nil || number(macOS.appendingPathComponent(name)) != main, let info = MachOFile.inspect(macOS.appendingPathComponent(name)),
                   info.isProgram else { return nil }
             return (name, info)
         }
