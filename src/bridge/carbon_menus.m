@@ -1874,6 +1874,26 @@ struct mitem *menu_insert_text(struct menu *m, int after, CFStringRef text)
     return it;
 }
 
+void menu_set_item_text(struct menu *m, struct mitem *it, CFStringRef text)
+{
+    if (it->text && CFEqual(it->text, text)) return;
+    take_text(it, CFStringCreateCopy(NULL, text));
+    it->pstring = 0;
+    menu_item_changed(m, it);
+}
+
+/* Moves the item up to `to`, with all that was set on it. */
+void menu_raise_item(struct menu *m, int from, int to)
+{
+    if (to < 1 || from <= to || from > m->nitems) return;
+    struct mitem it = m->items[from - 1];
+    memmove(m->items + to, m->items + to - 1, (size_t)(from - to) * sizeof(it));
+    m->items[to - 1] = it;
+    m->size_invalid = 1;
+    menu_session_note_change(m, NULL);
+    structure_changed(m);
+}
+
 void menu_delete_id(int16_t id) { delete_menu(id); }
 
 void menu_delete_item(struct menu *m, int index)
