@@ -67,6 +67,7 @@ int16_t s32_bundle_resources_open(CFBundleRef bundle, int16_t *localized);
 CFURLRef cf_copy_system_file_url(CFURLRef url);
 CFURLRef cf_copy_new_file_url(CFURLRef url);
 CFStringRef cf_copy_file_system_path(CFURLRef url, CFURLPathStyle style);
+CFStringRef cf_shown_path(CFStringRef path);
 CFStringRef cf_current_application(void);
 
 CFPropertyListRef s32_prefs_copy_app_value(CFStringRef key, CFStringRef application);

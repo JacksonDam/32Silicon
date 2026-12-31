@@ -20,10 +20,27 @@ static void *obj(struct gcall *c, unsigned i)
     return (void *)(uintptr_t)o;
 }
 
+/* The same URL by the link that launch.c made for an exported app's folder */
+static CFURLRef shown_url(CFURLRef url)
+{
+    char path[PATH_MAX], shown[PATH_MAX];
+    if (!url || !getenv("S32_SHOWN_FOLDER") || CFURLGetBaseURL(url) || !CFStringHasPrefix(CFURLGetString(url), CFSTR("file:")) ||
+        !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)))
+        return url;
+    strlcpy(shown, path, sizeof(shown));
+    s32_show_folder(shown, sizeof(shown));
+    if (!strcmp(shown, path)) return url;
+    CFURLRef made = CFURLCreateFromFileSystemRepresentation(CFGetAllocator(url), (const UInt8 *)shown, (CFIndex)strlen(shown),
+                                                            CFURLHasDirectoryPath(url));
+    if (made) CFRelease(url);
+    return made ? made : url;
+}
+
 /* Until 10.9 a file URL made from a path named the host: file://localhost/tmp. */
 CFURLRef cf_path_url(CFURLRef url)
 {
     if (!url) return NULL;
+    url = shown_url(url);
     CFStringRef text = CFURLGetString(url);
     CFURLRef base = CFURLGetBaseURL(url), local = NULL;
     if (base) {
@@ -54,6 +71,17 @@ CFArrayRef cf_path_urls(CFArrayRef urls)
     return local;
 }
 
+CFStringRef cf_shown_path(CFStringRef path)
+{
+    char real[PATH_MAX], shown[PATH_MAX];
+    if (!path || !getenv("S32_SHOWN_FOLDER") || !CFStringGetFileSystemRepresentation(path, real, sizeof(real))) return path;
+    strlcpy(shown, real, sizeof(shown));
+    s32_show_folder(shown, sizeof(shown));
+    if (!strcmp(shown, real)) return path;
+    CFRelease(path);
+    return CFStringCreateWithFileSystemRepresentation(NULL, shown);
+}
+
 /* An HFS path names what a link points to, so it would lose the link that launch.c made for an exported app's folder, and get
    longer than the 255 characters that old programs have room for. */
 CFStringRef cf_copy_file_system_path(CFURLRef url, CFURLPathStyle style)
@@ -61,7 +89,8 @@ CFStringRef cf_copy_file_system_path(CFURLRef url, CFURLPathStyle style)
     const char *shown = getenv("S32_SHOWN_FOLDER"), *name = shown ? strrchr(shown, '/') : NULL;
     char path[PATH_MAX];
     size_t length = shown ? strlen(shown) : 0;
-    if (style != kCFURLHFSPathStyle || !name || name == shown || CFURLGetBaseURL(url) ||
+    if (style == kCFURLPOSIXPathStyle) return cf_shown_path(CFURLCopyFileSystemPath(url, style));
+    if (style != kCFURLHFSPathStyle || !name || name == shown ||
         !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)))
         return CFURLCopyFileSystemPath(url, style);
     s32_show_folder(path, sizeof(path));
@@ -208,7 +237,9 @@ BRIDGE(b_CFURLGetFileSystemRepresentation)
 {
     CFURLRef u = obj(c, 0);
     int32_t size = (int32_t)A(c, 3);
-    RBOOL(c, u && A(c, 2) && size > 0 && CFURLGetFileSystemRepresentation(u, (Boolean)A(c, 1), AP(c, 2), size));
+    int ok = u && A(c, 2) && size > 0 && CFURLGetFileSystemRepresentation(u, (Boolean)A(c, 1), AP(c, 2), size);
+    if (ok) s32_show_folder(AP(c, 2), (size_t)size);
+    RBOOL(c, ok);
 }
 
 #define URL_GETTER(name, call) \
@@ -486,11 +517,36 @@ BRIDGE(b_CFURLCopyResourcePropertyForKey)
     CFTypeRef value = NULL;
     CFErrorRef error = NULL;
     Boolean ok = u && key && CFURLCopyResourcePropertyForKey(u, key, &value, &error);
+    if (ok && value && CFGetTypeID(value) == CFURLGetTypeID()) value = cf_path_url(value);
     if (A(c, 2)) gw32(A(c, 2), s32_cf_to_guest(value));
     else if (value) CFRelease(value);
     if (A(c, 3)) gw32(A(c, 3), s32_cf_to_guest(error));
     else if (error) CFRelease(error);
     RBOOL(c, ok);
+}
+
+/* These two find out where a file is, and so what a link names. */
+BRIDGE(b_CFURLCreateFilePathURL)
+{
+    CFURLRef u = obj(c, 1);
+    CFErrorRef error = NULL;
+    CFURLRef made = u ? cf_path_url(CFURLCreateFilePathURL(ALLOC(0), u, &error)) : NULL;
+    if (A(c, 2)) gw32(A(c, 2), s32_cf_to_guest(error));
+    else if (error) CFRelease(error);
+    RGIVE(c, made);
+}
+
+BRIDGE(b_CFURLCreateByResolvingBookmarkData)
+{
+    CFDataRef bookmark = obj(c, 1);
+    CFErrorRef error = NULL;
+    Boolean stale = false;
+    CFURLRef made = bookmark ? cf_path_url(CFURLCreateByResolvingBookmarkData(ALLOC(0), bookmark, A(c, 2), CFA(c, 3), CFA(c, 4), &stale, &error))
+                             : NULL;
+    if (A(c, 5)) gw8(A(c, 5), stale);
+    if (A(c, 6)) gw32(A(c, 6), s32_cf_to_guest(error));
+    else if (error) CFRelease(error);
+    RGIVE(c, made);
 }
 
 static CFStringRef user_name(int full)
@@ -590,6 +646,8 @@ static const struct bridge_def defs[] = {
     BFN("_CFURLCreatePropertyFromResource", b_CFURLCreatePropertyFromResource),
     BFN("_CFURLResourceIsReachable", b_CFURLResourceIsReachable),
     BFN("_CFURLCopyResourcePropertyForKey", b_CFURLCopyResourcePropertyForKey),
+    BFN("_CFURLCreateFilePathURL", b_CFURLCreateFilePathURL),
+    BFN("_CFURLCreateByResolvingBookmarkData", b_CFURLCreateByResolvingBookmarkData),
     BFN("_CFCopyHomeDirectoryURL", b_CFCopyHomeDirectoryURL),
     BFN("_CFCopyHomeDirectoryURLForUser", b_CFCopyHomeDirectoryURLForUser),
     BFN("_CFCopyUserName", b_CFCopyUserName),

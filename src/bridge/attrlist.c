@@ -138,10 +138,18 @@ static int repack_one(struct packer *p, uint32_t *cursor, const struct attr *a)
         memcpy(&length, v + 4, 4);
         int64_t data = (int64_t)*cursor + offset;
         if (data < 0 || data + length > p->in_length) length = 0;
+        const uint8_t *value = p->in + data;
+        char path[PATH_MAX];
+        if (p->to_guest && a->bit == ATTR_CMN_FULLPATH && length && strnlen((const char *)value, length) < length) {
+            strlcpy(path, (const char *)value, sizeof(path));
+            s32_show_folder(path, sizeof(path));
+            value = (const uint8_t *)path;
+            length = (uint32_t)strlen(path) + 1;
+        }
         int32_t new_offset = (int32_t)(p->variable - p->fixed);
         put(p, p->fixed, &new_offset, 4);
         put(p, p->fixed + 4, &length, 4);
-        if (length) put(p, p->variable, p->in + data, length);
+        if (length) put(p, p->variable, value, length);
         p->variable += align4(length);
     } else {
         put(p, p->fixed, v, out_size);

@@ -5539,6 +5539,8 @@ BRIDGE(b_CPSSetFrontProcess)
 
 BRIDGE(b_ExitToShell) { bridge_guest_exit_from(0, c->ret); }
 
+NSURL *s32_own_application(NSString *identifier, NSString *name);
+
 static OSStatus give_application(NSURL *app, uint32_t ref, uint32_t url)
 {
     if (!app) return kLSApplicationNotFoundErr;
@@ -5558,8 +5560,8 @@ BRIDGE(b_LSFindApplicationForInfo)
 {
     NSString *bundle = (NSString *)s32_cf_from_guest(A(c, 1));
     NSString *name = (NSString *)s32_cf_from_guest(A(c, 2));
-    NSURL *app = nil;
-    if (bundle) app = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:bundle];
+    NSURL *app = s32_own_application(bundle, name);
+    if (!app && bundle) app = [[NSWorkspace sharedWorkspace] URLForApplicationWithBundleIdentifier:bundle];
     if (!app && [name length]) {
         NSString *file = [[name pathExtension] length] ? name : [name stringByAppendingPathExtension:@"app"];
         NSArray *folders = @[ @"/Applications", @"/System/Applications", [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"] ];

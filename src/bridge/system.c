@@ -357,7 +357,12 @@ BRIDGE(b_dyld_get_image_vmaddr_slide)
 uint32_t s32_guest_image_name(struct gimage *image)
 {
     if (!image) return 0;
-    if (!image->guest_path) image->guest_path = gstrdup(image->path);
+    if (!image->guest_path) {
+        char path[PATH_MAX];
+        strlcpy(path, image->path, sizeof(path));
+        s32_show_folder(path, sizeof(path));
+        image->guest_path = gstrdup(path);
+    }
     return image->guest_path;
 }
 
@@ -1847,6 +1852,9 @@ BRIDGE(b_fcntl)
     switch (cmd) {
     case F_GETPATH:
     case F_GETPATH_NOFIRMLINK:
+        r = fcntl(fd, cmd, AP(c, 2));
+        if (r >= 0) s32_show_folder(AP(c, 2), PATH_MAX);
+        break;
     case F_GETLK:
     case F_SETLK:
     case F_SETLKW:

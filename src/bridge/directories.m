@@ -5,6 +5,7 @@
 
 #include "bridge.h"
 #include "cf.h"
+#include "objc_internal.h"
 #include "shown_folder.h"
 
 #include <string.h>
@@ -305,6 +306,8 @@ static S32DirectoryEnumerator *url_enumerator(NSURL *url, NSArray *keys, NSDirec
 }
 @end
 
+NSString *objc_shown_path(NSString *path) { return [(NSString *)cf_shown_path((CFStringRef)[path retain]) autorelease]; }
+
 static NSString *shown_path(NSString *path)
 {
     if (!getenv("S32_SHOWN_FOLDER") || ![path length]) return path;
@@ -320,6 +323,23 @@ static NSString *shown_path(NSString *path)
 
 @implementation NSString (S32Shown)
 - (NSString *)s32_stringByResolvingSymlinksInPath { return shown_path([self stringByResolvingSymlinksInPath]); }
+
+/* A path with .. in it comes back without links, and one in /private without that. */
+- (NSString *)s32_stringByStandardizingPath
+{
+    NSString *path = objc_shown_path([self stringByStandardizingPath]);
+    const char *shown = getenv("S32_SHOWN_FOLDER");
+    if (!shown || strncmp(shown, "/private/", 9) || ![path hasPrefix:@(shown + 8)]) return path;
+    return [@"/private" stringByAppendingString:path];
+}
+@end
+
+@implementation NSFileManager (S32Shown)
+- (NSString *)s32_currentDirectoryPath { return objc_shown_path([self currentDirectoryPath]); }
+@end
+
+@implementation NSTask (S32Shown)
+- (NSString *)s32_currentDirectoryPath { return objc_shown_path([self currentDirectoryPath]); }
 @end
 
 @interface NSURL (S32Shown)

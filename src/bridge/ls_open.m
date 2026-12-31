@@ -4,6 +4,7 @@
 #include "cf.h"
 #include "cfm.h"
 #include "handles.h"
+#include "objc.h"
 #include "window.h"
 #include "../cpu/cpu.h"
 #include "../loader/loader.h"
@@ -341,6 +342,72 @@ static BOOL open_quietly(NSURL *app, NSURL *item, int by_url)
     }
     if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError userInfo:nil];
     return nil;
+}
+@end
+
+/* To macOS an exported app is the one around the program, with another identifier. The program knows only itself. */
+NSURL *s32_own_application(NSString *identifier, NSString *name)
+{
+    const char *path = s32_guest_bundle_path();
+    if (!path) return nil;
+    NSURL *url = [NSURL fileURLWithPath:[NSString stringWithUTF8String:path] isDirectory:YES];
+    NSString *file = [url lastPathComponent];
+    if ([identifier length] ? [identifier isEqualToString:[[NSBundle mainBundle] bundleIdentifier]]
+                            : [name length] && ([name isEqualToString:file] || [name isEqualToString:[file stringByDeletingPathExtension]]))
+        return url;
+    return nil;
+}
+
+static NSDictionary *known_application(NSDictionary *application)
+{
+    const char *path = s32_guest_bundle_path();
+    if (!path || [[application objectForKey:@"NSApplicationProcessIdentifier"] intValue] != getpid()) return application;
+    NSMutableDictionary *known = [[application mutableCopy] autorelease];
+    [known setObject:[NSString stringWithUTF8String:path] forKey:@"NSApplicationPath"];
+    NSString *identifier = [[NSBundle mainBundle] bundleIdentifier];
+    if (identifier) [known setObject:identifier forKey:@"NSApplicationBundleIdentifier"];
+    return known;
+}
+
+@implementation NSWorkspace (S32Known)
+- (NSArray *)s32_launchedApplications
+{
+    NSMutableArray *known = [NSMutableArray array];
+    for (NSDictionary *application in [self launchedApplications]) [known addObject:known_application(application)];
+    return known;
+}
+- (NSDictionary *)s32_activeApplication { return known_application([self activeApplication]); }
+- (NSURL *)s32_URLForApplicationWithBundleIdentifier:(NSString *)identifier
+{
+    return s32_own_application(identifier, nil) ?: [self URLForApplicationWithBundleIdentifier:identifier];
+}
+- (NSString *)s32_absolutePathForAppBundleWithIdentifier:(NSString *)identifier
+{
+    return [s32_own_application(identifier, nil) path] ?: [self absolutePathForAppBundleWithIdentifier:identifier];
+}
+- (NSString *)s32_fullPathForApplication:(NSString *)name
+{
+    return [s32_own_application(nil, name) path] ?: [self fullPathForApplication:name];
+}
+@end
+
+@implementation NSRunningApplication (S32Known)
+- (NSBundle *)s32_ownBundle { return s32_guest_bundle_path() && [self processIdentifier] == getpid() ? [NSBundle mainBundle] : nil; }
+- (NSURL *)s32_bundleURL
+{
+    NSBundle *own = [self s32_ownBundle];
+    return own ? s32_own_application([own bundleIdentifier], [[own bundlePath] lastPathComponent]) : [self bundleURL];
+}
+- (NSURL *)s32_executableURL
+{
+    return [self s32_ownBundle] ? [NSURL fileURLWithPath:[NSString stringWithUTF8String:loader_process.executable_path]] : [self executableURL];
+}
+- (NSString *)s32_bundleIdentifier { return [[self s32_ownBundle] bundleIdentifier] ?: [self bundleIdentifier]; }
+
++ (NSArray *)s32_runningApplicationsWithBundleIdentifier:(NSString *)identifier
+{
+    NSString *known = s32_own_application(identifier, nil) ? [[self currentApplication] bundleIdentifier] : nil;
+    return [self runningApplicationsWithBundleIdentifier:known ?: identifier];
 }
 @end
 

@@ -107,6 +107,10 @@ extern struct s32_rlock objc_lock;
 void objc_runtime_register(void);
 void objc_msg_register(void);
 void objc_foundation_register(void);
+#ifdef __OBJC__
+@class NSString;
+NSString *objc_shown_path(NSString *path);
+#endif
 
 struct gclass *gclass_at(uint32_t address);
 struct gclass *gclass_named(const char *name);

@@ -3,6 +3,7 @@
 #include "carbon_files.h"
 #include "cf.h"
 #include "cfm.h"
+#include "shown_folder.h"
 #include "../log.h"
 
 #include <limits.h>
@@ -272,10 +273,22 @@ static void stream_callback(ConstFSEventStreamRef ref, void *info, size_t n, voi
     uint32_t block = gcalloc(n ? n : 1, 4 + 4 + 8);
     uint32_t gpaths = block, gflags = block + 4 * (uint32_t)n, gids = gflags + 4 * (uint32_t)n;
     uint32_t path_list = 0;
+    CFMutableArrayRef shown = NULL;
     if (s->cf_types) {
-        path_list = s32_cf_to_guest(paths);
+        shown = CFArrayCreateMutableCopy(NULL, 0, paths);
+        for (CFIndex k = 0; k < CFArrayGetCount(shown); ++k) {
+            CFStringRef path = cf_shown_path(CFRetain(CFArrayGetValueAtIndex(shown, k)));
+            CFArraySetValueAtIndex(shown, k, path);
+            CFRelease(path);
+        }
+        path_list = s32_cf_to_guest(shown);
     } else {
-        for (size_t k = 0; k < n; ++k) gw32(gpaths + 4 * (uint32_t)k, gstrdup(((char **)paths)[k]));
+        for (size_t k = 0; k < n; ++k) {
+            char path[PATH_MAX];
+            strlcpy(path, ((char **)paths)[k], sizeof(path));
+            s32_show_folder(path, sizeof(path));
+            gw32(gpaths + 4 * (uint32_t)k, gstrdup(path));
+        }
         path_list = gpaths;
     }
     for (size_t k = 0; k < n; ++k) {
@@ -284,7 +297,8 @@ static void stream_callback(ConstFSEventStreamRef ref, void *info, size_t n, voi
     }
     const uint32_t args[] = {handle_for_opaque(ref), s->context[1], (uint32_t)n, path_list, gflags, gids};
     cpu_call(s->callback, args, 6);
-    if (!s->cf_types)
+    if (shown) CFRelease(shown);
+    else
         for (size_t k = 0; k < n; ++k) gfree(gr32(gpaths + 4 * (uint32_t)k));
     gfree(block);
 }

@@ -3,8 +3,10 @@
 #include "bridge.h"
 #include "cf.h"
 #include "handles.h"
+#include "objc.h"
 #include "qt_internal.h"
 #include "../cpu/cpu.h"
+#include "../loader/loader.h"
 #include "../log.h"
 
 #include <dispatch/dispatch.h>
@@ -412,6 +414,21 @@ BRIDGE(b_ProcessInformationCopyDictionary)
     ProcessSerialNumber me;
     if (!is_self(A(c, 0)) || host_GetCurrentProcess(&me)) FAIL(c, 0);
     CFDictionaryRef d = host_ProcessInformationCopyDictionary(&me, A(c, 1));
+    CFBundleRef bundle = cf_main_bundle();
+    CFURLRef url = d && bundle && s32_guest_bundle_path() ? CFBundleCopyBundleURL(bundle) : NULL;
+    if (url) {
+        CFMutableDictionaryRef known = CFDictionaryCreateMutableCopy(NULL, 0, d);
+        CFStringRef path = cf_copy_file_system_path(url, kCFURLPOSIXPathStyle), identifier = CFBundleGetIdentifier(bundle);
+        CFStringRef program = CFStringCreateWithFileSystemRepresentation(NULL, loader_process.executable_path);
+        if (path) CFDictionaryReplaceValue(known, CFSTR("BundlePath"), path);
+        if (program) CFDictionaryReplaceValue(known, kCFBundleExecutableKey, program);
+        if (identifier) CFDictionaryReplaceValue(known, kCFBundleIdentifierKey, identifier);
+        if (path) CFRelease(path);
+        if (program) CFRelease(program);
+        CFRelease(url);
+        CFRelease(d);
+        d = known;
+    }
     R32(c, d ? cf_give(d) : 0);
 }
 

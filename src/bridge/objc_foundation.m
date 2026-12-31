@@ -171,7 +171,7 @@ static NSArray *path_urls(NSArray *urls)
     - (NSString *)s32_##name \
     { \
         CFURLRef bare = cf_url_without_parameters((CFURLRef)self, NULL); \
-        return bare ? [[(NSURL *)bare autorelease] name] : [self name]; \
+        return objc_shown_path(bare ? [[(NSURL *)bare autorelease] name] : [self name]); \
     }
 URL_PATH_PART(path)
 URL_PATH_PART(relativePath)
@@ -202,9 +202,77 @@ URL_PATH_PART(pathExtension)
 {
     return [self s32_changePath:^(NSURL *url) { return [url URLByDeletingPathExtension]; }];
 }
+
+- (NSURL *)s32_URLByStandardizingPath { return path_url([self URLByStandardizingPath]); }
+- (NSURL *)s32_filePathURL { return path_url([self filePathURL]); }
+
+- (BOOL)s32_getResourceValue:(out id *)value forKey:(NSString *)key error:(out NSError **)error
+{
+    BOOL found = [self getResourceValue:value forKey:key error:error];
+    if (found && value && [*value isKindOfClass:[NSURL class]]) *value = path_url(*value);
+    return found;
+}
+
++ (id)s32_URLByResolvingBookmarkData:(NSData *)bookmark
+                             options:(NSURLBookmarkResolutionOptions)options
+                       relativeToURL:(NSURL *)base
+                 bookmarkDataIsStale:(BOOL *)stale
+                               error:(NSError **)error
+{
+    return path_url([self URLByResolvingBookmarkData:bookmark options:options relativeToURL:base bookmarkDataIsStale:stale error:error]);
+}
+
+- (id)s32_initByResolvingBookmarkData:(NSData *)bookmark
+                              options:(NSURLBookmarkResolutionOptions)options
+                        relativeToURL:(NSURL *)base
+                  bookmarkDataIsStale:(BOOL *)stale
+                                error:(NSError **)error
+{
+    return (id)cf_path_url((CFURLRef)[self initByResolvingBookmarkData:bookmark options:options relativeToURL:base bookmarkDataIsStale:stale error:error]);
+}
 @end
 
 @implementation NSBundle (S32Path)
+#define BUNDLE_PATH(name) \
+    - (NSString *)s32_##name \
+    { \
+        return objc_shown_path([self name]); \
+    }
+BUNDLE_PATH(bundlePath)
+BUNDLE_PATH(resourcePath)
+BUNDLE_PATH(executablePath)
+BUNDLE_PATH(privateFrameworksPath)
+BUNDLE_PATH(sharedFrameworksPath)
+BUNDLE_PATH(sharedSupportPath)
+BUNDLE_PATH(builtInPlugInsPath)
+
+- (NSString *)s32_pathForAuxiliaryExecutable:(NSString *)name { return objc_shown_path([self pathForAuxiliaryExecutable:name]); }
+- (NSString *)s32_pathForImageResource:(NSString *)name { return objc_shown_path([self pathForImageResource:name]); }
+- (NSString *)s32_pathForSoundResource:(NSString *)name { return objc_shown_path([self pathForSoundResource:name]); }
+
+- (NSString *)s32_pathForResource:(NSString *)name ofType:(NSString *)type
+{
+    return objc_shown_path([self pathForResource:name ofType:type]);
+}
+
++ (NSString *)s32_pathForResource:(NSString *)name ofType:(NSString *)type inDirectory:(NSString *)folder
+{
+    return objc_shown_path([self pathForResource:name ofType:type inDirectory:folder]);
+}
+
+- (NSString *)s32_pathForResource:(NSString *)name ofType:(NSString *)type inDirectory:(NSString *)folder
+{
+    return objc_shown_path([self pathForResource:name ofType:type inDirectory:folder]);
+}
+
+- (NSString *)s32_pathForResource:(NSString *)name
+                           ofType:(NSString *)type
+                      inDirectory:(NSString *)folder
+                  forLocalization:(NSString *)localization
+{
+    return objc_shown_path([self pathForResource:name ofType:type inDirectory:folder forLocalization:localization]);
+}
+
 #define BUNDLE_URL(name) \
     - (NSURL *)s32_##name \
     { \
@@ -2002,7 +2070,7 @@ static NSBundle *bundle_for_class(id self, SEL _cmd, Class cls)
     if (!g || !g->image || !g->image->path)
         return ((NSBundle * (*)(id, SEL, Class)) original_bundle_for_class)(self, _cmd, cls);
     NSBundle *main = [NSBundle mainBundle];
-    NSString *path = enclosing_bundle(g->image->path);
+    NSString *path = objc_shown_path(enclosing_bundle(g->image->path));
     if (!path || [[path stringByStandardizingPath] isEqualToString:[[main bundlePath] stringByStandardizingPath]])
         return main;
     NSBundle *bundle = [NSBundle bundleWithPath:path];

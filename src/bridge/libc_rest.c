@@ -2,6 +2,7 @@
 #include "format.h"
 #include "gabi.h"
 #include "handles.h"
+#include "shown_folder.h"
 #include "../host.h"
 #include "../loader/loader.h"
 #include "../log.h"
@@ -1376,6 +1377,12 @@ BRIDGE(b_proc_name)
     if (!r) guest_set_errno(errno);
     R32(c, (uint32_t)r);
 }
+static uint32_t shown_length(char *path, uint32_t size)
+{
+    s32_show_folder(path, size);
+    return (uint32_t)strnlen(path, size);
+}
+
 BRIDGE(b_proc_pidpath)
 {
     if ((pid_t)A(c, 0) == getpid() && loader_process.executable_path) {
@@ -1384,7 +1391,7 @@ BRIDGE(b_proc_pidpath)
     }
     int r = proc_pidpath((int)A(c, 0), AP(c, 1), A(c, 2));
     if (!r) guest_set_errno(errno);
-    R32(c, (uint32_t)r);
+    R32(c, r > 0 ? shown_length(AP(c, 1), A(c, 2)) : (uint32_t)r);
 }
 BRIDGE(b_proc_listpids) { failed(c, proc_listpids(A(c, 0), A(c, 1), AP(c, 2), (int)A(c, 3))); }
 BRIDGE(b_proc_pidinfo)
@@ -1394,11 +1401,18 @@ BRIDGE(b_proc_pidinfo)
         struct proc_bsdinfo *info = AP(c, 4); /* the first part of either */
         info->pbi_flags &= PROC_FLAG_PA_SUSP * 2 - 1;
         if (pid == getpid()) info->pbi_flags &= ~(uint32_t)PROC_FLAG_LP64;
+    } else if (r == (int)sizeof(struct proc_vnodepathinfo) && flavor == PROC_PIDVNODEPATHINFO) {
+        struct proc_vnodepathinfo *info = AP(c, 4);
+        s32_show_folder(info->pvi_cdir.vip_path, sizeof(info->pvi_cdir.vip_path));
     }
     failed(c, r);
 }
 BRIDGE(b_proc_pidfdinfo) { failed(c, proc_pidfdinfo((int)A(c, 0), (int)A(c, 1), (int)A(c, 2), AP(c, 3), (int)A(c, 4))); }
-BRIDGE(b_proc_regionfilename) { R32(c, (uint32_t)proc_regionfilename((int)A(c, 0), (uint64_t)AQ(c, 1), AP(c, 3), A(c, 4))); }
+BRIDGE(b_proc_regionfilename)
+{
+    int r = proc_regionfilename((int)A(c, 0), (uint64_t)AQ(c, 1), AP(c, 3), A(c, 4));
+    R32(c, r > 0 && (uint32_t)r < A(c, 4) ? shown_length(AP(c, 3), A(c, 4)) : (uint32_t)r);
+}
 BRIDGE(b_proc_libversion) { R32(c, (uint32_t)proc_libversion(AP(c, 0), AP(c, 1))); }
 BRIDGE(b_zero) { R32(c, 0); }
 BRIDGE(b_nothing) { (void)c; }

@@ -3,6 +3,8 @@
 #include "objc_internal.h"
 #include "../log.h"
 
+uint32_t s32_guest_image_name(struct gimage *image);
+
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
 /* legacy layouts: method {sel, types, imp}; ivar {name, type, offset}; property {name, attributes}; protocol {isa, name, protocols, methods, class methods} */
@@ -760,7 +762,7 @@ BRIDGE(b_class_getImageName)
 {
     struct gclass *g = A(c, 0) ? gclass_at(A(c, 0)) : NULL;
     if (g) {
-        R32(c, g->image && g->image->path ? objc_guest_cstring(g->image->path) : 0);
+        R32(c, s32_guest_image_name(g->image));
         return;
     }
     const char *path = A(c, 0) ? class_getImageName(objc_class_host(A(c, 0))) : NULL;
@@ -770,14 +772,14 @@ BRIDGE(b_objc_copyImageNames)
 {
     struct items found = {0};
     for (struct gimage *i = loader_images; i; i = i->next)
-        if (!i->runtime && i->path && loader_section(i, "__OBJC", "__module_info")) add_item(&found, gstrdup(i->path));
+        if (!i->runtime && i->path && loader_section(i, "__OBJC", "__module_info")) add_item(&found, gstrdup(gp(s32_guest_image_name(i))));
     R32(c, items_out(&found, A(c, 0)));
 }
 BRIDGE(b_objc_copyClassNamesForImage)
 {
     __block struct items found = {0};
     objc_each_class(^(struct gclass *g) {
-        if (g->image && g->image->path && AS(c, 0) && !strcmp(g->image->path, AS(c, 0))) add_item(&found, gr32(g->addr + GC_NAME));
+        if (g->image && g->image->path && AS(c, 0) && !strcmp(gp(s32_guest_image_name(g->image)), AS(c, 0))) add_item(&found, gr32(g->addr + GC_NAME));
     });
     R32(c, items_out(&found, A(c, 1)));
 }
