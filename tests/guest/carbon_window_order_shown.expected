@@ -1,0 +1,10 @@
+shown: cover one two third fourth, on the screen cover one two third fourth
+one to the front: cover one two third fourth, on the screen cover one two third fourth
+two selected: cover two one third fourth, on the screen cover two one third fourth
+fourth to the front: third fourth cover two one, on the screen third fourth cover two one
+third selected: third fourth cover two one, on the screen third fourth cover two one
+without the cover, one selected: third fourth one two, on the screen third fourth one two
+the cover shown: third fourth cover one two, on the screen third fourth cover one two
+a dialog: dialog document, on the screen dialog document
+the document selected: dialog document, on the screen dialog document
+the document to the front: dialog document, on the screen dialog document

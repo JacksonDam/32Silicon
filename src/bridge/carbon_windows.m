@@ -719,16 +719,29 @@ static void host_order_layer(struct cwindow *w, NSWindow *above, int back)
     free(order);
 }
 
+/* The lowest window that comes before this one and its layer */
+static NSWindow *host_before(struct cwindow *w)
+{
+    struct cgroup *layer = layer_of(w);
+    struct cwindow **order;
+    int n = window_order(&order);
+    NSWindow *before = nil;
+    for (int k = 0; k < n && order[k] != w; ++k) {
+        struct cwindow *o = order[k];
+        if (layer && layer_of(o) == layer) break;
+        if (o->visible && o->ns && [o->ns isVisible] && [o->ns level] == [w->ns level]) before = o->ns;
+    }
+    free(order);
+    return before;
+}
+
 static void host_bring_front(struct cwindow *w, int key)
 {
-    if (layer_of(w)) {
-        host_order_layer(w, nil, 0);
-        if (key) [w->ns makeKeyWindow];
-    } else if (key) {
-        [w->ns makeKeyAndOrderFront:nil];
-    } else {
-        [w->ns orderFront:nil];
-    }
+    NSWindow *before = host_before(w);
+    if (layer_of(w)) host_order_layer(w, before, 0);
+    else if (before) [w->ns orderWindow:NSWindowBelow relativeTo:[before windowNumber]];
+    else [w->ns orderFront:nil];
+    if (key) [w->ns makeKeyWindow];
 }
 
 static void host_make_key(struct cwindow *w)
@@ -1511,28 +1524,6 @@ static void host_order_front(struct cwindow *w, int key)
     host_ordered();
 }
 
-static void host_order_shown(struct cwindow *w, int key)
-{
-    if (s32_headless() || !w->visible) return;
-    struct cwindow *above = NULL;
-    if (!key) {
-        struct cwindow **order;
-        int n = window_order(&order);
-        for (int k = 0; k < n && order[k] != w; ++k) {
-            struct cwindow *o = order[k];
-            if (o->visible && o->ns && [o->ns isVisible] && [o->ns level] == [w->ns level]) above = o;
-        }
-        free(order);
-    }
-    if (!above) {
-        host_order_front(w, key);
-        return;
-    }
-    host_syncing = 1;
-    [w->ns orderWindow:NSWindowBelow relativeTo:[above->ns windowNumber]];
-    host_ordered();
-}
-
 static void show_window(struct cwindow *w, int activate)
 {
     if (w->visible) return;
@@ -1565,7 +1556,7 @@ static void show_window(struct cwindow *w, int activate)
     ctl_window_shown(w, 1);
     if (carbon_window(w->ref) && compositing(w)) ctl_render(w, NULL);
     if (!carbon_window(w->ref)) return;
-    host_order_shown(w, becomes_active);
+    host_order_front(w, becomes_active);
     carbon_send_window_event(w->ref, kEventWindowShown);
     if (!carbon_window(w->ref)) return;
     if (activate) activate_shown(w);
@@ -2420,8 +2411,7 @@ BRIDGE(b_BringToFront)
     struct cwindow *w = carbon_window(A(c, 0));
     if (!w) return;
     move_to_front(w);
-    if (layer_of(w)) host_order_front(w, 0);
-    else host_order_shown(w, 0); /* still behind the windows of the groups in front of its own */
+    host_order_front(w, 0);
 }
 
 /* Behind a window of another group is as close to it as the item's group allows. */
