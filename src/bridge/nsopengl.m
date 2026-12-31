@@ -703,12 +703,14 @@ void s32_window_give_device(NSWindow *window)
 
 /* Up to 10.13 AppKit locked the focus on an OpenGL view to draw it, which made the view's context current, and left it so:
    Apple's guide shows that lockFocus. Programs load their textures after they have shown the window. Today's AppKit puts the
-   context back that was current before. */
+   context back that was current before. A full screen context stays current: Equilibrio makes it so once, and its window is
+   drawn again behind it. */
 static void leave_current(NSView *view)
 {
     if (![view isKindOfClass:[NSOpenGLView class]]) return;
-    NSOpenGLContext *context = [(NSOpenGLView *)view openGLContext];
-    if (context && [NSOpenGLContext currentContext] != context) [context makeCurrentContext];
+    NSOpenGLContext *context = [(NSOpenGLView *)view openGLContext], *current = [NSOpenGLContext currentContext];
+    if (!context || current == context || (current && s32_cgl_is_fullscreen([current CGLContextObj]))) return;
+    [context makeCurrentContext];
 }
 
 static void attach(NSOpenGLView *view)
