@@ -283,6 +283,10 @@ const char *s32_read_file(const char *path); /* and for one whose content is ask
 const char *s32_program_file(const char *path);
 int64_t s32_file_size(const char *path, int64_t size); /* size, or that of the program in whose place the runtime stands */
 const char *s32_old_path(const char *path);
+void s32_note_settings(const char *path); /* one the program asks for */
+unsigned s32_settings_noted(void);
+char *s32_settings_file(unsigned k);
+int s32_settings_name(uint32_t width, uint32_t height); /* the preferences or a file noted holds both numbers */
 const char *s32_library_file(const char *path, char *out, size_t size);
 void s32_library_ready(const char *path);
 const char *s32_library_folder(const char *path);

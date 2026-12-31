@@ -975,6 +975,7 @@ int s32_open_fork_path(const char *path, int resource, int8_t permission, int *f
     struct stat st;
     if (stat(path, &st) != 0) return errno_to_oserr(errno);
     if (S_ISDIR(st.st_mode)) return fnfErr;
+    s32_note_settings(path);
     char fork[PATH_MAX + 32];
     snprintf(fork, sizeof(fork), resource ? "%s/..namedfork/rsrc" : "%s", s32_program_file(path));
     int access = permission >= fsCurPerm && permission < fsRdWrShPerm ? permission : 3;

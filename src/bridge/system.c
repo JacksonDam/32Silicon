@@ -1690,6 +1690,7 @@ const char *s32_system_file(const char *path)
         pthread_once(&system_version_once, write_system_version);
         return system_version_copy[0] ? system_version_copy : path;
     }
+    s32_note_settings(path);
     return s32_old_path(path);
 }
 

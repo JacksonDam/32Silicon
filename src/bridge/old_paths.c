@@ -4,6 +4,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -176,4 +177,50 @@ const char *s32_new_file(const char *path)
     const char *file = s32_system_file(path);
     if (file && file != path) s32_library_ready(file);
     return file;
+}
+
+/* The files the program asked for last in the folders where settings are kept */
+enum { KEPT = 128 };
+static pthread_mutex_t settings_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct { char *path; uint32_t hash; } settings[KEPT];
+static unsigned nsettings;
+
+void s32_note_settings(const char *path)
+{
+    static const char *const folders[] = {"/Library/Application Support/", "/Library/Preferences/", "/Documents/"};
+    static const char steam[] = "/Library/Application Support/Steam/";
+    const char *home = path && *path == '/' ? s32_home() : NULL;
+    size_t length = home ? strlen(home) : 0;
+    if (!length || strncmp(path, home, length)) return;
+    int kept = 0;
+    for (size_t k = 0; k < sizeof(folders) / sizeof(folders[0]); ++k) kept |= !strncmp(path + length, folders[k], strlen(folders[k]));
+    if (!kept || !strncmp(path + length, steam, sizeof(steam) - 1)) return;
+    uint32_t hash = 2166136261u;
+    for (const char *p = path; *p; ++p) hash = (hash ^ (uint8_t)*p) * 16777619u;
+    pthread_mutex_lock(&settings_lock);
+    int known = 0;
+    for (unsigned k = 0; k < KEPT && k < nsettings && !known; ++k) known = settings[k].hash == hash && !strcmp(settings[k].path, path);
+    if (!known) {
+        unsigned k = nsettings++ % KEPT;
+        free(settings[k].path);
+        settings[k].path = strdup(path);
+        settings[k].hash = hash;
+    }
+    pthread_mutex_unlock(&settings_lock);
+}
+
+unsigned s32_settings_noted(void)
+{
+    pthread_mutex_lock(&settings_lock);
+    unsigned n = nsettings;
+    pthread_mutex_unlock(&settings_lock);
+    return n;
+}
+
+char *s32_settings_file(unsigned k)
+{
+    pthread_mutex_lock(&settings_lock);
+    char *path = k < KEPT && k < nsettings ? strdup(settings[k].path) : NULL;
+    pthread_mutex_unlock(&settings_lock);
+    return path;
 }

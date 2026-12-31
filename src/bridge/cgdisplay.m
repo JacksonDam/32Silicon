@@ -585,17 +585,38 @@ static const uint32_t standard_sizes[][2] = {
     {1680, 1050}, {1920, 1080}, {1920, 1200}, {2048, 1280}, {2560, 1440}, {2560, 1600}, {2880, 1800}, {3840, 2160},
 };
 
-/* Up to the pixels of a Retina display, whose desktop is smaller: a picture larger than the desktop is scaled to it when shown.
-   The whole screen with the place beside the camera comes last: programs have saved that size while it was offered, and
-   Mini Ninjas goes to 800 x 600 when the size it has saved is gone. */
+/* The whole screen with the place beside the camera was offered until 0.4.0, and programs have saved it. Mini Ninjas goes to
+   800 x 600 in a window when its size is gone. A program that takes the largest mode would get a smaller picture from it. */
+int s32_display_saved_whole(uint32_t size[2])
+{
+    static uint32_t whole[2], found[2];
+    static unsigned noted;
+    pthread_mutex_lock(&lock);
+    ensure_native();
+    if (memcmp(whole, whole_pixels, sizeof(whole))) {
+        memcpy(whole, whole_pixels, sizeof(whole));
+        found[0] = noted = 0;
+    }
+    const uint32_t sizes[2][2] = {{whole[0], whole[1]}, {native_mode.width, native_mode.height + (uint32_t)camera_strip}};
+    unsigned now = s32_settings_noted() + 1;
+    for (int k = 0; k < 2 && camera_strip > 0 && now != noted && !found[0]; ++k)
+        if (s32_settings_name(sizes[k][0], sizes[k][1])) memcpy(found, sizes[k], sizeof(found));
+    noted = now;
+    memcpy(size, found, sizeof(found));
+    pthread_mutex_unlock(&lock);
+    return size[0] != 0;
+}
+
+/* Up to the pixels of a Retina display, whose desktop is smaller: a picture larger than the desktop is scaled to it when shown. */
 static int size_list(uint32_t out[][2], int max)
 {
     pthread_mutex_lock(&lock);
     ensure_native();
     int n = 0;
     const size_t standard = sizeof(standard_sizes) / sizeof(standard_sizes[0]);
-    for (size_t k = 0; k < standard + 3 && n < max; ++k) {
-        const uint32_t own[3][2] = {{native_mode.width, native_mode.height}, {screen_pixels[0], screen_pixels[1]}, {whole_pixels[0], whole_pixels[1]}};
+    uint32_t own[3][2] = {{native_mode.width, native_mode.height}, {screen_pixels[0], screen_pixels[1]}};
+    const size_t count = standard + 2 + (size_t)s32_display_saved_whole(own[2]);
+    for (size_t k = 0; k < count && n < max; ++k) {
         const uint32_t *size = k < standard ? standard_sizes[k] : own[k - standard];
         int seen = k < standard + 2 && (size[0] > screen_pixels[0] || size[1] > screen_pixels[1]);
         for (int j = 0; j < n && !seen; ++j) seen = out[j][0] == size[0] && out[j][1] == size[1];
@@ -623,10 +644,12 @@ void s32_display_native(uint32_t *width, uint32_t *height)
 
 static uint32_t available_modes(void)
 {
+    static int given;
     pthread_mutex_lock(&lock);
-    if (!given_modes) {
-        uint32_t sizes[64][2];
-        int n = size_list(sizes, 64);
+    uint32_t sizes[64][2];
+    int n = size_list(sizes, 64);
+    if (!given_modes || n != given) {
+        given = n;
         CFMutableArrayRef objects = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
         for (int k = 0; k < n; ++k) {
             for (uint32_t depth = 32; depth >= 16; depth -= 16)

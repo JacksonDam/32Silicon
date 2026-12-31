@@ -24,6 +24,7 @@ void s32_display_check_cover(void);
 void s32_display_order_cover(void); /* below the program's window, once that has another level */
 void s32_display_add_observer(void (*changed)(void *context), void *context);
 int s32_display_sizes(uint32_t sizes[][2], int max);
+int s32_display_saved_whole(uint32_t size[2]); /* the size with the strip, if the program has saved it */
 const void *s32_display_mode_dictionary(uint32_t width, uint32_t height, uint32_t depth);
 void s32_display_native(uint32_t *width, uint32_t *height);
 uint32_t s32_main_display_id(void);

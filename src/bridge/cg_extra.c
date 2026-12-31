@@ -1312,12 +1312,13 @@ static CFArrayRef copy_modes(CGDirectDisplayID display, CFTypeRef asked)
         if (!seen) CFArrayAppendValue(modes, mode);
     }
     CFRelease(all);
-    uint32_t sizes[64][2], desktop[2], pixels[2];
+    uint32_t sizes[64][2], desktop[2], pixels[2], whole[2];
     s32_display_native(&desktop[0], &desktop[1]);
     s32_display_pixels(&pixels[0], &pixels[1]);
+    s32_display_saved_whole(whole);
     int n = s32_is_display(display) ? s32_display_sizes(sizes, 64) : 0;
     for (int k = 0; k < n; ++k) {
-        int seen = (sizes[k][0] > desktop[0] || sizes[k][1] > desktop[1]) && memcmp(sizes[k], pixels, sizeof(pixels));
+        int seen = (sizes[k][0] > desktop[0] || sizes[k][1] > desktop[1]) && memcmp(sizes[k], pixels, sizeof(pixels)) && memcmp(sizes[k], whole, sizeof(whole));
         for (CFIndex j = 0; j < CFArrayGetCount(modes) && !seen; ++j) {
             uint32_t size[2];
             mode_size((CGDisplayModeRef)CFArrayGetValueAtIndex(modes, j), size);
