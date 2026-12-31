@@ -58,7 +58,14 @@ struct x64_image *x64_image_at(uint64_t address);
 const char *x64_symbol_at(uint64_t address, uint64_t *start, struct x64_image **image);
 const struct section_64 *x64_section(const struct x64_image *image, const char *segment, const char *section);
 void x64_loader_lock(int take);
+int x64_has_code(const char *path); /* for 64-bit Intel, in this file */
+int x64_is_system(const char *path);
 extern void (*x64_image_added)(struct x64_image *image);
+
+/* bundles.m */
+void x64_bundles_start(void);
+void x64_bundle_of(const char *path);
+extern const struct x64_replacement x64_bundle_functions[];
 
 /* replaced.c */
 extern const struct x64_replacement x64_functions[];

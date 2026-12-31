@@ -6,13 +6,16 @@ build/arm64/x64silicon; what they print and their exit status must be the same.
 
 Lines at the top of a test: "// link: -framework CoreGraphics" adds to the command, "// library: part.c" builds
 tests/x64/part.c as libpart.dylib beside the program, "// expected: file" compares with tests/x64/NAME.expected
-instead of Rosetta's answer (for what Rosetta itself does in another way), "// arguments: a b", "// also: flags" builds
+instead of Rosetta's answer (for what Rosetta itself does in another way), "// arguments: a b".
+"// contents: folder" makes a bundle NAME.app with what lies in tests/x64/folder, "// framework: kit.m" and "// plugin: more.m" go into it, "// also: flags" builds
 and compares it once more with these flags (SDK10.6 among them: with that SDK, from $S32_SDK_10_6, if there is one).
 """
 import argparse
 import glob
 import os
+import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -45,19 +48,54 @@ def build(path, output, more):
         sys.exit('%s\n%s' % (' '.join(command), done.stderr))
 
 
+def part_of_bundle(source, contents, flags, framework):
+    """a framework or a plug-in with an Info.plist, whose key Note is made here"""
+    name = os.path.splitext(os.path.basename(source))[0]
+    if framework:
+        folder = os.path.join(contents, 'Frameworks', name + '.framework')
+        inside = os.path.join(folder, 'Versions', 'A')
+        program, info = os.path.join(inside, name), os.path.join(inside, 'Resources')
+    else:
+        inside = os.path.join(contents, 'PlugIns', name + '.bundle', 'Contents')
+        program, info = os.path.join(inside, 'MacOS', name), inside
+    for where in (os.path.dirname(program), info):
+        os.makedirs(where, exist_ok=True)
+    with open(os.path.join(info, 'Info.plist'), 'wb') as f:
+        plistlib.dump({'CFBundleExecutable': name, 'CFBundleIdentifier': 'org.example.' + name, 'Note': 'note of ' + name,
+                       'CFBundlePackageType': 'FMWK' if framework else 'BNDL', 'NSPrincipalClass': '' if framework else name.capitalize()}, f)
+    if not framework:
+        build(source, program, ['-bundle', '-undefined', 'dynamic_lookup', '-framework', 'Foundation'] + flags)
+        return None
+    build(source, program, ['-dynamiclib', '-install_name', '@rpath/%s.framework/Versions/A/%s' % (name, name), '-framework', 'Foundation'] + flags)
+    for link, target in (('Versions/Current', 'A'), (name, 'Versions/Current/' + name), ('Resources', 'Versions/Current/Resources')):
+        if not os.path.islink(os.path.join(folder, link)):
+            os.symlink(target, os.path.join(folder, link))
+    return program
+
+
 def prepare(path, number, also):
     name = os.path.splitext(os.path.basename(path))[0]
     folder = os.path.join(OUT, name + (str(number) if number else ''))
     program = os.path.join(folder, name)
     how = settings(path)
-    os.makedirs(folder, exist_ok=True)
+    contents = os.path.join(folder, name + '.app', 'Contents') if 'contents' in how else None
+    if contents:
+        program = os.path.join(contents, 'MacOS', name)
+    os.makedirs(os.path.dirname(program), exist_ok=True)
     more = ' '.join(how.get('link', [])).split() + also
-    parts = [os.path.join(SOURCE, p) for p in ' '.join(how.get('library', [])).split()]
-    if newer(program, [path] + parts):
+    parts, frameworks, plugins = ([os.path.join(SOURCE, p) for p in ' '.join(how.get(k, [])).split()] for k in ('library', 'framework', 'plugin'))
+    if newer(program, [path] + parts + frameworks + plugins):
+        flags = [f for f in more if f == '-fno-objc-arc']
+        if contents:
+            shutil.copytree(os.path.join(SOURCE, how['contents'][0]), contents, dirs_exist_ok=True)
+            more += ['-Wl,-rpath,@executable_path/../Frameworks']
+        more += [part_of_bundle(p, contents, flags, True) for p in frameworks]
+        for p in plugins:
+            part_of_bundle(p, contents, flags, False)
         for part in parts:
             leaf = 'lib%s.dylib' % os.path.splitext(os.path.basename(part))[0]
             library = os.path.join(folder, leaf)
-            build(part, library, ['-dynamiclib', '-install_name', '@rpath/' + leaf] + also + [f for f in more if f == '-fno-objc-arc'])
+            build(part, library, ['-dynamiclib', '-install_name', '@rpath/' + leaf] + also + flags)
             more += [library]
         build(path, program, more + ['-Wl,-rpath,@executable_path'])
     return name, folder, program, how
@@ -81,7 +119,7 @@ def main():
     parser.add_argument('--limit', type=int, default=60)
     options = parser.parse_args()
     paths = sorted(p for p in glob.glob(SOURCE + '/*') if p.endswith(('.c', '.m', '.cc', '.mm')))
-    libraries = {os.path.join(SOURCE, l) for p in paths for l in ' '.join(settings(p).get('library', [])).split()}
+    libraries = {os.path.join(SOURCE, l) for p in paths for k in ('library', 'framework', 'plugin') for l in ' '.join(settings(p).get(k, [])).split()}
     paths = [p for p in paths if p not in libraries and (not options.names or any(n in os.path.basename(p) for n in options.names))]
     failed = []
     old = os.environ.get('S32_SDK_10_6', '')

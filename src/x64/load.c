@@ -100,7 +100,7 @@ static int find_slice(int fd, uint64_t *offset, uint64_t *size)
     return 0;
 }
 
-static int has_intel_code(const char *path)
+int x64_has_code(const char *path)
 {
     uint64_t offset, size;
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -813,7 +813,7 @@ static const char *runtime_folder(void)
     return folder;
 }
 
-static int is_system(const char *path) { return !strncmp(path, "/usr/lib/", 9) || !strncmp(path, "/System/Library/", 16); }
+int x64_is_system(const char *path) { return !strncmp(path, "/usr/lib/", 9) || !strncmp(path, "/System/Library/", 16); }
 
 static char *folder_of(const char *path)
 {
@@ -823,7 +823,7 @@ static char *folder_of(const char *path)
 
 static char *usable(char *path)
 {
-    if (has_intel_code(path)) return path;
+    if (x64_has_code(path)) return path;
     free(path);
     return NULL;
 }
@@ -873,7 +873,7 @@ static char *locate(const char *name, struct x64_image *loader)
     leaf = leaf ? leaf + 1 : name;
     if (!path) path = in_folders("DYLD_LIBRARY_PATH", NULL, leaf);
     if (path) return path;
-    if (is_system(name)) {
+    if (x64_is_system(name)) {
         asprintf(&path, "%s/%s", runtime_folder(), leaf);
         return usable(path);
     }
@@ -963,7 +963,7 @@ static int open_libraries(struct x64_image *image)
         struct x64_library *l = &image->library[k];
         l->image = x64_open_library(l->name, image, &l->system);
         if (l->image || l->system || l->weak) continue;
-        if (!is_system(l->name)) return -1;
+        if (!x64_is_system(l->name)) return -1;
         s32_warn("%s is not in this macOS any more", l->name);
     }
     return 0;
@@ -1063,7 +1063,10 @@ struct x64_image *x64_load(const char *name, struct x64_image *loader, void **sy
     struct x64_image *first = last ? last->next : x64_images;
     for (struct x64_image *new = first; new; new = new->next) protect(new);
     if (image) objc(image);
-    for (struct x64_image *new = first; x64_image_added && new; new = new->next) x64_image_added(new);
+    for (struct x64_image *new = first; new; new = new->next) {
+        if (new != x64_program) x64_bundle_of(new->path);
+        if (x64_image_added) x64_image_added(new);
+    }
     --loading;
     x64_loader_lock(0);
     return image;
@@ -1183,6 +1186,8 @@ static void start(void)
     x64_signals_start();
     x64_replace(x64_functions);
     x64_replace(x64_objc_functions);
+    x64_replace(x64_bundle_functions);
+    x64_bundles_start();
 }
 
 int x64_check(const char *path)

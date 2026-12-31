@@ -162,7 +162,6 @@ X64_SOURCES := src/log.c $(wildcard src/x64/*.c src/x64/*.S src/x64/*.m)
 X64_PLACE := 0x300000000
 X64_LAYOUT := -Wl,-fixup_chains,-segaddr,__TEXT,$(X64_PLACE),-segaddr,__DATA_CONST,0x308000000,-segaddr,__DATA,0x310000000,-segaddr,__PROGRAM,0x320000000,-segaddr,__LINKEDIT,0x380000000
 X64_OBJECTS := $(call objects,arm64,$(X64_SOURCES))
-$(call objects,arm64,src/x64/main.c): COMMON += -DX64_PLACE=$(X64_PLACE)
 -include $(patsubst %.o,%.d,$(X64_OBJECTS))
 
 $(BUILD)/arm64/x64silicon: $(X64_OBJECTS) Makefile tools/x64_room.py

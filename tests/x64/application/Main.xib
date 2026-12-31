@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<document type="com.apple.InterfaceBuilder3.Cocoa.XIB" version="3.0" toolsVersion="14460" targetRuntime="MacOSX.Cocoa" propertyAccessControl="none">
+    <dependencies>
+        <deployment identifier="macosx"/>
+        <plugIn identifier="com.apple.InterfaceBuilder.CocoaPlugin" version="14460"/>
+    </dependencies>
+    <objects>
+        <customObject id="-2" userLabel="File's Owner" customClass="NSApplication">
+            <connections>
+                <outlet property="delegate" destination="100" id="101"/>
+            </connections>
+        </customObject>
+        <customObject id="-1" userLabel="First Responder" customClass="FirstResponder"/>
+        <customObject id="-3" userLabel="Application" customClass="NSObject"/>
+        <customObject id="100" customClass="Controller">
+            <connections>
+                <outlet property="window" destination="200" id="102"/>
+                <outlet property="field" destination="220" id="103"/>
+                <outlet property="canvas" destination="230" id="104"/>
+                <outlet property="button" destination="210" id="105"/>
+            </connections>
+        </customObject>
+        <window title="From a nib" allowsToolTipsWhenApplicationIsInactive="NO" autorecalculatesKeyViewLoop="NO" releasedWhenClosed="NO" visibleAtLaunch="NO" animationBehavior="none" id="200">
+            <windowStyleMask key="styleMask" titled="YES" closable="YES"/>
+            <rect key="contentRect" x="-9000" y="-9000" width="300" height="200"/>
+            <rect key="screenRect" x="0.0" y="0.0" width="1440" height="900"/>
+            <view key="contentView" id="201">
+                <rect key="frame" x="0.0" y="0.0" width="300" height="200"/>
+                <subviews>
+                    <button verticalHuggingPriority="750" id="210">
+                        <rect key="frame" x="10" y="10" width="120" height="32"/>
+                        <buttonCell key="cell" type="push" title="Press" bezelStyle="rounded" alignment="center" borderStyle="border" id="211">
+                            <behavior key="behavior" pushIn="YES" lightByBackground="YES" lightByGray="YES"/>
+                            <font key="font" metaFont="system"/>
+                        </buttonCell>
+                        <connections>
+                            <action selector="pressed:" target="100" id="212"/>
+                        </connections>
+                    </button>
+                    <textField verticalHuggingPriority="750" id="220">
+                        <rect key="frame" x="10" y="60" width="200" height="22"/>
+                        <textFieldCell key="cell" sendsActionOnEndEditing="YES" borderStyle="bezel" title="in the nib" drawsBackground="YES" id="221">
+                            <font key="font" metaFont="system"/>
+                            <color key="textColor" name="controlTextColor" catalog="System" colorSpace="catalog"/>
+                            <color key="backgroundColor" name="textBackgroundColor" catalog="System" colorSpace="catalog"/>
+                        </textFieldCell>
+                    </textField>
+                    <customView id="230" customClass="Canvas">
+                        <rect key="frame" x="10" y="100" width="80" height="60"/>
+                    </customView>
+                </subviews>
+            </view>
+        </window>
+    </objects>
+</document>
