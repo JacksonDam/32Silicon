@@ -100,7 +100,13 @@ static NSWindow *window_under_pointer(void)
     for (NSWindow *window in [NSApp windows]) {
         if (s32_cgl_is_fullscreen_window(window) && [window isVisible] && NSPointInRect(pointer, [window frame])) return window;
     }
-    for (NSWindow *window in [NSApp orderedWindows]) {
+    NSMutableArray *front = [NSMutableArray array]; /* orderedWindows has no panels */
+    for (NSNumber *number in [NSWindow windowNumbersWithOptions:0]) {
+        NSWindow *window = [NSApp windowWithWindowNumber:[number integerValue]];
+        if (window && [window alphaValue] > 0 && ![window ignoresMouseEvents]) [front addObject:window];
+    }
+    [front addObjectsFromArray:[NSApp orderedWindows]];
+    for (NSWindow *window in front) {
         if ([window windowNumber] > 0 && [window isVisible] && NSPointInRect(pointer, [window frame]) && !s32_display_is_shield(window))
             return window;
     }
