@@ -11,6 +11,7 @@ instead of Rosetta's answer (for what Rosetta itself does in another way), "// a
 and compares it once more with these flags (SDK10.6 among them: with that SDK, from $S32_SDK_10_6, if there is one).
 """
 import argparse
+import ctypes
 import glob
 import os
 import plistlib
@@ -111,7 +112,16 @@ def run(command, folder, limit, more=None):
         return late.stdout or b'', 'took more than %d s' % limit, late.stderr or b'', limit
 
 
+def without_crash_reports():
+    """for this process and its children: tests that end with a signal leave no report and no window (EXC_MASK_CRASH alone
+    is not enough, the reporter then gets the notice of the corpse)"""
+    lib = ctypes.CDLL(None)
+    lib.task_set_exception_ports.argtypes = [ctypes.c_uint, ctypes.c_uint, ctypes.c_uint, ctypes.c_int, ctypes.c_int]
+    lib.task_set_exception_ports(ctypes.c_uint.in_dll(lib, 'mach_task_self_').value, 1 << 10 | 1 << 13, 0, 1, 0)
+
+
 def main():
+    without_crash_reports()
     parser = argparse.ArgumentParser()
     parser.add_argument('names', nargs='*')
     parser.add_argument('--runtime', default=os.path.join(ROOT, 'build', 'arm64', 'x64silicon'))
