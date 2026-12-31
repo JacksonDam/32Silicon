@@ -1939,9 +1939,9 @@ BRIDGE(b_DrawThemeTextBox)
         struct port_draw d;
         CGContextRef cg = begin_port(&d, r, 0);
         if (cg) {
-            HIThemeSetTextFill(i.state == kThemeStateActive || i.state == kThemeStatePressed ? kThemeTextColorDialogActive
-                                                                                            : kThemeTextColorDialogInactive,
-                               NULL, cg, kHIThemeOrientationNormal);
+            double rgb[3];
+            ctl_port_text_rgb(d.port, rgb);
+            CGContextSetRGBFillColor(cg, rgb[0], rgb[1], rgb[2], 1);
             HIThemeDrawTextBox(s, &hr, &i, cg, kHIThemeOrientationNormal);
         }
         end_port(&d);
