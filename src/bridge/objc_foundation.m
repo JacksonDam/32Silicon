@@ -8,6 +8,7 @@
 #include "../log.h"
 #include "../record.h"
 #include "thread_alert.h"
+#include "longtail.h"
 
 #import <AppKit/AppKit.h>
 
@@ -3437,6 +3438,28 @@ static BOOL pict_draw(NSPICTImageRep *self, SEL _cmd)
     return ((BOOL (*)(id, SEL))original_pict_draw)(self, _cmd);
 }
 
+/* S32_NO_NETWORK for what Foundation loads */
+@interface S32ClosedNetwork : NSURLProtocol
+@end
+
+@implementation S32ClosedNetwork
++ (BOOL)canInitWithRequest:(NSURLRequest *)request
+{
+    NSURL *url = [request URL];
+    NSString *scheme = [[url scheme] lowercaseString];
+    return ([scheme isEqual:@"http"] || [scheme isEqual:@"https"] || [scheme isEqual:@"ftp"]) &&
+           !s32_host_is_loopback([url host] ? [[url host] UTF8String] : "");
+}
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
+- (void)startLoading
+{
+    [[self client] URLProtocol:self
+              didFailWithError:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNotConnectedToInternet
+                                               userInfo:@{NSURLErrorFailingURLErrorKey: [[self request] URL]}]];
+}
+- (void)stopLoading {}
+@end
+
 static IMP original_image_encode, original_image_decode;
 
 static void image_encode(NSImage *self, SEL _cmd, NSCoder *coder)
@@ -3517,6 +3540,7 @@ void objc_foundation_register(void)
     objc_defaults_install();
     objc_memory_install();
     objc_bundles_install();
+    if (s32_network_disabled()) [NSURLProtocol registerClass:[S32ClosedNetwork class]];
     if (s32_headless()) install_headless();
     else if (getenv("S32_PANEL_ANSWERS")) answer_panels();
     else install_on_screen();

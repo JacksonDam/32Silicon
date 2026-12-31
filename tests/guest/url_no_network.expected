@@ -1,0 +1,4 @@
+http://192.0.2.1/keys: nothing, NSURLErrorDomain -1009
+https://192.0.2.1:8443/: nothing, NSURLErrorDomain -1009
+ftp://192.0.2.1/x: nothing, NSURLErrorDomain -1009
+at once
