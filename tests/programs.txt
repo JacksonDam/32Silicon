@@ -12,4 +12,6 @@ nsopengl_thread_resizes arm64 Apple's OpenGL hears of a view's size from the mai
 audio_devices quiet waits for the sound system
 carbon_help_tags quiet a help tag has to open in time
 qc_render quiet counts frames
+frame_limit quiet counts frames
+frame_limit_off quiet counts frames
 qtkit_file_name quiet waits for a film to load
