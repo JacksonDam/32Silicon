@@ -220,7 +220,7 @@ static void layout_content(struct cwindow *w)
     }
     NSRect frame = area;
     double gw = w->guest[3] - w->guest[1], gh = w->guest[2] - w->guest[0];
-    if (w->scalable && gw > 0 && gh > 0 && area.size.width > 0 && area.size.height > 0) {
+    if (w->scalable && !s32_display_stretched() && gw > 0 && gh > 0 && area.size.width > 0 && area.size.height > 0) {
         double scale = fmin(area.size.width / gw, area.size.height / gh);
         double fw = round(gw * scale), fh = round(gh * scale);
         frame = NSMakeRect(area.origin.x + floor((area.size.width - fw) / 2), area.origin.y + floor((area.size.height - fh) / 2),

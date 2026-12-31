@@ -211,6 +211,12 @@ static void read_scaling(void)
     });
 }
 
+int s32_display_stretched(void)
+{
+    read_scaling();
+    return stretched && switched;
+}
+
 int s32_display_sharp(void)
 {
     read_scaling();
