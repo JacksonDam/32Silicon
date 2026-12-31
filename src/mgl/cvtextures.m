@@ -42,6 +42,8 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 @public
     GLuint name;
     S32CVNames *names;
+    CVPixelBufferRef image;
+    CGLContextObj host;
 }
 @end
 
@@ -49,13 +51,14 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 - (void)dealloc
 {
     pthread_mutex_lock(&lock);
-    if (names->count == names->capacity) {
+    if (name && names->count == names->capacity) {
         names->capacity = names->capacity * 2 + 8;
         names->spare = realloc(names->spare, sizeof(GLuint) * (size_t)names->capacity);
     }
-    names->spare[names->count++] = name;
+    if (name) names->spare[names->count++] = name;
     pthread_mutex_unlock(&lock);
     [names release];
+    CVPixelBufferRelease(image);
     [super dealloc];
 }
 @end
@@ -118,38 +121,58 @@ static void upload(CVPixelBufferRef image)
 
 CFTypeRef s32_cv_names_create(void) { return [[S32CVNames alloc] init]; }
 
-void s32_cv_texture_attach(CFTypeRef names, CGLContextObj host, CVPixelBufferRef image, CVOpenGLTextureRef texture)
+/* A film's pictures often come on another thread than the one that draws in the context. The texture is made when a thread
+   asks for its name, which is the one about to draw with it. */
+static void make(S32CVTexture *texture)
 {
-    struct mgl_ctx *ctx = s32_cgl_mgl_for_host(host), *current = mgl_current;
-    if (!ctx || CVPixelBufferLockBaseAddress(image, kCVPixelBufferLock_ReadOnly)) return;
+    struct mgl_ctx *ctx = s32_cgl_mgl_for_host(texture->host), *current = mgl_current;
+    if (!ctx || CVPixelBufferLockBaseAddress(texture->image, kCVPixelBufferLock_ReadOnly)) return;
+    if (current && current->share == ctx->share) ctx = current;
     mgl_current = ctx;
     int synced = s32_mgl_presync();
     mgl_imm_sync();
-    S32CVTexture *own = [[S32CVTexture alloc] init];
-    S32CVNames *from = own->names = [(S32CVNames *)names retain];
+    S32CVNames *from = texture->names;
     pthread_mutex_lock(&lock);
-    if (from->count) own->name = from->spare[--from->count];
+    if (from->count) texture->name = from->spare[--from->count];
     pthread_mutex_unlock(&lock);
-    if (!own->name) mgl_glGenTextures(1, &own->name);
+    if (!texture->name) mgl_glGenTextures(1, &texture->name);
     int slot = mgl_target_slot(GL_TEXTURE_RECTANGLE_ARB);
     struct mgl_texture *before = ctx->units[ctx->active_unit][slot];
     struct mgl_buffer *unpack = ctx->unpack_buffer;
     ctx->unpack_buffer = NULL;
-    mgl_glBindTexture(GL_TEXTURE_RECTANGLE_ARB, own->name);
+    mgl_glBindTexture(GL_TEXTURE_RECTANGLE_ARB, texture->name);
     mgl_glTexParameteri(GL_TEXTURE_RECTANGLE_ARB, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-    upload(image);
+    upload(texture->image);
     ctx->unpack_buffer = unpack;
     ctx->units[ctx->active_unit][slot] = before;
     ctx->dirty |= MGL_DIRTY_TEXTURES;
     if (synced) s32_mgl_postsync(0);
     mgl_current = current;
-    CVPixelBufferUnlockBaseAddress(image, kCVPixelBufferLock_ReadOnly);
-    CVBufferSetAttachment(texture, attachment, own, kCVAttachmentMode_ShouldNotPropagate);
-    [own release];
+    CVPixelBufferUnlockBaseAddress(texture->image, kCVPixelBufferLock_ReadOnly);
+}
+
+void s32_cv_texture_attach(CFTypeRef names, CGLContextObj host, CVPixelBufferRef image, CVOpenGLTextureRef texture)
+{
+    if (!s32_cgl_mgl_for_host(host)) return;
+    S32CVTexture *made = [[S32CVTexture alloc] init];
+    made->names = [(S32CVNames *)names retain];
+    made->image = CVPixelBufferRetain(image);
+    made->host = host;
+    CVBufferSetAttachment(texture, attachment, made, kCVAttachmentMode_ShouldNotPropagate);
+    [made release];
 }
 
 GLuint s32_cv_texture_name(CVOpenGLTextureRef texture)
 {
-    S32CVTexture *own = texture ? (id)CVBufferGetAttachment(texture, attachment, NULL) : nil;
-    return own ? own->name : 0;
+    static pthread_mutex_t making = PTHREAD_MUTEX_INITIALIZER;
+    S32CVTexture *made = texture ? (id)CVBufferGetAttachment(texture, attachment, NULL) : nil;
+    if (!made) return 0;
+    pthread_mutex_lock(&making);
+    if (made->image) {
+        make(made);
+        CVPixelBufferRelease(made->image);
+        made->image = NULL;
+    }
+    pthread_mutex_unlock(&making);
+    return made->name;
 }

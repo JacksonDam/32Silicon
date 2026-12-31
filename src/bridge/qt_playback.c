@@ -189,6 +189,49 @@ static struct visual_context *context_of(uint32_t handle)
     return v && v->magic == CONTEXT_MAGIC ? v : NULL;
 }
 
+/* Films are drawn from a display link's thread while another one releases the context: each call keeps it until it is done. */
+static pthread_mutex_t contexts_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static struct visual_context *hold(uint32_t handle)
+{
+    pthread_mutex_lock(&contexts_lock);
+    struct visual_context *v = context_of(handle);
+    if (v) ++v->refs;
+    pthread_mutex_unlock(&contexts_lock);
+    return v;
+}
+
+static void let_go(struct visual_context *v)
+{
+    if (!v) return;
+    pthread_mutex_lock(&contexts_lock);
+    int last = --v->refs <= 0;
+    if (last) {
+        v->magic = 0;
+        handle_drop(v->handle);
+    }
+    pthread_mutex_unlock(&contexts_lock);
+    if (!last) return;
+    if (v->image) CVPixelBufferRelease(v->image);
+    if (v->transfer) {
+        VTPixelTransferSessionInvalidate(v->transfer);
+        CFRelease(v->transfer);
+    }
+    if (v->cache) CVOpenGLTextureCacheRelease(v->cache);
+    CFRelease(v->attributes);
+    free(v);
+}
+
+static void set_image(struct visual_context *v, CVPixelBufferRef image)
+{
+    pthread_mutex_lock(&contexts_lock);
+    CVPixelBufferRef old = v->image;
+    v->image = image;
+    v->fresh = 1;
+    pthread_mutex_unlock(&contexts_lock);
+    if (old) CVPixelBufferRelease(old);
+}
+
 static void movie_box(struct qt_movie *m, int16_t r[4])
 {
     int32_t natural[4], box[4];
@@ -329,9 +372,7 @@ static void deliver(struct visual_context *v, struct qt_movie *m, int64_t at, co
     CVPixelBufferRef pb = context_buffer(v, &img);
     qt_image_free(&img);
     if (!pb) return;
-    if (v->image) CVPixelBufferRelease(v->image);
-    v->image = pb;
-    v->fresh = 1;
+    set_image(v, pb);
     if (v->callback) {
         uint32_t stamp = gcalloc(1, 64);
         const uint32_t args[] = {v->handle, stamp, v->refcon};
@@ -379,9 +420,10 @@ static void render(struct playing *p, struct qt_movie *m, int force)
     memcpy(p->box, box, sizeof(box));
     p->context = m->visual_context;
     p->dirty = 0;
-    struct visual_context *v = context_of(m->visual_context);
+    struct visual_context *v = hold(m->visual_context);
     if (v) {
         deliver(v, m, at, box);
+        let_go(v);
         return;
     }
     if (!port) return;
@@ -806,39 +848,30 @@ BRIDGE(b_QTOpenGLTextureContextCreate)
 
 BRIDGE(b_QTVisualContextRetain)
 {
-    struct visual_context *v = context_of(A(c, 0));
-    if (v) ++v->refs;
+    hold(A(c, 0));
     R32(c, A(c, 0));
 }
 
 BRIDGE(b_QTVisualContextRelease)
 {
-    struct visual_context *v = context_of(A(c, 0));
-    if (!v || --v->refs > 0) return;
-    if (v->image) CVPixelBufferRelease(v->image);
-    if (v->transfer) {
-        VTPixelTransferSessionInvalidate(v->transfer);
-        CFRelease(v->transfer);
-    }
-    if (v->cache) CVOpenGLTextureCacheRelease(v->cache);
-    CFRelease(v->attributes);
-    v->magic = 0;
-    handle_drop(v->handle);
-    free(v);
+    struct visual_context *v = hold(A(c, 0));
+    if (!v) return;
+    pthread_mutex_lock(&contexts_lock);
+    --v->refs;
+    pthread_mutex_unlock(&contexts_lock);
+    let_go(v);
 }
 
 BRIDGE(b_QTVisualContextGetTypeID) { R32(c, context_class.type); }
 
 int qt_visual_context_put(uint32_t handle, const struct qt_image *img)
 {
-    struct visual_context *v = context_of(handle);
-    if (!v || !img) return 0;
+    struct visual_context *v = img ? hold(handle) : NULL;
+    if (!v) return 0;
     CVPixelBufferRef pb = context_buffer(v, img);
-    if (!pb) return 0;
-    if (v->image) CVPixelBufferRelease(v->image);
-    v->image = pb;
-    v->fresh = 1;
-    return 1;
+    if (pb) set_image(v, pb);
+    let_go(v);
+    return pb != NULL;
 }
 
 static void task_context(uint32_t handle)
@@ -858,33 +891,35 @@ BRIDGE(b_QTVisualContextTask)
 
 BRIDGE(b_QTVisualContextIsNewImageAvailable)
 {
-    struct visual_context *v = context_of(A(c, 0));
+    struct visual_context *v = hold(A(c, 0));
     if (v && !v->fresh) task_context(A(c, 0));
     R32(c, v && v->fresh);
+    let_go(v);
 }
 
 BRIDGE(b_QTVisualContextCopyImageForTime)
 {
-    struct visual_context *v = context_of(A(c, 0));
     uint32_t out = A(c, 3);
-    if (!v || !out) {
+    struct visual_context *v = out ? hold(A(c, 0)) : NULL;
+    if (!v) {
         R32(c, (uint32_t)paramErrValue);
         return;
     }
     if (!v->image) task_context(A(c, 0));
     gw32(out, 0);
-    if (!v->image) {
-        R32(c, noErr);
-        return;
-    }
-    if (v->gl && v->cache) {
+    pthread_mutex_lock(&contexts_lock);
+    CVPixelBufferRef image = v->image ? CVPixelBufferRetain(v->image) : NULL;
+    if (image) v->fresh = 0;
+    pthread_mutex_unlock(&contexts_lock);
+    if (image && v->gl && v->cache) {
         CVOpenGLTextureRef texture = NULL;
-        if (!s32_cv_texture_create(NULL, v->cache, v->image, NULL, &texture) && texture)
+        if (!s32_cv_texture_create(NULL, v->cache, image, NULL, &texture) && texture)
             gw32(out, cf_give(texture));
-    } else {
-        gw32(out, cf_give(CVPixelBufferRetain(v->image)));
+        CVPixelBufferRelease(image);
+    } else if (image) {
+        gw32(out, cf_give(image));
     }
-    v->fresh = 0;
+    let_go(v);
     R32(c, noErr);
 }
 
