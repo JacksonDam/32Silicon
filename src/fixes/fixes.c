@@ -22,7 +22,9 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_age_of_wonders_3, &fix_age_of_wonders_3_debug,
                                                &fix_duke_nukem_forever_focus, &fix_civilization_iv_messages,
                                                &fix_civilization_iv_sizes,
-                                               &fix_equilibrio_full_screen, &fix_steady_frames};
+                                               &fix_equilibrio_full_screen, &fix_steady_frames,
+                                               &fix_wheres_waldo_clock, &fix_wheres_waldo_video_levels,
+                                               &fix_wheres_waldo_wide_picture};
 
 static const struct windows_fix *const windows_fixes[] = {&fix_max_payne_3_film, &fix_max_payne_3_memory};
 static int enabled;
