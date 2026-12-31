@@ -1,0 +1,14 @@
+window 0
+painted red
+updates on: red
+painted green
+off for a moment: red
+on again: green
+painted blue
+off: green
+left off for longer than a second: blue
+painted red
+still not turned on: red
+painted green
+off once more: red
+and on: green
