@@ -4,9 +4,11 @@ The [MIT License](LICENSE.md) covers everything in this repository except the tw
 
 | Project | Version | Used for | Licence |
 |---|---|---|---|
-| [libstdcxx](https://github.com/apple-oss-distributions/libstdcxx) | 104.1 | C++ library for 32-bit programs | GPL 2 or later with the GCC runtime exception |
+| [libstdcxx](https://github.com/apple-oss-distributions/libstdcxx) | 104.1 | C++ library for 32-bit and 64-bit programs | GPL 2 or later with the GCC runtime exception |
 | [libc++ and libc++abi](https://github.com/llvm/llvm-project) | 8.0.1 | C++ exceptions, and the newer C++ library, for 32-bit programs | University of Illinois/NCSA or MIT |
 | [libunwind](https://github.com/apple-oss-distributions/libunwind) | 35.4 | Stack unwinding for 32-bit programs | Apple Public Source License 2.0 |
+| [libc++, libc++abi, libunwind and compiler-rt](https://github.com/llvm/llvm-project) | 22.1.8 | C++ library, exceptions and calculations for 64-bit programs | Apache 2.0 with LLVM exceptions |
+| [libffi](https://github.com/libffi/libffi) | 3.8.3 | Calls that 64-bit programs put together while they run | MIT |
 | [glslang](https://github.com/KhronosGroup/glslang) | vulkan-sdk-1.4.357.0 | Reading OpenGL shaders | BSD 3-Clause, BSD 2-Clause, MIT, Apache 2.0 and others, see its `LICENSE.txt` |
 | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | vulkan-sdk-1.4.357.0 | Writing Metal shaders | Apache 2.0 |
 | [FFmpeg](https://github.com/FFmpeg/FFmpeg) | n9.1 | Sorenson Video and QDesign Music | LGPL 2.1 or later |

@@ -95,7 +95,7 @@ build/arm64/32silicon "Some App.app"                          # runs the bundle'
 
 `python3 tools/build_app.py` builds `build/32Silicon.app` for your Mac's processor, with the runtime inside it. With `--universal` the app runs on Apple silicon and on Intel Macs. On Apple silicon that needs Xcode, because the Command Line Tools there have no Swift libraries for Intel.
 
-- **Apps** takes a 32-bit app, or a `.zip` or `.dmg` with one inside, and exports one app that runs it. A `.zip` is unpacked into a temporary folder and a `.dmg` is attached read-only and hidden; with several apps inside, you choose one, and the folder or disk image is removed when you start over or quit. Before exporting, it runs `32silicon --check` on the app and shows the functions 32Silicon can't provide yet, or "No missing functions". Missing weak imports are listed as optional, and missing required ones are only a warning, since an app may never call them.
+- **Apps** takes a 32-bit app or, on Apple silicon, a [64-bit Intel app](#64-bit-intel-apps), or a `.zip` or `.dmg` with one inside, and exports one app that runs it. A `.zip` is unpacked into a temporary folder and a `.dmg` is attached read-only and hidden; with several apps inside, you choose one, and the folder or disk image is removed when you start over or quit. Before exporting, it runs `32silicon --check` on the app and shows the functions 32Silicon can't provide yet, or "No missing functions". Missing weak imports are listed as optional, and missing required ones are only a warning, since an app may never call them.
 - **Steam Games** lists the Steam library's 32-bit Mac games and patches the chosen ones in place, so they still start from Steam. Each original is kept beside it as `NAME.app.bak` and **Restore** puts it back, together with what the game saved in its app or Steam downloaded into it since, new programs, libraries and frameworks included (`AddedFiles.swift` compares the two). **Patch All** and **Restore All** do this for every game in the list. A game that isn't an app bundle is patched in its folder, with the runtime's i386 libraries in `32Silicon/Runtime`. Steam starts most of Valve's games through a script, such as `portal2.sh`: there the runtime becomes `32Silicon/32Silicon`, the script's line that starts the game runs it in front of the game's program, and the program and its libraries stay as they are. The original script is kept as `32Silicon/portal2.sh`, and **Restore** puts it back. Without such a script, as in Left 4 Dead, the program is moved to `32Silicon/hl2_osx` and the runtime takes its place until **Restore** moves it back. Only programs are listed, never the libraries beside them; libraries that version 0.1.1 or older replaced with the runtime are put back when their game is patched or restored. If a Steam update replaces the script or the program that was changed, the game shows as ready to patch again. A game PopSilicon installed is patched from its `.bak`, and the PopSilicon copy is kept as `NAME.app.popsilicon`, which **Restore** then puts back instead. PopSilicon's settings (its shared `local.peggle.compat` preferences) are copied into each game's 32Silicon preferences, without replacing settings the game already has there. A running game is not patched, updated or restored.
 - **Update** gives a game or an app that another version of 32Silicon patched or exported what this version would make of it. It is there for each one, and a line above the tabs says how many are out of date and has **Update All**. A patched game is patched afresh from its `.bak`, with what the game saved or Steam downloaded since, as **Restore** would bring it over. Without the `.bak`, and for an exported app, the program inside is taken out and prepared again. `S32Environment` in `Info.plist` stays. The new app is made in a hidden folder beside the old one and the two change places at the end, so a full disk, a missing permission or a game that runs leaves everything as it was. The replaced app goes to the Trash; if it can't, nothing changes either. Only one window or command at a time can patch, update, restore or export over an app. An app in a `.zip` or `.dmg` has to be copied out of it first. An update works without a network; only Mafia II's language files need one, if they are missing, and without it the rest is updated. An app from a newer version is refused.
 - **Apps** lists exported apps that are out of date. It finds them in the Applications folders and, once they have run, in other places, except where macOS would ask for permission first (other disks, Desktop, Documents, Downloads, iCloud Drive). Drop those on the window. Steam libraries on other disks count from the moment **Steam Games** is opened.
@@ -117,6 +117,7 @@ Patched and exported apps carry the runtime as their executable. It reads its gu
 
 | Key | Effect |
 |---|---|
+| `S32Treatment` | How the app picked to run the program. `x86_64` and `x86_64-script` stand for [64-bit Intel apps](#64-bit-intel-apps) |
 | `S32GuestImage` | i386 program to run, relative to `Contents`, as if it were `Contents/MacOS/CFBundleExecutable` |
 | `S32GuestApp` | Guest app bundle to run, relative to `Contents` |
 | `S32GuestImages` | A dictionary from the names of the other 32-bit programs in `Contents/MacOS` to their i386 images, relative to `Contents`, such as a game's launcher or the programs a start script chooses from. Each of those programs is a copy of the runtime, so whatever starts one, a script, a shell or another program, it runs the image as `Contents/MacOS/NAME` with the arguments and working directory it was given |
@@ -146,6 +147,22 @@ For a program that shows nothing, the log also has:
 Bytes in a program's file names and messages that are not UTF-8 stand there as `\xNN`, also in the record of the run.
 
 An app that cannot run at all, because a part of the patch is missing, says why in a window and in the log.
+
+### 64-bit Intel apps
+
+On Apple silicon with macOS 13 or later, the app also takes programs that are for 64-bit Intel Macs only, and makes apps of them that run without Rosetta. A program that has 32-bit code as well is run as a 32-bit one, and one that has code for Apple silicon is left alone. The runtime for these is a second one, `x64silicon` with its libraries in `Runtime/x86_64`; an app gets only the one it needs, 3 MB for the 64-bit one. `x64silicon --check [--json] PROGRAM` is its import check.
+
+Patched and exported apps are laid out like the 32-bit ones, with these differences:
+
+- macOS and its frameworks behave as they did for the SDK that a program was made with, and take that from the running file. So each program gets a copy of `x64silicon` with its SDK version in it. Programs from before 10.8 don't have one; for them it follows from the version of `libSystem` they were linked with.
+- `LSMinimumSystemVersion` of a patched app stays, because AppKit lays out some windows by it.
+- XPC services in `Contents/XPCServices` are prepared like apps inside the app. macOS looks for them in the app that it started, so an exported app has a link there to the ones in the guest app.
+- They have no settings, and an exported app isn't shown a shorter path.
+- Programs in one folder share `32Silicon/Runtime`, so 32-bit and 64-bit ones that are no apps can't be patched beside each other.
+
+In **Steam Games**, 64-bit games are listed with **Show all games** only, and **Patch All** leaves them out: they run with Rosetta as well.
+
+Intel programs that a program starts itself run in the same way, also those outside the app. What macOS or a shell starts needs Rosetta if it was not prepared with the app: XPC services and programs inside frameworks, app extensions, and plug-ins for Spotlight or Quick Look. Programs that have a fixed place below 4 GB, such as those of older Go versions, can't run without it: macOS keeps that memory free on Apple silicon.
 
 ## Sorenson Video and QDesign Music
 
