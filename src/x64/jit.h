@@ -173,6 +173,9 @@ int x64_jit_split(uint64_t pc);   /* an ordered access across 16 bytes gets anot
 void x64_jit_init(void);
 void x64_jit_run(struct x64_cpu *c, const uint32_t *code);
 int x64_jit_has(uint64_t pc);
+int x64_jit_is_stub(uint64_t pc);
+void x64_jit_level(struct x64_cpu *c, struct xlevel *l); /* cpu.c */
+__attribute__((noreturn)) void x64_jit_resume(struct x64_cpu *c, struct xlevel *l);
 int x64_jit_state(struct x64_cpu *c, void *context); /* 1: stopped in translated code; everything of the program is now in c */
 void x64_jit_enter_level(struct x64_cpu *c);
 const uint32_t *x64_jit_returns(struct x64_cpu *c); /* rip is where the last call returns to: takes it from the stack. 0: it is not, or not translated */

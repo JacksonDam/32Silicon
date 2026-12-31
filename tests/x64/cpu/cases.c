@@ -89,6 +89,9 @@ void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
     fprintf(stderr, "signal %d at %#llx\n", number, c->rip);
     abort();
 }
+void x64_signals_in_system(struct x64_cpu *c) { abort(); }
+unsigned long x64_thread_key(void) { return 0; }
+const char x64_entry_common[1];
 struct x64_cpu *x64_this_thread(void)
 {
     static struct x64_cpu cpu __attribute__((aligned(64)));

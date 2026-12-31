@@ -86,28 +86,26 @@ static int throw_object(struct x64_cpu *c, id object)
     return x64_go(c, PROGRAM("___cxa_throw"));
 }
 
-static void restore(struct x64_cpu *c, const uint64_t r[16], uint32_t depth)
+static void restore(struct x64_cpu *c, const uint64_t r[16])
 {
     static const uint8_t same[] = {X_RBX, X_RSP, X_RBP, X_R12, X_R13, X_R14, X_R15};
     for (size_t k = 0; k < sizeof(same); ++k) c->r[same[k]] = r[same[k]];
-    c->depth = depth;
 }
 
 int x64_guarded(struct x64_cpu *c, void (*call)(void *), void *context)
 {
     uint64_t r[16];
-    uint32_t depth = c->depth;
     memcpy(r, c->r, sizeof(r));
     @try {
         call(context);
-        restore(c, r, depth); /* the system may have caught what the program threw */
+        restore(c, r); /* the system may have caught what the program threw */
         return 0;
     } @catch (id object) {
-        restore(c, r, depth);
+        restore(c, r);
         return throw_object(c, object);
     } @catch (...) {
         if (!c->passing) @throw;
-        restore(c, r, depth);
+        restore(c, r);
         c->r[X_RDI] = c->passing;
         c->passing = 0;
         return x64_go(c, PROGRAM("__Unwind_RaiseException"));
@@ -155,10 +153,12 @@ int x64_run_leave(struct x64_cpu *c)
         id object = [[((struct thrown *)(exception + sizeof(struct unwind_header)))->object retain] autorelease];
         x64_call(PROGRAM("___cxa_begin_catch"), 1, &exception);
         x64_call(PROGRAM("___cxa_end_catch"), 0, NULL);
+        x64_leave_level(c);
         objc_exception_throw(object);
     }
     c->passing = exception;
     void **thrown = __cxa_allocate_exception(sizeof(void *));
     *thrown = (void *)exception;
+    x64_leave_level(c);
     __cxa_throw(thrown, &_ZTIPv, NULL);
 }

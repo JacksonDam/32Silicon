@@ -671,6 +671,7 @@ static int run_give_result(struct x64_cpu *c);
 int x64_runtime_function(uint64_t function)
 {
     if (function == (uint64_t)run_send) return X64_MESSAGE;
+    if (function == (uint64_t)run_super2) return X64_MESSAGE_SUPER;
     if (function == (uint64_t)run_give_result) return X64_GIVE;
     return function == (uint64_t)run_take_result ? X64_TAKE : 0;
 }

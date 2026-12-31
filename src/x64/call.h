@@ -56,9 +56,18 @@ struct x64_callbacks {
 enum x64_result { R_REGISTERS, R_LONG_DOUBLE, R_LONG_DOUBLES, R_MEMORY, R_MEMORY_HERE }; /* the last: in memory for Intel, in registers natively */
 enum x64_varies { V_NONE, V_WORDS, V_PRINTF, V_SCANF, V_SENTINEL, V_PAIRS, V_DOUBLES, V_UNKNOWN };
 
+enum { N_NOT, N_U8, N_S8, N_U16, N_S16, N_KINDS };
+static inline uint64_t x64_narrow(unsigned how, uint64_t v)
+{
+    return how == N_U8 ? (uint8_t)v : how == N_S8 ? (uint64_t)(int8_t)v : how == N_U16 ? (uint16_t)v : how == N_S16 ? (uint64_t)(int16_t)v : v;
+}
+
 struct x64_signature {
     const char *text;
     uint8_t plain_out, plain_in; /* the default rule does it */
+    uint8_t narrow; /* and this to the result of a plain_in: N_* */
+    uint8_t widens; /* and this to its arguments: they have less than 32 bits */
+    const void *entry; /* x64_jit_entry has made this for it */
     uint8_t result, varies;
     uint8_t text_format; /* 1: the format is a string object, 2: wide characters */
     uint8_t integers, vectors; /* the Intel registers that the named arguments take */
@@ -76,10 +85,25 @@ void x64_signatures_fork(int when);
 double x64_from_long_double(const void *ten_bytes);
 void x64_to_long_double(double value, void *ten_bytes);
 
+/* An address in executable memory that stands for a function of the program */
+struct entry {
+    uint64_t function;
+    const struct x64_signature *how;
+    uint64_t address;
+    struct entry *next;
+};
+
+struct slot {
+    const void *common; /* gets the address of the slot in x17 */
+    struct entry *entry;
+};
+
 /* entry.S */
 void x64_invoke(uint64_t function, struct x64_host *h, const void *stack, size_t bytes, uint64_t take);
 void x64_invoke_plain(struct x64_cpu *c, uint64_t function, uint64_t take);
 extern const char x64_entry_page[], x64_entry_common[];
+const void *x64_jit_entry(struct x64_signature *how); /* jit.c: does the same for functions that are plain_in, 0: it cannot */
+unsigned long x64_thread_key(void);
 
 /* call.c */
 void x64_call_start(void);
@@ -95,12 +119,6 @@ int x64_set_signal(struct x64_cpu *c);
 int x64_sigaltstack(struct x64_cpu *c);
 
 /* A run of the engine that a longjmp of the program can come back to. */
-struct x64_frame {
-    uint64_t rsp;
-    struct x64_frame *outer;
-    uint64_t serial;
-    uint32_t depth;
-};
 
 struct x64_port {
     mach_port_t port;
@@ -112,8 +130,6 @@ struct x64_thread {
     struct x64_cpu cpu; /* first */
     struct x64_thread *next;
     pthread_t thread;
-    struct x64_frame *frame;
-    uint64_t frames;
     uint8_t *stack;
     size_t stack_size; /* without the guard page below */
     int ending;

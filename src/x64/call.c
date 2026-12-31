@@ -101,6 +101,8 @@ int x64_stack_of(pthread_t thread, uint64_t *start, uint64_t *size)
     return t != NULL;
 }
 
+unsigned long x64_thread_key(void) { return thread_key; }
+
 struct x64_cpu *x64_this_thread(void)
 {
     struct x64_thread *t = pthread_getspecific(thread_key);
@@ -251,18 +253,6 @@ uint64_t x64_alias(uint64_t function, const struct x64_signature *how)
 
 /* Entries: addresses in executable memory that stand for functions of the program */
 
-struct entry {
-    uint64_t function;
-    const struct x64_signature *how;
-    uint64_t address;
-    struct entry *next;
-};
-
-struct slot {
-    const void *common;
-    struct entry *entry;
-};
-
 static struct entry *entries[4096];
 static struct slot *slots;
 static unsigned slots_used = ENTRIES;
@@ -299,7 +289,8 @@ void *x64_entry(uint64_t function, const struct x64_signature *how)
         e = malloc(sizeof(*e));
         *e = (struct entry){function, how, (uint64_t)s + PAGE, *list};
         s->entry = e;
-        s->common = x64_entry_common;
+        s->common = !how || how->plain_in ? x64_jit_entry((struct x64_signature *)how) : NULL;
+        if (!s->common) s->common = x64_entry_common;
         remember((struct callee){.address = e->address, .kind = K_ENTRY, .target = function});
         atomic_thread_fence(memory_order_release);
         *list = e;
@@ -911,30 +902,6 @@ void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_sig
 
 /* Calls from the system */
 
-void x64_enter(struct x64_cpu *c, uint64_t function, uint64_t rsp)
-{
-    struct x64_thread *t = X64_THREAD(c);
-    struct x64_frame f;
-    f.outer = t->frame;
-    f.serial = ++t->frames;
-    f.depth = ++c->depth;
-    uint32_t in_system = t->in_system;
-    uint64_t rounding = __arm_rsr64("fpcr");
-    rsp -= 8;
-    *(uint64_t *)rsp = X64_RETURN;
-    c->r[X_RSP] = rsp;
-    c->rip = function;
-    c->flags &= ~(uint64_t)0x400;
-    f.rsp = rsp;
-    t->frame = &f;
-    t->in_system = 0;
-    x64_run(c);
-    t->frame = f.outer;
-    t->in_system = in_system;
-    c->depth = f.depth - 1;
-    if (__arm_rsr64("fpcr") != rounding) __arm_wsr64("fpcr", rounding);
-}
-
 static uint64_t below(const struct x64_cpu *c, size_t size) { return (c->r[X_RSP] - RED_ZONE - size) & ~(uint64_t)15; }
 
 static uint8_t *vary_in(struct x64_cpu *c, const struct x64_signature *s, uint64_t format, const uint64_t *from, uint8_t *stack)
@@ -974,8 +941,7 @@ void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *hos
     const struct entry *e = slot->entry;
     const struct x64_signature *s = e->how;
     struct x64_cpu *c = x64_this_thread();
-    uint64_t rsp = c->r[X_RSP], rip = c->rip;
-    if (!s || s->plain_in) {
+    if (!s || (s->plain_in && !s->widens)) {
         uint64_t at = below(c, 80);
         memcpy((void *)at, &h->x[6], 16);
         memcpy((void *)(at + 16), host_stack, 64);
@@ -983,7 +949,7 @@ void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *hos
         memcpy(&c->x[0], &h->q[0], 128);
         c->r[X_RAX] = 8;
         x64_enter(c, e->function, at);
-        h->x[0] = c->r[X_RAX];
+        h->x[0] = x64_narrow(s ? s->narrow : N_NOT, c->r[X_RAX]);
         h->x[1] = c->r[X_RDX];
         memcpy(&h->q[0], &c->x[0], 32);
     } else {
@@ -1050,22 +1016,18 @@ void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *hos
             }
         }
     }
-    c->r[X_RSP] = rsp;
-    c->rip = rip;
 }
 
 uint64_t x64_call(uint64_t function, int count, const uint64_t *arguments)
 {
     struct x64_cpu *c = x64_this_thread();
-    uint64_t rsp = c->r[X_RSP], rip = c->rip, at = below(c, count > 6 ? 8 * (size_t)(count - 6) : 0);
+    uint64_t at = below(c, count > 6 ? 8 * (size_t)(count - 6) : 0);
     for (int k = 0; k < count; ++k) {
         if (k < 6) c->r[order[k]] = arguments[k];
         else ((uint64_t *)at)[k - 6] = arguments[k];
     }
     c->r[X_RAX] = 0;
     x64_enter(c, function, at);
-    c->r[X_RSP] = rsp;
-    c->rip = rip;
     return c->r[X_RAX];
 }
 
@@ -1094,4 +1056,5 @@ void x64_call_start(void)
 {
     pthread_atfork(before_fork, after_fork, in_child);
     pthread_key_create(&thread_key, thread_ends);
+    x64_engine_start();
 }

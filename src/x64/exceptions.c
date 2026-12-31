@@ -161,7 +161,7 @@ int x64_suspend(struct x64_cpu *c)
     __atomic_add_fetch(&t->park, 1, __ATOMIC_SEQ_CST);
     kern_return_t result;
     for (unsigned k = 0; !(result = thread_suspend(thread)); ++k) {
-        if (t->in_system || t->parked || !t->frame || k > 20000) break;
+        if (t->in_system || t->parked || !x64_inside(&t->cpu) || k > 20000) break;
         t->cpu.wanted = 1;
         thread_resume(thread);
         usleep(k < 100 ? 10 : 100);
