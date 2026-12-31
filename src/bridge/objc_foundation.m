@@ -2899,6 +2899,20 @@ static void fit_full_screen(NSView *view)
     [view setFrame:[[view superview] convertRect:[window convertRectFromScreen:area] fromView:nil]];
 }
 
+/* With the camera's place in use, the view covers that too: AppKit's window ends below it, with a black one above. */
+static void cover_camera_place(NSView *view)
+{
+    NSWindow *window = [view window];
+    NSScreen *screen = [window screen] ?: [[NSScreen screens] firstObject];
+    NSRect all = [screen frame];
+    if (!window || !NSEqualRects(s32_screen_area(screen), all) || NSEqualRects([window frame], all)) return;
+    s32_debug("appkit: the full screen window of %.0fx%.0f gets %.0fx%.0f", [window frame].size.width, [window frame].size.height,
+              all.size.width, all.size.height);
+    [window setFrame:all display:YES];
+    [view setFrame:[[view superview] convertRect:[window convertRectFromScreen:all] fromView:nil]];
+    [window orderFront:nil];
+}
+
 static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictionary *options)
 {
     NSWindow *window = [self window];
@@ -2911,7 +2925,10 @@ static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictio
     if (hides) s32_mode_hide(0);
     if (!entered && !already) restore_full_screen_mode(self);
     else if (hides && [self window] != window) s32_mode_window_fill([self window], self);
-    else if (entered && !already && !s32_headless()) fit_full_screen(self);
+    else if (entered && !already && !s32_headless()) {
+        fit_full_screen(self);
+        cover_camera_place(self);
+    }
     if (entered) {
         objc_setAssociatedObject(self, &full_screen_state, @1, OBJC_ASSOCIATION_RETAIN);
         if (content) objc_setAssociatedObject(window, &full_screen_content, self, OBJC_ASSOCIATION_RETAIN);
