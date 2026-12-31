@@ -627,9 +627,12 @@ std::string translator::result_binding(std::string *mask)
     } else {
         if (what == "color") {
             out = "o_color";
-            if ((options_.count("ARB_draw_buffers") || options_.count("ATI_draw_buffers")) && accept("[")) {
-                int n = integer();
-                expect("]");
+            if (options_.count("ARB_draw_buffers") || options_.count("ATI_draw_buffers")) {
+                int n = 0; /* the name without a number is the first buffer's */
+                if (accept("[")) {
+                    n = integer();
+                    expect("]");
+                }
                 if (n < 0 || n > 7) fail("draw buffer index exceeded", 1);
                 out = "o_data" + std::to_string(n);
             }
