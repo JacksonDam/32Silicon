@@ -66,7 +66,7 @@ __asm__(
 #define EXIT ((uint64_t)case_exit)
 static void code_ready(void) {}
 #else
-#include "../../src/x64/cpu.h"
+#include "../../../src/x64/cpu.h"
 #define EXIT X64_RETURN
 void x64_call_host(struct x64_cpu *c, uint64_t function)
 {

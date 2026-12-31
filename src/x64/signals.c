@@ -189,6 +189,12 @@ static void fault(int number, siginfo_t *info, void *context)
         pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
         x64_resume(c);
     }
+    if (pc == address && c->rip == pc && t->in_system && handled(number)) { /* the program jumped there */
+        t->in_system = 0;
+        deliver(c, info, &u->uc_sigmask);
+        pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
+        x64_resume(c);
+    }
     if (handled(number) && t->in_system) {
         t->in_system = 0;
         deliver(c, info, &u->uc_sigmask);

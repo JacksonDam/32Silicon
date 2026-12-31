@@ -223,7 +223,7 @@ static inline int whole(uint64_t a, unsigned sz) { return (a & 15) + sz <= 16; }
 static void split_begin(uint64_t a, unsigned sz)
 {
     may_write(a);
-    may_write(a + sz - 1);
+    may_write_all(a, sz);
     pthread_mutex_lock(&split_lock);
 }
 
