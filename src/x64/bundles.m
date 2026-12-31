@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 #include <limits.h>
+#include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <string.h>
 
@@ -163,22 +164,50 @@ static Class principal(NSBundle *self, SEL _cmd)
     return found;
 }
 
-static IMP replace(SEL selector, IMP with)
+static IMP replace(Class class, SEL selector, IMP with)
 {
-    Method m = class_getInstanceMethod([NSBundle class], selector);
+    Method m = class_getInstanceMethod(class, selector);
     return m ? method_setImplementation(m, with) : NULL;
+}
+
+/* A task that starts an Intel program starts x64silicon with it. */
+static IMP before_launch, before_launch_error;
+
+static void prepare_task(NSTask *task)
+{
+    char here[PATH_MAX];
+    uint32_t size = sizeof(here);
+    NSString *program = [task launchPath];
+    if (!program || !x64_is_intel([program fileSystemRepresentation]) || _NSGetExecutablePath(here, &size)) return;
+    [task setArguments:[@[program] arrayByAddingObjectsFromArray:[task arguments] ?: @[]]];
+    [task setLaunchPath:@(here)];
+}
+
+static void launch(NSTask *self, SEL _cmd)
+{
+    prepare_task(self);
+    ((void (*)(id, SEL))before_launch)(self, _cmd);
+}
+
+static BOOL launch_error(NSTask *self, SEL _cmd, NSError **error)
+{
+    prepare_task(self);
+    return ((BOOL (*)(id, SEL, NSError **))before_launch_error)(self, _cmd, error);
 }
 
 void x64_bundles_start(void)
 {
     repair_signatures();
-    before_load = replace(@selector(load), (IMP)just_load);
-    before_load_error = replace(@selector(loadAndReturnError:), (IMP)load_error);
-    before_preflight = replace(@selector(preflightAndReturnError:), (IMP)preflight);
-    before_unload = replace(@selector(unload), (IMP)unload);
-    before_loaded = replace(@selector(isLoaded), (IMP)is_loaded);
-    before_principal = replace(@selector(principalClass), (IMP)principal);
-    before_named = replace(@selector(classNamed:), (IMP)named);
+    Class task = NSClassFromString(@"NSConcreteTask");
+    before_launch = replace(task, @selector(launch), (IMP)launch);
+    before_launch_error = replace(task, @selector(launchAndReturnError:), (IMP)launch_error);
+    before_load = replace([NSBundle class], @selector(load), (IMP)just_load);
+    before_load_error = replace([NSBundle class], @selector(loadAndReturnError:), (IMP)load_error);
+    before_preflight = replace([NSBundle class], @selector(preflightAndReturnError:), (IMP)preflight);
+    before_unload = replace([NSBundle class], @selector(unload), (IMP)unload);
+    before_loaded = replace([NSBundle class], @selector(isLoaded), (IMP)is_loaded);
+    before_principal = replace([NSBundle class], @selector(principalClass), (IMP)principal);
+    before_named = replace([NSBundle class], @selector(classNamed:), (IMP)named);
 }
 
 /* The functions of CoreFoundation */

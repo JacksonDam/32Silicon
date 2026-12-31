@@ -83,7 +83,7 @@ uint64_t x64_entry_target(const void *entry); /* 0: not one of ours */
 uint64_t x64_call(uint64_t guest_function, int count, const uint64_t *arguments); /* integers only */
 
 /* load.c */
-int x64_main(int argc, char **argv, char **envp); /* argv[0] is the program */
+int x64_main(const char *path, int argc, char **argv, char **envp);
 int x64_check(const char *path); /* loads it without running anything and prints what is missing */
 uint64_t x64_symbol(const char *name, int *weak); /* in the program and its libraries, then in the system */
 uint64_t x64_missing(const char *name); /* an address for a function that is not there: a call of it ends the program with its name */

@@ -1222,6 +1222,7 @@ static void start(void)
     x64_replace(x64_functions);
     x64_replace(x64_objc_functions);
     x64_replace(x64_bundle_functions);
+    x64_replace(x64_child_functions);
     x64_bundles_start();
 }
 
@@ -1239,17 +1240,17 @@ int x64_check(const char *path)
     return missing != 0;
 }
 
-int x64_main(int argc, char **argv, char **envp)
+int x64_main(const char *path, int argc, char **argv, char **envp)
 {
     start();
-    if (!x64_load(argv[0], NULL, NULL)) {
+    if (!x64_load(path, NULL, NULL)) {
         s32_error("%s", x64_load_error);
         return 66;
     }
     *_NSGetArgc() = argc;
     *_NSGetArgv() = argv;
-    const char *slash = strrchr(argv[0], '/');
-    setprogname(slash ? slash + 1 : argv[0]);
+    const char *name = argc ? argv[0] : path, *slash = strrchr(name, '/');
+    setprogname(slash ? slash + 1 : name);
     atexit(run_terminators);
     x64_initialise(x64_program);
     struct x64_cpu *c = x64_this_thread();
