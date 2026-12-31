@@ -2,6 +2,8 @@ window 0
 QDFlushPortBuffer: red, shown
 HIWindowFlush: green, shown
 screen updates off: green, waits
+flushed often, then a delay: red, shown
+flushed often, then a loop on the clock: green, shown
 inserted 0
 first frame: red, shown
 second frame: green, shown

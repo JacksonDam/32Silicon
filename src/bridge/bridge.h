@@ -159,6 +159,14 @@ void s32_input_hold_key(uint32_t code, int down);
 uint64_t s32_sleep_ask(uint64_t left);
 void s32_sleep_took(uint64_t left, uint64_t asked, uint64_t took);
 int s32_sleep(uint64_t ns, uint64_t *left);
+
+/* Set while a flushed picture waits to be displayed. Calls that programs make while they wait see to it. */
+extern void (*s32_picture_waits)(uint64_t rest);
+static inline void s32_picture_due(uint64_t rest)
+{
+    void (*show)(uint64_t) = __atomic_load_n(&s32_picture_waits, __ATOMIC_RELAXED);
+    if (__builtin_expect(show != NULL, 0)) show(rest);
+}
 int bridge_cancel_point_begin(void);
 void bridge_cancel_point_end(int enabled);
 int s32_thread_start(uint32_t (*run)(void *), void (*finished)(void *), void *opaque, uint32_t argument, uint32_t stack_size,

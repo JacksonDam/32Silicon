@@ -2590,7 +2590,12 @@ BRIDGE(b_SetEventTime)
     if (e) e->when = AD(c, 1);
     R32(c, noErr);
 }
-BRIDGE(b_GetCurrentEventTime) { RD(c, now_seconds()); }
+BRIDGE(b_GetCurrentEventTime)
+{
+    s32_picture_due(0);
+    RD(c, now_seconds());
+}
+
 BRIDGE(b_SetEventParameter)
 {
     if (A(c, 3) > 65536 || !event_for(A(c, 0))) {
@@ -3916,7 +3921,11 @@ BRIDGE(b_GetCurrentEventButtonState)
 }
 
 BRIDGE(b_GetCurrentButtonState) { R32(c, carbon_live_buttons()); }
-BRIDGE(b_Button) { R32(c, carbon_live_buttons() & 1); }
+BRIDGE(b_Button)
+{
+    s32_picture_due(0);
+    R32(c, carbon_live_buttons() & 1);
+}
 
 void carbon_queue_remove_event(uint32_t event, int note)
 {
@@ -3942,12 +3951,14 @@ int carbon_queue_has_mouse_up(int remove)
 
 BRIDGE(b_StillDown)
 {
+    s32_picture_due(0);
     ensure_input();
     R32(c, (input.buttons & carbon_live_buttons() & 1) && !carbon_queue_has_mouse_up(0));
 }
 
 BRIDGE(b_WaitMouseUp)
 {
+    s32_picture_due(0);
     ensure_input();
     if (!(input.buttons & 1)) {
         R32(c, 0);
@@ -3960,6 +3971,7 @@ BRIDGE(b_WaitMouseUp)
 BRIDGE(b_GetGlobalMouse)
 {
     double h, v;
+    s32_picture_due(0);
     carbon_live_mouse(&h, &v);
     if (A(c, 0)) {
         gw16(A(c, 0), (uint16_t)(int16_t)lround(v));
@@ -3991,6 +4003,7 @@ void carbon_live_keys(uint8_t keys[16])
 BRIDGE(b_GetKeys)
 {
     uint8_t keys[16];
+    s32_picture_due(0);
     carbon_live_keys(keys);
     if (A(c, 0)) memcpy(AP(c, 0), keys, sizeof(keys));
 }

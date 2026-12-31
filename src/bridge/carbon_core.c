@@ -40,11 +40,13 @@ static void store_wide(uint32_t address, uint64_t value)
 
 BRIDGE(b_Microseconds)
 {
+    s32_picture_due(0);
     if (A(c, 0)) store_wide(A(c, 0), host_nanoseconds() / 1000);
 }
 
 BRIDGE(b_UpTime)
 {
+    s32_picture_due(0);
     R64(c, host_nanoseconds());
 }
 
@@ -74,6 +76,7 @@ BRIDGE(b_AbsoluteDeltaToDuration) { R32(c, (uint32_t)to_duration(subtract((uint6
 
 BRIDGE(b_TickCount)
 {
+    s32_picture_due(0);
     R32(c, (uint32_t)(host_nanoseconds() * 60 / 1000000000u));
 }
 

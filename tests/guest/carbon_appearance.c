@@ -207,6 +207,7 @@ int main(void)
     SetRect(&landed, 20, 20, 50, 50);
     check_area("after SetOrigin 10 10, a placard at 30 30 60 60", &landed);
     fill();
+    ForeColor(blackColor);
     Rect box;
     SetRect(&box, 10, 10, 90, 40);
     DrawThemeTextBox(CFSTR("Hi"), kThemeSystemFont, kThemeStateActive, false, &box, teFlushLeft, NULL);

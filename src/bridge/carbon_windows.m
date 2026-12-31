@@ -30,6 +30,7 @@ struct cport {
     uint32_t window;
     CGContextRef context;
     CGImageRef image;
+    int drawn; /* since the image was made */
 };
 
 static uint32_t control_for_ns(id ns);
@@ -1063,6 +1064,7 @@ int carbon_host_frame_click(struct cwindow *w, double h, double v)
 
 static int compositing(struct cwindow *w) { return (w->attributes & kWindowCompositingAttribute) != 0; }
 
+static CGImageRef port_image(struct cport *port);
 static void port_flush(struct cport *port);
 int carbon_update_picture(struct cwindow *w);
 void carbon_screen_updates(int disable);
@@ -1452,7 +1454,7 @@ static void dump_now(struct cwindow *w)
     if (w->dialog) {
         NSView *view = [w->ns contentView];
         struct cport *port = handle_host(w->port);
-        if (port && port->context && !port->image) port->image = CGBitmapContextCreateImage(port->context);
+        if (port) port_image(port);
         NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect:[view bounds]];
         [view cacheDisplayInRect:[view bounds] toBitmapImageRep:rep];
         [[rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
@@ -3362,6 +3364,7 @@ BRIDGE(b_GetQDGlobalsThePort) { R32(c, qt_raw_port()); }
 BRIDGE(b_GetMouse)
 {
     double h, v;
+    s32_picture_due(0);
     carbon_live_mouse(&h, &v);
     if (!A(c, 0)) return;
     gw16(A(c, 0), (uint16_t)(int16_t)lround(v));
@@ -3455,15 +3458,24 @@ BRIDGE(b_EndUpdate)
     if (w) end_update(w);
 }
 
+/* A copy of the pixels, made when the view draws and not at each flush. */
+static CGImageRef port_image(struct cport *port)
+{
+    if (port->context && (port->drawn || !port->image)) {
+        port->drawn = 0;
+        if (port->image) CGImageRelease(port->image);
+        port->image = CGBitmapContextCreateImage(port->context);
+    }
+    return port->image;
+}
+
 static void port_flush(struct cport *port)
 {
     struct cwindow *w = carbon_window(port->window);
     if (w) w->dirty = 0;
     if (!port->context || !w) return;
     if (s32_headless() && !w->dialog) return;
-    CGImageRef image = CGBitmapContextCreateImage(port->context);
-    if (port->image) CGImageRelease(port->image);
-    port->image = image;
+    port->drawn = 1;
     if (!s32_headless()) [w->content setNeedsDisplay:YES];
 }
 
@@ -3844,11 +3856,33 @@ CGContextRef s32_window_port_context(uint32_t port_ref)
 }
 
 /* On the screen now, not at the event loop: the program may be in a loop of its own (StillDown, Delay, MoviesTask). */
+static double next_display;
+static int displaying;
+
+static int can_display(struct cwindow *w) { return !w->disposed && w->visible && (!s32_headless() || w->dialog); }
+
+static void display_flushed(uint64_t rest)
+{
+    double start = CACurrentMediaTime();
+    if (!pthread_main_np() || displaying || start + (double)rest / 1e9 < next_display) return;
+    __atomic_store_n(&s32_picture_waits, NULL, __ATOMIC_RELAXED);
+    if (updates_held()) return;
+    displaying = 1;
+    for (struct cwindow *w = window_list; w; w = w->next)
+        if (can_display(w)) [w->ns displayIfNeeded];
+    [CATransaction flush];
+    displaying = 0;
+    double end = CACurrentMediaTime();
+    next_display = fmax(start + 1.0 / 120, end + 2 * (end - start));
+}
+
+/* Programs flush after every shape they draw. What comes sooner than a display shows it waits for the next flush, or until the
+   program looks at the clock or the mouse, sleeps or takes an event. */
 static void display_now(struct cwindow *w)
 {
-    if ((s32_headless() && !w->dialog) || !w->visible || !pthread_main_np()) return;
-    [w->ns displayIfNeeded];
-    [CATransaction flush];
+    if (!can_display(w) || !pthread_main_np()) return;
+    __atomic_store_n(&s32_picture_waits, display_flushed, __ATOMIC_RELAXED);
+    display_flushed(0);
 }
 
 void s32_window_port_display(uint32_t port_ref)
@@ -5724,12 +5758,13 @@ BRIDGE(b_NMRemove)
     }
     CGContextRef cg = [[NSGraphicsContext currentContext] CGContext];
     struct cport *port = port_for(w->port);
-    if (port && port->image) {
+    CGImageRef image = port ? port_image(port) : NULL;
+    if (image) {
         CGContextSaveGState(cg);
         CGContextTranslateCTM(cg, 0, self.bounds.size.height);
         CGContextScaleCTM(cg, 1, -1);
         if (s32_display_sharp()) CGContextSetInterpolationQuality(cg, kCGInterpolationNone);
-        CGContextDrawImage(cg, self.bounds, port->image);
+        CGContextDrawImage(cg, self.bounds, image);
         CGContextRestoreGState(cg);
     }
 }

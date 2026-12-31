@@ -32,9 +32,12 @@ void s32_sleep_took(uint64_t left, uint64_t asked, uint64_t took)
     atomic_store_explicit(known, seen > less ? (uint32_t)seen : less ? less : 1, memory_order_relaxed);
 }
 
+void (*s32_picture_waits)(uint64_t rest);
+
 /* Sleeps like nanosleep, and says how much is left when a signal ends it. */
 int s32_sleep(uint64_t ns, uint64_t *left)
 {
+    s32_picture_due(ns);
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), until = now + ns;
     if (left) *left = 0;
     do {

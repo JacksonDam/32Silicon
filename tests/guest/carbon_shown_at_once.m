@@ -112,6 +112,7 @@ int main(void)
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     [NSApplication sharedApplication];
     Ref nib = NULL, window = NULL;
+    UInt32 ticks;
     CreateNibReferenceWithCFBundle(make_bundle(), CFSTR("Test"), &nib);
     printf("window %d\n", CreateWindowFromNib(nib, CFSTR("Main"), &window));
     ShowWindow(window);
@@ -121,6 +122,7 @@ int main(void)
     paint(0xffff, 0, 0);
     QDFlushPortBuffer(port, NULL);
     shown("QDFlushPortBuffer");
+    Delay(6, &ticks);
     paint(0, 0xffff, 0);
     HIWindowFlush(window);
     shown("HIWindowFlush");
@@ -130,6 +132,19 @@ int main(void)
     shown("screen updates off");
     EnableScreenUpdates();
 
+    for (int k = 0; k <= 200; ++k) {
+        paint(k % 2 ? 0 : 0xffff, k % 2 ? 0xffff : 0, 0);
+        QDFlushPortBuffer(port, NULL);
+    }
+    Delay(6, &ticks);
+    shown("flushed often, then a delay");
+    for (int k = 0; k <= 200; ++k) {
+        paint(0, k % 2 ? 0 : 0xffff, k % 2 ? 0xffff : 0);
+        QDFlushPortBuffer(port, NULL);
+    }
+    for (UInt32 until = TickCount() + 6; TickCount() < until;) {}
+    shown("flushed often, then a loop on the clock");
+
     EnterMovies();
     Ref movie = two_frames();
     const short box[4] = {0, 0, 200, 200};
@@ -137,6 +152,7 @@ int main(void)
     SetMovieBox(movie, box);
     SetMovieActive(movie, 1);
     for (int frame = 0; frame < 2; ++frame) {
+        Delay(6, &ticks);
         [view setNeedsDisplay:YES];
         SetMovieTimeValue(movie, 300 * frame);
         MoviesTask(movie, 0);
