@@ -1,0 +1,1453 @@
+#include "jit.h"
+
+#include <arm_acle.h>
+#include <libkern/OSCacheControl.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/mman.h>
+#include <sys/sysctl.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+
+/* The arena: the table for indirect jumps, the stubs, two halves. A half that is full is left for the other one, and
+   it is empty again when every thread has been in the dispatcher since then.
+   A piece holds the straight code of its blocks in the first part and the slow paths in the other, so that what runs
+   all the time is close together and conditional branches reach both. Behind each half are the instructions that its
+   code hands to the interpreter. */
+enum { PIECE = 1 << 20, PIECE_HOT = 640 << 10, TABLE_BITS = 16, TABLE_BYTES = 16 << TABLE_BITS, STUBS = PIECE, HALF = 56 * PIECE,
+       MOST_BYTES = 0xf000, CODE = STUBS + 2 * HALF, KEPT = 8 * PIECE, ARENA = TABLE_BYTES + CODE + 2 * KEPT };
+
+const uint8_t x64_host_reg[16] = {8, 3, 2, 19, 21, 20, 1, 0, 4, 5, 6, 7, 22, 23, 24, 25};
+
+struct target { uint64_t rip, code; };
+
+int x64_jit, x64_afp, x64_ordered;
+static int all_flags; /* for the tests. 1: flags count as read when it is not known who comes next; 2: a signal handler may read them anywhere */
+static unsigned host_mark; /* the bit of FPCR that says that it is the program's */
+
+struct split { uint64_t stub, site; };
+
+static uint8_t *arena;
+static struct half {
+    uint8_t *base;
+    uint32_t piece, hot, cold; /* used, in bytes; hot and cold of the current piece */
+    struct jblock **blocks;    /* in the order of their code */
+    unsigned count, room;
+    struct split *splits;
+    unsigned split_count, split_room;
+    struct xinsn *kept;
+    unsigned kept_count;
+} half[2], *now;
+static struct jblock *known[1 << 14], *near_page[1 << 12]; /* the second one without the dead ones */
+static uint32_t *stub_enter, *stub_leave, *stub_out, *stub_link, *stub_miss, *stub_exec, *stub_exec_out, *stub_ret_miss;
+static struct jit work;
+static FILE *dump;
+
+/* ---- emitting ---- */
+
+unsigned j_label(struct jit *j)
+{
+    if (j->labels == JIT_LABELS) {
+        j->bad = 1;
+        return 0;
+    }
+    j->label[j->labels] = 0;
+    return j->labels++;
+}
+
+void j_place(struct jit *j, unsigned label) { j->label[label] = (j->code[j->side].n + 1) | (uint32_t)j->side << 31; }
+
+void j_branch(struct jit *j, uint32_t insn, unsigned label)
+{
+    if (j->fixes == JIT_FIXES) {
+        j->bad = 1;
+        return;
+    }
+    j->fix[j->fixes].at = j->code[j->side].n | (uint32_t)j->side << 31;
+    j->fix[j->fixes++].label = (uint16_t)label;
+    o(j, insn);
+}
+
+static uint32_t distance(uint32_t insn, int64_t words)
+{
+    if ((insn & 0x7c000000) == 0x14000000) return (insn & 0xfc000000) | ((uint32_t)words & 0x3ffffff);
+    if ((insn & 0x7e000000) == 0x36000000) return (insn & 0xfff8001f) | ((uint32_t)words & 0x3fff) << 5;
+    if ((insn & 0x9f000000) == 0x10000000) return a_adr(insn & 31, words * 4);
+    return (insn & 0xff00001f) | ((uint32_t)words & 0x7ffff) << 5;
+}
+
+static int reaches(uint32_t insn, int64_t words)
+{
+    unsigned bits = (insn & 0x7c000000) == 0x14000000 ? 26 : (insn & 0x7e000000) == 0x36000000 ? 14 : 19;
+    return words >= -(1ll << (bits - 1)) && words < 1ll << (bits - 1);
+}
+
+void j_cold(struct jit *j)
+{
+    j->side = 1;
+    if (j->cold_spots < 2 * JIT_INSNS) j->cold_spot[j->cold_spots++] = (struct jspot){(uint16_t)j->code[1].n, (uint16_t)(j->in[j->k].rip - j->start), (uint8_t)j->fk};
+    else j->bad = 1;
+}
+
+void j_hot(struct jit *j) { j->side = 0; }
+
+static unsigned literal(struct jit *j, unsigned size, uint64_t low, uint64_t high)
+{
+    uint64_t v[2] = {low, high};
+    for (unsigned k = 0; k < j->lits; ++k)
+        if (j->lit[k].size == size && !memcmp(j->lit[k].v, v, size)) return j->lit[k].label;
+    if (j->lits == JIT_LITS) {
+        j->bad = 1;
+        return 0;
+    }
+    memcpy(j->lit[j->lits].v, v, 16);
+    j->lit[j->lits].size = (uint8_t)size;
+    return j->lit[j->lits++].label = (uint16_t)j_label(j);
+}
+
+void j_const(struct jit *j, unsigned d, uint64_t v)
+{
+    uint32_t mask;
+    unsigned zeros = 0, ones = 0;
+    for (unsigned k = 0; k < 4; ++k) {
+        unsigned h = v >> (16 * k) & 0xffff;
+        zeros += h == 0;
+        ones += h == 0xffff;
+    }
+    if (zeros >= 3 || ones >= 3 || !(v >> 32)) {
+        int invert = zeros < 3 && ones >= 3, started = 0;
+        if (!(v >> 32) && zeros < 3 && ones < 3 && (mask = a_bitmask(0, v))) {
+            o(j, a_logici(0, L_ORR, d, ZR, mask));
+            return;
+        }
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned h = v >> (16 * k) & 0xffff;
+            if (h == (invert ? 0xffff : 0)) continue;
+            o(j, started ? a_movk(1, d, h, k) : invert ? a_movn(1, d, ~h, k) : a_movz(1, d, h, k));
+            started = 1;
+        }
+        if (!started) o(j, invert ? a_movn(1, d, 0, 0) : a_movz(0, d, 0, 0));
+        return;
+    }
+    if ((mask = a_bitmask(1, v))) {
+        o(j, a_logici(1, L_ORR, d, ZR, mask));
+        return;
+    }
+    int64_t pages = (int64_t)(v >> 12) - (int64_t)(j_pc(j) >> 12);
+    if (pages >= -(1 << 20) && pages < 1 << 20) {
+        o(j, a_adrp(d, pages));
+        if (v & 0xfff) o(j, a_addi(1, 0, 0, d, d, v & 0xfff, 0));
+        return;
+    }
+    if (zeros == 2 || ones == 2) {
+        int invert = zeros < 2, started = 0;
+        for (unsigned k = 0; k < 4; ++k) {
+            unsigned h = v >> (16 * k) & 0xffff;
+            if (h == (invert ? 0xffff : 0)) continue;
+            o(j, started ? a_movk(1, d, h, k) : invert ? a_movn(1, d, ~h, k) : a_movz(1, d, h, k));
+            started = 1;
+        }
+        return;
+    }
+    j_branch(j, a_ldrlit(d, 0), literal(j, 8, v, 0));
+}
+
+void j_vconst(struct jit *j, unsigned d, uint64_t low, uint64_t high)
+{
+    if (!low && !high) o(j, a_vzero(d));
+    else j_branch(j, a_vldrlit(d, 0), literal(j, 16, low, high));
+}
+
+void j_add(struct jit *j, unsigned d, unsigned n, int64_t by)
+{
+    uint64_t size = by < 0 ? -(uint64_t)by : (uint64_t)by;
+    int sub = by < 0;
+    if (!by) {
+        if (d != n) o(j, a_mov(1, d, n));
+    } else if (size < 4096) {
+        o(j, a_addi(1, sub, 0, d, n, (unsigned)size, 0));
+    } else if (size < 1 << 24) {
+        o(j, a_addi(1, sub, 0, d, n, (unsigned)(size >> 12), 1));
+        if (size & 4095) o(j, a_addi(1, sub, 0, d, d, size & 4095, 0));
+    } else {
+        unsigned t = n == T6 ? T5 : T6;
+        j_const(j, t, size);
+        o(j, a_add(1, sub, 0, d, n, t, LSL, 0));
+    }
+}
+
+unsigned j_exit(struct jit *j, uint64_t rip)
+{
+    for (unsigned k = 0; k < j->exits; ++k)
+        if (j->exit[k].rip == rip && j->exit[k].fp == j->fp) return j->exit[k].label;
+    if (j->exits == JIT_EXITS) {
+        j->bad = 1;
+        return 0;
+    }
+    j->exit[j->exits].rip = rip;
+    j->exit[j->exits].fp = (uint8_t)j->fp;
+    return j->exit[j->exits++].label = (uint16_t)j_label(j);
+}
+
+static void check_fp(struct jit *j)
+{
+    o(j, a_mrs_fpcr(T0));
+    o(j, a_tbz(1, T0, host_mark, 3));
+    o(j, a_ldr(8, T0, R_CPU, AT_J(JS_FPCR)));
+    o(j, a_msr_fpcr(T0));
+    j->fp = 1;
+}
+
+void j_need_fp(struct jit *j) { if (!j->fp) check_fp(j); }
+
+/* ---- operands in memory ---- */
+
+static int fits(int64_t disp, unsigned size) { return disp >= -256 && disp + (size > 8 ? (int)size - 8 : 0) <= 255; }
+
+static void address_sum(struct jit *j, unsigned d, const struct xinsn *i, int64_t disp)
+{
+    if (i->base == 0xff && i->index == 0xff) {
+        j_const(j, d, (uint64_t)disp);
+        disp = 0;
+    } else if (i->index == 0xff) {
+        j_add(j, d, G(i->base), disp);
+        disp = 0;
+    } else if (i->base == 0xff) {
+        o(j, i->scale ? a_lsli(1, d, G(i->index), i->scale) : a_mov(1, d, G(i->index)));
+    } else {
+        o(j, a_add(1, 0, 0, d, G(i->base), G(i->index), LSL, i->scale));
+    }
+    if (disp) j_add(j, d, d, disp);
+    if (i->pfx & PFX_67) o(j, a_mov(0, d, d));
+    if (i->seg == SEG_GS) {
+        o(j, a_ldr(8, T6, R_CPU, offsetof(struct x64_cpu, gs)));
+        o(j, a_add(1, 0, 0, d, d, T6, LSL, 0));
+    }
+}
+
+struct jmem j_mem(struct jit *j, const struct xinsn *i, unsigned size)
+{
+    int simple = !(i->pfx & PFX_67) && i->seg != SEG_GS;
+    if (simple && i->index == 0xff && i->base != 0xff && fits(i->disp, size)) return (struct jmem){G(i->base), (int)i->disp};
+    if (!simple || j->side) {
+        address_sum(j, T5, i, i->disp);
+        return (struct jmem){T5, 0};
+    }
+    for (unsigned k = 0; k < 2; ++k) {
+        const struct jea *e = &j->ea[k];
+        if (e->valid && e->base == i->base && e->index == i->index && e->scale == i->scale && fits(i->disp - e->off, size))
+            return (struct jmem){EA0 + k, (int)(i->disp - e->off)};
+    }
+    unsigned k = j->next_ea;
+    j->next_ea ^= 1;
+    int64_t off = i->index != 0xff && fits(i->disp, size) ? 0 : i->disp;
+    address_sum(j, EA0 + k, i, off);
+    j->ea[k] = (struct jea){1, i->base, i->index, i->scale, 0, off};
+    return (struct jmem){EA0 + k, (int)(i->disp - off)};
+}
+
+void j_load(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_load_ordered(sz, t, m.reg, m.disp) ^ (x64_ordered ? 0 : A_PLAIN)); }
+void j_store(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_store_ordered(sz, t, m.reg, m.disp) ^ (x64_ordered ? 0 : A_PLAIN)); }
+
+unsigned j_address(struct jit *j, struct jmem m, unsigned temp)
+{
+    if (!m.disp) return m.reg;
+    j_add(j, temp, m.reg, m.disp);
+    return temp;
+}
+
+/* Vectors are moved without an order, as nothing here has one for them: what they carry is announced with an integer,
+   and its ordered store or load keeps them on their side. */
+void j_vload(struct jit *j, unsigned sz, unsigned t, const struct xinsn *i)
+{
+    int simple = !(i->pfx & PFX_67) && i->seg != SEG_GS && i->base != 0xff;
+    if (simple && i->index == 0xff && i->disp >= 0 && i->disp < 4096 * (int)sz && !(i->disp & (sz - 1))) {
+        o(j, a_vldr(sz, t, G(i->base), (unsigned)i->disp));
+    } else if (simple && i->index != 0xff && !i->disp && (!i->scale || 1u << i->scale == sz)) {
+        o(j, a_vldrx(sz, t, G(i->base), G(i->index), i->scale != 0));
+    } else {
+        struct jmem m = j_mem(j, i, 8);
+        o(j, a_vldur(sz, t, m.reg, m.disp));
+    }
+}
+
+void j_vstore(struct jit *j, unsigned sz, unsigned t, const struct xinsn *i)
+{
+    int simple = !(i->pfx & PFX_67) && i->seg != SEG_GS && i->base != 0xff;
+    if (simple && i->index == 0xff && i->disp >= 0 && i->disp < 4096 * (int)sz && !(i->disp & (sz - 1))) {
+        o(j, a_vstr(sz, t, G(i->base), (unsigned)i->disp));
+    } else if (simple && i->index != 0xff && !i->disp && (!i->scale || 1u << i->scale == sz)) {
+        o(j, a_vstrx(sz, t, G(i->base), G(i->index), i->scale != 0));
+    } else {
+        struct jmem m = j_mem(j, i, 8);
+        o(j, a_vstur(sz, t, m.reg, m.disp));
+    }
+}
+
+static void forget_addresses(struct jit *j) { j->ea[0].valid = j->ea[1].valid = 0; }
+
+/* ---- flags ---- */
+
+static unsigned reads_of(unsigned cc)
+{
+    static const uint8_t reads[8] = {LV_O, LV_C, LV_Z, LV_C | LV_Z, LV_S, LV_P, LV_S | LV_O, LV_Z | LV_S | LV_O};
+    return reads[cc >> 1 & 7];
+}
+
+/* what an instruction needs of the flags, and which ones are lost with it */
+void x64_flag_effects(const struct xinsn *i, unsigned *reads, unsigned *kills)
+{
+    unsigned op = i->op, g = i->reg & 7, count = (unsigned)i->imm & (i->osz == 8 && (op & 1) ? 63 : 31);
+    *reads = *kills = 0;
+    if (op < 0x40) {
+        unsigned k = op >> 3;
+        *kills = LV_ALL;
+        if (k == 2 || k == 3) *reads = LV_C;
+        return;
+    }
+    switch (op) {
+    case 0x50 ... 0x5f: case 0x63: case 0x68: case 0x6a: case 0x86 ... 0x8f: case 0x90 ... 0x99: case 0x9b: case 0xa0 ... 0xa3:
+    case 0xb0 ... 0xbf: case 0xc2: case 0xc3: case 0xc6: case 0xc7: case 0xc8: case 0xc9: case 0xd7: case 0xe3: case 0xe8: case 0xe9:
+    case 0xeb: case 0xfc: case 0xfd: case 0xa4: case 0xa5: case 0xaa: case 0xab: case 0xac: case 0xad: case 0xe2:
+        return;
+    case 0x69: case 0x6b: case 0x84: case 0x85: case 0xa8: case 0xa9:
+        *kills = LV_ALL;
+        return;
+    case 0x70 ... 0x7f: *reads = reads_of(op & 15); return;
+    case 0x80: case 0x81: case 0x83:
+        *kills = LV_ALL;
+        if (g == 2 || g == 3) *reads = LV_C;
+        return;
+    case 0x9e: *kills = LV_ALL & ~LV_O; return;
+    case 0xa6: case 0xa7: case 0xae: case 0xaf:
+        if (!(i->pfx & (PFX_F2 | PFX_F3))) *kills = LV_ALL;
+        return;
+    case 0xc0: case 0xc1: case 0xd0: case 0xd1:
+        if (op >= 0xd0) count = 1;
+        if (g == 2 || g == 3) *reads = LV_C;
+        if (count) *kills = g < 4 ? LV_C | LV_O : LV_ALL;
+        return;
+    case 0xd2: case 0xd3:
+        if (g == 2 || g == 3) *reads = LV_C;
+        return;
+    case 0xe0: case 0xe1: *reads = LV_Z; return;
+    case 0xf5: *reads = *kills = LV_C; return;
+    case 0xf8: case 0xf9: *kills = LV_C; return;
+    case 0xf6: case 0xf7:
+        if (g != 2) *kills = LV_ALL;
+        return;
+    case 0xfe: case 0xff:
+        if (g < 2) *kills = LV_ALL & ~LV_C;
+        return;
+    case 0xd8 ... 0xdf:
+        if (i->mod == 3 && ((op == 0xda || op == 0xdb) && g < 4)) *reads = LV_ALL;
+        else if (i->mod == 3 && (op == 0xdb || op == 0xdf) && (g == 5 || g == 6)) *kills = LV_ALL;
+        return;
+    case 0x10d: case 0x118 ... 0x11f: case 0x131: case 0x1a2: case 0x1b6: case 0x1b7: case 0x1be: case 0x1bf: case 0x1c8 ... 0x1cf: case 0x1ae:
+        return;
+    case 0x140 ... 0x14f: case 0x180 ... 0x19f: *reads = reads_of(op & 15); return;
+    case 0x1a3: case 0x1ab: case 0x1b3: case 0x1bb: case 0x1ba: *kills = LV_C; return;
+    case 0x1a4: case 0x1ac:
+        if (count || i->osz == 8) *kills = (unsigned)i->imm & (i->osz == 8 ? 63 : 31) ? LV_ALL : 0;
+        return;
+    case 0x1af: case 0x1b0: case 0x1b1: case 0x1b8: case 0x1bc: case 0x1bd: case 0x1c0: case 0x1c1: case 0x12e: case 0x12f: case 0x217:
+    case 0x360 ... 0x363:
+        *kills = LV_ALL;
+        return;
+    case 0x1c7:
+        if (g == 1) *kills = LV_Z;
+        else *reads = LV_ALL;
+        return;
+    }
+    if (op >= 0x200 || (op >= 0x110 && op <= 0x117) || (op >= 0x128 && op <= 0x12d) || (op >= 0x150 && op <= 0x17f && op != 0x177) || op == 0x1c2 ||
+        op == 0x1c4 || op == 0x1c5 || op == 0x1c6 || op >= 0x1d0 || op == 0x1c3 || op == 0x177) return;
+    *reads = LV_ALL;
+}
+
+static struct { uint64_t rip; uint8_t live, known; } live_known[4096];
+static uint64_t page_asked;
+static int page_changes;
+
+/* the flags that code from there on reads before it changes them */
+static unsigned flags_wanted(uint64_t rip, unsigned depth)
+{
+    unsigned slot = (unsigned)((rip * 0x9e3779b97f4a7c15ull) >> 52), pending = LV_ALL, found = 0;
+    if (live_known[slot].known && live_known[slot].rip == rip) return live_known[slot].live;
+    if (rip >> 14 != page_asked) {
+        page_asked = rip >> 14;
+        page_changes = x64_may_change(rip);
+    }
+    if (page_changes) return LV_ALL;
+    uint64_t at = rip;
+    int sure = 1;
+    for (unsigned n = 0; pending; ++n) {
+        struct xinsn i;
+        unsigned reads, kills;
+        if (n == 40 || !x64_is_code(at) || !x64_decode(at, &i)) {
+            found |= pending;
+            sure = 0;
+            break;
+        }
+        x64_flag_effects(&i, &reads, &kills);
+        found |= reads & pending;
+        at = i.next;
+        unsigned op = i.op;
+        if ((op >= 0x70 && op <= 0x7f) || (op >= 0x180 && op <= 0x18f) || (op >= 0xe0 && op <= 0xe3)) {
+            if (i.next + i.imm != rip) {
+                if (!depth) sure = 0;
+                found |= pending & (depth ? flags_wanted(i.next + i.imm, depth - 1) : LV_ALL);
+            }
+        } else if (op == 0xe8 || op == 0xe9 || op == 0xeb) {
+            at = i.next + i.imm;
+            if (at == rip) break;
+        } else if (op == 0xc2 || op == 0xc3 || (op == 0xff && (i.reg & 7) >= 2 && (i.reg & 7) <= 4)) {
+            found |= pending & (all_flags ? LV_ALL : LV_NZCV);
+            break;
+        }
+        pending &= ~kills;
+    }
+    if (sure || depth > 2) {
+        live_known[slot].rip = rip;
+        live_known[slot].live = (uint8_t)found;
+        live_known[slot].known = 1;
+    }
+    return found;
+}
+
+void j_set_pf(struct jit *j, unsigned result)
+{
+    if (j_live(j) & LV_P) o(j, a_mov(0, R_PF, result));
+}
+
+/* live: what is read later */
+void j_common(struct jit *j, unsigned live)
+{
+    int kind = j->fk;
+    j->fk = FK_SUB;
+    if (!live) return;
+    switch (kind) {
+    case FK_ADD:
+    case FK_LOGIC:
+        if (live & LV_C) o(j, A_CFINV);
+        break;
+    case FK_FCMP:
+        if (live & LV_P) o(j, a_cset(R_PF, C_VC));
+        if (live & LV_NZCV) o(j, A_AXFLAG);
+        break;
+    case FK_MUL:
+        if (!(live & LV_NZCV)) break;
+        o(j, a_cset(T6, C_NE));
+        o(j, a_rmif(T6, 0, 1));
+        o(j, a_logici(0, L_EOR, T6, T6, a_bitmask(0, 1)));
+        o(j, a_rmif(T6, 63, 2));
+        break;
+    }
+}
+
+int j_cond(struct jit *j, unsigned cc)
+{
+    static const uint8_t sub[16] = {C_VS, C_VC, C_CC, C_CS, C_EQ, C_NE, C_LS, C_HI, C_MI, C_PL, K_REG, K_REG, C_LT, C_GE, C_LE, C_GT};
+    static const uint8_t logic[16] = {K_NEVER, K_ALWAYS, K_NEVER, K_ALWAYS, C_EQ, C_NE, C_EQ, C_NE, C_MI, C_PL, K_REG, K_REG, C_LT, C_GE, C_LE, C_GT};
+    static const uint8_t fcmp[16] = {K_NEVER, K_ALWAYS, C_LT, C_GE, K_EQ_VS, K_NE_VC, C_LE, C_GT, K_NEVER, K_ALWAYS, C_VS, C_VC, K_NEVER, K_ALWAYS, K_EQ_VS, K_NE_VC};
+    int how;
+    if (j->fk == FK_MUL && cc < 4) return cc & 1 ? C_EQ : C_NE;
+    if (j->fk == FK_MUL || (j->fk == FK_ADD && (cc >> 1) == 3)) {
+        j_common(j, LV_ALL);
+    }
+    how = j->fk == FK_LOGIC ? logic[cc] : j->fk == FK_FCMP ? fcmp[cc] : sub[cc];
+    if (j->fk == FK_ADD && (cc >> 1) == 1) how ^= 1;
+    if (how == K_REG) {
+        o(j, a_logic(0, L_EOR, 0, T0, R_PF, R_PF, LSR, 4));
+        o(j, a_logic(0, L_EOR, 0, T0, T0, T0, LSR, 2));
+        o(j, a_logic(0, L_EOR, cc & 1 ? 0 : 1, T0, T0, T0, LSR, 1)); /* even: PF */
+    }
+    return how;
+}
+
+/* ---- what the interpreter does ---- */
+
+static const struct xinsn *keep(const struct xinsn *i)
+{
+    struct xinsn *k = &now->kept[now->kept_count++];
+    *k = *i;
+    return k;
+}
+
+static void after_interpreter(struct jit *j)
+{
+    forget_addresses(j);
+    j->fk = FK_SUB;
+}
+
+static void call_stub(struct jit *j, const uint32_t *stub, int link)
+{
+    int64_t words = ((int64_t)(uintptr_t)stub - (int64_t)j_pc(j)) / 4;
+    o(j, link ? a_bl(words) : a_b(words));
+}
+
+void j_interpret(struct jit *j, const struct xinsn *i)
+{
+    unsigned reads, kills;
+    x64_flag_effects(i, &reads, &kills);
+    j_common(j, reads | (j_live(j) & ~kills));
+    j_const(j, T5, (uint64_t)keep(i));
+    call_stub(j, stub_exec, 1);
+    after_interpreter(j);
+}
+
+void j_interpret_cold(struct jit *j, const struct xinsn *i, unsigned from, unsigned back)
+{
+    unsigned reads, kills;
+    int kind = j->fk;
+    x64_flag_effects(i, &reads, &kills);
+    j_cold(j);
+    j_place(j, from);
+    j_common(j, reads | (j_live(j) & ~kills));
+    j_const(j, T5, (uint64_t)keep(i));
+    call_stub(j, stub_exec, 1);
+    j_branch(j, a_b(0), back);
+    j_hot(j);
+    after_interpreter(j);
+    j->fk = kind;
+}
+
+/* ---- the ends of a block ---- */
+
+static void leave_to(struct jit *j, uint64_t rip)
+{
+    j_const(j, T5, rip);
+    call_stub(j, stub_out, 0);
+}
+
+/* a loop has to notice that something waits */
+static void poll(struct jit *j)
+{
+    unsigned label = j_label(j);
+    int kind = j->fk, fp = j->fp;
+    o(j, a_ldr(4, T0, R_CPU, offsetof(struct x64_cpu, wanted)));
+    j_branch(j, a_cbz(0, 1, T0, 0), label);
+    j_cold(j);
+    j_place(j, label);
+    j_common(j, j->k ? j->live[j->k - 1] : LV_ALL);
+    leave_to(j, j->in[j->k].rip);
+    j_hot(j);
+    j->fk = kind;
+    j->fp = fp;
+}
+
+static unsigned label_of(struct jit *j, uint64_t rip) { return rip != j->start ? j_exit(j, rip) : j->fp ? j->start_label : j->entry_label; }
+
+/* the label for a jump there; the way to it brings the flags into their common form */
+static unsigned way_to(struct jit *j, uint64_t rip)
+{
+    unsigned live = flags_wanted(rip, 3), to = label_of(j, rip);
+    if (!live || j->fk == FK_SUB) return to;
+    unsigned label = j_label(j);
+    int kind = j->fk;
+    j_cold(j);
+    j_place(j, label);
+    j_common(j, live);
+    j_branch(j, a_b(0), to);
+    j_hot(j);
+    j->fk = kind;
+    return label;
+}
+
+static void jump(struct jit *j, uint64_t rip)
+{
+    j_common(j, flags_wanted(rip, 3));
+    j_branch(j, a_b(0), label_of(j, rip));
+}
+
+static void jump_if(struct jit *j, unsigned cc, uint64_t rip)
+{
+    int how = j_cond(j, cc);
+    unsigned skip;
+    if (how == K_NEVER) return;
+    if (how == K_REG) o(j, a_logici(0, L_AND, T0, T0, a_bitmask(0, 1)));
+    unsigned to = way_to(j, rip);
+    switch (how) {
+    case K_ALWAYS: j_branch(j, a_b(0), to); break;
+    case K_REG: j_branch(j, a_cbz(0, 1, T0, 0), to); break;
+    case K_EQ_VS:
+        j_branch(j, a_bcond(C_EQ, 0), to);
+        j_branch(j, a_bcond(C_VS, 0), to);
+        break;
+    case K_NE_VC:
+        skip = j_label(j);
+        j_branch(j, a_bcond(C_VS, 0), skip);
+        j_branch(j, a_bcond(C_NE, 0), to);
+        j_place(j, skip);
+        break;
+    default: j_branch(j, a_bcond((unsigned)how, 0), to);
+    }
+}
+
+/* to the address in T5 */
+static void jump_through_table(struct jit *j, int link)
+{
+    unsigned miss = j_label(j);
+    int64_t pages;
+    o(j, a_logic(1, L_EOR, 0, T0, T5, T5, LSR, 12));
+    o(j, a_bfm(1, UBFM, T0, T0, 60, TABLE_BITS - 1));
+    pages = (int64_t)((uintptr_t)arena >> 12) - (int64_t)(j_pc(j) >> 12);
+    o(j, a_adrp(T6, pages));
+    o(j, a_add(1, 0, 0, T6, T6, T0, LSL, 0));
+    o(j, a_ldp(T6, T1, T6, 0));
+    o(j, a_add(1, 1, 0, T6, T6, T5, LSL, 0));
+    j_branch(j, a_cbz(1, 1, T6, 0), miss);
+    o(j, link ? a_blr(T1) : a_br(T1));
+    j_cold(j);
+    j_place(j, miss);
+    call_stub(j, stub_miss, 0);
+    j_hot(j);
+}
+
+static void push_return(struct jit *j, uint64_t rip, unsigned t, unsigned t2, unsigned back)
+{
+    j_const(j, t, rip);
+    o(j, a_str_pre(t, G(X_RSP), -8));
+    j_branch(j, a_adr(t2, 0), back);
+    o(j, a_stp_pre(t, t2, R_SHADOW, -16));
+}
+
+static void after_call(struct jit *j, unsigned back)
+{
+    j_place(j, back);
+    j->fk = FK_SUB;
+    j->fp = 0;
+    forget_addresses(j);
+}
+
+static void load_target(struct jit *j, const struct xinsn *i)
+{
+    if (i->mod == 3) o(j, a_mov(1, T5, G(i->rm)));
+    else j_load(j, 8, T5, j_mem(j, i, 8));
+}
+
+/* 0: not an instruction that goes elsewhere */
+static int control(struct jit *j, const struct xinsn *i)
+{
+    unsigned op = i->op, back, skip;
+    uint64_t target = i->next + i->imm;
+    switch (op) {
+    case 0x70 ... 0x7f:
+    case 0x180 ... 0x18f:
+        jump_if(j, op & 15, target);
+        return 1;
+    case 0xe9:
+    case 0xeb:
+        jump(j, target);
+        j->ended = 1;
+        return 1;
+    case 0xe8:
+        if (target == i->next) {
+            j_const(j, T5, target);
+            o(j, a_str_pre(T5, G(X_RSP), -8));
+            j->written |= 1u << X_RSP;
+            return 1;
+        }
+        back = j_label(j);
+        j_common(j, flags_wanted(target, 3));
+        push_return(j, i->next, T5, T6, back);
+        j_branch(j, a_bl(0), j_exit(j, target));
+        after_call(j, back);
+        return 1;
+    case 0xc2:
+    case 0xc3:
+        j_common(j, all_flags ? LV_ALL : LV_NZCV);
+        o(j, a_ldr_post(T5, G(X_RSP), 8));
+        if (op == 0xc2) j_add(j, G(X_RSP), G(X_RSP), (int64_t)i->imm);
+        o(j, a_ldp_post(T6, R_LR, R_SHADOW, 16));
+        o(j, a_add(1, 1, 0, T6, T6, T5, LSL, 0));
+        skip = j_label(j);
+        j_branch(j, a_cbz(1, 1, T6, 0), skip);
+        o(j, a_ret(R_LR));
+        j_cold(j);
+        j_place(j, skip);
+        call_stub(j, stub_ret_miss, 0);
+        j_hot(j);
+        j->ended = 1;
+        return 1;
+    case 0xff:
+        if ((i->reg & 7) == 4) {
+            j_common(j, all_flags ? LV_ALL : LV_NZCV);
+            load_target(j, i);
+            jump_through_table(j, 0);
+            j->ended = 1;
+            return 1;
+        }
+        if ((i->reg & 7) != 2) return 0;
+        back = j_label(j);
+        j_common(j, all_flags ? LV_ALL : LV_NZCV);
+        load_target(j, i);
+        push_return(j, i->next, T6, R_LR, back);
+        jump_through_table(j, 1);
+        after_call(j, back);
+        return 1;
+    case 0xe2:
+    case 0xe3:
+        if (i->pfx & PFX_67) return 0;
+        if (op == 0xe2) o(j, a_addi(1, 1, 0, rw(j, X_RCX), G(X_RCX), 1, 0));
+        j_branch(j, a_cbz(1, op == 0xe2, G(X_RCX), 0), way_to(j, target));
+        return 1;
+    }
+    return 0;
+}
+
+/* ones that the interpreter ends with a signal, or that go somewhere */
+static int stops(const struct xinsn *i)
+{
+    unsigned op = i->op, g = i->reg & 7;
+    if (i->pfx & PFX_LOCK && (!i->has_modrm || i->mod == 3)) return 1;
+    switch (op) {
+    case 0xe2: case 0xe3: return i->pfx & PFX_67;
+    case 0x6c ... 0x6f: case 0xca ... 0xcd: case 0xcf: case 0xe0: case 0xe1: case 0xe4 ... 0xe7: case 0xec ... 0xef:
+    case 0xf1: case 0xf4: case 0xfa: case 0xfb: case 0x105: case 0x10b: case 0x134:
+        return 1;
+    case 0xff: return g == 3 || g == 5 || g == 7;
+    }
+    return 0;
+}
+
+static int backward(const struct jit *j, unsigned k)
+{
+    const struct xinsn *i = &j->in[k];
+    unsigned op = i->op;
+    if (k >= j->count) return 0;
+    if ((op >= 0x70 && op <= 0x7f) || (op >= 0x180 && op <= 0x18f) || op == 0xe8 || op == 0xe9 || op == 0xeb || (op >= 0xe0 && op <= 0xe3)) return (int64_t)i->imm < 0;
+    return op == 0xff && (i->reg & 7) == 4;
+}
+
+/* ---- a whole block ---- */
+
+static void find_live(struct jit *j)
+{
+    unsigned live = flags_wanted(j->in[j->count - 1].next, 3);
+    for (unsigned k = j->count; k-- > 0;) {
+        const struct xinsn *i = &j->in[k];
+        unsigned op = i->op, reads, kills;
+        x64_flag_effects(i, &reads, &kills);
+        j->live[k] = (uint8_t)live;
+        if ((op >= 0x70 && op <= 0x7f) || (op >= 0x180 && op <= 0x18f) || (op >= 0xe0 && op <= 0xe3)) live |= flags_wanted(i->next + i->imm, 3);
+        else if (op == 0xe9 || op == 0xeb) live = flags_wanted(i->next + i->imm, 3);
+        else if (op == 0xe8) live = i->imm ? flags_wanted(i->next + i->imm, 3) : live;
+        else if (op == 0xc2 || op == 0xc3 || (op == 0xff && ((i->reg & 7) == 2 || (i->reg & 7) == 4))) live = all_flags ? LV_ALL : LV_NZCV;
+        else if (stops(i)) live = LV_ALL;
+        live = all_flags == 2 ? LV_ALL : (live & ~kills) | reads;
+        if (op == 0xe9 || op == 0xeb || op == 0xc2 || op == 0xc3) j->live[k] = (uint8_t)live;
+    }
+}
+
+static int ends(const struct xinsn *i)
+{
+    unsigned op = i->op, g = i->reg & 7;
+    return op == 0xe9 || op == 0xeb || op == 0xc2 || op == 0xc3 || (op == 0xff && g == 4) || stops(i);
+}
+
+static unsigned read_block(struct jit *j, uint64_t rip, unsigned most)
+{
+    unsigned n = 0;
+    uint64_t at = rip;
+    while (n < most && x64_is_code(at) && x64_decode(at, &j->in[n])) {
+        at = j->in[n].next;
+        if (at - rip > MOST_BYTES || at > j->limit) break;
+        if (ends(&j->in[n++])) break;
+    }
+    return n;
+}
+
+static void one(struct jit *j, const struct xinsn *i)
+{
+    j->written = 0;
+    if (stops(i)) {
+        j_common(j, LV_ALL);
+        j_const(j, T5, (uint64_t)keep(i));
+        call_stub(j, stub_exec_out, 0);
+        j->ended = 1;
+        return;
+    }
+    if (!control(j, i)) {
+        int done = 0;
+        done = j_int(j, i) || (i->op >= 0x100 && j_sse(j, i));
+        if (!done) j_interpret(j, i);
+    }
+    for (unsigned k = 0; k < 2; ++k) {
+        struct jea *e = &j->ea[k];
+        if ((e->base != 0xff && j->written >> e->base & 1) || (e->index != 0xff && j->written >> e->index & 1)) e->valid = 0;
+    }
+}
+
+static int emit(struct jit *j)
+{
+    int fp = 0, any_call = 0, checked;
+    j->side = j->bad = j->ended = 0;
+    j->labels = j->fixes = j->lits = j->exits = j->spots = j->cold_spots = 0;
+    j->code[0].n = j->code[1].n = 0;
+    j->fk = FK_SUB;
+    j->fp = 0;
+    j->next_ea = 0;
+    forget_addresses(j);
+    find_live(j);
+    for (unsigned k = 0; k < j->count; ++k) {
+        unsigned op = j->in[k].op;
+        if (op == 0xe8 || (op == 0xff && (j->in[k].reg & 7) == 2)) any_call = 1;
+        if (!any_call && op >= 0x100 && x64_uses_fp(&j->in[k]) > 0) fp = 1;
+    }
+    j->entry_label = (uint16_t)j_label(j);
+    j_place(j, j->entry_label);
+    if (fp) check_fp(j);
+    checked = (int)j->code[0].n;
+    j->start_label = (uint16_t)j_label(j);
+    j_place(j, j->start_label);
+    int polled = 0;
+    for (j->k = 0; j->k < j->count && !j->ended && !j->bad; ++j->k) {
+        const struct xinsn *i = &j->in[j->k];
+        j->spot[j->spots++] = (struct jspot){(uint16_t)j->code[0].n, (uint16_t)(i->rip - j->start), (uint8_t)j->fk};
+        if (backward(j, j->k + 1) || (backward(j, j->k) && !polled)) {
+            poll(j);
+            polled = 1;
+        } else {
+            polled = 0;
+        }
+        one(j, i);
+    }
+    j->k = j->count - 1;
+    if (!j->ended) jump(j, j->in[j->count - 1].next);
+    if (j->bad) return -1;
+    return checked;
+}
+
+static void allow_writing(int yes) { pthread_jit_write_protect_np(!yes); }
+
+int x64_jit_full(void)
+{
+    struct half *h = now;
+    if (h->kept_count + JIT_INSNS * 2 > KEPT / sizeof(struct xinsn)) return 1;
+    if (h->hot + 4 * JIT_WORDS <= PIECE_HOT && h->cold + 4 * JIT_WORDS <= PIECE - PIECE_HOT) return 0;
+    if (h->piece + 2 * PIECE > HALF) return 1;
+    h->piece += PIECE;
+    h->hot = h->cold = 0;
+    return 0;
+}
+
+int x64_jit_other_half(int free_now)
+{
+    struct half *h = now == half ? half + 1 : half;
+    if (free_now) {
+        for (unsigned k = 0; k < h->count; ++k) free(h->blocks[k]);
+        h->count = h->split_count = h->kept_count = 0;
+        h->piece = h->hot = h->cold = 0;
+    }
+    if (h->count) return 0;
+    now = h;
+    memset(known, 0, sizeof(known));
+    memset(near_page, 0, sizeof(near_page));
+    x64_jit_forget_targets();
+    return 1;
+}
+
+static uint32_t *place_of(struct jblock *b, uint32_t label)
+{
+    return (label >> 31 ? b->cold : b->hot) + (label & 0x7fffffff) - 1;
+}
+
+static void hand_over(struct jit *j, struct jblock *b)
+{
+    struct jcode *cold = &j->code[1];
+    uint32_t site_at[JIT_EXITS];
+    j->side = 1;
+    for (unsigned k = 0; k < j->exits; ++k) {
+        unsigned sites = 0;
+        j_place(j, j->exit[k].label);
+        o(j, A_NOP);
+        call_stub(j, stub_link, 1);
+        o(j, (uint32_t)j->exit[k].rip);
+        o(j, (uint32_t)(j->exit[k].rip >> 32));
+        site_at[k] = cold->n + 1;
+        for (unsigned f = 0; f < j->fixes; ++f) sites += j->fix[f].label == j->exit[k].label;
+        o(j, sites | (uint32_t)j->exit[k].fp << 31);
+        for (unsigned f = 0; f < sites; ++f) o(j, 0);
+    }
+    uint32_t stale = cold->n;
+    leave_to(j, b->start);
+    unsigned plain = j->lits;
+    for (unsigned size = 8; size <= 16; size += 8) {
+        for (unsigned k = 0; k < plain; ++k) {
+            if (j->lit[k].size != size) continue;
+            while (cold->n & (size / 4 - 1)) o(j, A_NOP);
+            j_place(j, j->lit[k].label);
+            for (unsigned w = 0; w < size / 4; ++w) {
+                uint32_t v;
+                memcpy(&v, j->lit[k].v + 4 * w, 4);
+                o(j, v);
+            }
+        }
+    }
+    if (j->bad || j->lits != plain) {
+        j->bad = 1;
+        return;
+    }
+    b->hot_words = j->code[0].n;
+    b->cold_words = cold->n;
+    b->stale = b->cold + stale;
+    allow_writing(1);
+    memcpy(b->hot, j->code[0].w, 4 * b->hot_words);
+    memcpy(b->cold, cold->w, 4 * b->cold_words);
+    for (unsigned k = 0; k < j->fixes; ++k) {
+        uint32_t *at = place_of(b, (j->fix[k].at & 0x80000000u) | ((j->fix[k].at & 0x7fffffff) + 1)), *to = place_of(b, j->label[j->fix[k].label]);
+        *at = distance(*at, to - at);
+        for (unsigned x = 0; x < j->exits; ++x) {
+            if (j->exit[x].label != j->fix[k].label) continue;
+            b->cold[site_at[x]] = (uint32_t)(at - (b->cold + site_at[x]));
+            ++site_at[x];
+        }
+    }
+    allow_writing(0);
+    sys_icache_invalidate(b->hot, 4 * b->hot_words);
+    sys_icache_invalidate(b->cold, 4 * b->cold_words);
+}
+
+static void show(const struct jit *j, const struct jblock *b)
+{
+    fprintf(dump, "block %#llx %u instructions, hot %p %u, cold %p %u\n", b->start, j->count, (void *)b->hot, b->hot_words, (void *)b->cold, b->cold_words);
+    for (unsigned k = 0; k < j->count; ++k) {
+        fprintf(dump, "x %#llx ", j->in[k].rip);
+        for (unsigned n = 0; n < j->in[k].len; ++n) fprintf(dump, "%02x", ((const uint8_t *)j->in[k].rip)[n]);
+        fprintf(dump, " %#x\na ", j->live[k]);
+        unsigned from = k < j->spots ? j->spot[k].at : b->hot_words, to = k + 1 < j->spots ? j->spot[k + 1].at : b->hot_words;
+        for (unsigned n = from; n < to; ++n) fprintf(dump, "%08x ", __builtin_bswap32(b->hot[n]));
+        fprintf(dump, "\n");
+    }
+    fprintf(dump, "c ");
+    for (unsigned n = 0; n < b->cold_words; ++n) fprintf(dump, "%08x ", __builtin_bswap32(b->cold[n]));
+    fprintf(dump, "\n");
+    fflush(dump);
+}
+
+static struct jblock **known_at(uint64_t rip) { return &known[(rip * 0x9e3779b97f4a7c15ull) >> 50]; }
+
+struct jblock *x64_jit_find(uint64_t rip)
+{
+    struct jblock *b = *known_at(rip);
+    while (b && (b->start != rip || b->dead)) b = b->next;
+    return b;
+}
+
+static void change(uint32_t *at, uint32_t insn)
+{
+    __atomic_store_n(at, insn, __ATOMIC_RELEASE);
+    sys_icache_invalidate(at, 4);
+}
+
+static void *bigger(void *old, unsigned count, unsigned *room, size_t size)
+{
+    if (count < *room) return old;
+    *room = *room ? 2 * *room : 1024;
+    void *new = malloc(*room * size);
+    if (old) memcpy(new, old, count * size);
+    return new; /* the old one stays for readers without the lock */
+}
+
+struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit)
+{
+    struct jit *j = &work;
+    struct half *h = now;
+    j->c = c;
+    j->start = rip;
+    j->limit = limit;
+    page_asked = 0;
+    for (unsigned most = JIT_INSNS; most; most /= 2) {
+        unsigned kept = h->kept_count;
+        j->code[0].base = (uint64_t)(h->base + h->piece + h->hot);
+        j->code[1].base = (uint64_t)(h->base + h->piece + PIECE_HOT + h->cold);
+        j->count = read_block(j, rip, most);
+        if (!j->count) return NULL;
+        struct jblock *b = malloc(sizeof(*b) + 3 * (JIT_INSNS + 1) * sizeof(struct jspot));
+        *b = (struct jblock){.start = rip, .end = j->in[j->count - 1].next, .hot = (uint32_t *)j->code[0].base, .cold = (uint32_t *)j->code[1].base};
+        int checked = emit(j);
+        if (checked >= 0) hand_over(j, b);
+        if (checked < 0 || j->bad) {
+            h->kept_count = kept;
+            free(b);
+            continue;
+        }
+        b->entry = b->hot;
+        b->checked = b->hot + checked;
+        b->spots = (uint16_t)j->spots;
+        b->cold_spots = (uint16_t)j->cold_spots;
+        memcpy(b->spot, j->spot, j->spots * sizeof(struct jspot));
+        memcpy(b->spot + j->spots, j->cold_spot, j->cold_spots * sizeof(struct jspot));
+        b = realloc(b, sizeof(*b) + (j->spots + j->cold_spots) * sizeof(struct jspot));
+        h->hot += 4 * b->hot_words;
+        h->cold += 4 * ((b->cold_words + 3) & ~3u);
+        __atomic_store_n(&h->blocks, bigger(h->blocks, h->count, &h->room, sizeof(b)), __ATOMIC_RELEASE);
+        h->blocks[h->count] = b;
+        __atomic_store_n(&h->count, h->count + 1, __ATOMIC_RELEASE);
+        /* jumps to a block that has changed go straight to the new one */
+        allow_writing(1);
+        for (struct jblock *old = *known_at(rip); old; old = old->next) {
+            if (old->start != rip) continue;
+            change(old->entry, a_b(b->entry - old->entry));
+            if (old->checked != old->entry) change(old->checked, a_b(b->checked - old->checked));
+        }
+        allow_writing(0);
+        b->next = *known_at(rip);
+        *known_at(rip) = b;
+        b->next_near = near_page[rip >> 14 & 4095];
+        near_page[rip >> 14 & 4095] = b;
+        if (dump) show(j, b);
+        return b;
+    }
+    return NULL;
+}
+
+static struct half *half_of(uint64_t pc)
+{
+    for (unsigned k = 0; k < 2; ++k) if (arena && pc >= (uint64_t)half[k].base && pc < (uint64_t)half[k].base + HALF) return &half[k];
+    return NULL;
+}
+
+/* the block with this place, and the way that an access across 16 bytes takes stands for the access */
+static struct jblock *block_at(uint64_t *pc)
+{
+    struct half *h = half_of(*pc);
+    if (!h) return NULL;
+    const struct split *splits = __atomic_load_n(&h->splits, __ATOMIC_ACQUIRE);
+    unsigned low = 0, high = __atomic_load_n(&h->split_count, __ATOMIC_ACQUIRE);
+    while (low < high) {
+        unsigned k = (low + high) / 2;
+        if (*pc < splits[k].stub) high = k;
+        else low = k + 1;
+    }
+    if (low && *pc < splits[low - 1].stub + 16) *pc = splits[low - 1].site;
+    int cold = (*pc - (uint64_t)h->base) % PIECE >= PIECE_HOT;
+    struct jblock *const *all = __atomic_load_n(&h->blocks, __ATOMIC_ACQUIRE);
+    low = 0;
+    high = __atomic_load_n(&h->count, __ATOMIC_ACQUIRE);
+    while (low < high) {
+        unsigned k = (low + high) / 2;
+        if (*pc < (uint64_t)(cold ? all[k]->cold : all[k]->hot)) high = k;
+        else low = k + 1;
+    }
+    if (!low) return NULL;
+    struct jblock *b = all[low - 1];
+    return (*pc - (uint64_t)(cold ? b->cold : b->hot)) / 4 < (cold ? b->cold_words : b->hot_words) ? b : NULL;
+}
+
+int x64_jit_has(uint64_t pc) { return half_of(pc) != NULL; }
+
+int x64_jit_split(uint64_t pc)
+{
+    uint32_t *site = (uint32_t *)pc, insn = *site;
+    struct half *h = half_of(pc);
+    if (!h) return 0;
+    if ((insn & 0x3f200c00) != 0x19000000) return (insn & 0x7c000000) == 0x14000000; /* another thread was first */
+    struct half *writer = now;
+    if (h != writer || writer->cold + 16 > PIECE - PIECE_HOT) return 0;
+    uint32_t *stub = (uint32_t *)(h->base + h->piece + PIECE_HOT + h->cold);
+    int store = !(insn & 0x00c00000);
+    allow_writing(1);
+    stub[0] = store ? A_DMB_ISH : insn ^ A_PLAIN;
+    stub[1] = store ? insn ^ A_PLAIN : A_DMB_ISHLD;
+    stub[2] = a_b(site + 1 - (stub + 2));
+    sys_icache_invalidate(stub, 16);
+    h->cold += 16;
+    __atomic_store_n(&h->splits, bigger(h->splits, h->split_count, &h->split_room, sizeof(struct split)), __ATOMIC_RELEASE);
+    h->splits[h->split_count] = (struct split){(uint64_t)stub, pc};
+    __atomic_store_n(&h->split_count, h->split_count + 1, __ATOMIC_RELEASE);
+    change(site, a_b(stub - site));
+    allow_writing(0);
+    return 1;
+}
+
+static void set_target(uint64_t rip, const uint32_t *code)
+{
+    struct target *t = (struct target *)arena + ((rip ^ rip >> 12) & ((1 << TABLE_BITS) - 1));
+    if (!code && __atomic_load_n(&t->rip, __ATOMIC_RELAXED) != rip) return;
+    unsigned __int128 v = code ? (unsigned __int128)(uint64_t)code << 64 | rip : 0;
+    __atomic_store_n((unsigned __int128 *)t, v, __ATOMIC_RELEASE);
+}
+
+void x64_jit_forget_targets(void)
+{
+    if (!arena) return;
+    for (unsigned k = 0; k < 1u << TABLE_BITS; ++k) {
+        struct target *t = (struct target *)arena + k;
+        if (t->code) __atomic_store_n((unsigned __int128 *)t, 0, __ATOMIC_RELEASE);
+    }
+    memset(live_known, 0, sizeof(live_known));
+}
+
+void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b))
+{
+    int any = 0;
+    uint64_t first = (start - MOST_BYTES) >> 14, pages = ((end - 1) >> 14) - first + 1;
+    if (!arena) return;
+    for (uint64_t k = 0; k < pages && k < 4096; ++k) {
+        for (struct jblock **p = &near_page[(first + k) & 4095], *b; (b = *p);) {
+            if (b->start >= end || b->end <= start) {
+                p = &b->next_near;
+                continue;
+            }
+            *p = b->next_near;
+            if (!any++) allow_writing(1);
+            b->dead = 1;
+            change(b->entry, a_b(b->stale - b->entry));
+            if (b->checked != b->entry) change(b->checked, a_b(b->stale - b->checked));
+            set_target(b->start, NULL);
+            gone(b);
+        }
+    }
+    if (any) allow_writing(0);
+    memset(live_known, 0, sizeof(live_known));
+}
+
+/* ---- the ways between translated code and the rest ---- */
+
+uint64_t x64_raw_flags(struct x64_cpu *c)
+{
+    uint64_t raw = c->translated[JS_NZCV], f = 0;
+    if (raw >> 31 & 1) f |= F_SF;
+    if (raw >> 30 & 1) f |= F_ZF;
+    if (!(raw >> 29 & 1)) f |= F_CF;
+    if (raw >> 28 & 1) f |= F_OF;
+    if (!__builtin_parity(c->translated[JS_PF] & 0xff)) f |= F_PF;
+    return f | (c->translated[JS_AF] & F_AF);
+}
+
+void x64_raw_store(struct x64_cpu *c, uint64_t f)
+{
+    c->translated[JS_NZCV] = (f & F_SF ? 1u << 31 : 0) | (f & F_ZF ? 1u << 30 : 0) | (f & F_CF ? 0 : 1u << 29) | (f & F_OF ? 1u << 28 : 0);
+    c->translated[JS_PF] = !(f & F_PF);
+    c->translated[JS_AF] = f & F_AF;
+}
+
+/* FPCR for the program's MXCSR */
+static uint64_t fpcr_for(uint32_t mxcsr)
+{
+    static const uint8_t mode[4] = {0, 2, 1, 3};
+    uint64_t v = 1ull << host_mark | (uint64_t)mode[mxcsr >> 13 & 3] << 22 | (mxcsr & 0x8000 ? 1u << 24 : 0);
+    if (x64_afp) v |= 1 << 2 | (mxcsr & 0x40 ? 1 : 0);
+    return v;
+}
+
+/* 1: it has changed code, and what follows may be old */
+static int carry_out(struct x64_cpu *c, const struct xinsn *i)
+{
+    struct xengine *e = E(c);
+    e->lf_op = LF_RAW;
+    e->at = i;
+    c->rip = i->next;
+    x64_exec(c, i);
+    e->at = NULL;
+    if (e->lf_op != LF_RAW) {
+        x64_raw_store(c, x64_flags(c));
+        e->lf_op = LF_RAW;
+    }
+    if (i->op == 0x1ae) c->translated[JS_FPCR] = fpcr_for(c->mxcsr);
+    int changed = e->changed;
+    e->changed = 0;
+    return changed;
+}
+
+static const uint32_t *continue_at(struct x64_cpu *c, uint64_t rip, uint32_t *data)
+{
+    c->rip = rip;
+    E(c)->lf_op = LF_RAW;
+    return c->wanted ? NULL : x64_jit_goes_to(rip, data);
+}
+
+static const uint32_t *link_exit(struct x64_cpu *c, uint32_t *data) { return continue_at(c, data[0] | (uint64_t)data[1] << 32, data); }
+
+static const uint32_t *find_target(struct x64_cpu *c, uint64_t rip)
+{
+    const uint32_t *to = continue_at(c, rip, NULL);
+    if (to) set_target(rip, to);
+    else if (!x64_is_code(rip)) set_target(rip, stub_out);
+    return to;
+}
+
+void x64_jit_link(uint32_t *data, const struct jblock *b)
+{
+    uint32_t *slot = data - 2;
+    const uint32_t *to = data[2] >> 31 ? b->checked : b->entry;
+    allow_writing(1);
+    change(slot, a_b(to - slot));
+    for (unsigned n = data[2] & 0x7fffffff, k = 0; k < n; ++k) {
+        uint32_t *site = data + 3 + k + (int32_t)data[3 + k];
+        if (reaches(*site, to - site)) change(site, distance(*site, to - site));
+    }
+    allow_writing(0);
+}
+
+static void put_registers(struct jit *j, int load)
+{
+    for (unsigned n = 0; n < 16; n += 2) o(j, load ? a_ldp(G(n), G(n + 1), R_CPU, (int)AT_R(n)) : a_stp(G(n), G(n + 1), R_CPU, (int)AT_R(n)));
+    for (unsigned n = 0; n < 16; n += 2) o(j, load ? a_vldp(VX(n), VX(n + 1), R_CPU, (int)AT_X(n)) : a_vstp(VX(n), VX(n + 1), R_CPU, (int)AT_X(n)));
+    if (load) {
+        o(j, a_ldr(8, T0, R_CPU, AT_J(JS_NZCV)));
+        o(j, a_msr_nzcv(T0));
+        o(j, a_ldr(8, R_PF, R_CPU, AT_J(JS_PF)));
+        o(j, a_ldr(8, R_SHADOW, R_CPU, AT_J(JS_SHADOW)));
+    } else {
+        o(j, a_mrs_nzcv(T0));
+        o(j, a_str(8, T0, R_CPU, AT_J(JS_NZCV)));
+        o(j, a_str(8, R_PF, R_CPU, AT_J(JS_PF)));
+        o(j, a_str(8, R_SHADOW, R_CPU, AT_J(JS_SHADOW)));
+    }
+}
+
+static void host_fp(struct jit *j)
+{
+    o(j, a_mrs_fpcr(T0));
+    o(j, a_tbz(0, T0, host_mark, 2));
+    o(j, a_msr_fpcr(ZR));
+}
+
+static void call_c(struct jit *j, void *function)
+{
+    uint64_t v = (uint64_t)function;
+    o(j, a_movz(1, T6, (unsigned)v, 0));
+    for (unsigned k = 1; k < 3; ++k) o(j, a_movk(1, T6, (unsigned)(v >> (16 * k)), k));
+    o(j, a_blr(T6));
+}
+
+static uint32_t *here(struct jit *j) { return (uint32_t *)j_pc(j); }
+
+static void make_stubs(struct jit *j)
+{
+    unsigned loop, found, none;
+    /* x0: cpu, x1: code */
+    stub_enter = here(j);
+    o(j, a_stp_pre(29, 30, SP, -160));
+    o(j, a_addi(1, 0, 0, 29, SP, 0, 0));
+    for (unsigned n = 0; n < 5; ++n) o(j, a_stp(19 + 2 * n, 20 + 2 * n, SP, (int)(16 + 16 * n)));
+    for (unsigned n = 0; n < 4; ++n) o(j, 0x6d000000u | (96 / 8 + 2 * n) << 15 | (9 + 2 * n) << 10 | SP << 5 | (8 + 2 * n)); /* stp d8, d9 */
+    o(j, a_mov(1, R_CPU, 0));
+    o(j, a_mov(1, T5, 1));
+    put_registers(j, 1);
+    o(j, a_br(T5));
+
+    /* T5: rip */
+    stub_out = here(j);
+    put_registers(j, 0);
+    o(j, a_str(8, T5, R_CPU, offsetof(struct x64_cpu, rip)));
+    stub_leave = here(j);
+    host_fp(j);
+    for (unsigned n = 0; n < 4; ++n) o(j, 0x6d400000u | (96 / 8 + 2 * n) << 15 | (9 + 2 * n) << 10 | SP << 5 | (8 + 2 * n));
+    for (unsigned n = 0; n < 5; ++n) o(j, a_ldp(19 + 2 * n, 20 + 2 * n, SP, (int)(16 + 16 * n)));
+    o(j, a_ldp_post(29, 30, SP, 160));
+    o(j, a_ret(30));
+
+    /* x30: what follows the call in the slow part, see hand_over */
+    stub_link = here(j);
+    put_registers(j, 0);
+    host_fp(j);
+    o(j, a_mov(1, 0, R_CPU));
+    o(j, a_mov(1, 1, R_LR));
+    call_c(j, link_exit);
+    o(j, a_cbz(1, 1, 0, 2));
+    call_stub(j, stub_leave, 0);
+    o(j, a_mov(1, T5, 0));
+    put_registers(j, 1);
+    o(j, a_br(T5));
+
+    /* T5: rip */
+    stub_miss = here(j);
+    put_registers(j, 0);
+    host_fp(j);
+    o(j, a_mov(1, 0, R_CPU));
+    o(j, a_mov(1, 1, T5));
+    call_c(j, find_target);
+    o(j, a_cbz(1, 1, 0, 2));
+    call_stub(j, stub_leave, 0);
+    o(j, a_mov(1, T5, 0));
+    put_registers(j, 1);
+    o(j, a_br(T5));
+
+    /* T5: the instruction */
+    stub_exec = here(j);
+    o(j, a_stp_pre(R_LR, T5, SP, -16));
+    put_registers(j, 0);
+    o(j, a_mrs_fpcr(T0));
+    o(j, a_str(8, T0, SP, 8));
+    o(j, a_tbz(0, T0, host_mark, 2));
+    o(j, a_msr_fpcr(ZR));
+    o(j, a_mov(1, 0, R_CPU));
+    o(j, a_mov(1, 1, T5));
+    call_c(j, carry_out);
+    unsigned leave = j_label(j);
+    j_branch(j, a_cbz(0, 1, 0, 0), leave);
+    o(j, a_ldp(R_LR, T0, SP, 0));
+    o(j, a_tbz(0, T0, host_mark, 3));
+    o(j, a_ldr(8, T0, R_CPU, AT_J(JS_FPCR)));
+    o(j, a_msr_fpcr(T0));
+    put_registers(j, 1);
+    o(j, a_addi(1, 0, 0, SP, SP, 16, 0));
+    o(j, a_ret(R_LR));
+    j_place(j, leave);
+    o(j, a_addi(1, 0, 0, SP, SP, 16, 0));
+    call_stub(j, stub_leave, 0);
+
+    stub_exec_out = here(j);
+    put_registers(j, 0);
+    host_fp(j);
+    o(j, a_mov(1, 0, R_CPU));
+    o(j, a_mov(1, 1, T5));
+    call_c(j, carry_out);
+    call_stub(j, stub_leave, 0);
+
+    /* T5: rip. The return address on top of the other stack is another one: after a longjmp the right one is further up,
+       and for a jump with ret the one on top still waits for its return. */
+    stub_ret_miss = here(j);
+    loop = j_label(j);
+    found = j_label(j);
+    none = j_label(j);
+    o(j, a_mov(1, T0, R_SHADOW));
+    o(j, a_movz(0, T1, 8, 0));
+    j_place(j, loop);
+    o(j, a_ldp_post(T6, R_LR, T0, 16));
+    o(j, a_add(1, 1, 0, T6, T6, T5, LSL, 0));
+    j_branch(j, a_cbz(1, 0, T6, 0), found);
+    o(j, a_addi(0, 1, 0, T1, T1, 1, 0));
+    j_branch(j, a_cbz(0, 1, T1, 0), loop);
+    j_place(j, none);
+    o(j, a_addi(1, 1, 0, R_SHADOW, R_SHADOW, 16, 0));
+    call_stub(j, stub_miss, 0);
+    j_place(j, found);
+    o(j, a_mov(1, R_SHADOW, T0));
+    o(j, a_ret(R_LR));
+}
+
+/* what the outermost function returns to is on the other stack as well */
+void x64_jit_enter_level(struct x64_cpu *c)
+{
+    struct xengine *e = E(c);
+    uint64_t *top = (uint64_t *)c->translated[JS_SHADOW];
+    if (!top || (uint8_t *)top < e->returns + 8192) {
+        top = (uint64_t *)(e->returns + RETURNS);
+        x64_jit_forget_returns(top - 64, top);
+        top -= 32;
+    }
+    top -= 2;
+    top[0] = X64_RETURN;
+    top[1] = (uint64_t)stub_out;
+    c->translated[JS_SHADOW] = (uint64_t)top;
+}
+
+/* stub_out is right for any address, should a return find one of these */
+void x64_jit_forget_returns(uint64_t *from, uint64_t *to)
+{
+    for (; from < to; from += 2) {
+        from[0] = 0;
+        from[1] = (uint64_t)stub_out;
+    }
+}
+
+int x64_jit_returns(struct x64_cpu *c)
+{
+    uint64_t *top = (uint64_t *)c->translated[JS_SHADOW];
+    if (top[0] != c->rip) return 0;
+    c->translated[JS_SHADOW] += 16;
+    if (top[1] == (uint64_t)stub_out) return 0;
+    x64_jit_run(c, (const uint32_t *)top[1]);
+    return 1;
+}
+
+void x64_jit_run(struct x64_cpu *c, const uint32_t *code)
+{
+    struct xengine *e = E(c);
+    if (e->lf_op != LF_RAW) x64_raw_store(c, x64_flags(c));
+    e->lf_op = LF_RAW;
+    e->at = NULL;
+    c->translated[JS_FPCR] = fpcr_for(c->mxcsr);
+    ((void (*)(struct x64_cpu *, const uint32_t *))(void *)stub_enter)(c, code);
+}
+
+int x64_jit_state(struct x64_cpu *c, void *context)
+{
+    ucontext_t *u = context;
+    uint64_t pc = u->uc_mcontext->__ss.__pc;
+    const struct jblock *b = block_at(&pc);
+    if (!b) return 0;
+    int cold = pc < (uint64_t)b->hot || pc >= (uint64_t)(b->hot + b->hot_words);
+    unsigned at = (unsigned)((pc - (uint64_t)(cold ? b->cold : b->hot)) / 4), n = cold ? b->cold_spots : b->spots;
+    const struct jspot *s = b->spot + (cold ? b->spots : 0), *found = s;
+    for (unsigned k = 0; k < n && s[k].at <= at; ++k) found = &s[k];
+    for (unsigned k = 0; k < 16; ++k) {
+        c->r[k] = u->uc_mcontext->__ss.__x[G(k)];
+        memcpy(&c->x[k], &u->uc_mcontext->__ns.__v[VX(k)], 16);
+    }
+    c->rip = b->start + found->guest;
+    c->translated[JS_SHADOW] = u->uc_mcontext->__ss.__x[R_SHADOW];
+    c->translated[JS_PF] = u->uc_mcontext->__ss.__x[R_PF];
+    uint32_t f = u->uc_mcontext->__ss.__cpsr & 0xf0000000;
+    int v = f >> 28 & 1, z = f >> 30 & 1;
+    switch (found->kind) {
+    case FK_ADD: f ^= 1u << 29; break;
+    case FK_LOGIC: f = (f & 0xc0000000) | 1u << 29; break;
+    case FK_FCMP:
+        c->translated[JS_PF] = !v;
+        f = (z || v ? 1u << 30 : 0) | ((f >> 29 & 1) && !v ? 1u << 29 : 0);
+        break;
+    case FK_MUL: f = z ? 1u << 29 : 1u << 28; break;
+    }
+    c->translated[JS_NZCV] = f;
+    E(c)->lf_op = LF_RAW;
+    __arm_wsr64("fpcr", 0);
+    return 1;
+}
+
+static int has(const char *name)
+{
+    int v = 0;
+    size_t n = sizeof(v);
+    return !sysctlbyname(name, &v, &n, NULL, 0) && v;
+}
+
+static int off(const char *name)
+{
+    const char *v = getenv(name);
+    return v && !strcmp(v, "0");
+}
+
+void x64_jit_init(void)
+{
+    if (off("X64_JIT") || !has("hw.optional.arm.FEAT_LSE2") || !has("hw.optional.arm.FEAT_FlagM2") || !has("hw.optional.arm.FEAT_FRINTTS")) return;
+    x64_afp = has("hw.optional.arm.FEAT_AFP") && !off("X64_AFP");
+    x64_ordered = has("hw.optional.arm.FEAT_LRCPC2") && !off("X64_ORDER");
+    host_mark = x64_afp ? 1 : 19; /* AH, or a bit that only numbers of 16 bits mind */
+    all_flags = getenv("X64_ALL_FLAGS") ? atoi(getenv("X64_ALL_FLAGS")) : 0;
+    const char *name = getenv("X64_JIT_DUMP");
+    if (name && *name) dump = fopen(name, "w");
+    void *at = mmap((void *)0x340000000, ARENA + PIECE, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (at == MAP_FAILED) return;
+    uint8_t *start = (uint8_t *)(((uint64_t)at + PIECE - 1) & ~(uint64_t)(PIECE - 1)), *code = start + TABLE_BYTES, *kept = code + CODE;
+    if (mprotect(start, TABLE_BYTES, PROT_READ | PROT_WRITE) || mprotect(kept, 2 * KEPT, PROT_READ | PROT_WRITE) || munmap(code, CODE)) return;
+    if (mmap(code, CODE, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANON | MAP_JIT, -1, 0) != code) return;
+    arena = start;
+    struct jit *j = &work;
+    for (unsigned k = 0; k < 2; ++k) {
+        j->code[k].w = malloc(4 * JIT_WORDS);
+        half[k].base = code + STUBS + k * HALF;
+        half[k].kept = (struct xinsn *)(kept + k * KEPT);
+    }
+    now = half;
+    j->code[0].base = (uint64_t)code;
+    j->code[0].n = 0;
+    make_stubs(j);
+    allow_writing(1);
+    memcpy(code, j->code[0].w, 4 * j->code[0].n);
+    struct jblock b = {.hot = (uint32_t *)code};
+    for (unsigned k = 0; k < j->fixes; ++k) {
+        uint32_t *site = place_of(&b, j->fix[k].at + 1), *to = place_of(&b, j->label[j->fix[k].label]);
+        *site = distance(*site, to - site);
+    }
+    allow_writing(0);
+    sys_icache_invalidate(code, 4 * j->code[0].n);
+    x64_jit = 1;
+}

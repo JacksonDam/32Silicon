@@ -367,8 +367,8 @@ static int do_fork(struct x64_cpu *c) { return give(c, (uint64_t)(int64_t)fork()
 
 static void note_code(uint64_t start, uint64_t size, int protection)
 {
-    if (protection & PROT_EXEC) x64_code(start, size, 1);
-    else if (x64_is_code(start)) x64_code(start, size, 0);
+    if (protection & PROT_EXEC) x64_code(start, size, protection & PROT_WRITE ? X64_CODE_WRITABLE : X64_CODE);
+    else if (x64_is_code(start)) x64_code(start, size, X64_NO_CODE);
 }
 
 static int do_mmap(struct x64_cpu *c)
@@ -414,7 +414,7 @@ static int do_munmap(struct x64_cpu *c)
         errno = EINVAL;
         return give(c, (uint64_t)-1);
     }
-    if (x64_is_code(start)) x64_code(start, end - start, 0);
+    if (x64_is_code(start)) x64_code(start, end - start, X64_NO_CODE);
     start = (start + PAGE - 1) & ~(uint64_t)(PAGE - 1);
     end &= ~(uint64_t)(PAGE - 1);
     return give(c, start < end ? (uint64_t)(int64_t)munmap((void *)start, end - start) : 0);

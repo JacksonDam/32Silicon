@@ -1,36 +1,41 @@
-#include "cpu.h"
+#include "jit.h"
 
-#include <mach/mach.h>
-#include <mach/mach_vm.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/ucontext.h>
 #include <unistd.h>
 
-enum { BLOCK_INSNS = 64, TABLE_BITS = 16 };
+enum { BLOCK_INSNS = 64, TABLE_BITS = 16, PAGE = 0x4000, PAGES = 1 << 14 };
 
 __attribute__((returns_twice)) int x64_place_save(uint64_t place[21]);
 __attribute__((noreturn)) void x64_place_jump(uint64_t place[21]);
 
 /* Where the program's code is, in order and without overlaps. Lists are replaced, never changed, so that readers need
    no lock. */
-struct range { uint64_t start, end; };
+struct range { uint64_t start, end; int kind; };
 struct ranges { size_t count; struct range at[]; };
 static struct ranges *_Atomic code;
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* for changes of code, table, engines and dropped */
-static struct xblock *_Atomic table[1 << TABLE_BITS];
+static struct xblock *_Atomic table[1 << TABLE_BITS], *near_page[1 << 12];
 static _Atomic uint64_t generation = 1;
 static struct xengine *engines;
-static struct dropped { struct dropped *next; struct xblock *b; uint64_t generation; } *dropped;
+static struct xblock *dropped;
+int x64_jit;
+static unsigned threshold = 12; /* runs of a block until it is translated */
+
+/* Pages with translated code that the program may write to are closed: the first write opens them again and what was
+   translated is forgotten. A page that is written too often stays with the interpreter. */
+static struct page { uint64_t at; uint32_t opened; uint32_t closed; } pages[PAGES];
 
 static inline unsigned slot(uint64_t rip, unsigned bits)
 {
     return (unsigned)((rip * 0x9e3779b97f4a7c15ull) >> (64 - bits));
 }
 
-int x64_is_code(uint64_t address)
+static int kind_of(uint64_t address)
 {
     const struct ranges *r = code;
     size_t low = 0, high = r ? r->count : 0;
@@ -38,109 +43,181 @@ int x64_is_code(uint64_t address)
         size_t k = (low + high) / 2;
         if (address < r->at[k].start) high = k;
         else if (address >= r->at[k].end) low = k + 1;
-        else return 1;
+        else return r->at[k].kind;
     }
-    return 0;
+    return X64_NO_CODE;
 }
 
+int x64_is_code(uint64_t address) { return kind_of(address) != X64_NO_CODE; }
+int x64_may_change(uint64_t address) { return kind_of(address) == X64_CODE_WRITABLE; }
+
+static struct xblock *in_table(uint64_t rip)
+{
+    struct xblock *b = table[slot(rip, TABLE_BITS)];
+    while (b && b->start != rip) b = __atomic_load_n(&b->next, __ATOMIC_ACQUIRE);
+    return b;
+}
+
+static void untranslate(struct jblock *t)
+{
+    struct xblock *b = in_table(t->start);
+    if (!b || b->translation != t) return;
+    b->translation = NULL;
+    b->runs = 0;
+}
+
+/* everybody goes through the dispatcher soon */
+static void call_all(void)
+{
+    for (struct xengine *e = engines; e; e = e->next_engine) e->cpu->wanted = 1;
+}
+
+/* This also runs in a signal handler, so nothing is allocated or freed. */
 static void drop(uint64_t start, uint64_t end)
 {
     uint64_t now = generation + 1;
     int any = 0;
-    for (unsigned k = 0; k < 1u << TABLE_BITS; ++k) {
-        for (struct xblock *b = table[k], *before = NULL, *next; b; b = next) {
-            next = b->next;
+    uint64_t first = (start - BLOCK_INSNS * 15) >> 14, pages = ((end - 1) >> 14) - first + 1;
+    for (uint64_t k = 0; k < pages && k < 4096; ++k) {
+        for (struct xblock **p = &near_page[(first + k) & 4095], *b; (b = *p);) {
             if (b->start >= end || b->start + b->size <= start) {
-                before = b;
+                p = &b->next_near;
                 continue;
             }
-            if (before) __atomic_store_n(&before->next, next, __ATOMIC_RELEASE);
-            else table[k] = next;
+            *p = b->next_near;
+            struct xblock *_Atomic *top = &table[slot(b->start, TABLE_BITS)], *before = *top;
+            if (before == b) {
+                *top = b->next;
+            } else {
+                while (before->next != b) before = before->next;
+                __atomic_store_n(&before->next, b->next, __ATOMIC_RELEASE);
+            }
             b->dead = 1;
-            struct dropped *d = malloc(sizeof(*d));
-            *d = (struct dropped){dropped, b, now};
-            dropped = d;
+            b->dropped = now;
+            b->next_dropped = dropped;
+            dropped = b;
             any = 1;
         }
     }
-    if (any) generation = now;
+    if (x64_jit) x64_jit_drop(start, end, untranslate);
+    if (!any) return;
+    generation = now;
+    if (x64_jit) call_all();
+}
+
+static uint64_t oldest(void)
+{
+    uint64_t all = generation;
+    for (struct xengine *e = engines; e; e = e->next_engine) {
+        uint64_t seen = __atomic_load_n(&e->seen, __ATOMIC_SEQ_CST);
+        if (seen < all) all = seen;
+    }
+    return all;
 }
 
 /* frees the dropped blocks that no thread can be in */
 static void sweep(void)
 {
-    uint64_t oldest = generation;
     if (!dropped) return;
-    for (struct xengine *e = engines; e; e = e->next_engine) {
-        uint64_t seen = __atomic_load_n(&e->seen, __ATOMIC_SEQ_CST);
-        if (seen < oldest) oldest = seen;
-    }
-    for (struct dropped **p = &dropped, *d; (d = *p);) {
-        if (d->generation > oldest) {
-            p = &d->next;
+    uint64_t in_use = oldest();
+    for (struct xblock **p = &dropped, *b; (b = *p);) {
+        if (b->dropped > in_use) {
+            p = &b->next_dropped;
             continue;
         }
-        *p = d->next;
-        free(d->b->copy);
-        free(d->b);
-        free(d);
+        *p = b->next_dropped;
+        free(b->copy);
+        free(b);
     }
 }
 
-void x64_code(uint64_t start, uint64_t size, int add)
+/* A signal must not find the lock taken by its thread: the program's handler may run right there. */
+static sigset_t take(void)
+{
+    sigset_t all, before;
+    sigfillset(&all);
+    pthread_sigmask(SIG_BLOCK, &all, &before);
+    pthread_mutex_lock(&lock);
+    return before;
+}
+
+static void give(sigset_t before)
+{
+    pthread_mutex_unlock(&lock);
+    pthread_sigmask(SIG_SETMASK, &before, NULL);
+}
+
+static struct page *page_of(uint64_t address)
+{
+    uint64_t at = address & ~(uint64_t)(PAGE - 1);
+    for (unsigned k = slot(at, 14), n = 0; n < 64; k = (k + 1) & (PAGES - 1), ++n)
+        if (!pages[k].at || pages[k].at == at) return &pages[k];
+    return NULL;
+}
+
+static void put_range(struct ranges *r, uint64_t start, uint64_t end, int kind)
+{
+    struct range *last = r->count ? &r->at[r->count - 1] : NULL;
+    if (start >= end || kind == X64_NO_CODE) return;
+    if (last && last->end == start && last->kind == kind) last->end = end;
+    else r->at[r->count++] = (struct range){start, end, kind};
+}
+
+void x64_code(uint64_t start, uint64_t size, int kind)
 {
     uint64_t end = start + size;
     if (!size) return;
-    pthread_mutex_lock(&lock);
+    sigset_t mask = take();
     const struct ranges *old = code;
-    size_t count = old ? old->count : 0, n = 0;
+    size_t count = old ? old->count : 0;
     struct ranges *new = malloc(sizeof(*new) + (count + 2) * sizeof(struct range));
-    struct range added = {start, end};
-    int placed = !add;
-    for (size_t k = 0; k < count; ++k) {
-        struct range r = old->at[k];
-        if (add && r.end >= added.start && r.start <= added.end) {
-            if (r.start < added.start) added.start = r.start;
-            if (r.end > added.end) added.end = r.end;
-            continue;
-        }
-        if (!placed && r.start > added.end) {
-            new->at[n++] = added;
-            placed = 1;
-        }
-        if (add || r.end <= start || r.start >= end) {
-            new->at[n++] = r;
-            continue;
-        }
-        if (r.start < start) new->at[n++] = (struct range){r.start, start};
-        if (r.end > end) {
-            r.start = end;
-            new->at[n++] = r;
-        }
-    }
-    if (!placed) new->at[n++] = added;
-    new->count = n;
+    new->count = 0;
+    for (size_t k = 0; k < count; ++k) put_range(new, old->at[k].start, old->at[k].end < start ? old->at[k].end : start, old->at[k].kind);
+    put_range(new, start, end, kind);
+    for (size_t k = 0; k < count; ++k) put_range(new, old->at[k].start > end ? old->at[k].start : end, old->at[k].end, old->at[k].kind);
     code = new; /* the old list stays: another thread may be reading it */
     drop(start, end);
-    pthread_mutex_unlock(&lock);
+    for (unsigned k = 0; k < PAGES; ++k) if (pages[k].at + PAGE > start && pages[k].at < end) pages[k].closed = pages[k].opened = 0;
+    if (x64_jit) x64_jit_forget_targets();
+    give(mask);
 }
 
 void x64_code_changed(uint64_t start, uint64_t size)
 {
-    pthread_mutex_lock(&lock);
+    sigset_t mask = take();
     drop(start, start + size);
-    pthread_mutex_unlock(&lock);
+    give(mask);
 }
 
-static int writable(uint64_t address)
+/* 0: nothing there is to be translated */
+static int close_pages(uint64_t start, uint64_t end)
 {
-    mach_vm_address_t at = address;
-    mach_vm_size_t size = 0;
-    vm_region_basic_info_data_64_t info;
-    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
-    mach_port_t object = MACH_PORT_NULL;
-    if (mach_vm_region(mach_task_self(), &at, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &count, &object)) return 1;
-    return at > address || (info.protection & VM_PROT_WRITE);
+    for (uint64_t at = start & ~(uint64_t)(PAGE - 1); at < end; at += PAGE) {
+        struct page *p = page_of(at);
+        if (!p) return 0;
+        if (p->at && p->closed) continue;
+        if (p->opened > 200) return 0;
+        p->at = at;
+        p->closed = 1;
+        if (mprotect((void *)at, PAGE, PROT_READ)) return p->closed = 0;
+    }
+    return 1;
+}
+
+/* the program or the system for it writes to a closed page */
+static int open_page(uint64_t address)
+{
+    sigset_t mask = take();
+    struct page *p = page_of(address);
+    int ours = p && p->at && (p->closed || p->opened); /* another thread may have been first */
+    if (ours && p->closed) {
+        drop(p->at, p->at + PAGE);
+        mprotect((void *)p->at, PAGE, PROT_READ | PROT_WRITE);
+        p->closed = 0;
+        ++p->opened;
+    }
+    give(mask);
+    return ours;
 }
 
 static int ends_block(const struct xinsn *i)
@@ -175,17 +252,10 @@ static struct xblock *build(uint64_t rip)
     struct xblock *b = malloc(sizeof(*b) + n * sizeof(in[0]));
     *b = (struct xblock){.start = rip, .size = (uint32_t)(at - rip), .count = (uint16_t)n};
     memcpy(b->in, in, n * sizeof(in[0]));
-    if (writable(rip) || writable(at - 1)) {
+    if (x64_may_change(rip) || x64_may_change(at - 1)) {
         b->copy = malloc(b->size);
         memcpy(b->copy, (const void *)rip, b->size);
     }
-    return b;
-}
-
-static struct xblock *in_table(uint64_t rip)
-{
-    struct xblock *b = table[slot(rip, TABLE_BITS)];
-    while (b && b->start != rip) b = __atomic_load_n(&b->next, __ATOMIC_ACQUIRE);
     return b;
 }
 
@@ -205,12 +275,52 @@ static struct xblock *find(struct xengine *e, uint64_t rip)
             b = made;
             b->next = table[slot(rip, TABLE_BITS)];
             table[slot(rip, TABLE_BITS)] = b;
+            b->next_near = near_page[rip >> 14 & 4095];
+            near_page[rip >> 14 & 4095] = b;
         }
         sweep();
         pthread_mutex_unlock(&lock);
     }
     e->near[slot(rip, NEAR_BITS)] = b;
     return b;
+}
+
+static void translate(struct x64_cpu *c, struct xblock *b)
+{
+    pthread_mutex_lock(&lock);
+    if (!b->dead && !b->translation) {
+        if (x64_jit_full()) {
+            /* the other half is free when everybody has been in the dispatcher since it was left */
+            static uint64_t left;
+            if (x64_jit_other_half(oldest() >= left)) {
+                for (unsigned k = 0; k < 1u << TABLE_BITS; ++k) {
+                    for (struct xblock *other = table[k]; other; other = other->next) {
+                        other->translation = NULL;
+                        other->runs = 0;
+                    }
+                }
+                left = ++generation;
+                call_all();
+            }
+        } else {
+            /* pages are closed before the code is read */
+            uint64_t end = (b->start + b->size + PAGE - 1) & ~(uint64_t)(PAGE - 1);
+            if (!b->copy && !x64_may_change(end)) end += PAGE;
+            struct jblock *t = !b->copy || close_pages(b->start, end) ? x64_translate(c, b->start, end) : NULL;
+            __atomic_store_n(&b->translation, t, __ATOMIC_RELEASE);
+        }
+    }
+    b->runs = 0;
+    pthread_mutex_unlock(&lock);
+}
+
+const uint32_t *x64_jit_goes_to(uint64_t rip, uint32_t *data)
+{
+    pthread_mutex_lock(&lock);
+    struct jblock *b = x64_jit_find(rip);
+    if (b && data) x64_jit_link(data, b);
+    pthread_mutex_unlock(&lock);
+    return b ? b->entry : NULL;
 }
 
 static void engine_free(void *at)
@@ -223,17 +333,34 @@ static void engine_free(void *at)
         break;
     }
     pthread_mutex_unlock(&lock);
+    if (e->returns) munmap(e->returns - PAGE, RETURNS + 2 * PAGE);
     free(e);
+}
+
+static void start(void)
+{
+    const char *runs = getenv("X64_JIT_AFTER");
+    if (runs && *runs) threshold = (unsigned)atoi(runs);
+    x64_jit_init();
 }
 
 static struct xengine *engine_new(struct x64_cpu *c)
 {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, start);
     struct xengine *e = calloc(1, sizeof(*e));
     x87_reset(e);
     e->seen = ~0ull;
+    e->cpu = c;
     c->engine = e;
     c->flags |= F_FIXED;
     if (!c->mxcsr) c->mxcsr = 0x1f80;
+    if (x64_jit) {
+        uint8_t *returns = mmap(NULL, RETURNS + 2 * PAGE, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (returns == MAP_FAILED || mprotect(returns + PAGE, RETURNS, PROT_READ | PROT_WRITE)) abort();
+        e->returns = returns + PAGE;
+        c->translated[JS_SHADOW] = 0;
+    }
     pthread_mutex_lock(&lock);
     e->next_engine = engines;
     engines = e;
@@ -247,11 +374,48 @@ void x64_engine_end(struct x64_cpu *c)
     c->engine = NULL;
 }
 
-int x64_at_fault(struct x64_cpu *c)
+/* A fault that is not the program's: a write to a closed page, an access across 16 bytes, the end of the stack of
+   return addresses. 1: go back and try again */
+int x64_engine_fault(struct x64_cpu *c, void *context)
+{
+    ucontext_t *u = context;
+    uint64_t pc = u->uc_mcontext->__ss.__pc, address = u->uc_mcontext->__es.__far;
+    uint32_t esr = u->uc_mcontext->__es.__esr;
+    struct xengine *e = c->engine ? E(c) : NULL;
+    if (!x64_jit || !e || (esr >> 26 != 0x24 && esr >> 26 != 0x25)) return 0;
+    int translated = x64_jit_has(pc);
+    if ((esr & 0x3f) == 0x21) {
+        if (!translated) return 0;
+        sigset_t mask = take();
+        int done = x64_jit_split(pc);
+        give(mask);
+        if (done) return 1;
+    } else if (translated && address >= (uint64_t)e->returns - PAGE && address < (uint64_t)e->returns) {
+        uint64_t *top = (uint64_t *)(e->returns + RETURNS);
+        x64_jit_forget_returns((uint64_t *)e->returns, top);
+        u->uc_mcontext->__ss.__x[R_SHADOW] = (uint64_t)(top - 64);
+        return 1;
+    } else {
+        if (!(esr >> 6 & 1) || !open_page(address)) return 0;
+        if (!translated) {
+            e->changed = 1;
+            return 1;
+        }
+    }
+    if (!x64_jit_state(c, context)) return 0;
+    e->alone = 1;
+    pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
+    x64_resume(c);
+}
+
+int x64_at_fault(struct x64_cpu *c, void *context)
 {
     struct xengine *e = c->engine ? E(c) : NULL;
-    if (!e || !e->at) return 0;
-    c->rip = e->at->rip;
+    if (!e) return 0;
+    if (!x64_jit || !x64_jit_state(c, context)) {
+        if (!e->at) return 0;
+        c->rip = e->at->rip;
+    }
     x64_flags(c);
     return 1;
 }
@@ -277,9 +441,18 @@ void x64_raise(struct x64_cpu *c, int kind)
     x64_resume(c);
 }
 
+/* translations that return addresses belong to may be gone */
+static void forget_returns(struct x64_cpu *c, const struct xlevel *l)
+{
+    uint64_t lowest = c->translated[JS_SHADOW];
+    for (; l; l = l->outer) if (l->returns && l->returns < lowest) lowest = l->returns;
+    if (lowest) x64_jit_forget_returns((uint64_t *)lowest, (uint64_t *)(E(c)->returns + RETURNS));
+}
+
 static void run(struct x64_cpu *c, struct xlevel *l)
 {
     struct xengine *e = E(c);
+    int returned = 0;
     for (;;) {
         uint64_t rip = c->rip, now = generation;
         if (e->seen != now && !l->held) {
@@ -289,6 +462,7 @@ static void run(struct x64_cpu *c, struct xlevel *l)
         if (__builtin_expect(e->near_gen != now, 0)) {
             memset(e->near, 0, sizeof(e->near));
             e->near_gen = now;
+            if (x64_jit) forget_returns(c, l);
         }
         if (__builtin_expect(c->wanted, 0)) {
             x64_flags(c);
@@ -298,24 +472,39 @@ static void run(struct x64_cpu *c, struct xlevel *l)
             e->level = l;
             continue;
         }
+        if (returned) {
+            returned = 0;
+            if (x64_jit_returns(c)) continue;
+        }
         struct xblock *b = e->near[slot(rip, NEAR_BITS)];
         if (!b || b->start != rip) {
             b = find(e, rip);
             if (!b) {
-                x64_flags(c);
+                if (e->lf_op != LF_RAW || rip == X64_RETURN) x64_flags(c);
                 e->at = NULL;
                 if (!l->held) __atomic_store_n(&e->seen, ~0ull, __ATOMIC_RELEASE);
                 if (rip == X64_RETURN) return;
                 x64_call_host(c, rip);
                 e->level = l; /* a longjmp may have left other levels behind */
+                returned = x64_jit;
                 continue;
             }
+        }
+        struct jblock *t = __atomic_load_n(&b->translation, __ATOMIC_ACQUIRE);
+        if (t && !e->alone) {
+            x64_jit_run(c, t->entry);
+            continue;
         }
         if (b->copy && memcmp(b->copy, (const void *)rip, b->size)) {
             x64_code_changed(rip, b->size);
             continue;
         }
-        const struct xinsn *i = b->in, *end = i + b->count;
+        if (x64_jit && !t && ++b->runs >= threshold) {
+            translate(c, b);
+            if (b->translation) continue;
+        }
+        const struct xinsn *i = b->in, *end = i + (e->alone ? 1 : b->count);
+        e->alone = 0;
         do {
             /* one of the instructions before may have written here */
             if (b->copy && i > b->in && memcmp(b->copy + (i->rip - rip), (const void *)i->rip, i->next - i->rip)) break;
@@ -330,10 +519,12 @@ void x64_run(struct x64_cpu *c)
 {
     struct xengine *e = c->engine ? E(c) : engine_new(c);
     const struct xinsn *at = e->at;
-    struct xlevel l = {.outer = e->level, .rsp = c->r[X_RSP], .held = at || (e->level && e->level->held)};
+    struct xlevel l = {.outer = e->level, .rsp = c->r[X_RSP], .held = at || (e->level && e->level->held), .returns = c->translated[JS_SHADOW]};
     e->level = &l;
+    if (x64_jit) x64_jit_enter_level(c);
     x64_place_save(l.at);
     run(c, &l);
+    c->translated[JS_SHADOW] = l.returns;
     e->level = l.outer;
     e->at = at;
 }

@@ -30,6 +30,7 @@ struct x64_cpu {
     volatile uint32_t wanted; /* not 0: a signal waits, and the engine calls x64_wanted before the next block */
     uint64_t handed_over; /* objc.m: an object on its way from one method to the next */
     uint64_t passing; /* throw.m: an exception of the program that is not an object, on its way through the system's frames */
+    uint64_t translated[5]; /* the engine's: what translated code hands to it and gets from it */
 };
 
 /* What an Intel function sees and returns, for both directions of a call. */
@@ -38,12 +39,14 @@ struct x64_cpu *x64_this_thread(void); /* call.c: with a stack of the program's 
 /* cpu.c */
 void x64_run(struct x64_cpu *c); /* from c->rip until the program returns to X64_RETURN; a longjmp may leave it for good */
 void x64_engine_end(struct x64_cpu *c); /* the thread is over */
-void x64_code(uint64_t start, uint64_t size, int add); /* where the program's code is */
+enum { X64_NO_CODE, X64_CODE, X64_CODE_WRITABLE /* by the program itself */ };
+void x64_code(uint64_t start, uint64_t size, int kind); /* where the program's code is */
 int x64_is_code(uint64_t address);
 void x64_code_changed(uint64_t start, uint64_t size);
 long double x64_st0(struct x64_cpu *c); /* pops */
 void x64_push_st0(struct x64_cpu *c, double value);
-int x64_at_fault(struct x64_cpu *c); /* in the handler of a fault: 1, an instruction of the program caused it, and c is as before it */
+int x64_engine_fault(struct x64_cpu *c, void *context); /* 1: a fault that the engine made for itself: go back and try again */
+int x64_at_fault(struct x64_cpu *c, void *context); /* in the handler of a fault: 1, an instruction of the program caused it, and c is as before it */
 __attribute__((noreturn)) void x64_resume(struct x64_cpu *c); /* gives up the native code of the running engine and goes on at c->rip */
 extern const char x64_return[]; /* the address the program returns to when a call from the system is over */
 #define X64_RETURN ((uint64_t)x64_return)

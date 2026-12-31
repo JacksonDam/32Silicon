@@ -283,7 +283,8 @@ static void announce_code(const struct x64_image *image, int add)
 {
     for (unsigned k = 0; k < image->nsegments; ++k) {
         const struct segment_command_64 *s = image->segment[k];
-        if (!is_guard(s) && s->initprot & VM_PROT_EXECUTE) x64_code(s->vmaddr + (uint64_t)image->slide, s->vmsize, add);
+        if (!is_guard(s) && s->initprot & VM_PROT_EXECUTE)
+            x64_code(s->vmaddr + (uint64_t)image->slide, s->vmsize, !add ? X64_NO_CODE : s->initprot & VM_PROT_WRITE ? X64_CODE_WRITABLE : X64_CODE);
     }
 }
 

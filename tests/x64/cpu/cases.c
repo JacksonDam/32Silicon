@@ -73,7 +73,7 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
     fprintf(stderr, "the program left its code: %#llx\n", function);
     abort();
 }
-void x64_wanted(struct x64_cpu *c) {}
+void x64_wanted(struct x64_cpu *c) { c->wanted = 0; }
 void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
 {
     fprintf(stderr, "signal %d at %#llx\n", number, c->rip);
@@ -1549,6 +1549,9 @@ static struct made made[CODE_SIZE / CASE_SIZE];
 static const char *volatile now_running;
 static void crashed(int signal_number, siginfo_t *info, void *context)
 {
+#if !defined(__x86_64__)
+    if (x64_engine_fault(x64_this_thread(), context)) return;
+#endif
     char text[200];
     int n = snprintf(text, sizeof(text), "signal %d at %p in %s\n", signal_number, info->si_addr, now_running);
     write(2, text, (size_t)n);
@@ -1580,7 +1583,7 @@ int main(int argc, char **argv)
     sigaltstack(&stack, NULL);
     for (int s = 1; s < 32; ++s) if (s == SIGSEGV || s == SIGBUS || s == SIGILL || s == SIGFPE || s == SIGTRAP) sigaction(s, &action, NULL);
 #if !defined(__x86_64__)
-    x64_code(BASE, CODE_SIZE, 1);
+    x64_code(BASE, CODE_SIZE, X64_CODE_WRITABLE);
     x64_this_thread()->rip = X64_RETURN;
     x64_run(x64_this_thread()); /* the engine's part of it */
 #endif

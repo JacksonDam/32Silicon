@@ -30,7 +30,7 @@
 
 enum { SEG_NONE, SEG_FS, SEG_GS };
 
-enum { LF_NONE, LF_ADD, LF_ADC, LF_SUB, LF_SBB, LF_LOGIC, LF_INC, LF_DEC };
+enum { LF_NONE, LF_ADD, LF_ADC, LF_SUB, LF_SBB, LF_LOGIC, LF_INC, LF_DEC, LF_RAW /* as translated code left them */ };
 
 typedef union __attribute__((may_alias)) {
     uint8_t b[16];
@@ -68,6 +68,7 @@ struct xlevel {
     struct xlevel *outer;
     uint64_t rsp;
     int held; /* the run below was stopped inside a block, which must not go away */
+    uint64_t returns;
     uint64_t at[21];
 };
 
@@ -77,14 +78,19 @@ enum { X_EXC_DE, X_EXC_DB, X_EXC_BP, X_EXC_UD, X_EXC_GP, X_EXC_MF, X_EXC_XM, X_E
 struct xblock {
     uint64_t start;
     struct xblock *next; /* in the table */
+    struct xblock *next_near; /* that starts in the same page */
     uint8_t *copy;       /* the bytes, where the program may write to them; compared before each run */
     uint32_t size;
     uint16_t count;
     uint8_t dead;
+    uint8_t runs;        /* until it is translated */
+    struct jblock *translation;
+    struct xblock *next_dropped;
+    uint64_t dropped;    /* the generation from which on nobody can come to it */
     struct xinsn in[];
 };
 
-enum { NEAR_BITS = 11 };
+enum { NEAR_BITS = 11, RETURNS = 1 << 20 };
 
 #define X87_CONTROL(v) ((uint16_t)(((v) & 0x1f3f) | 0x40))
 
@@ -97,7 +103,12 @@ struct xengine {
     uint64_t fip, fdp;
     const struct xinsn *at; /* the instruction being carried out; 0: the program is not running or has called the system */
     struct xlevel *level;
-    struct xengine *next_engine, **link;
+    struct xengine *next_engine;
+    struct x64_cpu *cpu;
+    uint8_t *returns; /* the translator's stack of return addresses, RETURNS bytes with an inaccessible page at each end */
+    struct xinsn one;
+    uint8_t alone;    /* the interpreter carries out the next instruction, whatever is translated */
+    uint8_t changed;  /* the instruction being carried out has written to code */
     uint64_t seen; /* no block dropped before this generation is in use here */
     uint64_t near_gen;
     struct xblock *near[1 << NEAR_BITS];
@@ -109,6 +120,7 @@ struct xengine {
 int x64_decode(uint64_t rip, struct xinsn *i);
 void x64_exec(struct x64_cpu *c, const struct xinsn *i);
 uint64_t x64_flags(struct x64_cpu *c); /* brings c->flags up to date */
+uint64_t x64_raw_flags(struct x64_cpu *c);
 __attribute__((noreturn)) void x64_raise(struct x64_cpu *c, int kind);
 
 int x64_sse(struct x64_cpu *c, const struct xinsn *i);

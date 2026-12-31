@@ -196,7 +196,8 @@ static void fault(int number, siginfo_t *info, void *context)
     }
     struct x64_cpu *c = x64_this_thread();
     struct x64_thread *t = X64_THREAD(c);
-    if (!t->in_system && x64_at_fault(c)) {
+    if (x64_engine_fault(c, context)) return;
+    if (!t->in_system && x64_at_fault(c, context)) {
         if (!handled(number)) die(c, number, address);
         deliver(c, info, &u->uc_sigmask);
         pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
