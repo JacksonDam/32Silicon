@@ -1,0 +1,15 @@
+#include "x64.h"
+
+#define WEAK __attribute__((weak))
+
+WEAK int x64_objc_image(const void *header, intptr_t slide) { return 0; }
+WEAK void x64_objc_load(const void *header) {}
+WEAK const struct x64_replacement x64_objc_functions[] = {{NULL, NULL}};
+WEAK uint64_t x64_objc_symbol(const char *name) { return 0; }
+WEAK void x64_block_out(uint64_t block, const struct x64_signature *how) {}
+WEAK const struct x64_signature *x64_block_signature(struct x64_cpu *c, uint64_t function) { return NULL; }
+WEAK int x64_guarded(struct x64_cpu *c, void (*call)(void *), void *context)
+{
+    call(context);
+    return 0;
+}
