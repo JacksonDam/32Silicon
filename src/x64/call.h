@@ -63,6 +63,7 @@ struct x64_signature {
 };
 
 const struct x64_signature *x64_signature_text(const char *text, size_t length);
+uint64_t x64_by_name(const char *name, uint64_t address); /* name without the underscore: address, or one that stands for it */
 double x64_from_long_double(const void *ten_bytes);
 void x64_to_long_double(double value, void *ten_bytes);
 
@@ -75,6 +76,7 @@ extern const char x64_entry_page[], x64_entry_common[];
 void x64_call_start(void);
 void x64_replace(const struct x64_replacement *list);
 uint64_t x64_replaced(const char *name); /* the address that stands for it, or 0 */
+uint64_t x64_alias(uint64_t function, const struct x64_signature *how); /* another address for it, with this description */
 void x64_enter(struct x64_cpu *c, uint64_t function, uint64_t rsp); /* with the arguments in place; rsp is that of the caller */
 
 /* signals.c */

@@ -441,9 +441,10 @@ uint64_t x64_system_symbol(void *library, const char *name)
     if (found || name[0] != '_') return found;
     found = library ? (uint64_t)dlsym(library, name + 1) : 0;
     if (!found) found = (uint64_t)dlsym(RTLD_DEFAULT, name + 1);
-    if (!found) found = x64_objc_symbol(name);
+    if (found) return x64_by_name(name + 1, found);
+    if ((found = x64_objc_symbol(name))) return found;
     const char *variant = strchr(name, '$');
-    if (found || !variant || variant - name >= (long)sizeof(plain) || !strncmp(name, "_OBJC_", 6)) return found;
+    if (!variant || variant - name >= (long)sizeof(plain) || !strncmp(name, "_OBJC_", 6)) return found;
     static const char *const same[] = {"$INODE64", "$NOCANCEL", "$DARWIN_EXTSN", "$UNIX2003", "$1050", "$NCANCEL"};
     for (size_t k = 0; k < sizeof(same) / sizeof(same[0]); ++k) {
         if (strncmp(variant, same[k], strlen(same[k]))) continue;

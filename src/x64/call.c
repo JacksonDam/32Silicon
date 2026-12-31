@@ -68,7 +68,7 @@ struct x64_cpu *x64_this_thread(void)
 
 /* What is known about an address that the program calls */
 
-enum kind { K_PLAIN, K_DESCRIBED, K_REPLACED, K_ENTRY, K_MISSING };
+enum kind { K_PLAIN, K_DESCRIBED, K_REPLACED, K_ENTRY, K_ALIAS, K_MISSING };
 
 struct callee {
     uint64_t address;
@@ -76,9 +76,9 @@ struct callee {
     union {
         const struct x64_signature *how;
         int (*run)(struct x64_cpu *c);
-        uint64_t target;
         const char *name;
     };
+    uint64_t target;
 };
 
 struct table {
@@ -166,21 +166,45 @@ uint64_t x64_replaced(const char *name)
     return 0;
 }
 
-uint64_t x64_missing(const char *name)
+/* An address that nothing else has. */
+static uint64_t free_address(void)
 {
     enum { ROOM = 0x100000 };
     static uint8_t *area;
     static size_t used;
-    pthread_mutex_lock(&lock);
     if (!area || used == ROOM) {
         area = mmap(NULL, ROOM, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
         used = 0;
     }
-    uint64_t address = (uint64_t)area + used;
     used += 16;
+    return (uint64_t)area + used - 16;
+}
+
+uint64_t x64_missing(const char *name)
+{
+    pthread_mutex_lock(&lock);
+    uint64_t address = free_address();
     remember((struct callee){.address = address, .kind = K_MISSING, .name = strdup(name)});
     pthread_mutex_unlock(&lock);
     return address;
+}
+
+uint64_t x64_alias(uint64_t function, const struct x64_signature *how)
+{
+    static struct alias {
+        struct callee *callee;
+        struct alias *next;
+    } *aliases;
+    pthread_mutex_lock(&lock);
+    struct alias *a = aliases;
+    while (a && (a->callee->target != function || a->callee->how != how)) a = a->next;
+    if (!a) {
+        a = malloc(sizeof(*a));
+        *a = (struct alias){remember((struct callee){.address = free_address(), .kind = K_ALIAS, .how = how, .target = function}), aliases};
+        aliases = a;
+    }
+    pthread_mutex_unlock(&lock);
+    return a->callee->address;
 }
 
 /* Entries: addresses in executable memory that stand for functions of the program */
@@ -218,7 +242,7 @@ void *x64_entry(uint64_t function, const struct x64_signature *how)
     if (!function) return NULL;
     if (!x64_is_code(function)) {
         struct callee *c = find(function);
-        if (!c || (c->kind != K_REPLACED && c->kind != K_MISSING)) return (void *)function;
+        if (!c || c->kind < K_REPLACED || c->kind == K_ENTRY) return (void *)function;
     }
     struct entry **list = &entries[(place(function) ^ (uintptr_t)how >> 4) % (sizeof(entries) / sizeof(entries[0]))];
     pthread_mutex_lock(&lock);
@@ -691,6 +715,9 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
         break;
     case K_DESCRIBED:
         if (call_described(c, function, k->how)) return;
+        break;
+    case K_ALIAS:
+        if (call(c, k->target, k->how)) return;
         break;
     case K_MISSING:
         fflush(NULL);

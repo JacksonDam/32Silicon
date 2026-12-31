@@ -86,6 +86,8 @@ struct xblock {
 
 enum { NEAR_BITS = 11 };
 
+#define X87_CONTROL(v) ((uint16_t)(((v) & 0x1f3f) | 0x40))
+
 struct xengine {
     uint8_t lf_op, lf_size;
     uint64_t lf_res, lf_a, lf_cin;

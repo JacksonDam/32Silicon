@@ -23,6 +23,8 @@ PROJECTS = [
     ('libstdcxx', APPLE % 'libstdcxx', 'libstdcxx-104.1', None),
     ('libunwind', APPLE % 'libunwind', 'libunwind-35.4', None),
     ('llvm', 'https://github.com/llvm/llvm-project.git', 'llvmorg-8.0.1', ['libcxx', 'libcxxabi']),
+    ('llvm-22', 'https://github.com/llvm/llvm-project.git', 'llvmorg-22.1.8',
+     ['libcxx/include', 'libcxx/src', 'libcxx/vendor', 'libcxxabi/include', 'libcxxabi/src', 'libunwind/include', 'libunwind/src', 'libc']),
 ]
 OPENSSL = 'https://github.com/openssl/openssl/releases/download/%s/%s.tar.gz'
 ARCHIVES = [
