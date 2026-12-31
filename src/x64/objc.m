@@ -393,7 +393,8 @@ static const struct plan *plan_for(Class class, uint64_t selector, uint64_t code
     struct plan *p = malloc(sizeof(*p));
     *p = (struct plan){first, code, selector, x64_is_code(code) ? code : 0,
                        describe(class_isMetaClass(class) ? Nil : class, sel_getName((SEL)selector), method ? method_getTypeEncoding(method) : NULL), 0};
-    if (!p->program && !copies_block(code, selector)) p->direct = x64_direct_as(p->how);
+    if (!p->program) p->direct = x64_direct_as(p->how);
+    if (p->direct && copies_block(code, selector)) p->direct |= X64_NO_STACK_BLOCK;
     while (!atomic_compare_exchange_weak(place, &p->next, p)) {}
     return p;
 }
@@ -672,6 +673,8 @@ int x64_runtime_function(uint64_t function)
 {
     if (function == (uint64_t)run_send) return X64_MESSAGE;
     if (function == (uint64_t)run_super2) return X64_MESSAGE_SUPER;
+    if (function == (uint64_t)run_send_stret) return X64_MESSAGE_STRUCTURE;
+    if (function == (uint64_t)run_super2_stret) return X64_MESSAGE_SUPER_STRUCTURE;
     if (function == (uint64_t)run_give_result) return X64_GIVE;
     return function == (uint64_t)run_take_result ? X64_TAKE : 0;
 }

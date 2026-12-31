@@ -71,7 +71,8 @@ extern const char x64_return[]; /* the address the program returns to when a cal
 void x64_call_host(struct x64_cpu *c, uint64_t function);
 struct x64_signature;
 void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
-enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_MESSAGE_SUPER, X64_GIVE, X64_TAKE, X64_THREAD_VARIABLE };
+enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_MESSAGE_SUPER, X64_MESSAGE_STRUCTURE, X64_MESSAGE_SUPER_STRUCTURE, X64_GIVE, X64_TAKE, X64_THREAD_VARIABLE,
+       X64_NO_STACK_BLOCK = 16 /* with one of the first ones: but not when the receiver is a block on the stack */ };
 uint64_t x64_function_start(uint64_t address); /* load.c */
 int x64_direct(uint64_t function); /* how translated code may call it: right away, with the words on the stack as well, without a change of FPCR, or
                                       as one of the functions of the runtime that it does itself */

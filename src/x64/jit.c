@@ -29,7 +29,7 @@ enum { PIECE = 1 << 20, PIECE_HOT = 640 << 10, TABLE_BITS = 16, METHOD_BITS = 14
 const uint8_t x64_host_reg[16] = {8, 3, 2, 19, 21, 20, 1, 0, 4, 5, 6, 7, 22, 23, 24, 25};
 
 struct target { uint64_t rip, code; };
-struct method { uint64_t code, selector, to, sum; }; /* sum: the three with xor, as they are not written at once. to: bit 0: natively, bit 1: with the stack */
+struct method { uint64_t code, selector, to, sum; }; /* sum: the three with xor, as they are not written at once. to: bit 0: natively, bit 1: with the stack, bit 2: X64_NO_STACK_BLOCK */
 
 int x64_jit, x64_afp, x64_ordered, x64_solo;
 static uint32_t *soft_map; /* a bit for each word of the code */
@@ -1318,7 +1318,7 @@ void x64_jit_forget_targets(void)
 void x64_jit_set_method(uint64_t code, uint64_t selector, const uint32_t *to, int how)
 {
     struct method *m = (struct method *)(arena + METHODS_AT) + ((code >> 2 ^ code >> 14 ^ selector >> 3) & ((1 << METHOD_BITS) - 1));
-    uint64_t v = to ? (uint64_t)to : how == X64_DIRECT ? 1 : 3;
+    uint64_t v = to ? (uint64_t)to : ((how & ~X64_NO_STACK_BLOCK) == X64_DIRECT ? 1 : 3) | (how & X64_NO_STACK_BLOCK ? 4 : 0);
     m->to = 0;
     atomic_thread_fence(memory_order_seq_cst);
     m->code = code;
@@ -1520,6 +1520,7 @@ static _Unwind_Reason_Code translated_personality(int version, _Unwind_Action ac
 
 extern void __register_frame(const void *);
 extern void objc_msgLookup(void), objc_msgLookupSuper2(void), objc_retain(void), objc_retainAutoreleasedReturnValue(void);
+extern void *_NSConcreteStackBlock[];
 
 /* All of it runs with the frame of stub_enter, and x29 is the address of it. */
 static void describe_frame(uint8_t *code)
@@ -1664,24 +1665,30 @@ static void system_function(struct jit *j, int with_stack)
     j_branch(j, a_b(0), back);
 }
 
-static void make_message(struct jit *j, int super, uint32_t *const native[2])
+static void make_message(struct jit *j, int super, int structure, uint32_t *const native[2])
 {
-    unsigned nil = j_label(j), miss = j_label(j), system = j_label(j), with_stack = j_label(j), object = G(X_RDI);
-    stub_direct[super ? X64_MESSAGE_SUPER : X64_MESSAGE] = here(j);
+    unsigned nil = j_label(j), miss = j_label(j), system = j_label(j), with_stack = j_label(j), any = j_label(j);
+    unsigned first = G(structure ? X_RSI : X_RDI), selector = G(structure ? X_RDX : X_RSI), object = first;
+    stub_direct[structure ? super ? X64_MESSAGE_SUPER_STRUCTURE : X64_MESSAGE_STRUCTURE : super ? X64_MESSAGE_SUPER : X64_MESSAGE] = here(j);
     only_nearest(j);
-    if (super) o(j, a_ldr(8, object = T0, G(X_RDI), 0));
+    if (super) o(j, a_ldr(8, object = T0, first, 0));
     j_branch(j, a_cbz(1, 0, object, 0), nil);
     to_system(j);
     host_fp(j);
-    if (super) o(j, a_stp_pre(G(X_RDI), ZR, SP, -16)); /* the lookup may run code of the program */
+    if (super || structure) o(j, a_stp_pre(first, G(X_RDI), SP, -16)); /* the lookup may run code of the program */
+    if (structure) {
+        o(j, a_mov(1, 0, first));
+        o(j, a_mov(1, 1, selector));
+    }
     /* keeps the arguments, and gives the code in x17. After the other one x0 is the object. */
     call_c(j, super ? (void *)objc_msgLookupSuper2 : (void *)objc_msgLookup);
-    if (super) o(j, a_ldp_post(EA0, T0, SP, 16));
+    if (structure) o(j, a_mov(1, first, 0));
+    if (super || structure) o(j, a_ldp_post(EA0, structure ? G(X_RDI) : T0, SP, 16));
     o(j, a_ldr(4, T0, R_CPU, offsetof(struct x64_cpu, wanted)));
     j_branch(j, a_cbz(0, 1, T0, 0), miss);
     o(j, a_lsri(1, T0, T6, 2));
     o(j, a_logic(1, L_EOR, 0, T0, T0, T6, LSR, 14));
-    o(j, a_logic(1, L_EOR, 0, T0, T0, G(X_RSI), LSR, 3));
+    o(j, a_logic(1, L_EOR, 0, T0, T0, selector, LSR, 3));
     o(j, a_bfm(1, UBFM, T0, T0, 59, METHOD_BITS - 1));
     o(j, a_adrp(T5, (int64_t)((uintptr_t)(arena + METHODS_AT) >> 12) - (int64_t)(j_pc(j) >> 12)));
     o(j, a_add(1, 0, 0, T5, T5, T0, LSL, 0));
@@ -1691,7 +1698,7 @@ static void make_message(struct jit *j, int super, uint32_t *const native[2])
     o(j, a_logic(1, L_EOR, 0, T0, T0, T3, LSL, 0));
     o(j, a_logic(1, L_EOR, 0, T0, T0, T4, LSL, 0));
     o(j, a_logic(1, L_EOR, 0, T1, T1, T6, LSL, 0));
-    o(j, a_logic(1, L_EOR, 0, T2, T2, G(X_RSI), LSL, 0));
+    o(j, a_logic(1, L_EOR, 0, T2, T2, selector, LSL, 0));
     o(j, a_logic(1, L_ORR, 0, T0, T0, T1, LSL, 0));
     o(j, a_logic(1, L_ORR, 0, T0, T0, T2, LSL, 0));
     j_branch(j, a_cbz(1, 1, T0, 0), miss);
@@ -1702,20 +1709,33 @@ static void make_message(struct jit *j, int super, uint32_t *const native[2])
     j_branch(j, a_cbz(0, 1, T0, 0), miss);
     o(j, a_br(T3));
     j_place(j, system);
-    j_branch(j, a_tbz(1, T3, 1, 0), with_stack);
-    call_stub(j, native[0], 0);
-    j_place(j, with_stack);
-    call_stub(j, native[1], 0);
+    if (!structure) {
+        j_branch(j, a_tbz(0, T3, 2, 0), any);
+        j_branch(j, a_tbz(1, G(X_RDI), 63, 0), any);
+        o(j, a_ldr(8, T0, G(X_RDI), 0));
+        j_const(j, T1, (uint64_t)_NSConcreteStackBlock);
+        o(j, a_add(1, 1, 0, T0, T0, T1, LSL, 0));
+        j_branch(j, a_cbz(1, 0, T0, 0), miss);
+        j_place(j, any);
+        j_branch(j, a_tbz(1, T3, 1, 0), with_stack);
+        call_stub(j, native[0], 0);
+        j_place(j, with_stack);
+        call_stub(j, native[1], 0);
+    }
     j_place(j, miss);
     from_system(j);
-    if (super) o(j, a_mov(1, G(X_RDI), EA0));
+    if (super) o(j, a_mov(1, first, EA0));
     o(j, a_ldr(8, T5, R_CPU, offsetof(struct x64_cpu, rip)));
     call_stub(j, stub_host, 0);
     j_place(j, nil);
-    o(j, a_movz(1, G(X_RAX), 0, 0));
-    o(j, a_movz(1, G(X_RDX), 0, 0));
-    o(j, a_vzero(VX(0)));
-    o(j, a_vzero(VX(1)));
+    if (structure) {
+        o(j, a_mov(1, G(X_RAX), G(X_RDI)));
+    } else {
+        o(j, a_movz(1, G(X_RAX), 0, 0));
+        o(j, a_movz(1, G(X_RDX), 0, 0));
+        o(j, a_vzero(VX(0)));
+        o(j, a_vzero(VX(1)));
+    }
     go_back(j);
 }
 
@@ -1740,8 +1760,7 @@ static void make_direct(struct jit *j)
     to_system(j);
     call_stub(j, native[0], 0);
 
-    make_message(j, 0, native);
-    make_message(j, 1, native);
+    for (int k = 0; k < 4; ++k) make_message(j, k & 1, k >> 1, native);
 
     /* objc_autoreleaseReturnValue when the caller has said that it takes the object */
     stub_direct[X64_GIVE] = here(j);
