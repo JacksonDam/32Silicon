@@ -2463,6 +2463,35 @@ static int perform_by_host(struct gcall *c, const struct plan *p, const struct p
     return 1;
 }
 
+/* A replacement reaches the system's method by a message to self. If the program's method for that message called super, or
+   the system's code after an exchange, it must not get the message again. */
+struct answer {
+    id target;
+    SEL sel;
+    IMP imp;
+    int depth;
+};
+static __thread struct answer answering;
+
+static IMP native_imp_from(Class cls, SEL sel);
+
+static int guest_depth(void)
+{
+    struct gthread *t = gthread_current();
+    return t ? t->depth : 0;
+}
+
+/* What the system's method then sends to self does go to the program's method, as on a Mac. */
+static IMP answer_begins(id self, SEL sel, struct answer *outer)
+{
+    if (answering.target != self || answering.sel != sel || answering.depth != guest_depth()) return NULL;
+    *outer = answering;
+    answering = (struct answer){0};
+    return outer->imp;
+}
+
+static void answer_ends(const struct answer *outer) { answering = *outer; }
+
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
 {
@@ -2843,7 +2872,11 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         {
             struct plan *other = plan_for(start ? start : object_getClass(target), p->replacement, target);
             if (!other) return 0;
-            call_host(c, other, target, Nil, p->replacement, args, hidden, stret, nil);
+            const struct answer outer = answering;
+            IMP imp = p->original ? p->original : start ? native_imp_from(start, sel) : NULL;
+            if (imp) answering = (struct answer){target, sel, imp, guest_depth()};
+            call_host(c, other, target, start, p->replacement, args, hidden, stret, nil);
+            answering = outer;
         }
         return 1;
     default:
@@ -3075,7 +3108,7 @@ static void call_original(struct gcall *c, int stret)
     }
     struct plan *p = &o->plan;
     int kind = p->special;
-    if ((variadic(p) || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP) &&
+    if ((variadic(p) || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP || kind == SP_REPLACE) &&
         handle_special(c, p, target, Nil, o->sel, self, args, hidden, stret)) return;
     if (belongs_on_main(p, target)) {
         call_on_main(c, p, target, Nil, o->sel, args, hidden, stret);
@@ -3790,11 +3823,9 @@ static void remember_original(Class cls, SEL sel, IMP imp)
 
 static int our_imp(IMP imp);
 
-IMP objc_native_imp(id self, SEL sel)
+static IMP native_imp_from(Class cls, SEL sel)
 {
-    Class cls = object_getClass(self);
-    struct gclass *g = gclass_for_host_class(cls);
-    for (Class k = g && g->native ? g->native : cls; k; k = class_getSuperclass(k)) {
+    for (Class k = cls; k; k = class_getSuperclass(k)) {
         IMP imp = own_imp(k, sel);
         if (!imp) continue;
         if (!our_imp(imp)) return imp;
@@ -3802,6 +3833,13 @@ IMP objc_native_imp(id self, SEL sel)
         if (original) return original;
     }
     return NULL;
+}
+
+IMP objc_native_imp(id self, SEL sel)
+{
+    Class cls = object_getClass(self);
+    struct gclass *g = gclass_for_host_class(cls);
+    return native_imp_from(g && g->native ? g->native : cls, sel);
 }
 
 static int kvo_is_observed(uint32_t block)
@@ -3865,6 +3903,14 @@ static int repeated_activation(SEL sel, uintptr_t note)
 static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
                                 uintptr_t a4, uintptr_t a5)
 {
+    struct answer outer;
+    IMP answer = answer_begins(self, _cmd, &outer);
+    if (answer) {
+        uintptr_t result = ((uintptr_t(*)(id, SEL, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t))answer)(
+            self, _cmd, a0, a1, a2, a3, a4, a5);
+        answer_ends(&outer);
+        return result;
+    }
     if (repeated_activation(_cmd, a0) || s32_nsopengl_hold(self, _cmd)) return 0;
     uint32_t gself = 0;
     struct gmethod *m = guest_method_for(self, _cmd, &gself);
@@ -3967,6 +4013,13 @@ static void call_drawing(struct hplan *p, struct gmethod *m, uint32_t gself, id 
 static void shadow_forward_invocation(id self, SEL _cmd, NSInvocation *invocation)
 {
     SEL sel = [invocation selector];
+    struct answer outer;
+    IMP answer = answer_begins(self, sel, &outer);
+    if (answer) {
+        [invocation invokeUsingIMP:answer];
+        answer_ends(&outer);
+        return;
+    }
     uint32_t gself = 0;
     struct gmethod *m = guest_method_for(self, sel, &gself);
     if (!m || objc_is_forwarder(m->imp)) {
@@ -4343,6 +4396,13 @@ static void setter_call(ffi_cif *cif, void *ret, void **args, void *data)
     /* key-value observing runs a setter it has no code of its own for, such as one taking a structure of the program's,
        under its name with this prefix, whether or not the program has a method of that name too */
     if (!strncmp(name, prefix, sizeof(prefix) - 1)) sel = sel_registerName(name + sizeof(prefix) - 1);
+    struct answer outer;
+    IMP answer = answer_begins(self, sel, &outer);
+    if (answer) {
+        ffi_call(cif, FFI_FN(answer), ret, args);
+        answer_ends(&outer);
+        return;
+    }
     uint32_t gself = 0;
     struct gmethod *m = guest_method_for(self, sel, &gself);
     if (!m || (s32_mode_placed && s32_mode_hides(self, sel, nil))) {
@@ -4403,6 +4463,13 @@ static void replaced_call(ffi_cif *cif, void *ret, void **args, void *data)
     const struct replacement *r = data;
     struct gmethod *m = r->method;
     id self = *(id *)args[0];
+    struct answer outer;
+    IMP answer = answer_begins(self, r->sel, &outer);
+    if (answer) {
+        ffi_call(cif, FFI_FN(answer), ret, args);
+        answer_ends(&outer);
+        return;
+    }
     struct hplan *p = hplan_for(m);
     IMP code = original_code(m->imp);
     if (!code && (objc_is_forwarder(m->imp) || (s32_mode_placed && s32_mode_hides(self, r->sel, p->nargs == 1 && p->hleaf[0] == '@' ? *(id *)args[2] : nil)))) {
