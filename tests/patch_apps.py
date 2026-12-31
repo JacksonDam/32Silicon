@@ -595,9 +595,9 @@ def check_settings(shop):
     shop.run(TOOL, '--patch', game.parents[2])
     shop.env['S32_HEADLESS_SCREEN'] = '2560x1440'
 
-    def expect(settings, changes, name):
+    def expect(settings, changes, name, picture='stretch=off\ncamera=off\ncorners=round\n'):
         said = shop.run(TOOL, '--settings', *changes)
-        if said != settings:
+        if said != settings + picture:
             raise SystemExit(f'the settings after {changes} are {said}')
         if shop.run(game) != (ROOT / f'tests/guest/{name}.expected').read_text():
             raise SystemExit(f'with {settings} the game sees {shop.run(game)}')
@@ -606,6 +606,15 @@ def check_settings(shop):
     expect('enlarge=off\nscaling=smooth\nsteady=off\n', ['enlarge=off'], 'nswindow_natural_points')
     expect('enlarge=off\nscaling=sharp\nsteady=off\n', ['scaling=sharp'], 'nswindow_natural_points')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['enlarge=on', 'scaling=smooth'], 'nswindow_switched_mode_points')
+    # one game's own settings count instead of those for all, until it follows them again
+    own = f'game={game.parents[2]}'
+    expect('enlarge=off\nscaling=smooth\nsteady=off\n', [own, 'enlarge=off'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [], 'nswindow_natural_points')
+    expect('enlarge=off\nscaling=smooth\nsteady=off\n', ['enlarge=off'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [own, 'enlarge=on', 'camera=on', 'corners=square'],
+           'nswindow_switched_mode_points', 'stretch=off\ncamera=on\ncorners=square\n')
+    expect('enlarge=off\nscaling=smooth\nsteady=off\n', [own, 'own=off'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['enlarge=on'], 'nswindow_switched_mode_points')
     del shop.env['S32_HEADLESS_SCREEN']
     game = shop.app('Steady', ROOT / 'build/guest/steady_frames.classic') / 'MacOS/Game'
     shop.run(TOOL, '--patch', game.parents[2])

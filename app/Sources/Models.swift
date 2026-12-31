@@ -284,7 +284,54 @@ final class SteamModel: ObservableObject {
 
 final class SettingsModel: ObservableObject {
     @Published private(set) var games = Settings.games()
+    @Published private(set) var own = Settings.gamesWithOwn()
+    @Published private(set) var chosen: Settings.Game?
     @Published private(set) var error: String?
+
+    /// The identifier of the game whose settings are shown, or nothing for all games
+    var choice: Binding<String> {
+        Binding(get: { self.chosen?.id ?? "" }, set: { id in self.show(self.own.first { $0.id == id }) })
+    }
+
+    private func show(_ game: Settings.Game?) {
+        chosen = game
+        own = Settings.gamesWithOwn()
+        games = Settings.games(for: game?.id)
+        error = nil
+    }
+
+    func addGame() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.treatsFilePackagesAsDirectories = false
+        panel.allowedFileTypes = ["app"]
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.message = "Choose the game that gets settings of its own."
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        guard let game = Settings.game(at: url) else {
+            error = "\(url.lastPathComponent) has no identifier, so it can't have settings of its own."
+            return
+        }
+        if let known = Settings.gamesWithOwn().first(where: { $0.id == game.id }) { return show(known) }
+        do {
+            try Settings.save(Settings.games(), for: game)
+            show(game)
+        } catch {
+            self.error = "The setting could not be saved: \(error.localizedDescription)"
+        }
+    }
+
+    func followAll() {
+        guard let game = chosen else { return }
+        do {
+            try Settings.followAll(game)
+            show(nil)
+        } catch {
+            self.error = "The setting could not be saved: \(error.localizedDescription)"
+        }
+    }
 
     func binding<Value>(_ key: WritableKeyPath<Settings.Games, Value>) -> Binding<Value> {
         Binding(
@@ -293,7 +340,7 @@ final class SettingsModel: ObservableObject {
                 var changed = self.games
                 changed[keyPath: key] = value
                 do {
-                    try Settings.save(changed)
+                    try Settings.save(changed, for: self.chosen)
                     self.games = changed
                     self.error = nil
                 } catch {

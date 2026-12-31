@@ -53,7 +53,10 @@ static int observer_count;
 static double screen_strip(NSScreen *screen)
 {
     static int pretend = -2; /* -1: as the screen says; 0: the whole screen, also behind the camera */
-    if (pretend < -1) pretend = getenv("S32_CAMERA_STRIP") ? MAX(atoi(getenv("S32_CAMERA_STRIP")), 0) : -1;
+    if (pretend < -1) {
+        const char *strip = getenv("S32_CAMERA_STRIP");
+        pretend = strip ? MAX(atoi(strip), 0) : s32_saved_setting("UseCameraStrip", 0) ? 0 : -1;
+    }
     if (pretend >= 0) return [screen isEqual:[[NSScreen screens] firstObject]] ? pretend : 0;
     if (@available(macOS 12.0, *)) return s32_headless() ? 0 : [screen safeAreaInsets].top;
     return 0;
@@ -185,13 +188,25 @@ int s32_display_captured(void)
     return captured;
 }
 
+/* An exported copy has its app's identifier behind a prefix; both have the same settings. */
+static NSString *settings_identifier(void)
+{
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    NSString *name = bundle ? (NSString *)CFBundleGetIdentifier(bundle) : nil;
+    return [name hasPrefix:@"32silicon."] ? [name substringFromIndex:10] : name;
+}
+
 int s32_saved_setting(const char *name, int otherwise)
 {
     const char *home = getenv("HOME");
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSDictionary *saved = home ? [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:
         @"%s/Library/Application Support/32Silicon/Settings.plist", home]] : nil;
-    id value = [saved objectForKey:[NSString stringWithUTF8String:name]];
+    NSString *key = [NSString stringWithUTF8String:name], *game = settings_identifier();
+    NSDictionary *games = [saved objectForKey:@"Games"];
+    NSDictionary *own = game && [games isKindOfClass:[NSDictionary class]] ? [games objectForKey:game] : nil;
+    id value = [own isKindOfClass:[NSDictionary class]] ? [own objectForKey:key] : nil;
+    if (![value isKindOfClass:[NSNumber class]]) value = [saved objectForKey:key];
     int on = [value isKindOfClass:[NSNumber class]] ? [value boolValue] : otherwise;
     [pool release];
     return on;
@@ -205,7 +220,8 @@ static void read_scaling(void)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         const char *enlarge = getenv("S32_ENLARGE"), *scaling = getenv("S32_SCALING");
-        stretched = enlarge && !strcmp(enlarge, "stretch");
+        stretched = enlarge && *enlarge ? !strcmp(enlarge, "stretch")
+                                        : s32_saved_setting("EnlargeFullScreen", 1) && s32_saved_setting("StretchFullScreen", 0);
         natural_size = stretched ? 0 : enlarge && *enlarge ? !atoi(enlarge) : !s32_saved_setting("EnlargeFullScreen", 1);
         sharp_pixels = scaling && *scaling ? !strcmp(scaling, "sharp") : s32_saved_setting("SharpPixels", 0);
     });
@@ -811,7 +827,7 @@ static void place_bars(NSWindow *game)
 }
 
 /* macOS rounds the corners of a window with a title bar, also where it is a game's whole screen, and cuts the picture there.
-   S32_SQUARE_CORNERS=1 leaves them square while the window covers the program's display. A radius of 0 stands for the usual one. */
+   The setting SquareCorners, or S32_SQUARE_CORNERS=1, leaves them square while the window covers the program's display. A radius of 0 stands for the usual one. */
 @interface NSWindow (S32CornerRadius)
 - (void)_setCornerRadius:(double)radius;
 @end
@@ -820,8 +836,11 @@ static void square_corners(NSWindow *game)
 {
     static char key;
     static int wants = -1;
-    if (wants < 0) wants = getenv("S32_SQUARE_CORNERS") && atoi(getenv("S32_SQUARE_CORNERS")) &&
-                           [NSWindow instancesRespondToSelector:@selector(_setCornerRadius:)];
+    if (wants < 0) {
+        const char *square = getenv("S32_SQUARE_CORNERS");
+        wants = (square && *square ? atoi(square) != 0 : s32_saved_setting("SquareCorners", 0)) &&
+                [NSWindow instancesRespondToSelector:@selector(_setCornerRadius:)];
+    }
     if (!wants) return;
     for (NSWindow *w in [NSApp windows]) {
         int squared = objc_getAssociatedObject(w, &key) != nil;
