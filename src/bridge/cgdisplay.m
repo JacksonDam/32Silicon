@@ -87,6 +87,22 @@ static void read_screen_pixels(uint32_t size[2])
     if (modes) CFRelease(modes);
 }
 
+static void note_displays(void)
+{
+    if (s32_headless() || !s32_log_in_file()) return;
+    CGDirectDisplayID ids[8];
+    uint32_t n = 0;
+    CGGetActiveDisplayList(8, ids, &n);
+    for (uint32_t k = 0; k < n; ++k) {
+        CGRect b = CGDisplayBounds(ids[k]);
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(ids[k]);
+        s32_note("display %u of %u: %.0fx%.0f at %.0f,%.0f, %zux%zu pixels, %.0f Hz%s%s", k + 1, n, b.size.width, b.size.height, b.origin.x, b.origin.y,
+                 mode ? CGDisplayModeGetPixelWidth(mode) : 0, mode ? CGDisplayModeGetPixelHeight(mode) : 0, mode ? CGDisplayModeGetRefreshRate(mode) : 0,
+                 ids[k] == CGMainDisplayID() ? ", main" : "", CGDisplayIsBuiltin(ids[k]) ? ", built in" : "");
+        if (mode) CGDisplayModeRelease(mode);
+    }
+}
+
 static void ensure_native(void)
 {
     if (native_mode.width) return;
@@ -130,6 +146,7 @@ static void ensure_native(void)
     native_mode.height -= (uint32_t)camera_strip;
     if (camera_strip > 0) s32_debug("display: the %.0f points beside the camera are left out", camera_strip);
     if (!current_mode.width) current_mode = native_mode;
+    note_displays();
 }
 
 double s32_display_strip(void)
@@ -326,7 +343,9 @@ static void set_mode(struct mode mode)
     switched = mode.width != native_mode.width || mode.height != native_mode.height;
     pthread_mutex_unlock(&lock);
     if (!changed) return;
-    s32_debug("display: emulated mode is now %ux%u@%u", mode.width, mode.height, mode.depth);
+    static _Atomic int noted;
+    if (s32_verbose) s32_debug("display: emulated mode is now %ux%u@%u", mode.width, mode.height, mode.depth);
+    else if (atomic_fetch_add(&noted, 1) < 40) s32_note("the program's display is now %ux%u", mode.width, mode.height);
     tell_observers();
 }
 
@@ -685,6 +704,7 @@ BRIDGE(b_CGDisplaySwitchToMode)
     int32_t w = 0, h = 0, depth = 32;
     if (!s32_is_display(A(c, 0)) || !dict || CFGetTypeID(dict) != CFDictionaryGetTypeID() || !read_int(dict, CFSTR("Width"), &w) ||
         !read_int(dict, CFSTR("Height"), &h) || !valid_size((uint32_t)w, (uint32_t)h)) {
+        s32_note("the program asks for %dx%d on display %x, which is refused", w, h, A(c, 0));
         R32(c, kCGErrorFailure);
         return;
     }
