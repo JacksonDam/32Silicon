@@ -31,7 +31,7 @@
 
 #ifdef S32_MGL
 void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another);
-void s32_cgl_metal_update(CGLContextObj host);
+void s32_cgl_metal_update(CGLContextObj host, NSView *view);
 void s32_cgl_headless_whole(CGLContextObj host, NSView *view);
 int s32_cgl_is_metal(CGLContextObj host);
 void s32_cgl_set_swap_interval(CGLContextObj host, int interval);
@@ -200,7 +200,7 @@ static void watch_view(NSOpenGLContext *context, NSView *view)
         if (s32_headless()) attach_headless(context, view);
 #ifdef S32_MGL
         else if (is_metal(context)) {
-            s32_cgl_metal_update([context CGLContextObj]);
+            s32_cgl_metal_update([context CGLContextObj], nil);
             NSValue *last = objc_getAssociatedObject(view, &reshaped_size);
             NSSize now = [view bounds].size;
             if ([view isKindOfClass:[NSOpenGLView class]] && (!last || !NSEqualSizes([last sizeValue], now))) {
@@ -341,7 +341,7 @@ static void replacement_update(id self, SEL _cmd)
     s32_gl_changed();
 #ifdef S32_MGL
     if (!s32_headless() && is_metal(self)) {
-        s32_cgl_metal_update([(NSOpenGLContext *)self CGLContextObj]);
+        s32_cgl_metal_update([(NSOpenGLContext *)self CGLContextObj], objc_getAssociatedObject(self, &attached_view));
         return;
     }
 #endif

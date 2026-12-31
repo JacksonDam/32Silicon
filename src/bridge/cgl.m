@@ -239,6 +239,7 @@ struct cgl_ctx {
     int mgl_single;
     struct guest_lock lock; /* CGLLockContext's; a context on Metal has no use for the host context's */
     id metal_surface;
+    id shown_in; /* the view an NSOpenGLContext was given last, weak */
     int metal_best;
     int surface_size[2], pixel_size[2], covers_screen;
     int whole[2], whole_on;
@@ -1006,13 +1007,19 @@ void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another)
         return;
     }
     metal_attach(ctx, view, [view bounds], 1, best);
+    objc_storeWeak(&ctx->shown_in, view);
     if (another) s32_mgl_fill_view(ctx->mgl);
 }
 
-void s32_cgl_metal_update(CGLContextObj host)
+/* view: the one an NSOpenGLContext still has. Its update brings the drawing back there after CGLClearDrawable. */
+void s32_cgl_metal_update(CGLContextObj host, NSView *view)
 {
     struct cgl_ctx *ctx = s32_cgl_from_host(host);
-    if (ctx) metal_measure(ctx);
+    if (!ctx) return;
+    NSView *shown = view && ctx->kind == DRAWABLE_NONE ? objc_loadWeakRetained(&ctx->shown_in) : nil;
+    if (shown && shown == view) s32_cgl_metal_view(host, view, ctx->metal_best, 1);
+    else metal_measure(ctx);
+    [shown release];
 }
 
 void s32_cgl_set_backing_size(CGLContextObj host, int width, int height)
@@ -2213,6 +2220,7 @@ static void destroy_record(struct cgl_ctx *ctx)
     leave_fullscreen(ctx);
     vdf_release(ctx);
     view_release(ctx);
+    objc_storeWeak(&ctx->shown_in, nil);
     s32_gl_forget_bindings();
     s32_gl_forget_context(ctx->host);
     gw32(ctx->guest + magic_offset(), 0);
@@ -2226,17 +2234,17 @@ static void destroy_record(struct cgl_ctx *ctx)
     free(ctx);
 }
 
-/* by a reference of the program, or by an NSOpenGLContext made of it */
-static int kept(const struct cgl_ctx *ctx)
+/* by more references of the program than these, or by an NSOpenGLContext made of it */
+static int kept(const struct cgl_ctx *ctx, int refs)
 {
-    return __atomic_load_n(&ctx->refs, __ATOMIC_SEQ_CST) > 0 || CGLGetContextRetainCount(ctx->host) > 1u + (ctx->ns && !ctx->borrowed);
+    return __atomic_load_n(&ctx->refs, __ATOMIC_SEQ_CST) > refs || CGLGetContextRetainCount(ctx->host) > 1u + (ctx->ns && !ctx->borrowed);
 }
 
 static int in_use(const struct cgl_ctx *ctx)
 {
     for (struct user *u = users; u; u = u->after)
         if (u->now == ctx->host || u->next == ctx->host) return 1;
-    return kept(ctx);
+    return kept(ctx, 0);
 }
 
 static void bury(void)
@@ -2266,11 +2274,13 @@ void s32_cgl_release(struct cgl_ctx *ctx)
     }
     pthread_mutex_unlock(&lock);
     if (first) {
-        if (CGLGetCurrentContext() == ctx->host && !kept(ctx)) s32_cgl_make_current(NULL);
-        if (in_use(ctx)) {
-            s32_debug("gl: context %08x is destroyed while it is in use", ctx->guest);
-            leave_fullscreen(ctx);
-            if (ctx->kind != DRAWABLE_VDF) view_release(ctx);
+        if (!kept(ctx, 0)) {
+            if (CGLGetCurrentContext() == ctx->host) s32_cgl_make_current(NULL);
+            if (in_use(ctx)) {
+                s32_debug("gl: context %08x is destroyed while it is in use", ctx->guest);
+                leave_fullscreen(ctx);
+                if (ctx->kind != DRAWABLE_VDF) view_release(ctx);
+            }
         }
         pthread_mutex_lock(&lock);
         ctx->leaving = 0;
@@ -2279,10 +2289,17 @@ void s32_cgl_release(struct cgl_ctx *ctx)
     bury();
 }
 
-/* CGLDestroyContext and aglDestroyContext clear the drawable and let go of one reference. */
+static void clear_drawable(struct cgl_ctx *ctx)
+{
+    s32_cgl_detach(ctx);
+    if (!ctx->mgl) CGLClearDrawable(ctx->host);
+}
+
+/* CGLDestroyContext and aglDestroyContext clear the drawable and let go of one reference. CGLReleaseContext leaves the drawable
+   to whoever has another one. */
 void s32_cgl_destroy(struct cgl_ctx *ctx)
 {
-    if (__atomic_load_n(&ctx->refs, __ATOMIC_SEQ_CST) > 1) s32_cgl_detach(ctx);
+    if (kept(ctx, 1)) clear_drawable(ctx);
     s32_cgl_release(ctx);
 }
 
@@ -2731,7 +2748,7 @@ BRIDGE(b_CGLFlushDrawable)
 BRIDGE(b_CGLClearDrawable)
 {
     WITH_CONTEXT(ctx);
-    s32_cgl_detach(ctx);
+    clear_drawable(ctx);
     R32(c, kCGLNoError);
 }
 
@@ -2799,7 +2816,7 @@ CGLError s32_cgl_get_parameter(struct cgl_ctx *ctx, CGLContextParameter pname, G
         v[1] = ctx->vdf.height;
         return kCGLNoError;
     }
-    if (v && pname == kCGLCPHasDrawable && ctx->kind == DRAWABLE_VDF) {
+    if (v && pname == kCGLCPHasDrawable && (ctx->kind == DRAWABLE_VDF || (ctx->mgl && ctx->kind == DRAWABLE_VIEW))) {
         *v = 1;
         return kCGLNoError;
     }

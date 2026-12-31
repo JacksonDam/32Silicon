@@ -1,0 +1,28 @@
+no view: drawable 0, view 0
+a view: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+released: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+current again: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+updated: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+the same view: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+cleared: drawable 0, view 1
+resized: drawable 0, view 1
+updated: drawable 1, view 1, at 0 0 120 60, 00ff00, error 0
+no view again: drawable 0, view 0
+updated: drawable 0, view 0
+a view again: drawable 1, view 1, at 0 0 120 60, 00ff00, error 0
+without the object: drawable 0, view 0
+0 views in the view
+no view: drawable 0, view 0
+a view: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+destroyed: drawable 0, view 1
+current again: drawable 0, view 1
+updated: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+the same view: drawable 1, view 1, at 0 0 200 100, 00ff00, error 0
+cleared: drawable 0, view 1
+resized: drawable 0, view 1
+updated: drawable 1, view 1, at 0 0 120 60, 00ff00, error 0
+no view again: drawable 0, view 0
+updated: drawable 0, view 0
+a view again: drawable 1, view 1, at 0 0 120 60, 00ff00, error 0
+without the object: drawable 0, view 0
+0 views in the view

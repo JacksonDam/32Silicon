@@ -155,6 +155,8 @@ On a screen with a camera the list of modes ends at the size below it. A size wi
 
 A context that is destroyed while another thread still has it current lives on until that thread lets go of it or ends. Apple's OpenGL frees it at once, and the next call of that thread crashes.
 
+An `NSOpenGLContext` made from a CGL context keeps its view after `CGLReleaseContext`. `CGLDestroyContext` and `CGLClearDrawable` clear the drawable, and the object's `update` then attaches its view again.
+
 A context leaves full screen when it is cleared (`CGLClearDrawable`, or `-[NSOpenGLContext clearDrawable]`, which SDL 1.2 calls before releasing its full-screen context), given another drawable, or destroyed; its window is then closed. `kCGLCPHasDrawable` reports a context drawing into an offscreen or full-screen framebuffer object as having a drawable.
 
 ### Tests
