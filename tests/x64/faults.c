@@ -1,3 +1,4 @@
+// environment: X64_ALL_FLAGS=2 X64_JIT_AFTER=1
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>

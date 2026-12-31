@@ -24,7 +24,7 @@ SOURCE = os.path.join(ROOT, 'tests', 'x64', 'cpu', 'cases.c')
 RUNS = [('int', 1, 200000), ('intseq', 2, 200000), ('sse', 3, 150000), ('later', 4, 100000), ('strings', 5, 40000),
         ('sseseq', 6, 150000), ('mxcsr', 7, 150000), ('mmx', 8, 60000), ('x87', 9, 200000), ('functions', 10, 20000),
         ('rare', 11, 60000)]
-MODES = [('interpreter', {'X64_JIT': '0'})]
+MODES = [('interpreter', {'X64_JIT': '0'}), ('translator', {'X64_JIT_AFTER': '1', 'X64_ALL_FLAGS': '1'})]
 
 
 def build(folder, reference):
@@ -32,7 +32,7 @@ def build(folder, reference):
     sdk = subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True, check=True).stdout.strip()
     common = [clang, '-isysroot', sdk, '-O2', '-std=gnu11', '-Wall', '-Wno-unused-parameter']
     engine = os.path.join(ROOT, 'src', 'x64')
-    parts = [os.path.join(engine, name) for name in sorted(os.listdir(engine)) if re.fullmatch(r'cpu\w*\.[cS]', name)]
+    parts = [os.path.join(engine, name) for name in sorted(os.listdir(engine)) if re.fullmatch(r'(cpu|jit)\w*\.[cS]', name)]
     ours = os.path.join(folder, 'cases-arm64')
     subprocess.run(common + ['-arch', 'arm64', '-mmacosx-version-min=11.0', SOURCE] + parts + ['-o', ours], check=True)
     if not reference:

@@ -93,7 +93,7 @@ static inline uint64_t lazy_b(const struct xengine *e)
     }
 }
 
-static inline unsigned get_cf(const struct x64_cpu *c)
+static inline unsigned get_cf(struct x64_cpu *c)
 {
     const struct xengine *e = E(c);
     switch (e->lf_op) {
@@ -104,6 +104,7 @@ static inline unsigned get_cf(const struct x64_cpu *c)
     case LF_SBB: return e->lf_cin ? e->lf_a <= e->lf_res : e->lf_a < e->lf_res;
     case LF_INC:
     case LF_DEC: return (unsigned)e->lf_cin;
+    case LF_RAW: return x64_flags(c) & F_CF;
     default: return 0;
     }
 }
@@ -121,6 +122,10 @@ uint64_t x64_flags(struct x64_cpu *c)
 {
     struct xengine *e = E(c);
     if (e->lf_op == LF_NONE) return c->flags;
+    if (e->lf_op == LF_RAW) {
+        set_arith(c, (uint32_t)x64_raw_flags(c));
+        return c->flags;
+    }
     uint64_t sign = sign_of(e->lf_size), res = e->lf_res, a = e->lf_a, b = lazy_b(e);
     uint32_t f = szp(e->lf_size, res);
     if (get_cf(c)) f |= F_CF;
