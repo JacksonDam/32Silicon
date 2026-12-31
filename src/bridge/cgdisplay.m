@@ -791,7 +791,6 @@ static NSWindow *black_window(void)
                                                              defer:NO];
     [window setBackgroundColor:[NSColor blackColor]];
     [window setOpaque:YES];
-    [window setHidesOnDeactivate:!covers_stay()];
     [window setAcceptsMouseMovedEvents:YES];
     [window setReleasedWhenClosed:NO];
     return window;
@@ -829,13 +828,23 @@ static void place_bars(NSWindow *game)
             [bars[k] orderOut:nil];
             continue;
         }
-        if (!bars[k]) bars[k] = black_window();
+        if (!bars[k]) {
+            bars[k] = black_window();
+            [bars[k] setCollectionBehavior:NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle]; /* at any level */
+        }
+        [bars[k] setHidesOnDeactivate:!covers_stay()];
         [bars[k] setFrame:sides[k] display:YES];
         int left = covers_stay() && ![NSApp isActive]; /* then no higher than the game, which other programs' windows may cover */
         [bars[k] setLevel:[game level] + !left];
         if (left) [bars[k] orderWindow:NSWindowAbove relativeTo:[game windowNumber]];
         else if (![bars[k] isVisible]) [bars[k] orderFront:nil];
     }
+}
+
+/* Another program is in front, and its windows are above the game's. */
+static int lies_below(NSWindow *game)
+{
+    return game && s32_display_covered_by(game) && [game level] <= NSNormalWindowLevel;
 }
 
 /* macOS rounds the corners of a window with a title bar, also where it is a game's whole screen, and cuts the picture there.
@@ -868,8 +877,9 @@ static void place_shield(void)
     if (!shield_on) return;
     NSWindow *game = largest_window();
     [shield setFrame:main_display_frame() display:NO];
+    [shield setHidesOnDeactivate:!covers_stay()];
     if (s32_headless()) return;
-    if (covers_stay() && ![NSApp isActive] && !(game && s32_display_covered_by(game))) {
+    if (covers_stay() && ![NSApp isActive] && !lies_below(game)) {
         [shield orderOut:nil];
         place_bars(nil);
         return;
@@ -898,12 +908,27 @@ static void check_order(void)
     }
 }
 
+/* Some games hide their window a while after they were left. The covers must not stay behind without it. */
+static void watch_while_left(void)
+{
+    static int watching;
+    if (watching) return;
+    watching = 1;
+    s32_main_turn_after(1, ^{
+        watching = 0;
+        if ([NSApp isActive] || !shield_on || !covers_stay()) return;
+        if ([shield isVisible] != lies_below(largest_window())) place_shield();
+        watch_while_left();
+    });
+}
+
 /* AppKit and the program hide windows of their own at about the same time */
 static void place_shield_soon(void)
 {
-    static const double after[] = {0, 0.1, 0.5, 2};
+    static const double after[] = {0, 0.1, 0.5};
     if (!covers_stay()) return;
-    for (int k = 0; k < 4; ++k) s32_main_turn_after(after[k], ^{ place_shield(); });
+    for (int k = 0; k < 3; ++k) s32_main_turn_after(after[k], ^{ place_shield(); });
+    watch_while_left();
 }
 
 static void check_order_soon(void)
@@ -974,7 +999,8 @@ void s32_display_check_cover(void)
         for (NSWindow *w in [NSApp windows]) now |= s32_display_covered_by(w) && (switched || hides_menu_bar(w));
     }
     if (strip) follow_menu_bar();
-    if (shield_on) place_bars(largest_window());
+    if (shield_on && covers_stay() && ![NSApp isActive]) place_shield();
+    else if (shield_on) place_bars(largest_window());
     square_corners(shield_on && switched ? largest_window() : nil);
     if (shield_on) check_order();
     if (now == covered) return;
