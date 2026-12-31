@@ -659,12 +659,25 @@ static const char *look_up(const struct described *list, size_t count, const cha
     return NULL;
 }
 
-const struct x64_signature *x64_signature_of(uint64_t host_function)
+static const char *name_of(uint64_t function)
 {
     Dl_info info;
-    if (!dladdr((void *)host_function, &info) || (uint64_t)info.dli_saddr != host_function || !info.dli_sname) return NULL;
-    const char *how = look_up(functions, sizeof(functions) / sizeof(functions[0]), info.dli_sname);
+    return dladdr((void *)function, &info) && (uint64_t)info.dli_saddr == function ? info.dli_sname : NULL;
+}
+
+const struct x64_signature *x64_signature_of(uint64_t host_function)
+{
+    const char *name = name_of(host_function), *how = name ? look_up(functions, sizeof(functions) / sizeof(functions[0]), name) : NULL;
     return how ? x64_signature_objc(how) : NULL;
+}
+
+/* One function can have several names, and Intel's sin and sinl take their arguments in different places. */
+uint64_t x64_by_name(const char *name, uint64_t address)
+{
+    const char *how = look_up(functions, sizeof(functions) / sizeof(functions[0]), name), *first = how ? name_of(address) : NULL;
+    if (!how || (first && !strcmp(first, name))) return address;
+    const char *other = first ? look_up(functions, sizeof(functions) / sizeof(functions[0]), first) : NULL;
+    return other && !strcmp(other, how) ? address : x64_alias(address, x64_signature_objc(how));
 }
 
 const struct x64_signature *x64_signature_method(const char *selector, const char *types)

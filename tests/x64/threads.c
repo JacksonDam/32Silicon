@@ -58,13 +58,13 @@ static void signal_it(void *context) { dispatch_semaphore_signal(context); }
 int main(void)
 {
     pthread_t threads[8];
+    void *results[8];
     pthread_key_create(&key, destroy);
     for (long k = 0; k < 8; ++k) pthread_create(&threads[k], NULL, work, (void *)k);
     for (int k = 0; k < 8; ++k) {
-        void *result;
-        pthread_join(threads[k], &result);
-        printf("%ld ", (long)result);
+        pthread_join(threads[k], &results[k]);
     }
+    for (int k = 0; k < 8; ++k) printf("%ld ", (long)results[k]);
     printf("\n%d %d %d mine %d %ld\n", counter, total, destroyed, mine, other);
     static pthread_once_t control = PTHREAD_ONCE_INIT;
     pthread_once(&control, once);

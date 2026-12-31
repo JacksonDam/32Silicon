@@ -1,4 +1,5 @@
 // library: part.c
+// link: -Wl,-U,_not_there
 #include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <mach-o/getsect.h>

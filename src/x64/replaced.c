@@ -170,8 +170,7 @@ static int do_dlsym(struct x64_cpu *c)
     } else {
         found = x64_replaced(name);
         if (!found) found = x64_replaced_data(name);
-        if (!found) found = (uint64_t)dlsym((void *)handle, plain);
-        if (found && !dlsym((void *)handle, plain) && !x64_replaced(name)) found = 0;
+        if (!found && (found = (uint64_t)dlsym((void *)handle, plain))) found = x64_by_name(plain, found);
     }
     x64_loader_lock(0);
     if (!found) {

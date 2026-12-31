@@ -279,7 +279,8 @@ for how, names in {
 
 # exported without a declaration
 UNDECLARED = {'__cxa_atexit': 'iF(v*)**', '__divsc3': '{#8,4,f0,f4}ffff', '__mulsc3': '{#8,4,f0,f4}ffff', '__sincosf_stret': '{#8,4,f0,f4}f',
-              '__sincospif_stret': '{#8,4,f0,f4}f'}
+              '__sincospif_stret': '{#8,4,f0,f4}f', '__sprintf_chk': 'i*iQ*~p3', '__snprintf_chk': 'i*QiQ*~p4',
+              '__vsprintf_chk': 'i*iQ*&~p3', '__vsnprintf_chk': 'i*QiQ*&~p4'}
 
 
 def split(how):
