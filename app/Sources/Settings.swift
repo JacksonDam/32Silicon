@@ -115,6 +115,17 @@ enum Settings {
         }
     }
 
+    private static let wantedKey = "LookForReleases", lastKey = "LastLookForReleases", newestKey = "NewestRelease"
+
+    static func releases() -> (wanted: Bool, last: Date?, newest: String?) {
+        let values = saved()
+        return (values[wantedKey] as? Bool ?? true, values[lastKey] as? Date, values[newestKey] as? String)
+    }
+
+    static func save(looksForReleases wanted: Bool) throws { try write(saved().merging([wantedKey: wanted]) { $1 }) }
+    static func save(looked date: Date) throws { try write(saved().merging([lastKey: date]) { $1 }) }
+    static func save(newest: String) throws { try write(saved().merging([newestKey: newest]) { $1 }) }
+
     private static func write(_ values: [String: Any]) throws {
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0).write(to: file, options: .atomic)

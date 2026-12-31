@@ -23,14 +23,27 @@ enum Exporter {
     static func export(_ package: GuestPackage, to output: URL, progress: (String) -> Void) throws {
         try Runtime.check()
         let fileManager = FileManager.default
+        let folder = package.main.deletingLastPathComponent()
+        let companions = Guest.companions(of: package.main, to: output)
+        let work = try WorkFolder(beside: output)
+        defer { work.remove() }
+        let staging = work.item(output.lastPathComponent)
+        let size = companions.map { self.size(of: folder.appendingPathComponent($0)) }.reduce(0, +)
+        try checkSpace(for: size, from: folder, to: output.deletingLastPathComponent(), name: package.mainInfo?.name ?? package.main.lastPathComponent)
+        try build(package, at: staging, named: output.deletingPathExtension().lastPathComponent, companions: companions, progress: progress)
+        if fileManager.fileExists(atPath: output.path) {
+            try fileManager.trashItem(at: output, resultingItemURL: nil)
+        }
+        try fileManager.moveItem(at: staging, to: output)
+        LSRegisterURL(output as CFURL, true)
+    }
+
+    static func build(_ package: GuestPackage, at staging: URL, named launcherName: String, companions: [String],
+                      isMerged: Bool = false, environment: Any? = nil, progress: (String) -> Void) throws {
+        let fileManager = FileManager.default
         guard let info = package.mainInfo else { throw ToolError("\(package.main.lastPathComponent) can't be read.") }
         let verdict = Guest.verdict(for: package.main)
         guard case .ready(let treatment) = verdict else { throw ToolError("\(info.name) can't be exported. \(verdict.text)") }
-        let staging = output.deletingLastPathComponent()
-            .appendingPathComponent(".\(output.deletingPathExtension().lastPathComponent).32silicon-export.app")
-        if fileManager.fileExists(atPath: staging.path) { try fileManager.removeItem(at: staging) }
-        defer { try? fileManager.removeItem(at: staging) }
-
         let contents = staging.appendingPathComponent("Contents")
         let support = contents.appendingPathComponent("SharedSupport/32Silicon")
         let guest = support.appendingPathComponent("Guest").appendingPathComponent(package.main.lastPathComponent)
@@ -38,15 +51,13 @@ enum Exporter {
         progress("Copying \(info.name)…")
         try Shell.copy(package.main, to: guest)
         let guestName = treatmentExecutableName(info)
-        if case .macProtect(_, let inner) = treatment { try Guest.mergeMacProtectInner(inner, into: guest) }
+        if !isMerged { try Guest.mergeMacProtectInner(in: guest) }
         let folder = package.main.deletingLastPathComponent()
-        let companions = Guest.companions(of: package.main, to: output).map { (name: $0, size: size(of: folder.appendingPathComponent($0))) }
-        try checkSpace(for: companions.map(\.size).reduce(0, +), from: folder, to: output.deletingLastPathComponent(), name: info.name)
         for companion in companions {
-            progress("Copying \(companion.name) (\(text(companion.size)))…")
-            let destination = guest.deletingLastPathComponent().appendingPathComponent(companion.name)
+            progress("Copying \(companion) (\(text(size(of: folder.appendingPathComponent(companion)))))…")
+            let destination = guest.deletingLastPathComponent().appendingPathComponent(companion)
             try fileManager.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try Shell.copy(folder.appendingPathComponent(companion.name), to: destination)
+            try Shell.copy(folder.appendingPathComponent(companion), to: destination)
         }
         for name in try Revoked.leaveOut(in: guest.deletingLastPathComponent()) {
             progress("Left out \(name): its signature was revoked, and macOS blocks apps with such programs")
@@ -63,7 +74,6 @@ enum Exporter {
         }
 
         progress("Adding the 32Silicon runtime…")
-        let launcherName = output.deletingPathExtension().lastPathComponent
         try Runtime.install(into: contents, executableName: launcherName)
         var plist: [String: Any] = [
             "CFBundleExecutable": launcherName,
@@ -110,14 +120,10 @@ enum Exporter {
             if key == "UTImportedTypeDeclarations" { declarations += documents.declarations }
             if !declarations.isEmpty { plist[key] = declarations }
         }
+        plist["S32Environment"] = environment
         try BundleInfo.write(plist, to: staging)
         progress("Signing…")
         try Shell.sign(staging)
-        if fileManager.fileExists(atPath: output.path) {
-            try fileManager.trashItem(at: output, resultingItemURL: nil)
-        }
-        try fileManager.moveItem(at: staging, to: output)
-        LSRegisterURL(output as CFURL, true)
     }
 
     private static func size(of item: URL) -> Int64 {

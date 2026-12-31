@@ -154,6 +154,22 @@ enum MachOFile {
         return first - end >= 16
     }
 
+    /// What tells two builds of a program or library apart and stays the same when it is signed: its identifier and the places of its
+    /// sections. nil without code for 32-bit Intel Macs.
+    static func build(of url: URL) -> Data? {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped), let slice = i386Slice(of: data) else { return nil }
+        var cursor = 28, found = Data()
+        for _ in 0..<min(Int(read32(slice, 16, bigEndian: false)), 4096) {
+            let command = read32(slice, cursor, bigEndian: false)
+            let size = Int(read32(slice, cursor + 4, bigEndian: false))
+            guard size >= 8, cursor + size <= slice.count else { break }
+            let bytes = slice.subdata(in: (slice.startIndex + cursor)..<(slice.startIndex + cursor + size))
+            if command == 0x1b || command == 1 && !bytes.dropFirst(8).starts(with: Data("__LINKEDIT".utf8)) { found.append(bytes) }
+            cursor += size
+        }
+        return found
+    }
+
     static func unswizzleMacProtect(_ payload: Data) -> Data {
         var recovered = Data(capacity: payload.count)
         let whole = payload.count - payload.count % 16

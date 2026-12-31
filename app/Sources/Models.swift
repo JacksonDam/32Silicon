@@ -2,6 +2,31 @@ import AppKit
 import Combine
 import SwiftUI
 
+/// What the parts of the window are changing, by its real path. More than one of them can have the same app.
+final class Activity: ObservableObject {
+    static let shared = Activity()
+
+    @Published private(set) var apps: Set<String> = []
+    let ended = PassthroughSubject<String, Never>()
+    private(set) var count = 0
+
+    func has(_ app: URL) -> Bool { !apps.isEmpty && apps.contains(Shell.realPath(app)) }
+
+    /// Returns what to give to `end`, and nothing while another part has the app.
+    func begin(_ app: URL) -> String? {
+        let path = Shell.realPath(app)
+        return apps.insert(path).inserted ? path : nil
+    }
+
+    func end(_ path: String) {
+        apps.remove(path)
+        count += 1
+        ended.send(path)
+    }
+
+    static func refusal(_ name: String) -> String { "32Silicon is already working on \(name)." }
+}
+
 final class AppsModel: ObservableObject {
     @Published var package: GuestPackage?
     @Published var verdict: Verdict?
@@ -12,8 +37,24 @@ final class AppsModel: ObservableObject {
     @Published var progress: String?
     @Published var error: String?
     @Published var exported: URL?
+    @Published var updated = false
+    /// Set when the app that was dropped is one that 32Silicon patched or exported.
+    @Published var made: SteamGame?
     private var archive: OpenedSource?
     private var checkToken = UUID()
+    private let activity = Activity.shared
+    private var watches: [AnyCancellable] = []
+
+    init() {
+        watches = [
+            activity.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
+            activity.ended.sink { [weak self] path in
+                guard let self = self, let app = self.made?.app, Shell.realPath(app) == path else { return }
+                self.made = nil
+                self.show(app)
+            },
+        ]
+    }
 
     var mainName: String { package?.mainInfo?.name ?? "" }
 
@@ -29,8 +70,17 @@ final class AppsModel: ObservableObject {
         return info.guestApp != nil ? Settings.game(at: package.main, named: mainName) : nil
     }
 
+    var canUpdate: Bool {
+        guard let made = made else { return false }
+        return made.canUpdate && archive == nil && !working && !activity.has(made.app)
+    }
+
     var verdictText: String {
-        verdict?.text ?? ""
+        guard let made = made else { return verdict?.text ?? "" }
+        if made.canUpdate, let archive = archive {
+            return "\(made.status). To update it, copy it out of \(archive.source.lastPathComponent) and drop the copy here."
+        }
+        return made.status + (made.origin == .thisVersion ? ". There is nothing to update." : ".")
     }
 
     func load(_ url: URL) {
@@ -63,6 +113,11 @@ final class AppsModel: ObservableObject {
         do {
             let package = try PackageScanner.scan(url)
             self.package = package
+            let state = SteamLibrary.classify(url)
+            if state == .patched || state == .exported {
+                made = SteamGame(app: url, title: package.mainInfo?.fileName ?? "", state: state)
+                return
+            }
             verdict = Guest.verdict(for: package.main)
             checkImports()
         } catch {
@@ -116,6 +171,8 @@ final class AppsModel: ObservableObject {
         error = nil
         progress = nil
         exported = nil
+        updated = false
+        made = nil
         closeArchive()
     }
 
@@ -151,6 +208,7 @@ final class AppsModel: ObservableObject {
         panel.message = "Choose where to save the 32Silicon version of \(mainName)."
         guard panel.runModal() == .OK, var output = panel.url else { return }
         if output.pathExtension != "app" { output.appendPathExtension("app") }
+        guard let path = activity.begin(output) else { return error = Activity.refusal(output.lastPathComponent) }
         working = true
         error = nil
         exported = nil
@@ -163,13 +221,35 @@ final class AppsModel: ObservableObject {
                     self.working = false
                     self.progress = nil
                     self.exported = output
+                    self.activity.end(path)
                 }
             } catch {
                 DispatchQueue.main.async {
                     self.working = false
                     self.progress = nil
                     self.error = error.localizedDescription
+                    self.activity.end(path)
                 }
+            }
+        }
+    }
+
+    func update() {
+        guard let game = made, canUpdate, let path = activity.begin(game.app) else { return }
+        working = true
+        error = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try Updater.update(game) { message in DispatchQueue.main.async { self.progress = message } } }
+            DispatchQueue.main.async {
+                self.working = false
+                self.progress = nil
+                switch result {
+                case .success:
+                    self.updated = true
+                    self.exported = game.app
+                case .failure(let error): self.error = error.localizedDescription
+                }
+                self.activity.end(path)
             }
         }
     }
@@ -184,11 +264,33 @@ final class AppsModel: ObservableObject {
 }
 
 final class SteamModel: ObservableObject {
+    /// What `updateAll` has done and has to do.
+    struct Round {
+        var done = 0
+        var total: Int
+        var title = ""
+    }
+
+    private let scan: () -> [SteamGame]
+    private let activity = Activity.shared
+    private var watches: [AnyCancellable] = []
+
+    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }) {
+        self.scan = scan
+        watches = [
+            activity.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
+            activity.ended.sink { [weak self] in self?.look(at: $0) },
+        ]
+    }
+
     @Published var games: [SteamGame] = []
     @Published var selected: Set<String> = []
     @Published var scanning = false
     @Published var busy: String?
     @Published var restorable: [SteamGame] = []
+    @Published var outdated: [SteamGame] = []
+    @Published var round: Round?
+    @Published var updated = 0
     @Published var notes: [String: String] = [:]
     @Published var failures: [String: String] = [:]
     @Published var steamInstalled = SteamLibrary.isInstalled
@@ -196,19 +298,54 @@ final class SteamModel: ObservableObject {
     var patchable: [SteamGame] { games.filter { $0.canPatch } }
     var selectedCount: Int { patchable.filter { selected.contains($0.id) }.count }
 
+    /// Another part of the window may have updated a game in the list.
+    private func look(at path: String) {
+        guard (games + outdated).contains(where: { Shell.realPath($0.app) == path }) else { return }
+        let now = { (game: SteamGame) -> SteamGame in
+            guard Shell.realPath(game.app) == path else { return game }
+            return SteamGame(app: game.app, title: game.title, state: SteamLibrary.classify(game.app), startsFromSteam: game.startsFromSteam)
+        }
+        games = games.map(now)
+        restorable = games.filter { $0.canRestore }
+        for game in outdated where !now(game).canUpdate { failures[game.id] = nil }
+        outdated = outdated.map(now).filter { $0.canUpdate }
+    }
+
     func rescan() {
         scanning = true
+        let count = activity.count
         DispatchQueue.global(qos: .userInitiated).async {
-            let games = SteamLibrary.scan()
+            let games = self.scan()
             let restorable = games.filter { $0.canRestore }
             DispatchQueue.main.async {
+                guard count == self.activity.count else { return self.rescan() }
                 self.steamInstalled = SteamLibrary.isInstalled
                 self.games = games
                 self.restorable = restorable
+                self.outdated = SteamModel.toUpdate(games)
                 self.selected = self.selected.intersection(games.filter { $0.canPatch }.map { $0.id })
                 self.scanning = false
             }
         }
+    }
+
+    /// Without the list: what is out of date where macOS has nothing to ask.
+    func lookForOutdated(_ scan: @escaping () -> [SteamGame]) {
+        let count = activity.count
+        DispatchQueue.global(qos: .utility).async {
+            let found = SteamModel.toUpdate(scan())
+            DispatchQueue.main.async {
+                guard self.games.isEmpty, self.busy == nil else { return }
+                guard count == self.activity.count else { return self.lookForOutdated(scan) }
+                self.outdated = found
+            }
+        }
+    }
+
+    /// A game can lie in the list twice, once as a link to the other.
+    private static func toUpdate(_ games: [SteamGame]) -> [SteamGame] {
+        var seen = Set<String>()
+        return games.filter { $0.canUpdate && seen.insert(Shell.realPath($0.app)).inserted }
     }
 
     func binding(for game: SteamGame) -> Binding<Bool> {
@@ -225,6 +362,17 @@ final class SteamModel: ObservableObject {
     private func patch(_ queue: [SteamGame]) {
         guard !queue.isEmpty, busy == nil else { return }
         run(queue, result: "Patched") { try SteamPatcher.patch($0, progress: $1) }
+    }
+
+    func update(_ game: SteamGame) { update([game]) }
+
+    func updateAll() { update(outdated) }
+
+    private func update(_ queue: [SteamGame]) {
+        guard !queue.isEmpty, busy == nil else { return }
+        round = Round(total: queue.count)
+        updated = 0
+        run(queue, result: "Updated") { try Updater.update($0, progress: $1) }
     }
 
     func restoreAll() {
@@ -247,10 +395,18 @@ final class SteamModel: ObservableObject {
                      _ work: @escaping (SteamGame, @escaping (String) -> Void) throws -> Void) {
         guard let game = queue.first else {
             busy = nil
+            round = nil
             rescan()
             return
         }
+        let rest = Array(queue.dropFirst())
+        guard let path = activity.begin(game.app) else {
+            failures[game.id] = Activity.refusal(game.title)
+            round?.done += 1
+            return run(rest, result: result, work)
+        }
         busy = game.id
+        round?.title = game.title
         failures[game.id] = nil
         notes[game.id] = "Starting…"
         DispatchQueue.global(qos: .userInitiated).async {
@@ -265,8 +421,13 @@ final class SteamModel: ObservableObject {
             DispatchQueue.main.async {
                 self.notes[game.id] = failure == nil ? result : nil
                 self.failures[game.id] = failure
+                if self.round != nil {
+                    self.round?.done += 1
+                    if failure == nil { self.updated += 1 }
+                }
                 self.selected.remove(game.id)
-                self.run(Array(queue.dropFirst()), result: result, work)
+                self.activity.end(path)
+                self.run(rest, result: result, work)
             }
         }
     }
@@ -294,6 +455,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var saved = Settings.savedGames()
     @Published private(set) var chosen: Settings.Game?
     @Published private(set) var typesLimit = false
+    @Published private(set) var looksForReleases = Settings.releases().wanted
     @Published private(set) var error: String?
     @Published private var typed = ""
     private var limitBefore = 0
@@ -362,6 +524,20 @@ final class SettingsModel: ObservableObject {
         } catch {
             self.error = "The setting could not be saved: \(error.localizedDescription)"
         }
+    }
+
+    var releases: Binding<Bool> {
+        Binding(
+            get: { self.looksForReleases },
+            set: { wanted in
+                do {
+                    try Settings.save(looksForReleases: wanted)
+                    self.looksForReleases = wanted
+                    self.error = nil
+                } catch {
+                    self.error = "The setting could not be saved: \(error.localizedDescription)"
+                }
+            })
     }
 
     func binding<Value>(_ key: WritableKeyPath<Settings.Games, Value>) -> Binding<Value> {

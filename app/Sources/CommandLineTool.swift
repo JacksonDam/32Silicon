@@ -8,14 +8,14 @@ enum CommandLineTool {
         let rest = Array(arguments.dropFirst())
         do {
             switch command {
-            case "--scan":
-                for game in SteamLibrary.scan() {
-                    print("\(game.title)\t\(describe(game.state))\t\(game.app.path)")
+            case "--scan", "--scan-apps":
+                for game in command == "--scan" ? SteamLibrary.scan() : MadeApps.scan() {
+                    print("\(game.title)\t\(describe(game))\t\(game.app.path)")
                 }
             case "--inspect":
                 guard let path = rest.first else { return usage() }
                 let url = URL(fileURLWithPath: path)
-                print(describe(SteamLibrary.classify(url)))
+                print(describe(SteamGame(app: url, title: url.lastPathComponent, state: SteamLibrary.classify(url))))
             case "--patch":
                 guard let path = rest.first else { return usage() }
                 let app = URL(fileURLWithPath: path)
@@ -23,6 +23,19 @@ enum CommandLineTool {
                                      state: SteamLibrary.classify(app))
                 try SteamPatcher.patch(game) { print($0) }
                 print("patched \(app.path)")
+            case "--update":
+                guard let path = rest.first else { return usage() }
+                let app = URL(fileURLWithPath: path)
+                let game = SteamGame(app: app, title: app.deletingPathExtension().lastPathComponent, state: SteamLibrary.classify(app))
+                guard game.state == .patched || game.state == .exported else {
+                    throw ToolError("\(app.lastPathComponent) was not patched or exported with 32Silicon.")
+                }
+                if game.origin == .thisVersion {
+                    print("up to date \(app.path)")
+                    return 0
+                }
+                if let old = try Updater.update(game, progress: { print($0) }) { print("in the Trash: \(old.path)") }
+                print("updated \(app.path)")
             case "--restore":
                 guard let path = rest.first else { return usage() }
                 let app = URL(fileURLWithPath: path)
@@ -151,7 +164,7 @@ enum CommandLineTool {
 
     private static func usage() -> Int32 {
         FileHandle.standardError.write("""
-        usage: 32Silicon --scan | --inspect APP | --patch APP | --restore APP
+        usage: 32Silicon --scan | --scan-apps | --inspect APP | --patch APP | --update APP | --restore APP
                32Silicon --export APP|ZIP|DMG OUTPUT.app [APP-INDEX]
                32Silicon --check-app APP|ZIP|DMG|PROGRAM | --open-archive ZIP|DMG|APP
                32Silicon --diagnostics [OUTPUT.zip]
@@ -173,11 +186,20 @@ enum CommandLineTool {
         }
     }
 
+    private static func describe(_ game: SteamGame) -> String {
+        switch game.origin {
+        case .thisVersion: return describe(game.state)
+        case .older(let version): return describe(game.state) + " with \(version?.description ?? "an older version"), out of date"
+        case .newer(let version): return describe(game.state) + " with \(version), newer"
+        }
+    }
+
     private static func describe(_ state: SteamGame.State) -> String {
         switch state {
         case .ready(let treatment): return "ready (\(treatment.key))"
         case .popSilicon(let treatment): return "popsilicon (\(treatment.key))"
         case .patched: return "patched"
+        case .exported: return "exported"
         case .native: return "native"
         case .powerPC: return "powerpc"
         case .otherVersion(let advice): return "other version: \(advice)"

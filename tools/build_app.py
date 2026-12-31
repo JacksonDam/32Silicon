@@ -4,7 +4,9 @@
 The Command Line Tools for Apple silicon have no Swift libraries for x86_64, so --universal needs Xcode there.
 """
 import argparse
+import hashlib
 import os
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -31,6 +33,19 @@ LICENCES = {
 
 def run(*command, **kwargs):
     subprocess.run(command, check=True, **kwargs)
+
+
+def stamp(info, folder, sources):
+    """The version, and a line that is another one for every other runtime or patcher: with it the app knows what is out of date."""
+    digest = hashlib.sha256()
+    for path in [*sources, os.path.join(folder, '32silicon'),
+                 *(os.path.join(folder, 'i386', name) for name in sorted(os.listdir(os.path.join(folder, 'i386'))))]:
+        with open(path, 'rb') as f:
+            digest.update(os.path.basename(path).encode() + b'\0' + hashlib.sha256(f.read()).digest())
+    with open(info, 'rb') as f:
+        version = plistlib.load(f)['CFBundleShortVersionString']
+    with open(os.path.join(folder, 'i386', 'Version'), 'w') as f:
+        f.write('%s\n%s\n' % (version, digest.hexdigest()[:16]))
 
 
 def main():
@@ -75,6 +90,7 @@ def main():
     shutil.copytree(os.path.join(BUILD, 'runtime', 'i386'), os.path.join(resources, 'Runtime', 'i386'))
     if 'arm64' in archs:
         shutil.copy2(os.path.join(BUILD, 'arm64', 'libs32host.dylib'), os.path.join(resources, 'Runtime', 'i386'))
+    stamp('app/Info.plist', os.path.join(resources, 'Runtime'), sources)
     os.makedirs(os.path.join(resources, 'Licences'))
     for source, name in LICENCES.items():
         shutil.copy2(source, os.path.join(resources, 'Licences', name))

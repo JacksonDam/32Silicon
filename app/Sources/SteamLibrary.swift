@@ -5,6 +5,7 @@ struct SteamGame: Identifiable {
         case ready(Treatment)
         case popSilicon(Treatment)
         case patched
+        case exported
         case native
         case powerPC
         case otherVersion(String)
@@ -19,7 +20,27 @@ struct SteamGame: Identifiable {
     let app: URL
     let title: String
     let state: State
-    var startsFromSteam = true
+    let startsFromSteam: Bool
+    let origin: Origin
+
+    init(app: URL, title: String, state: State, startsFromSteam: Bool = true) {
+        self.app = app
+        self.title = title
+        self.state = state
+        self.startsFromSteam = startsFromSteam
+        let folder = app.pathExtension == "app" ? app.appendingPathComponent("Contents/SharedSupport") : app.deletingLastPathComponent()
+        origin = state == .patched || state == .exported ? .of(folder.appendingPathComponent("32Silicon")) : .thisVersion
+    }
+
+    /// The app itself where the library has a link to it, which would be changed in its place.
+    var place: URL {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: app.path)) == nil ? app : app.resolvingSymlinksInPath()
+    }
+
+    /// What it is by now.
+    func now() -> SteamGame {
+        SteamGame(app: place, title: title, state: SteamLibrary.classify(place), startsFromSteam: startsFromSteam)
+    }
 
     var id: String { app.path }
     var isExecutable: Bool { app.pathExtension != "app" }
@@ -32,6 +53,7 @@ struct SteamGame: Identifiable {
     var hasPopSiliconCopy: Bool { FileManager.default.fileExists(atPath: popSiliconCopy.path) }
 
     var canRestore: Bool { state == .patched && (hasBackup || hasPopSiliconCopy) }
+    var canUpdate: Bool { if case .older = origin { return true } else { return false } }
 
     var canPatch: Bool {
         switch state {
@@ -45,13 +67,25 @@ struct SteamGame: Identifiable {
         case .ready(let treatment): return treatment.summary
         case .popSilicon: return "Installed with PopSilicon; can switch to 32Silicon"
         case .patched:
-            if !startsFromSteam { return "Patched with 32Silicon. Steam has no Play button for this game on a Mac" }
-            if hasPopSiliconCopy { return "Patched with 32Silicon; the PopSilicon copy is kept beside it" }
-            return hasBackup ? "Patched with 32Silicon" : "Patched with 32Silicon (no original saved)"
+            if !startsFromSteam { return "Patched with \(maker). Steam has no Play button for this game on a Mac" }
+            if hasPopSiliconCopy { return "Patched with \(maker); the PopSilicon copy is kept beside it" }
+            return hasBackup ? "Patched with \(maker)" : "Patched with \(maker) (no original saved)"
+        case .exported: return "Exported with \(maker)"
         case .native: return "Already runs on this Mac"
         case .powerPC: return "PowerPC only; not supported"
         case .otherVersion(let advice): return advice
         case .unsupported(let reason): return reason
+        }
+    }
+}
+
+extension SteamGame {
+    private var maker: String {
+        switch origin {
+        case .thisVersion: return "32Silicon"
+        case .older(nil): return "an older version of 32Silicon"
+        case .older(let version?): return version == Version.current ? "another build of 32Silicon \(version)" : "32Silicon \(version)"
+        case .newer(let version): return "32Silicon \(version), which is newer than this one"
         }
     }
 }
@@ -128,9 +162,10 @@ enum SteamLibrary {
         return result.filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("steamapps").path) }
     }
 
-    static func scan() -> [SteamGame] {
+    /// Without `disks`, only the libraries on the startup disk: macOS may ask whether an app may look at another one.
+    static func scan(disks: Bool = true) -> [SteamGame] {
         var games: [SteamGame] = []
-        for library in libraries() {
+        for library in libraries() where disks || !library.path.hasPrefix("/Volumes/") {
             let steamapps = library.appendingPathComponent("steamapps")
             var titles: [String: [String]] = [:]
             var builds: [String: String] = [:]
@@ -210,6 +245,7 @@ enum SteamLibrary {
         if missingStarter(in: app.deletingLastPathComponent()) == app { return .ready(.noStarter) }
         guard let info = BundleInfo(app) else { return .unsupported("Not an app bundle") }
         if info.guestImage != nil || info.plist["S32GuestImages"] != nil { return .patched }
+        if info.guestApp != nil { return .exported }
         let backup = app.appendingPathExtension("bak")
         if FileManager.default.fileExists(atPath: backup.path), popSiliconImage(in: app) != nil,
            case .ready(let treatment) = Guest.verdict(for: backup) {
@@ -261,7 +297,7 @@ enum SteamLibrary {
         return shared.appendingPathComponent(name)
     }
 
-    private static func apps(in directory: URL, depth: Int) -> [URL] {
+    static func apps(in directory: URL, depth: Int) -> [URL] {
         guard depth < 2, let names = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return [] }
         var found: [URL] = []
         for name in names.sorted() where !name.hasPrefix(".") {
@@ -294,15 +330,18 @@ enum SteamLibrary {
 
 enum SteamPatcher {
     static func ensureNotRunning(_ game: SteamGame) throws {
-        let prefix = game.app.standardizedFileURL.path + (game.isExecutable ? "" : "/Contents/MacOS/")
-        let processes = Shell.run("/bin/ps", ["-axo", "command="]).output
-        if processes.split(separator: "\n").contains(where: { $0.hasPrefix(prefix) }) {
+        let path = Shell.realPath(game.app)
+        let places = game.isExecutable ? [Shell.realPath(game.app.deletingLastPathComponent()) + "/32Silicon/"] : [path + "/"]
+        if Shell.runningPrograms().contains(where: { program in program == path || places.contains(where: program.hasPrefix) }) {
             throw ToolError("Quit \(game.title) first.")
         }
     }
 
     static func patch(_ game: SteamGame, progress: (String) -> Void) throws {
         try Runtime.check()
+        let work = try WorkFolder(beside: game.place)
+        defer { work.remove() }
+        let game = game.now()
         try ensureNotRunning(game)
         if game.isExecutable {
             guard case .ready = game.state else { throw ToolError("\(game.title) can't be patched: \(game.status).") }
@@ -312,60 +351,27 @@ enum SteamPatcher {
         let fileManager = FileManager.default
         let app = game.app
         let source: URL
-        let treatment: Treatment
         switch game.state {
-        case .ready(let t):
+        case .ready:
             guard !game.hasBackup else {
                 throw ToolError("\(game.backup.lastPathComponent) already exists. Move it away before patching.")
             }
             source = app
-            treatment = t
-        case .popSilicon(let t):
+        case .popSilicon:
             guard !game.hasPopSiliconCopy else {
                 throw ToolError("\(game.popSiliconCopy.lastPathComponent) already exists. Move it away before patching.")
             }
             source = game.backup
-            treatment = t
         default:
             throw ToolError("\(game.title) can't be patched.")
         }
-        guard let info = BundleInfo(source), let executableName = info.executableName else {
-            throw ToolError("\(source.lastPathComponent) can't be read.")
-        }
-
         try SteamLanguageFiles.addMissing(for: game, progress: progress)
 
-        let parent = app.deletingLastPathComponent()
-        let base = app.deletingPathExtension().lastPathComponent
-        let staging = parent.appendingPathComponent(".\(base).32silicon-staging.app")
-        if fileManager.fileExists(atPath: staging.path) { try fileManager.removeItem(at: staging) }
-        defer { try? fileManager.removeItem(at: staging) }
-
+        let staging = work.item(app.lastPathComponent)
         progress("Copying the game…")
         try Shell.copy(source, to: staging)
-        let contents = staging.appendingPathComponent("Contents")
-        if var copied = BundleInfo(staging)?.plist, copied["CFBundleExecutable"] == nil {
-            copied["CFBundleExecutable"] = executableName
-            try BundleInfo.write(copied, to: staging)
-        }
-        if case .macProtect(_, let inner) = treatment { try Guest.mergeMacProtectInner(inner, into: staging) }
-        try Guest.wrapPrograms(in: staging, progress: progress)
-        try Guest.wrapHelpers(in: staging, progress: progress)
-        var plist = BundleInfo(staging)?.plist ?? info.plist
-        if treatment != .script {
-            let image = contents.appendingPathComponent("SharedSupport/32Silicon/\(executableName)")
-            try Guest.writeImage(from: source, treatment: treatment, to: image, progress: progress)
-            try Guest.keepSignedFiles(of: source, in: contents)
-
-            progress("Adding the 32Silicon runtime…")
-            try Runtime.install(into: contents, executableName: executableName)
-            plist["S32GuestImage"] = "SharedSupport/32Silicon/\(executableName)"
-        }
-        plist["S32Treatment"] = treatment.key
-        BundleInfo.allowOnThisMac(&plist)
-        try BundleInfo.write(plist, to: staging)
-        progress("Signing…")
-        try Shell.sign(staging)
+        try Guest.mergeMacProtectInner(in: staging)
+        try prepare(staging, progress: progress)
 
         progress("Installing…")
         if case .ready = game.state {
@@ -384,7 +390,7 @@ enum SteamPatcher {
                 try? fileManager.moveItem(at: game.popSiliconCopy, to: app)
                 throw error
             }
-            if let identifier = info.identifier {
+            if let identifier = BundleInfo(source)?.identifier {
                 progress("Carrying over settings…")
                 do {
                     try Settings.carryOverFromPopSilicon(to: identifier)
@@ -398,6 +404,38 @@ enum SteamPatcher {
         } catch {
             progress("Could not add the folder Steam starts the game in: \(error.localizedDescription)")
         }
+    }
+
+    /// Turns a copy of an original app into its patched version. A MacProtect app's inner app is merged before.
+    static func prepare(_ app: URL, environment: Any? = nil, progress: (String) -> Void) throws {
+        let verdict = Guest.verdict(for: app)
+        guard case .ready(let treatment) = verdict, let info = BundleInfo(app), let executableName = info.executableName else {
+            throw ToolError("\(app.lastPathComponent) can't be patched. \(verdict.text)")
+        }
+        let contents = app.appendingPathComponent("Contents")
+        if treatment != .script { try Guest.keepSignedFiles(of: app, in: contents) }
+        var plist = info.plist
+        if plist["CFBundleExecutable"] == nil {
+            plist["CFBundleExecutable"] = executableName
+            try BundleInfo.write(plist, to: app)
+        }
+        try Guest.wrapPrograms(in: app, progress: progress)
+        try Guest.wrapHelpers(in: app, progress: progress)
+        plist = BundleInfo(app)?.plist ?? plist
+        if treatment != .script {
+            let image = contents.appendingPathComponent("SharedSupport/32Silicon/\(executableName)")
+            try Guest.writeImage(from: app, treatment: treatment, to: image, progress: progress)
+
+            progress("Adding the 32Silicon runtime…")
+            try Runtime.install(into: contents, executableName: executableName)
+            plist["S32GuestImage"] = "SharedSupport/32Silicon/\(executableName)"
+        }
+        plist["S32Treatment"] = treatment.key
+        if let environment = environment { plist["S32Environment"] = environment }
+        BundleInfo.allowOnThisMac(&plist)
+        try BundleInfo.write(plist, to: app)
+        progress("Signing…")
+        try Shell.sign(app)
     }
 
     static func patchExecutable(_ game: SteamGame, progress: (String) -> Void) throws {
@@ -476,6 +514,9 @@ enum SteamPatcher {
     /// Returns where in the Trash the patched app is.
     @discardableResult
     static func restore(_ game: SteamGame, progress: (String) -> Void) throws -> URL? {
+        let work = try WorkFolder(beside: game.place)
+        defer { work.remove() }
+        let game = game.now()
         try ensureNotRunning(game)
         if game.isExecutable {
             let fileManager = FileManager.default
@@ -505,7 +546,8 @@ enum SteamPatcher {
             throw ToolError("There's no saved original of \(game.title) to put back.")
         }
         progress("Keeping what the game saved…")
-        try AddedFiles(in: game.app, madeFrom: game.hasBackup ? game.backup : original).copy(to: original)
+        try AddedFiles(in: game.app, madeFrom: game.hasBackup ? game.backup : original)
+            .copy(to: original, keepingPrograms: game.hasPopSiliconCopy)
         var trashed: NSURL?
         try fileManager.trashItem(at: game.app, resultingItemURL: &trashed)
         do {

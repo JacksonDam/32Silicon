@@ -6,13 +6,24 @@ struct RootView: View {
     @ObservedObject var steam: SteamModel
     @ObservedObject var installers: InstallersModel
     @ObservedObject var settings: SettingsModel
+    @ObservedObject var made: SteamModel
+    @ObservedObject var releases: ReleaseModel
     @LocalState private var page = Page.apps
 
     private enum Page { case apps, steam, installers, settings }
 
     var body: some View {
+        VStack(spacing: 10) {
+            NoticeBar(steam: steam, made: made, settings: settings, releases: releases)
+            tabs
+        }
+        .padding(12)
+        .frame(minWidth: 640, minHeight: 520)
+    }
+
+    private var tabs: some View {
         TabView(selection: $page) {
-            AppsView(model: apps, showSettings: showSettings)
+            AppsView(model: apps, made: made, showSettings: showSettings)
                 .padding(20)
                 .tabItem { Text("Apps") }
                 .tag(Page.apps)
@@ -29,13 +40,87 @@ struct RootView: View {
                 .tabItem { Text("Settings") }
                 .tag(Page.settings)
         }
-        .padding(12)
-        .frame(minWidth: 640, minHeight: 520)
     }
 
     private func showSettings(_ game: Settings.Game) {
         settings.show(game)
         page = .settings
+    }
+}
+
+/// What a new version of 32Silicon asks for: getting it, and giving it to the games and apps that an older one made.
+struct NoticeBar: View {
+    @ObservedObject var steam: SteamModel
+    @ObservedObject var made: SteamModel
+    @ObservedObject var settings: SettingsModel
+    @ObservedObject var releases: ReleaseModel
+
+    private var release: Version? { settings.looksForReleases ? releases.newer : nil }
+    private var rounds: [SteamModel.Round] { [steam.round, made.round].compactMap { $0 } }
+    private var failed: (game: SteamGame, reason: String)? {
+        for model in [steam, made] {
+            for game in model.outdated { if let reason = model.failures[game.id] { return (game, reason) } }
+        }
+        return nil
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if release != nil {
+                line("arrow.down.circle", "32Silicon \(release!.description) is out. This is version \(Version.current?.description ?? "").") {
+                    Button("Show Release") { releases.open() }
+                }
+            }
+            if !rounds.isEmpty {
+                line(nil, updating) { EmptyView() }
+            } else if !steam.outdated.isEmpty || !made.outdated.isEmpty {
+                line("arrow.triangle.2.circlepath", NoticeBar.count(games: steam.outdated.count, apps: made.outdated.count)) {
+                    Button("Update All") {
+                        steam.updateAll()
+                        made.updateAll()
+                    }
+                    .disabled(!Activity.shared.apps.isEmpty)
+                }
+                if failed != nil {
+                    line("exclamationmark.triangle.fill", "\(failed!.game.title) was not updated: \(failed!.reason)") { EmptyView() }
+                        .foregroundColor(.orange)
+                }
+            } else if steam.updated + made.updated > 0 {
+                line("checkmark.circle.fill", NoticeBar.done(games: steam.updated, apps: made.updated)) { EmptyView() }
+            }
+        }
+    }
+
+    private var updating: String {
+        let done = rounds.map { $0.done }.reduce(0, +), total = rounds.map { $0.total }.reduce(0, +)
+        return "Updating \(rounds[0].title)" + (total > 1 ? " (\(min(done + 1, total)) of \(total))…" : "…")
+    }
+
+    static func count(games: Int, apps: Int) -> String {
+        both(games, apps) + (games + apps == 1 ? " uses" : " use") + " an older version of 32Silicon."
+    }
+
+    static func done(games: Int, apps: Int) -> String {
+        both(games, apps) + " now" + (games + apps == 1 ? " uses" : " use") + " this version of 32Silicon."
+    }
+
+    private static func both(_ games: Int, _ apps: Int) -> String {
+        [(games, "game"), (apps, "app")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }.joined(separator: " and ")
+    }
+
+    private func line<Content: View>(_ icon: String?, _ text: String, @ViewBuilder button: () -> Content) -> some View {
+        HStack(spacing: 8) {
+            if icon != nil { CompatLabel(text, systemImage: icon!) } else {
+                CompatSpinner()
+                Text(text)
+            }
+            Spacer()
+            button()
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(0.1)))
     }
 }
 
@@ -55,6 +140,7 @@ struct AppIcon: View {
 
 struct AppsView: View {
     @ObservedObject var model: AppsModel
+    @ObservedObject var made: SteamModel
     let showSettings: (Settings.Game) -> Void
 
     var body: some View {
@@ -68,7 +154,8 @@ struct AppsView: View {
             if model.package != nil {
                 PackageCard(model: model, showSettings: showSettings)
             } else {
-                AppDropZone(model: model)
+                AppDropZone(model: model, height: made.outdated.isEmpty ? 190 : 110)
+                if !made.outdated.isEmpty { OutdatedApps(model: made, showSettings: showSettings) }
             }
 
             Spacer(minLength: 0)
@@ -86,7 +173,7 @@ struct AppsView: View {
             }
             if let exported = model.exported {
                 HStack(spacing: 10) {
-                    CompatLabel("Saved \(exported.lastPathComponent)", systemImage: "checkmark.circle.fill")
+                    CompatLabel("\(model.updated ? "Updated" : "Saved") \(exported.lastPathComponent)", systemImage: "checkmark.circle.fill")
                         .foregroundColor(.green)
                     Spacer()
                     if let game = Settings.game(at: exported) {
@@ -105,17 +192,45 @@ struct AppsView: View {
                 Spacer()
                 Button("Choose…") { model.choose() }
                     .disabled(model.working)
-                Button("Export…") { model.export() }
-                    .disabled(!model.canExport)
-                    .compatLargeControlSize()
+                if model.made != nil {
+                    Button("Update") { model.update() }
+                        .disabled(!model.canUpdate)
+                        .compatLargeControlSize()
+                } else {
+                    Button("Export…") { model.export() }
+                        .disabled(!model.canExport)
+                        .compatLargeControlSize()
+                }
             }
         }
         .compatFileDrop(isTargeted: $model.isTargeted, perform: model.acceptDrop(providers:))
     }
 }
 
+struct OutdatedApps: View {
+    @ObservedObject var model: SteamModel
+    let showSettings: (Settings.Game) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Made with an older version of 32Silicon").font(.headline)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(model.outdated) { game in
+                        GameRow(model: model, game: game, patches: false, showSettings: showSettings)
+                        Divider()
+                    }
+                }
+            }
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+        }
+    }
+}
+
 struct AppDropZone: View {
     @ObservedObject var model: AppsModel
+    let height: CGFloat
 
     var body: some View {
         VStack(spacing: 10) {
@@ -128,7 +243,7 @@ struct AppDropZone: View {
                 .font(.caption)
                 .foregroundColor(.secondary)
         }
-        .frame(maxWidth: .infinity, minHeight: 190)
+        .frame(maxWidth: .infinity, minHeight: height)
         .background(
             RoundedRectangle(cornerRadius: 14)
                 .fill(model.isTargeted ? Color.accentColor.opacity(0.12) : Color.gray.opacity(0.08))
@@ -185,7 +300,7 @@ struct PackageCard: View {
 
     private var readyColor: Color {
         if case .ready? = model.verdict { return .secondary }
-        return .orange
+        return model.made == nil ? .orange : .secondary
     }
 }
 
@@ -265,6 +380,7 @@ struct SteamView: View {
         let games = showAll ? model.games : model.games.filter { game in
             switch game.state {
             case .native, .unsupported: return false
+            case .exported: return game.canUpdate
             default: return true
             }
         }
@@ -336,7 +452,7 @@ struct SteamView: View {
     private func rank(_ game: SteamGame) -> Int {
         switch game.state {
         case .ready, .popSilicon: return 0
-        case .patched: return 1
+        case .patched, .exported: return 1
         case .otherVersion: return 2
         case .powerPC: return 3
         default: return 4
@@ -347,23 +463,26 @@ struct SteamView: View {
 struct GameRow: View {
     @ObservedObject var model: SteamModel
     let game: SteamGame
+    var patches = true
     let showSettings: (Settings.Game) -> Void
 
     private var settings: Settings.Game? { game.state == .patched ? Settings.game(at: game.app, named: game.title) : nil }
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
-                if game.canPatch {
-                    Toggle("", isOn: model.binding(for: game))
-                        .toggleStyle(CheckboxToggleStyle())
-                        .labelsHidden()
-                        .disabled(model.busy != nil)
-                } else {
-                    Color.clear
+            if patches {
+                Group {
+                    if game.canPatch {
+                        Toggle("", isOn: model.binding(for: game))
+                            .toggleStyle(CheckboxToggleStyle())
+                            .labelsHidden()
+                            .disabled(model.busy != nil)
+                    } else {
+                        Color.clear
+                    }
                 }
+                .frame(width: 18)
             }
-            .frame(width: 18)
             AppIcon(url: game.app, size: 32)
             VStack(alignment: .leading, spacing: 3) {
                 Text(game.title).font(.headline).lineLimit(1)
@@ -384,9 +503,13 @@ struct GameRow: View {
                 CompatSpinner()
             } else {
                 if settings != nil { Button("Settings…", action: openSettings) }
-                if game.canRestore {
+                if game.canUpdate {
+                    Button("Update") { model.update(game) }
+                        .disabled(model.busy != nil || Activity.shared.has(game.app))
+                }
+                if patches && game.canRestore {
                     Button("Restore") { model.restore(game) }
-                        .disabled(model.busy != nil)
+                        .disabled(model.busy != nil || Activity.shared.has(game.app))
                 }
             }
         }
@@ -520,7 +643,18 @@ struct SettingsView: View {
                 }
                 .settingsGroup()
             }
-            Text("A game follows these settings from its next start. If you patched or exported it with an older version of 32Silicon, do that again first.")
+            if model.chosen == nil {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("New versions of 32Silicon").font(.headline)
+                    Toggle("Look for a new version once a day", isOn: model.releases)
+                        .toggleStyle(CheckboxToggleStyle())
+                    Text("When you open this app, it asks GitHub for the number of the newest version. It sends nothing about you or your Mac, and it doesn't download or install anything.")
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .settingsGroup()
+            }
+            Text("A game follows these settings from its next start. If an older version of 32Silicon patched or exported it, update it first.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

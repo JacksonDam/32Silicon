@@ -1,11 +1,14 @@
 """Run after tests/build_guest.py and tools/build_app.py. Scans, patches, runs and restores made-up Steam games in a
 temporary folder: loose programs beside libraries, damaged frameworks, and helpers that a shell starts."""
 import concurrent.futures
+import fcntl
 import json
 import os
 from pathlib import Path
 import plistlib
+import resource
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -1364,6 +1367,704 @@ def check_restore(shop):
     print('restore passed')
 
 
+WAITER = r"""#include <stdio.h>
+#include <unistd.h>
+int main(void) { puts("runs"); fflush(stdout); sleep(60); return 0; }
+"""
+
+
+def tree(*items):
+    """everything in some files and folders: contents, links, modes"""
+    found = {}
+    for number, item in enumerate(items):
+        for f in [item, *item.rglob('*')] if item.is_dir() else [item] * item.exists():
+            what = os.readlink(f) if f.is_symlink() else f.read_bytes() if f.is_file() else 'folder'
+            found[f'{number}/{f.relative_to(item)}'] = what, f.lstat().st_mode
+    return found
+
+
+def same(what, found, expected):
+    wrong = sorted(name for name in found.keys() | expected.keys() if found.get(name) != expected.get(name))
+    if wrong:
+        raise SystemExit(f'{what}: {len(wrong)} differ: ' + ', '.join(wrong[:12]))
+
+
+class Old:
+    """An older version. Without S32_OLD_APP_TOOLS, this one with another runtime stands in for it."""
+    def __init__(self, shop, tool=None):
+        self.shop, self.tool, self.env = shop, tool or TOOL, dict(shop.env)
+        self.name = 'an older version'
+        if tool:
+            self.name = plistlib.loads((Path(tool).parents[1] / 'Info.plist').read_bytes())['CFBundleShortVersionString']
+            return
+        runtime = Path(tempfile.mkdtemp(prefix='older runtime ', dir=shop.root)) / 'Runtime'
+        subprocess.run(['cp', '-Rc', Path(TOOL).parents[1] / 'Resources/Runtime', runtime], check=True)
+        (runtime / 'i386/Version').write_text('0.4\nolder\n')
+        (runtime / 'i386/libxml2.2.dylib').unlink()
+        (runtime / 'i386/python27.zip').write_text('older')
+        (runtime / 'i386/gone since.txt').write_text('older')
+        source = shop.root / 'older.c'
+        source.write_text('int main(void) { return 9; }\n')
+        subprocess.run(['cc', '-arch', 'arm64', '-arch', 'x86_64', source, '-o', runtime / '32silicon'], env=shop.env, check=True)
+        self.env['S32_APP_RUNTIME'] = str(runtime)
+
+    def run(self, *arguments):
+        result = subprocess.run([self.tool, *arguments], cwd=self.shop.root, env=self.env, capture_output=True, text=True, timeout=90)
+        if result.returncode:
+            raise CannotPatch(f'{self.name} {arguments}: {result.stdout}{result.stderr}')
+
+
+class CannotPatch(Exception):
+    pass
+
+
+class Samples:
+    """original apps and programs of every kind that 32Silicon patches"""
+    def __init__(self, shop):
+        self.shop = shop
+        self.shell, self.helper = shop.build('update-shell', SHELL, room='400'), shop.build('update-helper', HELPER, room='400')
+        path = '@executable_path/../Frameworks/Framework.framework/Versions/A/Framework'
+        self.library = shop.build('update-library', ANSWER, install_name=path, room='400')
+        self.full = shop.build('update-full.dylib', ANSWER, install_name='@executable_path/libfull.dylib', room='0')
+        self.waiter = shop.build('update-waiter', WAITER, room='400')
+        self.locked = shop.build('update-locked', WAITER + 'const char *mark = "/src/drm/mach-o/";\n', room='400')
+        self.player = shop.build('update-player', PLAYER)
+        self.launcher = shop.build('update-launcher.dylib', LAUNCHER, install_name='@loader_path/launcher.dylib')
+        self.kinds = dict(Helpers=self.helpers, Signed=self.signed, Script=self.script, Protected=self.protected, Nameless=self.nameless,
+                          Locked=self.drm)
+        self.loose = {'Loose': self.program, 'Half': self.scripted, 'Starter': self.starter}
+
+    def fat(self, program):
+        data = program.read_bytes()
+        power = struct.pack('>7I', 0xfeedface, 18, 0, 2, 0, 0, 0).ljust(4096, b'\0')
+        return struct.pack('>12I', 0xcafebabe, 2, 18, 0, 4096, len(power), 12, 7, 3, 8192, len(data), 12).ljust(4096, b'\0') + power + data
+
+    def app(self, folder, name, program, **info):
+        contents = folder / (name + '.app/Contents')
+        for part in ('MacOS', 'Resources'):
+            (contents / part).mkdir(parents=True)
+        (contents / 'MacOS/Game').write_bytes(program)
+        (contents / 'MacOS/Game').chmod(0o755)
+        (contents / 'Resources/level.txt').write_text('level')
+        info = {'CFBundleIdentifier': 'example.s32.' + name, 'CFBundleExecutable': 'Game', 'CFBundlePackageType': 'APPL', 'CFBundleName': name,
+                **info}
+        if folder.name != 'Resources':  # version 0.2 and older forgot this in an app inside another one
+            info['LSMinimumSystemVersion'] = '10.5.8'
+        plist(contents / 'Info.plist', **info)
+        return contents
+
+    def helpers(self, folder, name='Helpers'):
+        fat = self.fat if name == 'Helpers' else Path.read_bytes
+        contents = self.app(folder, name, fat(self.shell), LSRequiresNativeExecution=True)
+        (contents / 'MacOS/Second').write_bytes(fat(self.helper))
+        (contents / 'MacOS/Second').chmod(0o755)
+        (contents / 'Resources/bin').mkdir()
+        shutil.copy2(self.helper, contents / 'Resources/bin/third')
+        inner = self.app(contents / 'Resources', 'Inner', self.helper.read_bytes(), CFBundleExecutable='Inner')
+        (inner / 'MacOS/Game').rename(inner / 'MacOS/Inner')
+        framework(self.library, contents / 'Frameworks/Framework.framework', 'whole')
+        if name == 'Helpers':
+            (contents.parent / 'read me.txt').write_text('read me')
+        return contents.parent
+
+    def signed(self, folder):
+        app = self.helpers(folder, 'Signed')
+        for part in ('Contents/Frameworks/Framework.framework', 'Contents/Resources/Inner.app', 'Contents/MacOS/Second', ''):
+            subprocess.run(['codesign', '--force', '--sign', '-', app / part], check=True, capture_output=True)
+        return app
+
+    def script(self, folder):
+        contents = self.app(folder, 'Script', b'#!/bin/sh\nexec "$(dirname "$0")/Second" "two words"\n')
+        shutil.copy2(self.helper, contents / 'MacOS/Second')
+        return contents.parent
+
+    def protected(self, folder):
+        contents = self.app(folder, 'Protected', self.helper.read_bytes(), CFBundleIconFile='Icon')
+        inner = self.app(contents / 'Resources', 'Real', self.helper.read_bytes())
+        (contents / 'MacOS/Game').write_bytes(b'starts the inner app')
+        for name in ('level.txt', 'deep/picture.txt'):
+            (inner / 'Resources' / name).parent.mkdir(exist_ok=True)
+            (inner / 'Resources' / name).write_text('inner ' + name)
+        shutil.copy2(self.library, inner / 'MacOS/libinner.dylib')
+        program = self.waiter.read_bytes()
+        whole = len(program) & ~15
+        (contents / 'Resources/Real.payload').write_bytes(b''.join(program[k:k + 16][::-1] for k in range(0, whole, 16)) + program[whole:])
+        return contents.parent
+
+    def nameless(self, folder):
+        contents = self.app(folder, 'Nameless', self.waiter.read_bytes())
+        (contents / 'MacOS/Game').rename(contents / 'MacOS/Nameless')
+        shutil.copy2(self.full, contents / 'MacOS/libfull.dylib')
+        info = plistlib.loads((contents / 'Info.plist').read_bytes())
+        del info['CFBundleExecutable']
+        plist(contents / 'Info.plist', **info)
+        return contents.parent
+
+    def drm(self, folder):
+        return self.app(folder, 'Locked', self.fat(self.locked)).parent
+
+    def program(self, folder):
+        shutil.copy2(self.waiter, folder / 'game_osx')
+        shutil.copy2(self.full, folder / 'libfull.dylib')
+        (folder / 'libfull.dylib').chmod(0o755)
+        return folder / 'game_osx'
+
+    def scripted(self, folder):
+        shutil.copy2(self.player, folder / 'hl2_osx')
+        (folder / 'hl2.sh').write_text(SCRIPT.replace('NAME', 'DEBUGGER'))
+        (folder / 'hl2.sh').chmod(0o755)
+        (folder / 'other.sh').write_text('echo other\n')
+        return folder / 'hl2_osx'
+
+    def starter(self, folder):
+        (folder / 'bin').mkdir()
+        shutil.copy2(self.launcher, folder / 'bin/launcher.dylib')
+        return folder / 'hl2_osx'
+
+
+def update(shop, item, tool=TOOL):
+    """updates and returns what was in the place, which it takes out of the Trash"""
+    trashed = [Path(line[len('in the Trash: '):]) for line in shop.run(tool, '--update', item).splitlines() if line.startswith('in the Trash: ')]
+    if (item.suffix == '.app') != (len(trashed) == 1):
+        raise SystemExit(f'updating {item} left {trashed} in the Trash')
+    if not trashed:
+        return None
+    if '.Trash' not in str(trashed[0]) or not trashed[0].name.startswith(item.stem):
+        raise SystemExit(f'the replaced app went to {trashed[0]}')
+    found = tree(trashed[0])
+    shutil.rmtree(trashed[0])
+    return found
+
+
+def inspect(shop, item):
+    return shop.run(TOOL, '--inspect', item).strip()
+
+
+def check_update(shop):
+    """what an older version patched or exported becomes, byte for byte, what this one makes of the original"""
+    samples = Samples(shop)
+    olds = [Old(shop, tool) for tool in filter(None, os.environ.get('S32_OLD_APP_TOOLS', '').split(':'))] or [Old(shop)]
+    work = shop.root / 'update'
+
+    def fresh(kind, form):
+        folder = work / 'fresh' / form / kind
+        folder.mkdir(parents=True)
+        item = (samples.kinds.get(kind) or samples.loose[kind])(folder)
+        if form == 'exported':
+            (folder / 'out').mkdir()
+            shop.run(TOOL, '--export', item, folder / 'out' / item.name)
+            return tree(folder / 'out')
+        shop.run(TOOL, '--patch', item)
+        return tree(folder)
+
+    skipped = []
+
+    def one(job):
+        try:
+            return compare(*job)
+        except CannotPatch as reason:
+            if len(olds) == 1:
+                raise
+            skipped.append(job)
+            print(f'{job[1]}: {reason}'.strip())
+
+    def compare(old, kind, form):
+        what = f'{kind}, {form} with {old.name}'
+        folder = work / old.name / form / kind
+        folder.mkdir(parents=True)
+        item = (samples.kinds.get(kind) or samples.loose[kind])(folder)
+        original = tree(item)
+        if form == 'exported':
+            (folder / 'out').mkdir()
+            old.run('--export', item, folder / 'out' / item.name)
+            item = folder / 'out' / item.name
+        elif form == 'in the old way':
+            (folder / 'hl2.sh').rename(folder / 'away')
+            old.run('--patch', item)
+            (folder / 'away').rename(folder / 'hl2.sh')
+            (folder / 'other.sh').unlink()
+            shutil.copy2(samples.full, folder / '32Silicon/libold.dylib')
+            shutil.copy2(folder / 'hl2_osx', folder / 'libold.dylib')
+        else:
+            old.run('--patch', item)
+        if form == 'without its original':
+            shutil.rmtree(item.with_name(item.name + '.bak'))
+        before = tree(item)
+        if ', out of date' not in inspect(shop, item):
+            return f'{what} is {inspect(shop, item)}'
+        gone = update(shop, item)
+        if inspect(shop, item) not in ('patched', 'exported') or 'up to date' not in shop.run(TOOL, '--update', item):
+            return f'{what} is {inspect(shop, item)} after the update'
+        try:
+            if gone:
+                same(f'{what}, in the Trash', gone, before)
+            if item.suffix == '.app' and form == 'patched':
+                same(f'{what}, the original', tree(item.with_name(item.name + '.bak')), original)
+            expected = dict(made[kind, 'exported' if form == 'exported' else 'patched'].result())
+            if form == 'in the old way':
+                del expected['0/other.sh']
+                expected['0/libold.dylib'] = samples.full.read_bytes(), samples.full.stat().st_mode
+            if form == 'without its original':
+                expected = {name: value for name, value in expected.items() if not name.startswith(f'0/{item.name}.bak')}
+            found = tree(folder / 'out' if form == 'exported' else folder)
+            if (kind, form) == ('Protected', 'without its original'):  # a library that is signed twice gets another name in its signature
+                for name in ('MacOS/libinner.dylib', 'MacOS/Game', '_CodeSignature/CodeResources'):
+                    del found[f'0/{item.name}/Contents/{name}'], expected[f'0/{item.name}/Contents/{name}']
+            same(what, found, expected)
+        except SystemExit as wrong:
+            return str(wrong)
+
+    with concurrent.futures.ThreadPoolExecutor(4) as pool:
+        made = {(kind, form): pool.submit(fresh, kind, form) for kind in samples.kinds for form in ('patched', 'exported')}
+        made.update({(kind, 'patched'): pool.submit(fresh, kind, 'patched') for kind in samples.loose})
+        for form in made.values():
+            form.result()
+        if '0/Protected.app/Contents/Resources/deep/picture.txt' not in made['Protected', 'patched'].result():
+            raise SystemExit("the inner app's files are not where the program looks for them")
+        # version 0.1 lost what an app inside another one was signed with, and older ones other things without the original
+        jobs = [(old, kind, form) for old in olds for kind in samples.kinds for form in ('patched', 'without its original', 'exported')
+                if len(olds) == 1 or form == 'patched' or form == 'exported' and (kind != 'Signed' or not old.name.startswith('0.1'))]
+        jobs += [(old, kind, 'patched') for old in olds for kind in samples.loose] + [(old, 'Half', 'in the old way') for old in olds]
+        wrong = [text for text in pool.map(one, jobs) if text]
+    if wrong:
+        raise SystemExit('\n'.join(wrong))
+    for form in ('patched', 'exported') + ('without its original',) * (len(olds) == 1):
+        app = work / olds[-1].name / form / 'Helpers' / ('out' if form == 'exported' else '') / 'Helpers.app/Contents/MacOS'
+        if (said := shop.run(app / ('Helpers' if form == 'exported' else 'Game'))) != SHELL_EXPECTED:
+            raise SystemExit(f'the updated app, {form}, says\n{said}')
+    shutil.rmtree(work)
+    print(f'{len(jobs) - len(skipped)} updates of what {", ".join(old.name for old in olds)} made passed')
+
+
+def check_update_keeps(shop):
+    """an update keeps saves, settings and what Steam replaced, and leaves everything as it was when it can't be done"""
+    samples, old, work = Samples(shop), Old(shop), shop.root / 'update'
+    newer = shop.build('update-newer', ANSWER + 'int more(void) { return 7; }\n', room='400',
+                       install_name='@executable_path/../Frameworks/libextra.dylib')
+    older = shop.build('update-older', ANSWER, room='400', install_name='@executable_path/../Frameworks/libextra.dylib')
+
+    def make(name, waits=False):
+        folder = work / name
+        folder.mkdir(parents=True)
+        app = samples.helpers(folder)
+        if waits:
+            shutil.copy2(samples.waiter, app / 'Contents/MacOS/Game')
+        shutil.copy2(older, app / 'Contents/Frameworks/libextra.dylib')
+        (app / 'Contents/Resources/old link').symlink_to('level.txt')
+        return app
+
+    def play(contents):
+        for name, text in {'Resources/level.txt': 'changed', 'Saves/deep/one.sav': 'saved', 'MacOS/scores.txt': '100', 'Resources/.hidden': 'x',
+                           'Resources/Inner.app/Contents/Resources/inner.txt': 'saved'}.items():
+            (contents / name).parent.mkdir(parents=True, exist_ok=True)
+            (contents / name).write_text(text)
+        (contents / 'Resources/old link').unlink()
+        (contents / 'Resources/old link').symlink_to('.hidden')
+        shutil.copy2(newer, contents / 'Frameworks/libextra.dylib')
+
+    def settings(contents):
+        info = plistlib.loads((contents / 'Info.plist').read_bytes())
+        plist(contents / 'Info.plist', **info, S32Environment={'S32_SCALING': 'sharp'})
+
+    # the original stays without all this, so that Restore still brings it over
+    app, right = make('played'), make('right')
+    original = tree(app)
+    old.run('--patch', app)
+    play(app / 'Contents')
+    settings(app / 'Contents')
+    played = tree(app)
+    if update(shop, app) != played:
+        raise SystemExit('the app in the Trash is not the one that was played')
+    play(right / 'Contents')
+    settings(right / 'Contents')
+    shop.run(TOOL, '--patch', right)
+    same('a played app', tree(app), tree(right))
+    backup = app.with_name(app.name + '.bak')
+    same('the original of a played app', tree(backup), original)
+    shop.run(TOOL, '--restore', app)
+    if (app / 'Contents/Saves/deep/one.sav').read_text() != 'saved' or (app / 'Contents/Frameworks/libextra.dylib').read_bytes() == older.read_bytes():
+        raise SystemExit('a restore after an update lost something')
+
+    # an exported app keeps the changes in its guest, and its name when it was renamed
+    results = []
+    for name in ('exported', 'exported right'):
+        app = make(name)
+        out = app.parent / 'out/Exported.app'
+        out.parent.mkdir()
+        if name == 'exported':
+            old.run('--export', app, out)
+            guest = out / 'Contents/SharedSupport/32Silicon/Guest'
+            play(guest / 'Helpers.app/Contents')
+            (guest / 'beside.sav').write_text('beside')
+            settings(out / 'Contents')
+            update(shop, out)
+        else:
+            play(app / 'Contents')
+            shop.run(TOOL, '--export', app, out)
+        results.append(tree(out))
+    found, expected = results
+    for name in [name for name in found if name.endswith('beside.sav')]:
+        del found[name]
+    environment = plistlib.loads(found['0/Contents/Info.plist'][0]).pop('S32Environment', None)
+    if environment != {'S32_SCALING': 'sharp'} or len(found) != len(results[0]) or not (work / 'exported/out/Exported.app/Contents/SharedSupport/32Silicon/Guest/beside.sav').exists():
+        raise SystemExit(f'the updated export kept the environment {environment}')
+    for name in ('Contents/Info.plist', 'Contents/MacOS/Exported', 'Contents/_CodeSignature/CodeResources'):
+        del found['0/' + name], expected['0/' + name]
+    same('a played export', found, expected)
+
+    # what can't be updated now stays as it is
+    def refused(what, item, reason, **options):
+        folder = item.parent
+        before = tree(folder)
+        result = subprocess.run([TOOL, '--update', item], cwd=shop.root, env=shop.env, capture_output=True, text=True, timeout=90, **options)
+        if not result.returncode or reason not in result.stderr:
+            raise SystemExit(f'{what}: status {result.returncode}, {result.stdout}{result.stderr}')
+        same(what, tree(folder), before)
+
+    app = make('busy', waits=True)
+    exported = app.parent / 'out/Exported.app'
+    exported.parent.mkdir()
+    shop.run(TOOL, '--export', app, exported)
+    shop.run(TOOL, '--patch', app)
+    folder = work / 'busy loose'
+    folder.mkdir()
+    loose, script = samples.program(folder), samples.scripted(folder)
+    shutil.copy2(samples.waiter, script)
+    shop.run(TOOL, '--patch', loose)
+    shop.run(TOOL, '--patch', script)
+    for item, program in ((app, [app / 'Contents/MacOS/Game']), (exported, [exported / 'Contents/MacOS/Exported']), (loose, [loose]),
+                          (script, [folder / 'hl2.sh'])):
+        support = item / 'Contents/SharedSupport/32Silicon' if item.suffix else item.parent / '32Silicon'
+        (support / 'Runtime/Version').write_text('0.4\nolder\n')
+        run = subprocess.Popen(program, env=shop.env, stdout=subprocess.PIPE, text=True, start_new_session=True)
+        try:
+            if run.stdout.readline() != 'runs\n':
+                raise SystemExit(f'{program} does not run')
+            refused(f'{item.name} while it runs', item, 'Quit ')
+        finally:
+            os.killpg(run.pid, signal.SIGKILL)
+            run.wait()
+    app = make('refused')
+    out = app.parent / 'out/Exported.app'
+    out.parent.mkdir()
+    old.run('--export', app, out)
+    old.run('--patch', app)
+    loose = samples.program(app.parent)
+    old.run('--patch', loose)
+    for item in (app, out, loose):
+        item.parent.chmod(0o555)
+        refused(f'{item.name} in a folder that is read only', item, 'Nothing was changed')
+        item.parent.chmod(0o755)
+        # a disk that is full: nothing over 4 MB can be written
+        refused(f'{item.name} on a full disk', item, 'Could not', restore_signals=False,
+                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 14, 1 << 14)))
+    stamp = app / 'Contents/SharedSupport/32Silicon/Runtime/Version'
+    stamp.write_text('10.0\nlater\n')
+    refused('an app that a newer version made', app, '32Silicon 10.0')
+    stamp.write_text('0.4\nolder\n')
+
+    # through a link, the app it points to is updated and the link stays
+    link = work / 'link.app'
+    link.symlink_to(app)
+    update(shop, app)
+    if not link.is_symlink() or inspect(shop, link) != 'patched':
+        raise SystemExit('updating an app that a link points to changed the link')
+    stamp.write_text('0.4\nolder\n')
+    trashed = shop.run(TOOL, '--update', link).splitlines()[-2][len('in the Trash: '):]
+    shutil.rmtree(trashed)
+    if not link.is_symlink() or app.is_symlink() or inspect(shop, app) != 'patched':
+        raise SystemExit('updating through a link went wrong')
+    shutil.rmtree(work)
+    print('updates that keep or change nothing passed')
+
+
+def age(app):
+    """makes it one that an older version made"""
+    support = app / 'Contents/SharedSupport/32Silicon' if app.suffix == '.app' else app.parent / '32Silicon'
+    (support / 'Runtime/Version').write_text('0.4\nolder\n')
+
+
+def restore(shop, app):
+    line = next(line for line in shop.run(TOOL, '--restore', app).splitlines() if line.startswith('in the Trash: '))
+    shutil.rmtree(line[len('in the Trash: '):])
+
+
+def check_protected_saves(shop):
+    """what a MacProtect app saves stays, also in files that its inner app has, and nothing else in it changes"""
+    samples, old, work = Samples(shop), Old(shop), shop.root / 'protected'
+    saves = {'level.txt': 'saved level', 'deep/picture.txt': 'saved picture', 'deep/new.sav': 'new'}
+
+    def make(name):
+        (work / name).mkdir(parents=True)
+        return samples.protected(work / name)
+
+    def as_before(contents):
+        """as version 0.4 and older left it: what the inner app has is one folder too deep"""
+        resources = contents / 'Resources'
+        shutil.copytree(resources / 'Real.app/Contents/Resources', resources / 'Resources')
+        shutil.rmtree(resources / 'deep')
+        (resources / 'level.txt').write_text('level')
+        os.utime(resources / 'level.txt', (1e9, 1e9))
+
+    def play(contents, names):
+        for name in names:
+            (contents / 'Resources' / name).parent.mkdir(exist_ok=True)
+            (contents / 'Resources' / name).write_text(saves[name])
+
+    app = make('restored')
+    original = tree(app)
+    for before in (False, True):
+        shop.run(TOOL, '--patch', app)
+        if before:
+            as_before(app / 'Contents')
+        restore(shop, app)
+        same(f'an original without a change, {before}', tree(app), original)
+    shop.run(TOOL, '--patch', app)
+    play(app / 'Contents', saves)
+    restore(shop, app)
+    shop.run(TOOL, '--patch', app)
+    found = {name: (app / 'Contents/Resources' / name).read_text() for name in saves}
+    if found != saves:
+        raise SystemExit(f'after a restore and another patch the saves are {found}')
+
+    fresh, exported = make('fresh'), make('fresh exported')
+    (exported.parent / 'out').mkdir()
+    shop.run(TOOL, '--export', exported, exported.parent / 'out/Protected.app')
+    shop.run(TOOL, '--patch', fresh)
+    guest = 'Contents/SharedSupport/32Silicon/Guest/Protected.app'
+    signed = ('MacOS/libinner.dylib', 'MacOS/Game', '_CodeSignature/CodeResources')
+    for form in ('patched', 'without its original', 'exported'):
+        for before in (False, True):
+            names = [name for name in saves if name != 'level.txt'] if before else saves
+            app = make(f'{form} {before}')
+            if form == 'exported':
+                (app.parent / 'out').mkdir()
+                old.run('--export', app, app.parent / 'out/Protected.app')
+                app = app.parent / 'out/Protected.app'
+            else:
+                old.run('--patch', app)
+            contents = (app / guest if form == 'exported' else app) / 'Contents'
+            if before:
+                as_before(contents)
+            play(contents, names)
+            if form == 'without its original':
+                shutil.rmtree(app.with_name('Protected.app.bak'))
+            update(shop, app)
+            expected = tree(exported.parent / 'out/Protected.app' if form == 'exported' else fresh)
+            for name in names:
+                place = f'0/{guest}/Contents/Resources/{name}' if form == 'exported' else f'0/Contents/Resources/{name}'
+                expected[place] = saves[name].encode(), (contents / 'Resources' / name).stat().st_mode
+            found = tree(app)
+            for name in signed:
+                del found[f'0/Contents/{name}' if form != 'exported' else f'0/{guest}/Contents/{name}' if name[0] == 'M' else f'0/Contents/{name}']
+                del expected[f'0/Contents/{name}' if form != 'exported' else f'0/{guest}/Contents/{name}' if name[0] == 'M' else f'0/Contents/{name}']
+            found.pop('0/Contents/MacOS/Protected', None), expected.pop('0/Contents/MacOS/Protected', None)
+            same(f'{form}, {before}', found, expected)
+    shutil.rmtree(work)
+    print('saves of MacProtect apps passed')
+
+
+def check_steam_replaces(shop):
+    """an update and a restore keep all that Steam replaced: programs, libraries, frameworks and what is new"""
+    samples, old, work = Samples(shop), Old(shop), shop.root / 'replaced'
+    inside = '@executable_path/../Frameworks/Framework.framework/Versions/A/Framework'
+    library = shop.build('steam-library', ANSWER + 'int more(void) { return 7; }\n', room='400', install_name=inside)
+    added = shop.build('steam-added', ANSWER + 'int added(void) { return 8; }\n', room='400', install_name='@executable_path/libadded.dylib')
+    game = shop.build('steam-game', SHELL.replace('main(int argc', 'more(int a) { return a * 3 + 1; }\nint main(int argc'), room='400')
+    helper = shop.build('steam-helper', HELPER.replace('int main', 'int more(int a) { return a * 5 + 1; }\nint main'), room='400')
+
+    def make(name):
+        (work / name).mkdir(parents=True)
+        return samples.signed(work / name)
+
+    def replace(contents):
+        for source, name in ((library, 'Frameworks/Framework.framework/Versions/A/Framework'), (added, 'MacOS/libadded.dylib'),
+                             (game, 'MacOS/Game'), (helper, 'MacOS/Second'), (helper, 'Resources/bin/third'), (helper, 'Resources/bin/fourth'),
+                             (helper, 'Resources/Inner.app/Contents/MacOS/Inner')):
+            (contents / name).unlink(missing_ok=True)
+            shutil.copy2(source, contents / name)
+        inside = contents / 'Frameworks/Framework.framework/Versions/A/Resources'
+        inside.mkdir(exist_ok=True)
+        (inside / 'new.txt').write_text('new')
+        (contents / '_CodeSignature/CodeResources').write_text('the new list')
+        new = contents / 'Frameworks/New.framework'
+        framework(added, new, 'whole')
+
+    for form in ('patched', 'without its original', 'restored'):
+        app, right = make(form), make(form + ' right')
+        old.run('--patch', app)
+        replace(app / 'Contents')
+        replace(right / 'Contents')
+        if form == 'restored':
+            restore(shop, app)
+            same('a restore', tree(app), tree(right))
+            continue
+        shop.run(TOOL, '--patch', right)
+        if form == 'without its original':
+            shutil.rmtree(app.with_name(app.name + '.bak'))
+        for turn in ('first', 'second'):
+            update(shop, app)
+            found, expected = tree(app), tree(right)
+            if turn == 'second':  # a library that is signed twice gets another name in its signature
+                for name in ('MacOS/libadded.dylib', 'MacOS/Game', '_CodeSignature/CodeResources'):
+                    del found['0/Contents/' + name], expected['0/Contents/' + name]
+            same(f'{form}, the {turn} update', found, expected)
+            age(app)
+        if (said := shop.run(app / 'Contents/MacOS/Game')) != SHELL_EXPECTED:
+            raise SystemExit(f'the updated app says\n{said}')
+        if form == 'patched':
+            restore(shop, app)
+            for source, name in ((game, 'MacOS/Game'), (helper, 'MacOS/Second'), (helper, 'Resources/bin/fourth')):
+                if (app / 'Contents' / name).read_bytes() != source.read_bytes():
+                    raise SystemExit(f'{name} is another one after an update and a restore')
+
+    # in a framework that has lost its links, too
+    def shaped(shape):
+        def fill(name):
+            (work / shape / name).mkdir(parents=True)
+            contents = samples.app(work / shape / name, 'Shaped', samples.waiter.read_bytes())
+            framework(samples.library, contents / 'Frameworks/Framework.framework', shape)
+            return contents.parent
+
+        def replace(app):
+            folder = app / 'Contents/Frameworks/Framework.framework'
+            for place in ('', 'Versions/A', 'Versions/4', 'Versions/Current'):
+                if (folder / place / 'Framework').exists():
+                    shutil.copyfile(library, folder / place / 'Framework')
+
+        app, right = fill('app'), fill('right')
+        original = tree(app)
+        old.run('--patch', app)
+        restore(shop, app)
+        same(f'a restore without a change, {shape}', tree(app), original)
+        old.run('--patch', app)
+        replace(app)
+        replace(right)
+        shop.run(TOOL, '--patch', right)
+        update(shop, app)
+        same(f'an update, {shape}', tree(app), tree(right))
+        restore(shop, app)
+        shop.run(TOOL, '--patch', app)
+        found, expected = tree(app), tree(right)
+        for name in [name for name in found if name.endswith(('/Framework', '/CodeResources', 'Contents/MacOS/Game'))]:  # signed twice
+            del found[name], expected[name]
+        same(f'an update, a restore and another patch, {shape}', found, expected)
+        if b'_more' not in (app / 'Contents/Frameworks/Framework.framework/Framework').resolve().read_bytes():
+            raise SystemExit(f'the framework is the old one again, {shape}')
+
+    with concurrent.futures.ThreadPoolExecutor(3) as pool:
+        list(pool.map(shaped, SHAPES))
+    shutil.rmtree(work)
+    print('what Steam replaced passed')
+
+
+def check_one_at_a_time(shop):
+    """nothing takes the folder away in which another window or command makes an app, and nothing is lost without the Trash"""
+    samples, old, work = Samples(shop), Old(shop), shop.root / 'one at a time'
+    work.mkdir()
+    app = samples.helpers(work)
+    out = work / 'out/Helpers.app'
+    out.parent.mkdir()
+    old.run('--export', app, out)
+    folder = work / '.Helpers.32silicon-work'
+
+    def run(*arguments, first=()):
+        return subprocess.run([*first, TOOL, *arguments], cwd=shop.root, env=shop.env, capture_output=True, text=True, timeout=90)
+
+    def refused(what, reason, *arguments, first=()):
+        before = tree(work)
+        result = run(*arguments, first=first)
+        if not result.returncode or reason not in result.stderr:
+            raise SystemExit(f'{what}: status {result.returncode}, {result.stdout}{result.stderr}')
+        same(what, tree(work), before)
+
+    def held(*commands):
+        folder.mkdir()
+        (folder / 'half').write_text('half')
+        lock = os.open(folder, os.O_RDONLY)
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for command in commands:
+            refused(f'{command[0]} beside another one', 'already working on Helpers', *command)
+        os.close(lock)
+
+    held(['--patch', app], ['--export', app, app])
+    old.run('--patch', app)
+    if folder.exists():
+        raise SystemExit('the folder that a stopped one left is still there')
+    held(['--update', app], ['--restore', app])
+    link = shop.root / 'Helpers link.app'
+    link.symlink_to(app)
+    fresh = work.with_name('fresh')
+    fresh.mkdir()
+    right = samples.helpers(fresh)
+    shop.run(TOOL, '--patch', right)
+    for turn in range(4):
+        both = [subprocess.Popen([TOOL, '--update', item], cwd=shop.root, env=shop.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for item in (app, link)]
+        said = [(*run.communicate(timeout=90), run.returncode) for run in both]
+        for line in ''.join(text for text, _, _ in said).splitlines():
+            if line.startswith('in the Trash: '):
+                shutil.rmtree(line[len('in the Trash: '):])
+        if not any(status == 0 for _, _, status in said) or not all(status == 0 or 'already working' in reason for _, reason, status in said):
+            raise SystemExit(f'two at once say {said}')
+        same('an app that two update at once', tree(app), tree(right))
+        same('its original', tree(app.with_name('Helpers.app.bak')), tree(right.with_name('Helpers.app.bak')))
+        age(app)
+    for item in (app, out):
+        refused(f'{item} without the Trash', 'the Trash', '--update', item,
+                first=['/usr/bin/sandbox-exec', '-p', r'(version 1)(allow default)(deny file-write* (regex #"/\.Trash(es)?(/|$)"))'])
+
+    # the app that a link leads to is patched and restored, and the link stays
+    restore(shop, link)
+    original = tree(app)
+    shop.run(TOOL, '--patch', link)
+    if not link.is_symlink() or inspect(shop, app) != 'patched' or tree(app.with_name('Helpers.app.bak')) != original:
+        raise SystemExit('patching through a link went wrong')
+    restore(shop, link)
+    same('restored through a link', tree(app), original)
+    link.unlink()
+    shutil.rmtree(work)
+    shutil.rmtree(fresh)
+    print('one change at a time passed')
+
+
+def check_made_apps(shop):
+    """exported apps are found in the Applications folder and wherever they ran"""
+    app = shop.app('Found', shop.build('found', 'int main(void) { return 0; }\n')).parent
+    folder = shop.root / 'Apps folder'
+    (folder / 'Games').mkdir(parents=True)
+    home = shop.root / 'Apps home'  # the other checks ran exported apps too
+    home.mkdir()
+    before = dict(shop.env)
+    shop.env.update(S32_APPLICATIONS=str(folder), HOME=str(home), CFFIXED_USER_HOME=str(home))
+    (folder / 'Games/Other.app/Contents').mkdir(parents=True)
+    plist(folder / 'Games/Other.app/Contents/Info.plist', CFBundleIdentifier='example.s32.other')
+    for place, runs in (('Apps folder/One', 1), ('Apps folder/Games/Two', 0), ('Elsewhere/Three', 1), ('Elsewhere/Never ran', 0),
+                        ('Apps home/Documents/macOS would ask', 1)):
+        exported = shop.root / (place + '.app')
+        exported.parent.mkdir(exist_ok=True)
+        shop.run(TOOL, '--export', app, exported)
+        if runs:
+            shop.run(exported / 'Contents/MacOS' / exported.stem)
+    (shop.root / 'Apps folder/Games/Two.app/Contents/SharedSupport/32Silicon/Runtime/Version').unlink()
+    in_steam = shop.app('Linked', shop.root / 'found').parent
+    shop.run(TOOL, '--patch', in_steam)
+    (folder / 'Linked.app').symlink_to(in_steam)
+
+    def listed():
+        return sorted(tuple(line.split('\t')[:2]) for line in shop.run(TOOL, '--scan-apps').splitlines())
+
+    if listed() != [('One', 'exported'), ('Three', 'exported'), ('Two', 'exported with an older version, out of date')]:
+        raise SystemExit(f'the exported apps are {listed()}')
+    update(shop, folder / 'Games/Two.app')
+    shutil.rmtree(shop.root / 'Elsewhere')
+    if not (home / 'Documents/macOS would ask.app').exists():
+        raise SystemExit('nothing was in Documents')
+    if listed() != [('One', 'exported'), ('Two', 'exported')]:
+        raise SystemExit(f'after an update the exported apps are {listed()}')
+    shop.env = before
+    print('finding exported apps passed')
+
+
 def app_info(apps):
     """a file as in Steam's appcache/appinfo"""
     names, entries, settings = [], b'', b''
@@ -1579,7 +2280,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

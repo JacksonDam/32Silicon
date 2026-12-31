@@ -198,7 +198,7 @@ enum Diagnostics {
         if bundles.contains(where: { path.hasPrefix($0 + "/") }) { return true }
         guard let range = path.range(of: "/Contents/MacOS/", options: .backwards),
               let info = BundleInfo(URL(fileURLWithPath: String(path[..<range.lowerBound]))) else { return false }
-        return guestKeys.contains { info.plist[$0] != nil }
+        return info.isMade
     }
 
     static func listing(_ items: [DiagnosticItem]) -> String {

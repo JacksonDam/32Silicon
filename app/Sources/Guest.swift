@@ -78,11 +78,7 @@ enum Guest {
 
     static func verdict(for bundle: URL) -> Verdict {
         guard let info = BundleInfo(bundle) else { return .unreadable("This isn't an app bundle.") }
-        if let payload = macProtectPayload(in: bundle) {
-            let inner = bundle.appendingPathComponent("Contents/Resources")
-                .appendingPathComponent(payload.deletingPathExtension().lastPathComponent + ".app")
-            return .ready(.macProtect(payload: payload, inner: FileManager.default.fileExists(atPath: inner.path) ? inner : nil))
-        }
+        if let payload = macProtectPayload(in: bundle) { return .ready(.macProtect(payload: payload, inner: macProtectInner(in: bundle))) }
         if let executable = info.executableURL, isScript(executable) {
             let images = programs(in: bundle, besides: executable)
             if images.contains(where: { $0.info.isLegacyIntel && !$0.info.runsNatively }) { return .ready(.script) }
@@ -98,6 +94,11 @@ enum Guest {
         if machO.hasValveDRM { return .ready(.valveDRM) }
         if machO.hasSteamStub { return .ready(.steamStub) }
         return .ready(.plain)
+    }
+
+    static func macProtectInner(in bundle: URL) -> URL? {
+        guard let inner = macProtectPayload(in: bundle)?.deletingPathExtension().appendingPathExtension("app") else { return nil }
+        return FileManager.default.fileExists(atPath: inner.path) ? inner : nil
     }
 
     static func macProtectPayload(in bundle: URL) -> URL? {
@@ -129,6 +130,104 @@ enum Guest {
         case .script, .noStarter:
             throw ToolError("The app has no single program image.")
         }
+    }
+
+    /// Undoes a patch or an export in a copy of an app, for one whose original isn't kept beside it. Only what belongs to other
+    /// processors is gone for good.
+    static func unwrap(_ bundle: URL) throws {
+        let fileManager = FileManager.default
+        let contents = bundle.appendingPathComponent("Contents"), support = contents.appendingPathComponent("SharedSupport/32Silicon")
+        guard let info = BundleInfo(bundle) else { throw ToolError("\(bundle.lastPathComponent) can't be read.") }
+        var images = info.plist["S32GuestImages"] as? [String: String] ?? [:]
+        if let image = info.guestImage, let name = info.executableName { images[name] = image }
+        for (name, path) in images.sorted(by: { $0.key < $1.key }) {
+            let image = contents.appendingPathComponent(path)
+            if isReplaced(contents.appendingPathComponent("MacOS/\(name)")) { continue }
+            guard path.hasPrefix("SharedSupport/32Silicon/"), !path.contains(".."), !name.contains("/"), fileManager.fileExists(atPath: image.path) else {
+                throw ToolError("\(bundle.lastPathComponent) has lost its program \(name).")
+            }
+            try replace(contents.appendingPathComponent("MacOS/\(name)"), with: image)
+        }
+        if !images.isEmpty {
+            let list = contents.appendingPathComponent("_CodeSignature/CodeResources")
+            let original = support.appendingPathComponent("Original/Contents")
+            if fileManager.fileExists(atPath: original.appendingPathComponent("Info.plist").path) {
+                try replace(contents.appendingPathComponent("Info.plist"), with: original.appendingPathComponent("Info.plist"))
+                if isSealedWithRuntime(list) || !fileManager.fileExists(atPath: list.path) {
+                    try replace(list, with: original.appendingPathComponent("_CodeSignature/CodeResources"))
+                }
+            } else {
+                var plist = info.plist.filter { !$0.key.hasPrefix("S32") }
+                if info.plist["S32Treatment"] != nil, plist["LSMinimumSystemVersion"] as? String == "10.15" {
+                    plist["LSMinimumSystemVersion"] = info.plist["S32MinimumSystemVersion"]
+                }
+                try BundleInfo.write(plist, to: bundle)
+                if isSealedWithRuntime(list) { try fileManager.removeItem(at: list.deletingLastPathComponent()) }
+            }
+        }
+        let root = support.appendingPathComponent("Root")
+        for name in (try? fileManager.contentsOfDirectory(atPath: root.path)) ?? [] {
+            try replace(bundle.appendingPathComponent(name), with: root.appendingPathComponent(name))
+        }
+        if fileManager.fileExists(atPath: support.path) {
+            try fileManager.removeItem(at: support)
+            let shared = support.deletingLastPathComponent()
+            if (try fileManager.contentsOfDirectory(atPath: shared.path)).isEmpty { try fileManager.removeItem(at: shared) }
+        }
+        try unwrapHelpers(under: contents)
+        let deep = contents.appendingPathComponent("Resources/Resources")
+        if let inner = macProtectInner(in: bundle), fileManager.fileExists(atPath: deep.path) {
+            // Version 0.4 and older put what the inner app has there, one folder too deep. What the game changed since stays.
+            let program = info.executableURL.flatMap { try? fileManager.attributesOfItem(atPath: $0.path) }
+            let right = inner.appendingPathComponent("Contents/Resources")
+            try Shell.merge(right, into: deep.deletingLastPathComponent(), keepingNewerThan: program?[.modificationDate] as? Date ?? .distantPast)
+            if fileManager.contentsEqual(atPath: deep.path, andPath: right.path) { try fileManager.removeItem(at: deep) }
+        }
+    }
+
+    /// Whether Steam put a 32-bit program there since, in place of the runtime.
+    private static func isReplaced(_ program: URL) -> Bool { MachOFile.build(of: program) != nil }
+
+    /// The 32-bit program that was moved aside when the runtime took its place.
+    static func image(behind program: URL) -> URL? {
+        let folder = program.deletingLastPathComponent(), name = program.lastPathComponent
+        var places = [folder.appendingPathComponent("32Silicon")]
+        if folder.lastPathComponent == "MacOS" {
+            let support = folder.deletingLastPathComponent().appendingPathComponent("SharedSupport/32Silicon")
+            places += [support.appendingPathComponent("Images"), support]
+        }
+        return places.map { $0.appendingPathComponent(name) }.first { FileManager.default.fileExists(atPath: $0.path) }
+    }
+
+    /// Whether a list of signed files is from signing an app with the runtime in it, not the one that the app's maker gave it.
+    static func isSealedWithRuntime(_ list: URL) -> Bool {
+        (try? String(contentsOf: list, encoding: .utf8))?.contains("SharedSupport/32Silicon/") == true
+    }
+
+    private static func unwrapHelpers(under directory: URL) throws {
+        let fileManager = FileManager.default
+        for name in try fileManager.contentsOfDirectory(atPath: directory.path).sorted() {
+            let item = directory.appendingPathComponent(name)
+            guard let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  values.isDirectory == true, values.isSymbolicLink != true else { continue }
+            if name == "32Silicon", fileManager.fileExists(atPath: item.appendingPathComponent("Runtime").path) {
+                for program in try fileManager.contentsOfDirectory(atPath: item.path) where MachOFile.isMachO(item.appendingPathComponent(program)) && !isReplaced(directory.appendingPathComponent(program)) {
+                    try replace(directory.appendingPathComponent(program), with: item.appendingPathComponent(program))
+                }
+                try fileManager.removeItem(at: item)
+            } else if name.hasSuffix(".app"), BundleInfo(item) != nil {
+                try unwrap(item)
+            } else {
+                try unwrapHelpers(under: item)
+            }
+        }
+    }
+
+    private static func replace(_ target: URL, with item: URL) throws {
+        let fileManager = FileManager.default
+        try fileManager.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
+        try fileManager.moveItem(at: item, to: target)
     }
 
     /// The program beside what it was signed with, before Info.plist changes: some games ask macOS whether they are still as their maker signed them.
@@ -361,12 +460,13 @@ enum Guest {
         return found
     }
 
-    static func mergeMacProtectInner(_ inner: URL?, into staged: URL) throws {
-        guard let inner = inner else { return }
+    /// In a MacProtect app the game's files are in an app inside it, and its program looks for them in the outer one.
+    static func mergeMacProtectInner(in staged: URL) throws {
+        guard let inner = macProtectInner(in: staged) else { return }
         let fileManager = FileManager.default
         let innerResources = inner.appendingPathComponent("Contents/Resources")
         if fileManager.fileExists(atPath: innerResources.path) {
-            try Shell.copy(innerResources, to: staged.appendingPathComponent("Contents/Resources"))
+            try Shell.merge(innerResources, into: staged.appendingPathComponent("Contents/Resources"))
         }
         let innerMacOS = inner.appendingPathComponent("Contents/MacOS")
         let mainName = BundleInfo(inner)?.executableName

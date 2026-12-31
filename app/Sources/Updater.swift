@@ -1,0 +1,168 @@
+import CoreServices
+import Foundation
+
+/// Gives what an older version of 32Silicon patched or exported the runtime of this one, and everything else that patching or
+/// exporting it afresh would. The new one is made beside the old one, which stays as it is until they change places.
+enum Updater {
+    /// Returns where in the Trash the replaced app is.
+    @discardableResult
+    static func update(_ game: SteamGame, progress: (String) -> Void) throws -> URL? {
+        try Runtime.check()
+        guard try isOlder(game.now()) else { return nil }
+        let work = try WorkFolder(beside: game.place)
+        defer { work.remove() }
+        let game = game.now()
+        guard try isOlder(game) else { return nil }
+        try SteamPatcher.ensureNotRunning(game)
+        if game.isExecutable {
+            try updateExecutable(game, in: work, progress: progress)
+            return nil
+        }
+        let fresh = work.item(game.app.lastPathComponent)
+        let environment = BundleInfo(game.app)?.plist["S32Environment"]
+        if game.state == .exported {
+            try export(game, to: fresh, in: work, environment: environment, progress: progress)
+        } else {
+            try patch(game, to: fresh, environment: environment, progress: progress)
+        }
+        progress("Installing…")
+        try SteamPatcher.ensureNotRunning(game)
+        try Shell.exchange(fresh, game.app)
+        var trashed: NSURL?
+        do {
+            try FileManager.default.trashItem(at: fresh, resultingItemURL: &trashed)
+        } catch {
+            try Shell.exchange(fresh, game.app)
+            throw ToolError("Nothing was changed, because the app that the new one replaces can't go to the Trash: \(error.localizedDescription)")
+        }
+        if game.state == .exported {
+            LSRegisterURL(game.app as CFURL, true)
+        } else {
+            try? SteamLaunchSettings.addMissingFolders(for: game.app)
+        }
+        return trashed as URL?
+    }
+
+    private static func isOlder(_ game: SteamGame) throws -> Bool {
+        if case .newer(let version) = game.origin {
+            throw ToolError("\(game.title) was made with 32Silicon \(version). Get that version to change it.")
+        }
+        return game.canUpdate
+    }
+
+    private static func patch(_ game: SteamGame, to fresh: URL, environment: Any?, progress: (String) -> Void) throws {
+        do {
+            try SteamLanguageFiles.addMissing(for: game, progress: progress)
+        } catch {
+            progress(error.localizedDescription)
+        }
+        progress("Copying the game…")
+        if game.hasBackup {
+            try Shell.copy(game.backup, to: fresh)
+            if case .ready = Guest.verdict(for: fresh) {
+                progress("Keeping what the game saved…")
+                try Guest.mergeMacProtectInner(in: fresh)
+                try AddedFiles(in: game.app, madeFrom: game.backup).copy(to: fresh, failing: "Nothing was changed")
+                return try SteamPatcher.prepare(fresh, environment: environment, progress: progress)
+            }
+            try FileManager.default.removeItem(at: fresh)
+        }
+        try Shell.copy(game.app, to: fresh)
+        try Guest.unwrap(fresh)
+        try SteamPatcher.prepare(fresh, environment: environment, progress: progress)
+    }
+
+    private static func export(_ game: SteamGame, to fresh: URL, in work: WorkFolder, environment: Any?, progress: (String) -> Void) throws {
+        let folder = "SharedSupport/32Silicon/Guest/"
+        guard let info = BundleInfo(game.app), let launcher = info.executableName, let guest = info.guestApp,
+              guest.hasPrefix(folder), case let name = String(guest.dropFirst(folder.count)), !name.contains("/") else {
+            throw ToolError("\(game.title) can't be read.")
+        }
+        progress("Copying \(game.title)…")
+        let original = work.item("Original")
+        try Shell.copy(game.app.appendingPathComponent("Contents/" + folder), to: original)
+        let main = original.appendingPathComponent(name)
+        try Guest.unwrap(main)
+        let beside = try FileManager.default.contentsOfDirectory(atPath: original.path).filter { $0 != name }.sorted()
+        try Exporter.build(GuestPackage(main: main), at: fresh, named: launcher, companions: beside, isMerged: true,
+                           environment: environment, progress: progress)
+    }
+
+    /// Restores and patches copies of the program and of what lies beside it, then lets those that differ change places.
+    private static func updateExecutable(_ game: SteamGame, in work: WorkFolder, progress: (String) -> Void) throws {
+        let fileManager = FileManager.default
+        let folder = game.app.deletingLastPathComponent()
+        let support = folder.appendingPathComponent("32Silicon")
+        let names = { (directory: URL) in (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? [] }
+        let exists = { (item: URL) in fileManager.fileExists(atPath: item.path) }
+        let touched = Set([game.app.lastPathComponent, "32Silicon"] + names(support) + names(folder).filter { $0.hasSuffix(".sh") })
+            .subtracting(["Runtime", ".DS_Store"])
+        for name in touched where exists(folder.appendingPathComponent(name)) {
+            try Shell.copy(folder.appendingPathComponent(name), to: work.item(name))
+        }
+        let copy = work.item(game.app.lastPathComponent)
+        let addsStarter = fileManager.contentsEqual(atPath: SteamLibrary.guestImage(for: copy).path,
+                                                    andPath: work.item("32Silicon/Runtime/source-start").path)
+        try SteamPatcher.restore(SteamGame(app: copy, title: game.title, state: .patched), progress: progress)
+        let state = addsStarter ? .ready(.noStarter) : SteamLibrary.classify(copy)
+        let original = SteamGame(app: copy, title: game.title, state: state)
+        guard case .ready = state else { throw ToolError("\(game.title) can't be patched: \(original.status).") }
+        try SteamPatcher.patchExecutable(original, progress: progress)
+
+        try SteamPatcher.ensureNotRunning(game)
+        var undo: [() throws -> Void] = []
+        do {
+            for name in touched.union(names(work.url)).sorted() {
+                let new = work.item(name), old = folder.appendingPathComponent(name)
+                switch (exists(new), exists(old)) {
+                case (true, true):
+                    if fileManager.contentsEqual(atPath: new.path, andPath: old.path) { continue }
+                    try Shell.exchange(new, old)
+                    undo.append { try Shell.exchange(new, old) }
+                case (true, false):
+                    try fileManager.moveItem(at: new, to: old)
+                    undo.append { try fileManager.moveItem(at: old, to: new) }
+                case (false, true):
+                    try fileManager.moveItem(at: old, to: new)
+                    undo.append { try fileManager.moveItem(at: new, to: old) }
+                case (false, false): break
+                }
+            }
+        } catch {
+            for step in undo.reversed() { try? step() }
+            throw error
+        }
+    }
+}
+
+/// Exported apps, and apps patched outside a Steam library, in the Applications folders or wherever they last ran.
+enum MadeApps {
+    private static let override = ProcessInfo.processInfo.environment["S32_APPLICATIONS"].map { URL(fileURLWithPath: $0) }
+    private static var folders: [URL] {
+        if let override = override { return [override] }
+        return [URL(fileURLWithPath: "/Applications"), FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications")]
+    }
+
+    static func scan() -> [SteamGame] {
+        var seen = Set<String>()
+        return (folders.flatMap { SteamLibrary.apps(in: $0, depth: 0) } + started()).compactMap { app in
+            let path = Shell.realPath(app)
+            guard !path.contains("/steamapps/common/"), seen.insert(path).inserted, let info = BundleInfo(app), info.isMade else { return nil }
+            return SteamGame(app: app, title: info.fileName, state: SteamLibrary.classify(app))
+        }
+    }
+
+    /// The runtime leaves a link to each exported app that it starts. macOS would ask whether 32Silicon may look at other disks
+    /// and into some folders, so apps there are only updated when they are dropped on the window.
+    private static func started() -> [URL] {
+        let fileManager = FileManager.default
+        let links = Settings.store.deletingLastPathComponent().appendingPathComponent("Apps")
+        let home = fileManager.homeDirectoryForCurrentUser.path
+        let asking = (override == nil ? ["/Volumes/"] : []) + ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map { "\(home)/\($0)/" }
+        return ((try? fileManager.contentsOfDirectory(atPath: links.path)) ?? []).sorted().compactMap { name in
+            guard let path = try? fileManager.destinationOfSymbolicLink(atPath: links.appendingPathComponent(name).path),
+                  let inside = path.range(of: "/Contents/SharedSupport/32Silicon/Guest"), !asking.contains(where: path.hasPrefix) else { return nil }
+            return URL(fileURLWithPath: String(path[..<inside.lowerBound]))
+        }
+    }
+}

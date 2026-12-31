@@ -54,11 +54,66 @@ enum Shell {
         return ProcessResult(status: process.terminationStatus, output: text)
     }
 
+    static func realPath(_ url: URL) -> String {
+        guard let path = realpath(url.path, nil) else { return url.standardizedFileURL.path }
+        defer { free(path) }
+        return String(cString: path)
+    }
+
+    /// The files of all programs that run now. A program can call itself anything, so `ps` doesn't do.
+    static func runningPrograms() -> [String] {
+        var processes = [pid_t](repeating: 0, count: Int(proc_listallpids(nil, 0)) + 200)
+        let count = proc_listallpids(&processes, Int32(processes.count * MemoryLayout<pid_t>.size))
+        var path = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        return processes.prefix(max(0, Int(count))).compactMap { process in
+            proc_pidpath(process, &path, UInt32(path.count)) > 0 ? String(cString: path) : nil
+        }
+    }
+
     static func copy(_ source: URL, to destination: URL) throws {
         if run("/bin/cp", ["-Rpc", source.path, destination.path]).succeeded { return }
         try? FileManager.default.removeItem(at: destination)
         let result = run("/usr/bin/ditto", [source.path, destination.path])
         guard result.succeeded else { throw ToolError("Could not copy \(source.lastPathComponent): \(result.output)") }
+    }
+
+    /// Adds what a folder holds to another one, in place of what has the same name there and isn't newer than `date`.
+    static func merge(_ source: URL, into destination: URL, keepingNewerThan date: Date = .distantFuture) throws {
+        let fileManager = FileManager.default
+        for name in try fileManager.contentsOfDirectory(atPath: source.path) {
+            let item = source.appendingPathComponent(name), target = destination.appendingPathComponent(name)
+            let kind = { (url: URL) in try? fileManager.attributesOfItem(atPath: url.path) }
+            if let there = kind(target) {
+                if there[.type] as? FileAttributeType == .typeDirectory, kind(item)?[.type] as? FileAttributeType == .typeDirectory {
+                    try merge(item, into: target, keepingNewerThan: date)
+                    continue
+                }
+                if let changed = there[.modificationDate] as? Date, changed > date { continue }
+                try fileManager.removeItem(at: target)
+            }
+            do {
+                try fileManager.copyItem(at: item, to: target)
+            } catch {
+                throw ToolError("Could not copy \(name): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Lets two items beside each other change places, in one step where the disk's format has one.
+    static func exchange(_ new: URL, _ old: URL) throws {
+        if renamex_np(new.path, old.path, UInt32(RENAME_SWAP)) == 0 { return }
+        let reason = errno
+        guard reason == ENOTSUP || reason == EINVAL else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(reason)) }
+        let fileManager = FileManager.default
+        let aside = new.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
+        try fileManager.moveItem(at: old, to: aside)
+        do {
+            try fileManager.moveItem(at: new, to: old)
+        } catch {
+            try? fileManager.moveItem(at: aside, to: old)
+            throw error
+        }
+        try? fileManager.moveItem(at: aside, to: new)
     }
 
     static func sign(_ bundle: URL) throws {
@@ -137,7 +192,7 @@ enum Shell {
     }
 
     /// Puts back the links that a framework loses when it is copied by something that doesn't keep them.
-    private static func repairFramework(_ framework: URL) {
+    static func repairFramework(_ framework: URL) {
         let fileManager = FileManager.default
         let versions = framework.appendingPathComponent("Versions")
         let current = versions.appendingPathComponent("Current")
@@ -194,6 +249,59 @@ enum Shell {
     }
 }
 
+/// A hidden folder beside an app, on the same disk, where its next version is made. Nothing else changes until that is complete.
+/// Whoever has it is the only one that changes the app, also among other windows and commands.
+final class WorkFolder {
+    let url: URL
+    private let lock: Int32
+
+    init(beside item: URL) throws {
+        let parent = item.deletingLastPathComponent(), name = item.deletingPathExtension().lastPathComponent
+        url = parent.appendingPathComponent(".\(name).32silicon-work")
+        do {
+            lock = try WorkFolder.take(url)
+        } catch let error as POSIXError {
+            throw ToolError("Nothing was changed, because 32Silicon " + (error.code == .EWOULDBLOCK
+                ? "is already working on \(name)." : "can't write to \(parent.path): \(String(cString: strerror(error.code.rawValue)))"))
+        }
+        // left by one that was stopped
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: url.path)) ?? [] { remove(self.item(name)) }
+    }
+
+    private static func take(_ url: URL) throws -> Int32 {
+        let failure = { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var turns = 0
+        while true {
+            turns += 1
+            if mkdir(url.path, 0o755) != 0, errno != EEXIST { throw failure() }
+            let folder = open(url.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            if folder < 0, errno == ENOENT, turns < 100 { continue }
+            if folder < 0 { throw failure() }
+            if flock(folder, LOCK_EX | LOCK_NB) != 0, errno == EWOULDBLOCK {
+                close(folder)
+                throw POSIXError(.EWOULDBLOCK)
+            }
+            // the one that had it before may have removed it since
+            var mine = stat(), there = stat()
+            if fstat(folder, &mine) != 0 || stat(url.path, &there) == 0 && mine.st_ino == there.st_ino || turns == 100 { return folder }
+            close(folder)
+        }
+    }
+
+    func item(_ name: String) -> URL { url.appendingPathComponent(name) }
+
+    func remove() {
+        remove(url)
+        close(lock)
+    }
+
+    private func remove(_ url: URL) {
+        if (try? FileManager.default.removeItem(at: url)) != nil { return }
+        Shell.run("/bin/chmod", ["-R", "u+rwX", url.path])
+        try? FileManager.default.removeItem(at: url)
+    }
+}
+
 struct BundleInfo {
     let url: URL
     let plist: [String: Any]
@@ -225,6 +333,9 @@ struct BundleInfo {
     var executableURL: URL? {
         executableName.map { url.appendingPathComponent("Contents/MacOS/\($0)") }
     }
+    /// Whether 32Silicon patched or exported it.
+    var isMade: Bool { plist.keys.contains(where: Diagnostics.guestKeys.contains) }
+    var isMacProtect: Bool { plist["S32Treatment"] as? String == "macprotect" }
     var guestImage: String? { plist["S32GuestImage"] as? String }
     var guestApp: String? { plist["S32GuestApp"] as? String }
 
@@ -261,6 +372,8 @@ enum Runtime {
 
     static var executable: URL { directory.appendingPathComponent("32silicon") }
     static var guestLibraries: URL { directory.appendingPathComponent("i386") }
+    static let stampName = "Version"
+    static let stamp = try? String(contentsOf: guestLibraries.appendingPathComponent(stampName), encoding: .utf8)
     static var sourceStarter: URL { guestLibraries.appendingPathComponent("source-start") }
 
     static func check() throws {
