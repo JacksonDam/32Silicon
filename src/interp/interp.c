@@ -1015,9 +1015,16 @@ static void put_flags(struct icpu *c, uint32_t v)
     c->lf_op = LF_NONE;
 }
 
+/* Compilers read only the byte that holds TF, and a fault there names the wrong address. */
+static int trap_flag_at(uint32_t a)
+{
+    volatile uint16_t flags = mr16(a);
+    return flags & F_TF;
+}
+
 static void step_check(struct icpu *c, uint32_t flags)
 {
-    if ((mr16(flags) & F_TF) && c->thread && !c->stepping) interp_raise(c, EXC_STEP, 0);
+    if (trap_flag_at(flags) && c->thread && !c->stepping) interp_raise(c, EXC_STEP, 0);
 }
 
 static void exec(struct icpu *c, const struct insn *i)
@@ -4240,8 +4247,8 @@ static void step(struct ithread *t)
     uint32_t flag = F_TF;
     c->insn_eip = c->eip;
     if (interp_decode(c->eip, &in) <= 0) in.op = 0;
-    if (in.op == 0x9d) flag = mr16(c->r[R_ESP]) & F_TF;
-    if (in.op == 0xcf) flag = mr16(c->r[R_ESP] + (in.pfx & PFX_66 ? 4 : 8)) & F_TF;
+    if (in.op == 0x9d) flag = trap_flag_at(c->r[R_ESP]);
+    if (in.op == 0xcf) flag = trap_flag_at(c->r[R_ESP] + (in.pfx & PFX_66 ? 4 : 8));
     exec_at(c, c->eip);
     if (in.op == 0x9c) mw16(c->r[R_ESP], mr16(c->r[R_ESP]) | F_TF);
     if (c->eip >= STUB_BASE) return;

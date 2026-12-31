@@ -373,7 +373,7 @@ final class SteamModel: ObservableObject {
         guard !queue.isEmpty, busy == nil else { return }
         round = Round(total: queue.count)
         updated = 0
-        run(queue, result: "Updated") { try Updater.update($0, progress: $1) }
+        run(queue, result: "Updated") { try Updater.update($0, progress: $1).remark }
     }
 
     func restoreAll() {
@@ -389,11 +389,16 @@ final class SteamModel: ObservableObject {
         alert.addButton(withTitle: "Restore All")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        run(queue, result: "Original restored") { try SteamPatcher.restore($0, progress: $1) }
+        run(queue, result: "Original restored", putBack)
+    }
+
+    private func putBack(_ game: SteamGame, progress: @escaping (String) -> Void) throws -> String? {
+        try SteamPatcher.restore(game, progress: progress)
+        return nil
     }
 
     private func run(_ queue: [SteamGame], result: String,
-                     _ work: @escaping (SteamGame, @escaping (String) -> Void) throws -> Void) {
+                     _ work: @escaping (SteamGame, @escaping (String) -> Void) throws -> String?) {
         guard let game = queue.first else {
             busy = nil
             round = nil
@@ -411,16 +416,16 @@ final class SteamModel: ObservableObject {
         failures[game.id] = nil
         notes[game.id] = "Starting…"
         DispatchQueue.global(qos: .userInitiated).async {
-            var failure: String?
+            var failure: String?, remark: String?
             do {
-                try work(game) { message in
+                remark = try work(game) { message in
                     DispatchQueue.main.async { self.notes[game.id] = message }
                 }
             } catch {
                 failure = error.localizedDescription
             }
             DispatchQueue.main.async {
-                self.notes[game.id] = failure == nil ? result : nil
+                self.notes[game.id] = failure == nil ? remark.map { "\(result). \($0)" } ?? result : nil
                 self.failures[game.id] = failure
                 if self.round != nil {
                     self.round?.done += 1
@@ -443,7 +448,7 @@ final class SteamModel: ObservableObject {
         alert.addButton(withTitle: "Restore")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
-        run([game], result: "Original restored") { try SteamPatcher.restore($0, progress: $1) }
+        run([game], result: "Original restored", putBack)
     }
 
     func reveal(_ game: SteamGame) {

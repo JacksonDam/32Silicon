@@ -391,21 +391,35 @@ static void log_previous(void)
     free(whole);
 }
 
+static void runtime_version(char *out, size_t size)
+{
+    char path[PATH_MAX];
+    if (!r.bundle[0] || snprintf(path, sizeof(path), "%s/Contents/SharedSupport/32Silicon/Runtime/Version", r.bundle) >= (int)sizeof(path)) return;
+    FILE *f = fopen(path, "r");
+    if (!f) return;
+    if (!fgets(out, (int)size, f)) out[0] = '\0';
+    fclose(f);
+    out[strcspn(out, "\r\n")] = '\0';
+}
+
 static void log_start(void)
 {
-    char line[1200], system[32] = "", date[32] = "";
+    char line[1400], system[32] = "", model[64] = "", date[32] = "", ours[64] = "";
     size_t size = sizeof(system);
     time_t when = time(NULL);
     struct tm local;
     const char *name = strrchr(r.program, '/');
     name = name ? name + 1 : r.program;
     sysctlbyname("kern.osproductversion", system, &size, NULL, 0);
+    size = sizeof(model);
+    sysctlbyname("hw.model", model, &size, NULL, 0);
     if (localtime_r(&when, &local)) strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", &local);
     if (r.helper[0]) {
         snprintf(line, sizeof(line), "32silicon: %s: helper %s started\n", date, r.helper);
     } else {
-        snprintf(line, sizeof(line), "32silicon: %s: started %s%s%s on macOS %s\n", date, r.identifier[0] ? r.identifier : name,
-                 r.version[0] ? " " : "", r.version, system);
+        runtime_version(ours, sizeof(ours));
+        snprintf(line, sizeof(line), "32silicon: %s: started %s%s%s on macOS %s%s%s%s%s\n", date, r.identifier[0] ? r.identifier : name,
+                 r.version[0] ? " " : "", r.version, system, model[0] ? ", " : "", model, ours[0] ? ", with 32Silicon " : "", ours);
     }
     log_line(line);
 }
