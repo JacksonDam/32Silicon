@@ -8,7 +8,7 @@ https://github.com/user-attachments/assets/60123841-60ab-4ec4-a121-61405b6508ca
 
 </td><td width="50%" valign="top">
 
-https://github.com/user-attachments/assets/121be7f8-c2bb-42a1-93a8-7e384b772020
+https://github.com/user-attachments/assets/48f2bf1e-6b5d-4edc-9bb0-d7d4d61653d2
 
 **Gameplay demo**
 
