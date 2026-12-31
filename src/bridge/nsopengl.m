@@ -708,8 +708,9 @@ void s32_window_give_device(NSWindow *window)
 static void leave_current(NSView *view)
 {
     if (![view isKindOfClass:[NSOpenGLView class]]) return;
-    NSOpenGLContext *context = [(NSOpenGLView *)view openGLContext], *current = [NSOpenGLContext currentContext];
-    if (!context || current == context || (current && s32_cgl_is_fullscreen([current CGLContextObj]))) return;
+    NSOpenGLContext *context = [(NSOpenGLView *)view openGLContext];
+    CGLContextObj current = CGLGetCurrentContext();
+    if (!context || current == [context CGLContextObj] || s32_cgl_is_fullscreen(current)) return;
     [context makeCurrentContext];
 }
 
@@ -843,6 +844,7 @@ static void replacement_layer_display(CALayer *self, SEL _cmd)
         original_layer_display(self, _cmd);
         return;
     }
+    CGLContextObj before = CGLGetCurrentContext();
     int outer = displaying;
     if (outer < 8) displayed[outer] = view;
     displaying = outer + 1;
@@ -853,6 +855,8 @@ static void replacement_layer_display(CALayer *self, SEL _cmd)
     }
     if ([view isHiddenOrHasHiddenAncestor]) return;
     if (!objc_getAssociatedObject(view, &drawn)) objc_setAssociatedObject(view, &drawn, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    /* AppKit knows only the context that was current through NSOpenGLContext, not one of CGL or AGL. */
+    if (before != CGLGetCurrentContext() && s32_cgl_is_fullscreen(before)) s32_cgl_make_current(s32_cgl_from_host(before));
     leave_current(view);
 }
 

@@ -1,0 +1,3 @@
+NSOpenGL: current the full screen context, a pixel outside the window's size 0 255 0
+CGL: current the full screen context, a pixel outside the window's size 0 255 0
+AGL: current the full screen context, a pixel outside the window's size 0 255 0
