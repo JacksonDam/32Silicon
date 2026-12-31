@@ -14,6 +14,7 @@
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
 #include <mach/mach_time.h>
+#include <math.h>
 #include <stdio.h>
 #include <unistd.h>
 
@@ -53,16 +54,16 @@ static void flush_busy(void)
 
 static void measure(const char *what, void (*flush)(void))
 {
-    double took = 1;
-    for (int again = 0; again < 6 && took > 0.7; ++again) { /* the Mac may have other things to do */
+    double took = 0;
+    for (int again = 0; again < 8 && fabs(took - 0.4) > 0.008; ++again) { /* the Mac may have other things to do */
         double from = 0;
-        for (int k = 0; k <= FRAMES; ++k) {
+        for (int k = -5; k <= FRAMES; ++k) {
             flush();
             if (!k) from = now();
         }
         took = now() - from;
     }
-    printf("%s: %s\n", what, took < 0.36 ? "more than 100 a second" : took < 0.7 ? "100 a second" : "fewer");
+    printf("%s: %s\n", what, took < 0.392 ? "more than 100 a second" : took <= 0.408 ? "100 a second" : "fewer");
 }
 
 static NSOpenGLContext *in_window(NSOpenGLPixelFormat *format)
