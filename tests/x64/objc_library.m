@@ -1,5 +1,7 @@
 // link: -fno-objc-arc -framework AppKit -Wl,-U,_OBJC_CLASS_$_NSClassOfNoSystem -Wl,-U,_OBJC_METACLASS_$_NSClassOfNoSystem
 // library: shapes.m
+// also: -mmacosx-version-min=10.9
+// also: -mmacosx-version-min=14.0
 // Classes of the program and of its library, and classes that the system does not have.
 #import "shapes.h"
 #import <objc/runtime.h>

@@ -1,5 +1,5 @@
 // link: -fno-objc-arc -framework AppKit
-// sdk: 10.6
+// also: SDK10.6 -mmacosx-version-min=10.6 -Xclang -fobjc-dispatch-method=non-legacy
 // Class data and calls as compilers of 2009 wrote them.
 #import <Cocoa/Cocoa.h>
 #import <objc/runtime.h>

@@ -6,7 +6,8 @@ build/arm64/x64silicon; what they print and their exit status must be the same.
 
 Lines at the top of a test: "// link: -framework CoreGraphics" adds to the command, "// library: part.c" builds
 tests/x64/part.c as libpart.dylib beside the program, "// expected: file" compares with tests/x64/NAME.expected
-instead of Rosetta's answer (for what Rosetta itself does in another way), "// arguments: a b".
+instead of Rosetta's answer (for what Rosetta itself does in another way), "// arguments: a b", "// also: flags" builds
+and compares it once more with these flags (SDK10.6 among them: with that SDK, from $S32_SDK_10_6, if there is one).
 """
 import argparse
 import glob
@@ -44,19 +45,19 @@ def build(path, output, more):
         sys.exit('%s\n%s' % (' '.join(command), done.stderr))
 
 
-def prepare(path):
+def prepare(path, number, also):
     name = os.path.splitext(os.path.basename(path))[0]
-    folder = os.path.join(OUT, name)
+    folder = os.path.join(OUT, name + (str(number) if number else ''))
     program = os.path.join(folder, name)
     how = settings(path)
     os.makedirs(folder, exist_ok=True)
-    more = ' '.join(how.get('link', [])).split()
+    more = ' '.join(how.get('link', [])).split() + also
     parts = [os.path.join(SOURCE, p) for p in ' '.join(how.get('library', [])).split()]
     if newer(program, [path] + parts):
         for part in parts:
             leaf = 'lib%s.dylib' % os.path.splitext(os.path.basename(part))[0]
             library = os.path.join(folder, leaf)
-            build(part, library, ['-dynamiclib', '-install_name', '@rpath/' + leaf])
+            build(part, library, ['-dynamiclib', '-install_name', '@rpath/' + leaf] + also + [f for f in more if f == '-fno-objc-arc'])
             more += [library]
         build(path, program, more + ['-Wl,-rpath,@executable_path'])
     return name, folder, program, how
@@ -83,8 +84,15 @@ def main():
     libraries = {os.path.join(SOURCE, l) for p in paths for l in ' '.join(settings(p).get('library', [])).split()}
     paths = [p for p in paths if p not in libraries and (not options.names or any(n in os.path.basename(p) for n in options.names))]
     failed = []
+    old = os.environ.get('S32_SDK_10_6', '')
+    runs = []
     for path in paths:
-        name, folder, program, how = prepare(path)
+        runs.append((path, 0, []))
+        for number, also in enumerate(settings(path).get('also', []), 2):
+            if 'SDK10.6' not in also or os.path.isdir(old):
+                runs.append((path, number, [w for f in also.split() for w in (['-isysroot', old] if f == 'SDK10.6' else [f])]))
+    for path, number, also in runs:
+        name, folder, program, how = prepare(path, number, also)
         arguments = ' '.join(how.get('arguments', [])).split()
         expected = os.path.join(SOURCE, name + '.expected')
         if os.path.exists(expected):
@@ -94,10 +102,10 @@ def main():
             want = run([program] + arguments, folder, options.limit)
         got = run([options.runtime, program] + arguments, folder, options.limit)
         same = got[:2] == want[:2]
-        print('%-20s %s%s' % (name, 'ok' if same else 'FAILED', '  %.2f s, Rosetta %.2f s' % (got[3], want[3]) if options.time and len(want) > 3 else ''))
+        print('%-20s %s%s' % (name + (' %d' % number if number else ''), 'ok' if same else 'FAILED', '  %.2f s, Rosetta %.2f s' % (got[3], want[3]) if options.time and len(want) > 3 else ''))
         if same:
             continue
-        failed.append(name)
+        failed.append((name, number))
         if got[1] != want[1]:
             print('  status %s, not %s' % (got[1], want[1]))
         a, b = want[0].decode('utf-8', 'replace').split('\n'), got[0].decode('utf-8', 'replace').split('\n')
@@ -109,7 +117,7 @@ def main():
                 shown += 1
         if got[2]:
             print('  ' + got[2].decode('utf-8', 'replace')[:3000].replace('\n', '\n  '))
-    print('%d of %d' % (len(paths) - len(failed), len(paths)))
+    print('%d of %d' % (len(runs) - len(failed), len(runs)))
     return 1 if failed else 0
 
 

@@ -1,6 +1,9 @@
 // link: -fno-objc-arc -framework AppKit
+// also: -mmacosx-version-min=14.0
 // A window that is never shown, with a button and a text field, and a running application.
 #import <Cocoa/Cocoa.h>
+
+static int arrived;
 
 @interface Canvas : NSView {
     int drawn;
@@ -92,6 +95,7 @@
 
 - (void)tick:(NSTimer *)t
 {
+    if (ticks == 5 && !arrived) return;
     switch (++ticks) {
     case 1:
         [button performClick:nil];
@@ -142,7 +146,10 @@
 @implementation Application
 - (void)sendEvent:(NSEvent *)e
 {
-    if ([e type] == NSEventTypeApplicationDefined && [e subtype] == 7) printf("event %ld %ld\n", (long)[e data1], (long)[e data2]);
+    if ([e type] == NSEventTypeApplicationDefined && [e subtype] == 7) {
+        printf("event %ld %ld\n", (long)[e data1], (long)[e data2]);
+        arrived = 1;
+    }
     [super sendEvent:e];
 }
 @end

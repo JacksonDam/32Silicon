@@ -1,4 +1,5 @@
 // link: -framework Foundation
+// also: -mmacosx-version-min=14.0
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 

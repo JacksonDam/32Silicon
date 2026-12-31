@@ -1,4 +1,7 @@
 // link: -fno-objc-arc -framework Foundation
+// also: -mmacosx-version-min=10.9
+// also: -mmacosx-version-min=10.9 -Xclang -fobjc-dispatch-method=non-legacy
+// also: -mmacosx-version-min=14.0
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 

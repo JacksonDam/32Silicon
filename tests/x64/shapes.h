@@ -12,7 +12,7 @@ extern NSString *const ShapeName;
 @interface Shape : NSView {
 @protected
     int corners;
-    id<ShapeOwner> owner;
+    __unsafe_unretained id<ShapeOwner> owner;
 @public
     double weight;
 }

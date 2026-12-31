@@ -1,4 +1,6 @@
 // link: -fno-objc-arc -framework Foundation
+// also: -mmacosx-version-min=10.9
+// also: -mmacosx-version-min=14.0
 #import <Foundation/Foundation.h>
 
 @interface Thrower : NSObject @end
