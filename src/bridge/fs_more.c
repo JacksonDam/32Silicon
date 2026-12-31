@@ -839,6 +839,11 @@ static void op_status(FSFileOperationRef op, const FSRef *item, FSFileOperationS
 {
     struct file_op *r = info;
     (void)op;
+    if (error) {
+        char path[PATH_MAX] = "a file";
+        if (item) host_FSRefMakePath(item, (UInt8 *)path, sizeof(path));
+        s32_warn("could not copy or move %s: error %d", path, (int)error);
+    }
     if (!r->callback) return;
     uint32_t ref = gcalloc(1, FS_REF);
     int have = guest_ref_from_host(item, ref);
