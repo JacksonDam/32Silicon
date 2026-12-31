@@ -226,6 +226,18 @@ enum SteamLibrary {
         }
     }
 
+    /// What Steam tells a game that it starts. A copy outside the library starts without Steam, and a game that doesn't know its
+    /// number has Steam start the original instead.
+    static func environment(of app: URL) -> [String: String]? {
+        guard let (directory, steamapps) = installation(of: app) else { return nil }
+        let ids = appIDs(installedIn: directory.lastPathComponent, of: steamapps)
+        return ids.count == 1 ? environment(number: ids[0]) : nil
+    }
+
+    static func environment(number: UInt32) -> [String: String] {
+        ["SteamAppId": String(number), "SteamGameId": String(number)]
+    }
+
     /// Half-Life, Half-Life 2 and the games made from them share a folder.
     private static func title(of folder: String, holding titles: [String]) -> String {
         guard titles.count > 1 else { return titles.first ?? folder }

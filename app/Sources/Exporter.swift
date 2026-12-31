@@ -30,7 +30,8 @@ enum Exporter {
         let staging = work.item(output.lastPathComponent)
         let size = companions.map { self.size(of: folder.appendingPathComponent($0)) }.reduce(0, +)
         try checkSpace(for: size, from: folder, to: output.deletingLastPathComponent(), name: package.mainInfo?.name ?? package.main.lastPathComponent)
-        try build(package, at: staging, named: output.deletingPathExtension().lastPathComponent, companions: companions, progress: progress)
+        try build(package, at: staging, named: output.deletingPathExtension().lastPathComponent, companions: companions,
+                  environment: SteamLibrary.environment(of: package.main), progress: progress)
         if fileManager.fileExists(atPath: output.path) {
             try Shell.trash(output)
         }

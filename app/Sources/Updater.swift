@@ -86,6 +86,12 @@ enum Updater {
               guest.hasPrefix(folder), case let name = String(guest.dropFirst(folder.count)), !name.contains("/") else {
             throw ToolError("\(game.title) can't be read.")
         }
+        var environment = environment
+        let note = game.app.appendingPathComponent("Contents/MacOS/steam_appid.txt")
+        if environment == nil, let text = try? String(contentsOf: note, encoding: .utf8),
+           let number = UInt32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            environment = SteamLibrary.environment(number: number)
+        }
         progress("Copying \(game.title)…")
         let original = work.item("Original")
         try Shell.copy(game.app.appendingPathComponent("Contents/" + folder), to: original)

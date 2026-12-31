@@ -900,6 +900,44 @@ def check_plain_addresses(shop):
     print('plain addresses passed')
 
 
+def check_steam_number(shop):
+    """an exported Steam game knows its number, or it would have Steam start the original"""
+    program = shop.build('number', '''#include <stdio.h>
+#include <stdlib.h>
+int main(void) { printf("%s %s\\n", getenv("SteamAppId"), getenv("SteamGameId")); return 0; }
+''')
+
+    def manifest(app, name):
+        (shop.common.parent / f'appmanifest_{app}.acf').write_text(
+            f'"AppState"\n{{\n\t"appid"\t\t"{app}"\n\t"name"\t\t"{name}"\n\t"installdir"\t\t"{name}"\n}}\n')
+
+    def says(what, app, expected, **more):
+        started = subprocess.run([app / 'Contents/MacOS' / app.stem], env={**shop.env, **more}, capture_output=True, text=True, timeout=45).stdout
+        if started != expected + '\n':
+            raise SystemExit(f'{what} says {started!r}')
+
+    shop.env = {name: value for name, value in shop.env.items() if name not in ('SteamAppId', 'SteamGameId')}
+    contents = shop.app('Numbered', program)
+    exported = shop.root / 'Exported Numbered.app'
+    shop.run(TOOL, '--export', contents.parent, exported)
+    says('a game without a number', exported, '(null) (null)')
+    (exported / 'Contents/MacOS/steam_appid.txt').write_text('4711\n')
+    (exported / 'Contents/SharedSupport/32Silicon/Runtime/Version').unlink()
+    shop.run(TOOL, '--update', exported)
+    says('an updated game with a number written by hand', exported, '4711 4711')
+    manifest(4712, 'Numbered')
+    shop.run(TOOL, '--export', contents.parent, exported)
+    says('an exported game', exported, '4712 4712')
+    says('an exported game that Steam starts', exported, '1 2', SteamAppId='1', SteamGameId='2')
+    (exported / 'Contents/SharedSupport/32Silicon/Runtime/Version').unlink()
+    shop.run(TOOL, '--update', exported)
+    says('an updated game', exported, '4712 4712')
+    manifest(4713, 'Numbered')
+    shop.run(TOOL, '--export', contents.parent, exported)
+    says('one of two games in a folder', exported, '(null) (null)')
+    print('steam numbers passed')
+
+
 ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
 #include <signal.h>
@@ -2449,7 +2487,7 @@ system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", 
 
 
 def main():
-    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
