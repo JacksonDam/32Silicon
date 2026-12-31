@@ -36,6 +36,9 @@ static inline unsigned slot(uint64_t rip, unsigned bits)
     return (unsigned)((rip * 0x9e3779b97f4a7c15ull) >> (64 - bits));
 }
 
+static sigset_t take(void);
+static void give(sigset_t before);
+
 static int kind_of(uint64_t address)
 {
     uint64_t page = address >> 12;
@@ -99,6 +102,21 @@ static void drop(uint64_t start, uint64_t end)
     if (!any) return;
     generation = now;
     if (x64_jit) call_all();
+}
+
+void x64_shared(void)
+{
+    if (!__atomic_load_n(&x64_solo, __ATOMIC_ACQUIRE)) return;
+    sigset_t mask = take();
+    if (x64_solo) {
+        thread_act_t other = engines && engines->thread != pthread_mach_thread_np(pthread_self()) ? engines->thread : MACH_PORT_NULL;
+        arm_thread_state64_t state;
+        mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+        if (other && (thread_suspend(other) || thread_get_state(other, ARM_THREAD_STATE64, (thread_state_t)&state, &count))) other = MACH_PORT_NULL;
+        x64_jit_share();
+        if (other) thread_resume(other);
+    }
+    give(mask);
 }
 
 /* A thread in a function of the system that translated code has called goes back to the dispatcher when wanted is set.
@@ -361,7 +379,8 @@ const uint32_t *x64_jit_host(struct x64_cpu *c)
     c->translated[JS_DIRECT] = 1;
     x64_call_host(c, rip);
     e->level = l;
-    x64_jit_target_host(rip);
+    uint64_t *slow = &e->slow[rip >> 2 & 63];
+    if (*slow != rip) *slow = x64_jit_target_host(rip) ? 0 : rip;
     c->translated[JS_DIRECT] = 0;
     atomic_signal_fence(memory_order_seq_cst);
     if (generation != e->near_gen || c->wanted) return NULL;

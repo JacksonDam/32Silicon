@@ -46,6 +46,7 @@ enum { X64_NO_CODE, X64_CODE, X64_CODE_WRITABLE /* by the program itself */ };
 void x64_code(uint64_t start, uint64_t size, int kind); /* where the program's code is */
 int x64_is_code(uint64_t address);
 void x64_code_changed(uint64_t start, uint64_t size);
+void x64_shared(void); /* before another thread or process sees the memory of the program */
 void x64_kernel_writes(uint64_t start, uint64_t size); /* before a system call writes there, which may be a page of code */
 long double x64_st0(struct x64_cpu *c); /* pops */
 void x64_push_st0(struct x64_cpu *c, double value);
@@ -61,7 +62,7 @@ extern const char x64_return[]; /* the address the program returns to when a cal
 void x64_call_host(struct x64_cpu *c, uint64_t function);
 struct x64_signature;
 void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
-enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_GIVE, X64_TAKE };
+enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_GIVE, X64_TAKE, X64_THREAD_VARIABLE };
 uint64_t x64_function_start(uint64_t address); /* load.c */
 int x64_direct(uint64_t function); /* how translated code may call it: right away, with the words on the stack as well, without a change of FPCR, or
                                       as one of the functions of the runtime that it does itself */

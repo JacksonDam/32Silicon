@@ -107,6 +107,24 @@ int x64_thread_variable(struct x64_cpu *c)
     return give(c, (uint64_t)block + variable[2]);
 }
 
+int x64_thread_place(uint64_t at, unsigned long *key, uint64_t *offset)
+{
+    const struct x64_image *image = x64_image_at(at);
+    for (unsigned k = 0; image && k < image->nsegments; ++k) {
+        const struct section_64 *s = (const void *)(image->segment[k] + 1);
+        for (uint32_t n = 0; n < image->segment[k]->nsects; ++n) {
+            uint64_t from = at - (uint64_t)image->slide - s[n].addr;
+            if ((s[n].flags & SECTION_TYPE) != S_THREAD_LOCAL_VARIABLES || from >= s[n].size || from % 24) continue;
+            const uint64_t *variable = (const uint64_t *)at;
+            if (variable[0] != (uint64_t)x64_thread_variable || variable[1] != (uint64_t)image) return 0;
+            *key = image->thread_key;
+            *offset = variable[2];
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int do_nothing(struct x64_cpu *c) { return 0; }
 
 /* The dynamic linker */
@@ -383,6 +401,7 @@ static int do_mmap(struct x64_cpu *c)
     uint64_t address = argument(c, 0), size = argument(c, 1), offset = argument(c, 5);
     int protection = (int)argument(c, 2), flags = (int)argument(c, 3), fd = (int)argument(c, 4);
     uint64_t skip = flags & MAP_ANON ? 0 : offset & (PAGE - 1);
+    if (flags & MAP_SHARED) x64_shared();
     flags &= ~MAP_JIT;
     int native = protection & ~PROT_EXEC;
     if (protection & PROT_EXEC) native |= PROT_READ;
@@ -523,6 +542,7 @@ static int do_vm_remap(struct x64_cpu *c)
     mach_vm_address_t *at = (mach_vm_address_t *)argument(c, 1);
     uint64_t size = argument(c, 2), from = more[0];
     int code = (mach_port_t)argument(c, 5) == mach_task_self() && x64_is_code(from);
+    if (argument(c, 0) != argument(c, 5)) x64_shared();
     kern_return_t result = mach_vm_remap((mach_port_t)argument(c, 0), at, size, argument(c, 3), (int)argument(c, 4), (mach_port_t)argument(c, 5), from, (boolean_t)more[1],
                                          (vm_prot_t *)more[2], (vm_prot_t *)more[3], (vm_inherit_t)more[4]);
     if (!result && argument(c, 0) == mach_task_self()) {
@@ -679,6 +699,7 @@ void x64_system_call(struct x64_cpu *c)
     uint64_t a[8] = {c->r[X_RDI], c->r[X_RSI], c->r[X_RDX], c->r[X_R10], c->r[X_R8], c->r[X_R9], stack[1], stack[2]};
     uint64_t back = c->rip, flags = c->flags, second = 0;
     int failed = 0;
+    if (class == 1 || number == SYS_shmat) x64_shared();
     if (class == 1) {
         c->r[X_RAX] = kernel(-(int64_t)number, a, &second, &failed);
         failed = 0;

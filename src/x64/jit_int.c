@@ -941,7 +941,7 @@ static int two_byte(struct jit *j, const struct xinsn *i)
             o(j, a_sbfx(osz == 8, d, G(h ? n - 4 : n), h ? 8 : 0, 8 * from));
         } else {
             struct jmem m = j_mem(j, i, from);
-            o(j, a_loads_ordered(from, osz == 8, d, m.reg, m.disp) ^ j_order(j));
+            j_access(j, a_loads_ordered(from, osz == 8, d, m.reg, m.disp));
         }
         if (osz == 2) put(j, i, i->reg, 2, T0);
         return 1;
@@ -998,6 +998,7 @@ int j_int(struct jit *j, const struct xinsn *i)
         if ((i->pfx & PFX_LOCK) && ((i->reg & 7) == O_CMP || i->mod == 3)) return 0;
         return alu_rm(j, i, i->reg & 7, sz, small(i->imm, sz));
     case 0x86: case 0x87: return exchange(j, i, sz);
+    case 0xd9: case 0xdf: return j_x87(j, i);
     case 0xf6: case 0xf7:
         if (i->pfx & PFX_LOCK) return 0;
         break;
@@ -1023,7 +1024,7 @@ int j_int(struct jit *j, const struct xinsn *i)
             o(j, a_sbfx(1, rw(j, i->reg), G(i->rm), 0, 32));
         } else {
             struct jmem m = j_mem(j, i, 4);
-            o(j, a_loads_ordered(4, 1, rw(j, i->reg), m.reg, m.disp) ^ j_order(j));
+            j_access(j, a_loads_ordered(4, 1, rw(j, i->reg), m.reg, m.disp));
         }
         return 1;
     case 0x68: case 0x6a:

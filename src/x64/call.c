@@ -1,4 +1,5 @@
 #include "call.h"
+#include "load.h"
 #include "../log.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -74,6 +75,7 @@ static struct x64_thread *new_thread(void)
     t->next = threads;
     threads = t;
     pthread_mutex_unlock(&threads_lock);
+    if (t->next) x64_shared();
     return t;
 }
 
@@ -748,6 +750,15 @@ static int call(struct x64_cpu *c, uint64_t function, const struct x64_signature
 
 static int by_text(const void *name, const void *entry) { return strcmp(name, *(const char *const *)entry); }
 
+static int is_one_of(uint64_t function, const char *const *names, size_t count)
+{
+    Dl_info info;
+    char name[32];
+    if (!dladdr((void *)function, &info) || (uint64_t)info.dli_saddr != function || !info.dli_sname) return 0;
+    snprintf(name, sizeof(name), "%.*s", (int)strcspn(info.dli_sname, "$"), info.dli_sname);
+    return bsearch(name, names, count, sizeof(names[0]), by_text) != NULL;
+}
+
 static int is_system_call(uint64_t function)
 {
     static const char *const names[] = {
@@ -756,11 +767,15 @@ static int is_system_call(uint64_t function)
         "getxattr", "ioctl", "kevent", "kevent64", "listxattr", "lstat", "mach_msg", "mach_msg_overwrite", "mach_vm_read_overwrite", "pipe", "poll", "pread", "preadv",
         "proc_pidinfo", "pselect", "read", "readlink", "readlinkat", "readv", "recv", "recvfrom", "recvmsg", "select", "sigpending", "sigprocmask", "socketpair",
         "stat", "statfs", "vm_read_overwrite", "wait", "wait3", "wait4", "waitpid"};
-    Dl_info info;
-    char name[32];
-    if (!dladdr((void *)function, &info) || (uint64_t)info.dli_saddr != function || !info.dli_sname) return 0;
-    snprintf(name, sizeof(name), "%.*s", (int)strcspn(info.dli_sname, "$"), info.dli_sname);
-    return bsearch(name, names, sizeof(names) / sizeof(names[0]), sizeof(names[0]), by_text) != NULL;
+    return is_one_of(function, names, sizeof(names) / sizeof(names[0]));
+}
+
+/* do_mmap looks at its arguments instead */
+static int shares_memory(uint64_t function)
+{
+    static const char *const names[] = {
+        "IOConnectMapMemory", "IOConnectMapMemory64", "IOSurfaceLock", "mach_make_memory_entry", "mach_make_memory_entry_64", "mach_vm_map", "shmat", "vm_map"};
+    return is_one_of(function, names, sizeof(names) / sizeof(names[0]));
 }
 
 /* Where the call may write: every argument that is an address, as far as a later argument could mean. */
@@ -806,6 +821,7 @@ static struct callee *learn(struct x64_cpu *c, uint64_t function)
     }
     struct callee new = {.address = function, .kind = K_PLAIN, .kernel = is_system_call(function)};
     const struct x64_signature *how = x64_signature_of(function);
+    if (shares_memory(function)) x64_shared();
     if (!how) how = x64_block_signature(c, function);
     if (how && !how->plain_out) new.kind = K_DESCRIBED;
     new.how = how;
@@ -822,7 +838,7 @@ int x64_direct(uint64_t function)
 {
     const struct callee *k = find(function);
     if (!k) return X64_BY_DISPATCHER;
-    if (k->kind == K_REPLACED) return x64_runtime_function(function);
+    if (k->kind == K_REPLACED) return k->run == x64_thread_variable ? X64_THREAD_VARIABLE : x64_runtime_function(function);
     if (k->kind != K_PLAIN || k->kernel) return X64_BY_DISPATCHER;
     return x64_keeps_mode(function) ? X64_DIRECT_MODE : x64_direct_as(k->how);
 }

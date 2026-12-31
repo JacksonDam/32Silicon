@@ -82,5 +82,6 @@ extern const struct x64_replacement x64_bundle_functions[];
 extern const struct x64_replacement x64_functions[];
 uint64_t x64_replaced_data(const char *name); /* variables that an Intel program sees with other values */
 int x64_thread_variable(struct x64_cpu *c);
+int x64_thread_place(uint64_t variable, unsigned long *key, uint64_t *offset); /* 1: a variable of each thread, offset in what key has */
 
 #endif

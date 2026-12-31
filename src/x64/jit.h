@@ -71,11 +71,12 @@ struct jit {
     struct jcode code[2]; /* hot, cold */
     int side;             /* the one that is being written */
     int bad;              /* no room: the block becomes shorter */
-    unsigned labels, fixes, lits, exits;
+    unsigned labels, fixes, lits, exits, softs;
     uint32_t label[JIT_LABELS]; /* place + 1, with bit 31 for the cold side */
     struct { uint32_t at; uint16_t label; } fix[JIT_FIXES];
     struct { uint16_t label; uint8_t size; uint8_t v[16]; } lit[JIT_LITS];
     struct { uint64_t rip; uint16_t label; uint8_t fp; } exit[JIT_EXITS];
+    uint32_t soft[2 * JIT_INSNS]; /* accesses that are only plain while x64_solo is set, with bit 31 for the cold side */
     struct jspot spot[JIT_INSNS + 1], cold_spot[2 * JIT_INSNS];
     unsigned spots, cold_spots;
 
@@ -96,6 +97,7 @@ struct jit {
 
 extern int x64_afp;     /* FEAT_AFP: arm64 can follow Intel's rules for NaN, denormals and the rest of the register */
 extern int x64_ordered; /* loads and stores in Intel's order */
+extern int x64_solo;    /* but not yet: the program has one thread, and shares no memory */
 
 /* emitting */
 static inline void o(struct jit *j, uint32_t word)
@@ -126,7 +128,7 @@ struct jmem { unsigned reg; int disp; };
 struct jmem j_mem(struct jit *j, const struct xinsn *i, unsigned size);
 void j_load(struct jit *j, unsigned sz, unsigned t, struct jmem m);
 void j_store(struct jit *j, unsigned sz, unsigned t, struct jmem m);
-static inline uint32_t j_order(const struct jit *j) { return x64_ordered && !j->alone[j->k] ? 0 : A_PLAIN; } /* for an ordered form, by xor */
+void j_access(struct jit *j, uint32_t insn); /* an ordered load or store, or its plain form where nobody else looks */
 unsigned j_address(struct jit *j, struct jmem m, unsigned temp); /* in a register */
 void j_vload(struct jit *j, unsigned sz, unsigned t, const struct xinsn *i);
 void j_vstore(struct jit *j, unsigned sz, unsigned t, const struct xinsn *i);
@@ -144,6 +146,7 @@ void j_interpret_cold(struct jit *j, const struct xinsn *i, unsigned from, unsig
 int j_int(struct jit *j, const struct xinsn *i); /* 0: not here */
 int j_sse(struct jit *j, const struct xinsn *i);
 int j_mmx(struct jit *j, const struct xinsn *i);
+int j_x87(struct jit *j, const struct xinsn *i);
 
 /* vectors, for both kinds of registers; half: 8 bytes */
 struct jthree { uint32_t base; uint8_t size; }; /* a V3 that does the same, base 0: there is none */
@@ -162,6 +165,7 @@ struct jblock *x64_jit_find(uint64_t rip);
 void x64_jit_link(uint32_t *data, const struct jblock *b);
 void x64_jit_forget_targets(void);
 void x64_jit_in_child(void);
+void x64_jit_share(void); /* no other thread is in translated code */
 void x64_jit_set_method(uint64_t code, uint64_t selector, const uint32_t *to, int how);
 int x64_jit_split(uint64_t pc);   /* an ordered access across 16 bytes gets another form; 0: this one cannot */
 
@@ -172,7 +176,7 @@ int x64_jit_state(struct x64_cpu *c, void *context); /* 1: stopped in translated
 void x64_jit_enter_level(struct x64_cpu *c);
 const uint32_t *x64_jit_returns(struct x64_cpu *c); /* rip is where the last call returns to: takes it from the stack. 0: it is not, or not translated */
 void x64_jit_ready(struct x64_cpu *c); /* flags and rounding as translated code finds them */
-void x64_jit_target_host(uint64_t function);
+int x64_jit_target_host(uint64_t function); /* 0: still by the dispatcher */
 void x64_jit_forget_returns(uint64_t *from, uint64_t *to);
 
 /* jit_private.c, with the lock as well */

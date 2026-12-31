@@ -1,4 +1,5 @@
 #include "cpu.h"
+#include "load.h"
 
 #include <mach/mach_time.h>
 #include <pthread.h>
@@ -616,7 +617,8 @@ void x64_exec(struct x64_cpu *c, const struct xinsn *i)
 
     if (__builtin_expect(i->pfx & PFX_LOCK, 0) && !may_lock(i)) x64_raise(c, X_EXC_UD);
     if (op >= 0x100) {
-        two_byte(c, i);
+        if (op == OP_THREAD_VARIABLE) x64_thread_variable(c);
+        else two_byte(c, i);
         return;
     }
 

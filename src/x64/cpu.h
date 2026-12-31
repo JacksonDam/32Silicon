@@ -45,6 +45,8 @@ typedef union __attribute__((may_alias)) {
     double fd[2];
 } xvec;
 
+enum { OP_THREAD_VARIABLE = 0x3ff }; /* made by the translator: the call for a variable of the thread */
+
 /* an x87 register as it lies in memory */
 struct f80 {
     uint64_t m;
@@ -115,6 +117,7 @@ struct xengine {
     uint64_t seen; /* no block dropped before this generation is in use here */
     uint64_t near_gen;
     struct xblock *near[1 << NEAR_BITS];
+    uint64_t slow[64]; /* functions of the system that only the dispatcher can call */
 };
 
 #define E(c) ((struct xengine *)(c)->engine)
