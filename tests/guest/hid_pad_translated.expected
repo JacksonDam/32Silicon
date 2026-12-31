@@ -5,30 +5,35 @@ found: device 1, sender 1, 045e:028e, version -1, usage 1:5
 found: device 1, sender 1, 045e:028e, version -1, usage 1:5
   ©Microsoft Corporation - Controller, 20-byte reports
 1: type 513, 1:5, 0 to 0, 0 bits, parent 0, children 1
-2: type 513, 1:3a, 0 to 0, 0 bits, parent 1, children 19
-3: type 2, 9:c, 0 to 1, 1 bits, parent 2, children 0
-4: type 2, 9:d, 0 to 1, 1 bits, parent 2, children 0
-5: type 2, 9:e, 0 to 1, 1 bits, parent 2, children 0
-6: type 2, 9:f, 0 to 1, 1 bits, parent 2, children 0
-7: type 2, 9:9, 0 to 1, 1 bits, parent 2, children 0
-8: type 2, 9:a, 0 to 1, 1 bits, parent 2, children 0
-9: type 2, 9:7, 0 to 1, 1 bits, parent 2, children 0
-10: type 2, 9:8, 0 to 1, 1 bits, parent 2, children 0
-11: type 2, 9:5, 0 to 1, 1 bits, parent 2, children 0
-12: type 2, 9:6, 0 to 1, 1 bits, parent 2, children 0
-13: type 2, 9:b, 0 to 1, 1 bits, parent 2, children 0
-14: type 2, 9:1, 0 to 1, 1 bits, parent 2, children 0
-15: type 2, 9:2, 0 to 1, 1 bits, parent 2, children 0
-16: type 2, 9:3, 0 to 1, 1 bits, parent 2, children 0
-17: type 2, 9:4, 0 to 1, 1 bits, parent 2, children 0
-18: type 1, 1:32, 0 to 255, 8 bits, parent 2, children 0
-19: type 1, 1:35, 0 to 255, 8 bits, parent 2, children 0
-20: type 513, 1:1, 0 to 0, 0 bits, parent 2, children 2
-21: type 1, 1:30, -32768 to 32767, 16 bits, parent 20, children 0
-22: type 1, 1:31, -32768 to 32767, 16 bits, parent 20, children 0
-23: type 513, 1:1, 0 to 0, 0 bits, parent 2, children 2
-24: type 1, 1:33, -32768 to 32767, 16 bits, parent 23, children 0
-25: type 1, 1:34, -32768 to 32767, 16 bits, parent 23, children 0
+2: type 513, 1:3a, 0 to 0, 0 bits, parent 1, children 24
+3: type 513, 1:1, 0 to 0, 0 bits, parent 2, children 2
+27: type 1, 1:30, -32768 to 32767, 16 bits, parent 3, children 0
+28: type 1, 1:31, -32768 to 32767, 16 bits, parent 3, children 0
+4: type 513, 1:1, 0 to 0, 0 bits, parent 2, children 2
+29: type 1, 1:33, -32768 to 32767, 16 bits, parent 4, children 0
+30: type 1, 1:34, -32768 to 32767, 16 bits, parent 4, children 0
+5: type 2, 1:ffffffff, 0 to 0, 16 bits, parent 2, children 0
+6: type 2, 1:ffffffff, 0 to 0, 8 bits, parent 2, children 0
+7: type 2, 1:ffffffff, 0 to 0, 8 bits, parent 2, children 0
+8: type 2, 1:3f, 0 to 1, 1 bits, parent 2, children 0
+9: type 2, 1:3b, 0 to 1, 1 bits, parent 2, children 0
+10: type 2, 9:c, 0 to 1, 1 bits, parent 2, children 0
+11: type 2, 9:d, 0 to 1, 1 bits, parent 2, children 0
+12: type 2, 9:e, 0 to 1, 1 bits, parent 2, children 0
+13: type 2, 9:f, 0 to 1, 1 bits, parent 2, children 0
+14: type 2, 9:9, 0 to 1, 1 bits, parent 2, children 0
+15: type 2, 9:a, 0 to 1, 1 bits, parent 2, children 0
+16: type 2, 9:7, 0 to 1, 1 bits, parent 2, children 0
+17: type 2, 9:8, 0 to 1, 1 bits, parent 2, children 0
+18: type 2, 9:5, 0 to 1, 1 bits, parent 2, children 0
+19: type 2, 9:6, 0 to 1, 1 bits, parent 2, children 0
+20: type 2, 9:b, 0 to 1, 1 bits, parent 2, children 0
+21: type 2, 9:1, 0 to 1, 1 bits, parent 2, children 0
+22: type 2, 9:2, 0 to 1, 1 bits, parent 2, children 0
+23: type 2, 9:3, 0 to 1, 1 bits, parent 2, children 0
+24: type 2, 9:4, 0 to 1, 1 bits, parent 2, children 0
+25: type 1, 1:32, 0 to 255, 8 bits, parent 2, children 0
+26: type 1, 1:35, 0 to 255, 8 bits, parent 2, children 0
 sticks near the middle, Start
   pad 0 9:9 = 1
   pad 0 1:30 = -277

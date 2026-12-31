@@ -1037,7 +1037,7 @@ ELEMENT_WORD(b_IOHIDElementGetPhysicalMax, IOHIDElementGetPhysicalMax, p->physic
 ELEMENT_BOOL(b_IOHIDElementIsVirtual, IOHIDElementIsVirtual, 0)
 ELEMENT_BOOL(b_IOHIDElementIsRelative, IOHIDElementIsRelative, p->flags >> 2 & 1)
 ELEMENT_BOOL(b_IOHIDElementIsWrapping, IOHIDElementIsWrapping, p->flags >> 3 & 1)
-ELEMENT_BOOL(b_IOHIDElementIsArray, IOHIDElementIsArray, 0)
+ELEMENT_BOOL(b_IOHIDElementIsArray, IOHIDElementIsArray, p->type != kIOHIDElementTypeCollection && !(p->flags >> 1 & 1))
 ELEMENT_BOOL(b_IOHIDElementIsNonLinear, IOHIDElementIsNonLinear, p->flags >> 4 & 1)
 ELEMENT_BOOL(b_IOHIDElementHasPreferredState, IOHIDElementHasPreferredState, !(p->flags >> 5 & 1))
 ELEMENT_BOOL(b_IOHIDElementHasNullState, IOHIDElementHasNullState, p->flags >> 6 & 1)

@@ -1,0 +1,44 @@
+I/O Registry: every button, one bit, button page
+  A 16 13 11
+  B 17 14 12
+  X 18 15 13
+  Y 19 16 14
+  LB 13 10 8
+  RB 14 11 9
+  LS 11 8 6
+  RS 12 9 7
+  start 9 6 4
+  back 10 7 5
+  guide 15 12 10
+  up 5 2 0
+  down 6 3 1
+  left 7 4 2
+  right 8 5 3
+  axes 30 31 33 34 32 35
+IOHIDDevice: every button, one bit, button page
+  A 16 13 11
+  B 17 14 12
+  X 18 15 13
+  Y 19 16 14
+  LB 13 10 8
+  RB 14 11 9
+  LS 11 8 6
+  RS 12 9 7
+  start 9 6 4
+  back 10 7 5
+  guide 15 12 10
+  up 5 2 0
+  down 6 3 1
+  left 7 4 2
+  right 8 5 3
+  axes 30 31 33 34 32 35
+30 elements, cookies to 30, each once 1
+the two bytes in front of the buttons
+  ffffffff: 2 of 16 bits = 5120
+  ffffffff: 1 of 8 bits = 0
+  ffffffff: 1 of 8 bits = 20
+  3f: 1 of 1 bits = 0
+  3b: 1 of 1 bits = 0
+A
+  9:1 = 1
+1 change

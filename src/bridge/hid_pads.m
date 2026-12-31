@@ -19,11 +19,12 @@
    table does nothing in most of them. A pad made later is therefore shown to every program as the wired Xbox 360 controller of
    the 360Controller driver, which was how Macs had an Xbox pad then: same identity, elements and reports. */
 
-enum { RELATIVE = 4 };
-enum { MOST_PADS = 32, MOST_ELEMENTS = 256, MOST_EVENTS = 1024, MOST_REPORTS = 64, LONGEST_REPORT = 512 };
+enum { VARIABLE = 2, RELATIVE = 4 };
+enum { MOST_PADS = 32, MOST_ELEMENTS = 1024, MOST_EVENTS = 1024, MOST_REPORTS = 64, LONGEST_REPORT = 512 };
 
 struct layout {
     struct pad_element *elements;
+    int *walk; /* the elements as programs get them: each collection is followed by what is in it */
     int count;
     int numbered;
     uint32_t longest[3];
@@ -41,7 +42,7 @@ enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, START = 0x10, BACK = 0x20, LS = 0x
 enum family { FAMILY_OTHER, FAMILY_XBOX, FAMILY_SONY };
 
 struct pad {
-    int gone, translated;
+    int gone, translated, wired;
     NSDictionary *properties;
     struct layout layout;
     int32_t *values;
@@ -169,53 +170,114 @@ struct globals {
     int32_t logical_min, logical_max, physical_min, physical_max, unit_exponent;
 };
 
-static struct pad_element *add_element(struct layout *l, const struct globals *g, int parent)
+enum { INPUT, OUTPUT, FEATURE };
+
+struct usage_range { uint32_t page, first, last; };
+
+struct field {
+    struct globals g;
+    uint32_t flags, offset;
+    int kind, parent, range_count;
+    struct usage_range *ranges;
+};
+
+static struct pad_element *add_element(struct layout *l, uint32_t type, int parent, uint32_t page, uint32_t usage)
 {
     if (l->count == MOST_ELEMENTS) return NULL;
     struct pad_element *e = &l->elements[l->count++];
     e->cookie = (uint32_t)l->count;
+    e->type = type;
     e->parent = parent;
-    e->report = g->report;
+    e->page = page;
+    e->usage = usage;
     return e;
 }
 
-static void add_fields(struct layout *l, const struct globals *g, int kind, uint32_t flags, const uint32_t *usages, int usage_count,
-                       int parent, uint32_t offset)
+static int is_array(const struct pad_element *e) { return e->type != kIOHIDElementTypeCollection && !(e->flags & VARIABLE); }
+
+static struct pad_element *add_part(struct layout *l, const struct field *f, uint32_t page, uint32_t usage, uint32_t at, uint32_t count, int button)
 {
-    int together = usage_count == 1 && g->count > 1;
-    if ((flags & 1) || !usage_count) return;
-    for (uint32_t k = 0; k < (together ? 1 : g->count); ++k) {
-        struct pad_element *e = add_element(l, g, parent);
-        if (!e) return;
-        uint32_t usage = usages[k < (uint32_t)usage_count ? (int)k : usage_count - 1];
-        e->page = usage >> 16 ? usage >> 16 : g->page;
-        e->usage = usage & 0xffff;
-        e->size = g->size;
-        e->count = together ? g->count : 1;
-        e->offset = offset + k * g->size;
-        e->flags = flags;
-        e->unit = g->unit;
-        e->unit_exponent = g->unit_exponent;
-        e->logical_min = g->logical_min;
-        e->logical_max = g->logical_max;
-        int scaled = g->physical_min || g->physical_max;
-        e->physical_min = scaled ? g->physical_min : g->logical_min;
-        e->physical_max = scaled ? g->physical_max : g->logical_max;
-        e->type = kind == 1   ? kIOHIDElementTypeOutput
-                  : kind == 2 ? kIOHIDElementTypeFeature
-                  : g->size == 1 || e->page == kHIDPage_Button ? kIOHIDElementTypeInput_Button
-                                                                : kIOHIDElementTypeInput_Misc;
+    static const uint32_t types[] = {kIOHIDElementTypeInput_Misc, kIOHIDElementTypeOutput, kIOHIDElementTypeFeature};
+    const struct globals *g = &f->g;
+    struct pad_element *e = add_element(l, button && f->kind == INPUT ? kIOHIDElementTypeInput_Button : types[f->kind], f->parent, page, usage);
+    if (!e) return NULL;
+    e->report = g->report;
+    e->offset = f->offset + at * g->size;
+    e->size = g->size;
+    e->count = count;
+    e->flags = f->flags;
+    e->unit = g->unit;
+    e->unit_exponent = g->unit_exponent;
+    e->logical_min = g->logical_min;
+    e->logical_max = g->logical_max;
+    int scaled = g->physical_min < g->physical_max;
+    e->physical_min = scaled ? g->physical_min : g->logical_min;
+    e->physical_max = scaled ? g->physical_max : g->logical_max;
+    return e;
+}
+
+static void as_button(struct pad_element *e)
+{
+    e->size = e->count = 1;
+    e->logical_min = e->physical_min = 0;
+    e->logical_max = e->physical_max = 1;
+}
+
+/* An element that holds several values is followed by one for each of them. */
+static void add_whole(struct layout *l, const struct field *f, uint32_t page, uint32_t usage, uint32_t at, uint32_t count, int button)
+{
+    add_part(l, f, page, usage, at, count, button);
+    for (uint32_t k = 0; count > 1 && k < count; ++k) {
+        struct pad_element *e = add_part(l, f, page, usage, at + k, 1, button);
+        if (e) e->duplicate = k + 1;
     }
 }
 
+/* An array names some of its usages in each report. Its elements are the field itself and then one for each usage. */
+static void add_field(struct layout *l, const struct field *f, int button)
+{
+    int array = !(f->flags & VARIABLE);
+    uint32_t at = 0;
+    if (button != (array || f->g.size == 1)) return;
+    if (array && f->range_count) add_whole(l, f, f->ranges[0].page, ~0u, 0, f->g.count, 1);
+    for (int k = 0; k < f->range_count; ++k) {
+        const struct usage_range *r = &f->ranges[k];
+        for (uint32_t usage = r->first; usage <= r->last && (array || at < f->g.count) && l->count < MOST_ELEMENTS; ++usage, ++at) {
+            if (!button) {
+                add_whole(l, f, r->page, usage, at, k == f->range_count - 1 && r->first == r->last ? f->g.count - at : 1, 0);
+                continue;
+            }
+            struct pad_element *e = add_part(l, f, r->page, usage, array ? 0 : at, 1, 1);
+            as_button(e);
+            e->listed = array;
+        }
+    }
+}
+
+static int walk_below(struct layout *l, int parent, int at)
+{
+    for (int k = 0; k < l->count; ++k) {
+        if (l->elements[k].parent != parent) continue;
+        l->walk[at++] = k;
+        if (l->elements[k].type == kIOHIDElementTypeCollection) at = walk_below(l, k, at);
+    }
+    return at;
+}
+
+/* Programs number the buttons and axes of a pad by the order of its elements, and some keep the cookies. Both are those of
+   Mac OS X (IOHIDFamily's createElementHierarchy): first all collections, then the buttons and arrays, then everything else. */
 static void read_layout(struct layout *l, const uint8_t *bytes, size_t length)
 {
     struct globals g = {0}, stack[8];
-    uint32_t usages[MOST_ELEMENTS], first = 0, offsets[3][256] = {{0}};
-    int usage_count = 0, depth = 0, parent = -1;
+    struct usage_range *ranges = calloc(length + 1, sizeof(*ranges)), *mine = ranges;
+    struct field *fields = calloc(length + 1, sizeof(*fields));
+    uint32_t first = 0, offsets[3][256] = {{0}};
+    int range_count = 0, field_count = 0, depth = 0, parent = -1;
     free(l->elements);
+    free(l->walk);
     memset(l, 0, sizeof(*l));
     l->elements = calloc(MOST_ELEMENTS, sizeof(*l->elements));
+    l->walk = calloc(MOST_ELEMENTS, sizeof(*l->walk));
     for (size_t at = 0; at < length;) {
         uint8_t item = bytes[at++];
         size_t size = item & 3;
@@ -224,6 +286,7 @@ static void read_layout(struct layout *l, const uint8_t *bytes, size_t length)
         uint32_t u = 0;
         for (size_t k = 0; k < size; ++k) u |= (uint32_t)bytes[at + k] << 8 * k;
         int32_t s = size == 1 ? (int8_t)u : size == 2 ? (int16_t)u : (int32_t)u;
+        uint32_t page = size == 4 ? u >> 16 : g.page, usage = u & 0xffff;
         at += size;
         switch (item & 0xfc) {
         case 0x04: g.page = u; break;
@@ -238,19 +301,13 @@ static void read_layout(struct layout *l, const uint8_t *bytes, size_t length)
         case 0x94: g.count = u; break;
         case 0xa4: if (depth < 8) stack[depth++] = g; break;
         case 0xb4: if (depth) g = stack[--depth]; break;
-        case 0x08: if (usage_count < MOST_ELEMENTS) usages[usage_count++] = u; break;
-        case 0x18: first = u; break;
-        case 0x28:
-            for (uint32_t k = first; k <= u && usage_count < MOST_ELEMENTS; ++k) usages[usage_count++] = k;
-            break;
+        case 0x08: mine[range_count++] = (struct usage_range){page, usage, usage}; break;
+        case 0x18: first = usage; break;
+        case 0x28: if (usage >= first) mine[range_count++] = (struct usage_range){page, first, usage}; break;
         case 0xa0: {
-            struct pad_element *e = add_element(l, &g, parent);
-            if (!e) return;
-            uint32_t usage = usage_count ? usages[0] : 0;
-            e->type = kIOHIDElementTypeCollection;
+            struct pad_element *e = add_element(l, kIOHIDElementTypeCollection, parent, range_count ? mine->page : g.page, range_count ? mine->first : 0);
+            if (!e) break;
             e->collection = u;
-            e->page = usage >> 16 ? usage >> 16 : g.page;
-            e->usage = usage & 0xffff;
             parent = l->count - 1;
             break;
         }
@@ -258,10 +315,10 @@ static void read_layout(struct layout *l, const uint8_t *bytes, size_t length)
         case 0x80:
         case 0x90:
         case 0xb0: {
-            int kind = (item & 0xfc) == 0x80 ? 0 : (item & 0xfc) == 0x90 ? 1 : 2;
+            int kind = (item & 0xfc) == 0x80 ? INPUT : (item & 0xfc) == 0x90 ? OUTPUT : FEATURE;
             uint32_t *offset = &offsets[kind][g.report];
-            if (g.size > 32 || g.count > 8 * LONGEST_REPORT) return;
-            add_fields(l, &g, kind, u, usages, usage_count, parent, *offset);
+            if (g.size > 32 || g.count > 8 * LONGEST_REPORT) goto read;
+            fields[field_count++] = (struct field){g, u, *offset, kind, parent, range_count, mine};
             *offset += g.size * g.count;
             uint32_t whole = (*offset + 7) / 8 + (g.report != 0);
             if (whole > l->longest[kind]) l->longest[kind] = whole;
@@ -269,10 +326,22 @@ static void read_layout(struct layout *l, const uint8_t *bytes, size_t length)
         }
         }
         if (!(item & 0x0c)) {
-            usage_count = 0;
+            mine += range_count;
+            range_count = 0;
             first = 0;
         }
     }
+read:
+    for (int button = 1; button >= 0; --button) {
+        for (int kind = INPUT; kind <= FEATURE; ++kind) {
+            for (int k = 0; k < field_count; ++k) {
+                if (fields[k].kind == kind) add_field(l, &fields[k], button);
+            }
+        }
+    }
+    walk_below(l, -1, 0);
+    free(fields);
+    free(ranges);
 }
 
 static uint32_t bits_at(const uint8_t *bytes, uint32_t offset, uint32_t size)
@@ -286,20 +355,21 @@ static int is_input(const struct pad_element *e) { return e->type <= kIOHIDEleme
 
 static int in_report(const struct layout *l, const struct pad_element *e, const uint8_t *report, CFIndex length)
 {
-    if (!is_input(e)) return 0;
+    if (!is_input(e) || e->listed) return 0;
     if (l->numbered && report[0] != e->report) return 0;
     return (CFIndex)((e->offset + e->size * e->count + 7) / 8) + (l->numbered != 0) <= length;
 }
 
 static int32_t integer_of(const struct pad_element *e, uint32_t v)
 {
-    if (e->logical_min < 0 && e->size < 32 && v >> (e->size - 1)) v |= ~0u << e->size;
+    uint32_t size = e->size * e->count;
+    if (e->logical_min < 0 && size < 32 && v >> (size - 1)) v |= ~0u << size;
     return (int32_t)v;
 }
 
 static int32_t field_value(const struct layout *l, const struct pad_element *e, const uint8_t *report)
 {
-    return integer_of(e, bits_at(report + (l->numbered != 0), e->offset, e->size));
+    return integer_of(e, bits_at(report + (l->numbered != 0), e->offset, e->size * e->count));
 }
 
 /* Pads */
@@ -335,7 +405,7 @@ static NSDictionary *complete(NSDictionary *identity, const struct layout *l)
 
 static const uint8_t wired_360[] = {
     0x05, 0x01, 0x09, 0x05, 0xa1, 0x01,
-    0x05, 0x01, 0x09, 0x3a, 0xa1, 0x02, 0x75, 0x08, 0x95, 0x02, 0x81, 0x01,
+    0x05, 0x01, 0x09, 0x3a, 0xa1, 0x02, 0x75, 0x08, 0x95, 0x02, 0x09, 0x3f, 0x09, 0x3b, 0x81, 0x01,
     0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x05, 0x09, 0x95, 0x0b,
     0x09, 0x0c, 0x09, 0x0d, 0x09, 0x0e, 0x09, 0x0f, 0x09, 0x09, 0x09, 0x0a, 0x09, 0x07, 0x09, 0x08, 0x09, 0x05, 0x09, 0x06, 0x09, 0x0b,
     0x81, 0x02, 0x95, 0x01, 0x81, 0x01, 0x95, 0x04, 0x19, 0x01, 0x29, 0x04, 0x81, 0x02,
@@ -374,6 +444,7 @@ static struct pad *new_pad(const uint8_t *descriptor, size_t length, NSDictionar
     struct pad *p = calloc(1, sizeof(*p));
     p->family = family;
     p->translated = family != FAMILY_OTHER && translating();
+    p->wired = p->translated || descriptor == wired_360;
     if (p->translated) {
         read_layout(&p->source, descriptor, length);
         read_layout(&p->layout, wired_360, sizeof(wired_360));
@@ -537,7 +608,8 @@ static int element_matches(const struct pad_element *e, NSDictionary *m)
         {@kIOHIDElementUnitKey, e->unit}, {@kIOHIDElementUnitExponentKey, e->unit_exponent},
         {@kIOHIDElementIsRelativeKey, e->flags >> 2 & 1}, {@kIOHIDElementIsWrappingKey, e->flags >> 3 & 1},
         {@kIOHIDElementIsNonLinearKey, e->flags >> 4 & 1}, {@kIOHIDElementHasPreferredStateKey, !(e->flags >> 5 & 1)},
-        {@kIOHIDElementHasNullStateKey, e->flags >> 6 & 1}, {@kIOHIDElementIsArrayKey, 0},
+        {@kIOHIDElementHasNullStateKey, e->flags >> 6 & 1}, {@kIOHIDElementIsArrayKey, is_array(e)},
+        {@kIOHIDElementDuplicateIndexKey, (int64_t)e->duplicate - 1},
     };
     for (size_t k = 0; k < sizeof(fields) / sizeof(*fields); ++k) {
         NSNumber *n = m[fields[k].key];
@@ -829,6 +901,18 @@ static void raw_report(struct pad *p, const uint8_t *report, CFIndex length)
     [r release];
 }
 
+/* The first two bytes of every report, a zero and its length, are elements too. A program finds them set, as after the report
+   that a pad sends when it is connected, and never sees them change. */
+static void first_report(struct pad *p)
+{
+    NSData *r = new_wired_report(&p->state);
+    for (int k = 0; k < p->layout.count; ++k) {
+        if (in_report(&p->layout, &p->layout.elements[k], [r bytes], (CFIndex)[r length]))
+            p->values[k] = field_value(&p->layout, &p->layout.elements[k], [r bytes]);
+    }
+    [r release];
+}
+
 static void connect_pad(struct pad *p, int connected)
 {
     uint32_t left = p->service;
@@ -838,6 +922,7 @@ static void connect_pad(struct pad *p, int connected)
     p->gone = !connected;
     memset(&p->state, 0, sizeof(p->state));
     memset(p->values, 0, (size_t)p->layout.count * sizeof(*p->values));
+    if (p->wired) first_report(p);
     for (struct pad_client *c = clients; c; c = c->next) {
         if (connected && c->kind == PAD_MANAGER) add_device(c, p);
         if (connected || c->kind != PAD_DEVICE || c->pad != p || c->gone) continue;
@@ -1101,8 +1186,10 @@ CFArrayRef pad_copy_elements(const void *device, CFDictionaryRef matching)
 {
     S32PadDevice *d = (S32PadDevice *)device;
     NSMutableArray *found = [[NSMutableArray alloc] init];
-    for (int k = 0; k < d->pad->layout.count; ++k) {
-        if (!matching || element_matches(&d->pad->layout.elements[k], (NSDictionary *)matching)) [found addObject:d->elements[k]];
+    const struct layout *l = &d->pad->layout;
+    for (int k = 0; k < l->count; ++k) {
+        int at = l->walk[k];
+        if (!matching || element_matches(&l->elements[at], (NSDictionary *)matching)) [found addObject:d->elements[at]];
     }
     return (CFArrayRef)found;
 }
@@ -1223,7 +1310,7 @@ int32_t pad_value_integer(const void *value)
     const struct pad_element *e = v->element->element;
     uint32_t bits = 0;
     [v->bytes getBytes:&bits length:MIN([v->bytes length], sizeof(bits))];
-    if (e->size < 32 && e->count == 1) bits &= (1u << e->size) - 1;
+    if (e->size * e->count < 32) bits &= (1u << e->size * e->count) - 1;
     return integer_of(e, bits);
 }
 
@@ -1276,9 +1363,10 @@ static NSDictionary *describe(const struct pad_element *e)
         @kIOHIDElementScaledMinKey : @(e->physical_min), @kIOHIDElementScaledMaxKey : @(e->physical_max),
         @kIOHIDElementSizeKey : @(e->size * e->count), @kIOHIDElementReportSizeKey : @(e->size),
         @kIOHIDElementReportCountKey : @(e->count), @kIOHIDElementUnitKey : @(e->unit), @kIOHIDElementUnitExponentKey : @(e->unit_exponent),
-        @kIOHIDElementIsArrayKey : @NO, @kIOHIDElementIsRelativeKey : @((BOOL)((e->flags & RELATIVE) != 0)),
+        @kIOHIDElementIsArrayKey : @((BOOL)is_array(e)), @kIOHIDElementIsRelativeKey : @((BOOL)((e->flags & RELATIVE) != 0)),
         @kIOHIDElementIsWrappingKey : @((BOOL)(e->flags >> 3 & 1)), @kIOHIDElementIsNonLinearKey : @((BOOL)(e->flags >> 4 & 1)),
         @kIOHIDElementHasPreferredStateKey : @((BOOL)!(e->flags >> 5 & 1)), @kIOHIDElementHasNullStateKey : @((BOOL)(e->flags >> 6 & 1))}];
+    if (e->duplicate) d[@kIOHIDElementDuplicateIndexKey] = @(e->duplicate - 1);
     return d;
 }
 

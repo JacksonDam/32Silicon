@@ -13,6 +13,8 @@ struct pad_element {
     uint32_t cookie, type, collection, page, usage, report, offset, size, count, unit, flags;
     int32_t logical_min, logical_max, physical_min, physical_max, unit_exponent;
     int parent;
+    uint32_t duplicate; /* from 1: which value of the element before it */
+    int listed; /* a usage of an array: the arrays here are constant, so it stays 0 */
 };
 
 struct pad;
