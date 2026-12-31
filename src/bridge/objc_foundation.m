@@ -2898,7 +2898,7 @@ static void install_on_screen(void)
                                                       if (is_full_screen_window([note object])) return;
                                                       last_key_window = [note object];
                                                       ++key_window_left;
-                                                      dispatch_async(dispatch_get_main_queue(), ^{
+                                                      s32_main_turn(^{
                                                           if (!--key_window_left) full_screen_window_takes_keys();
                                                       });
                                                   }];
