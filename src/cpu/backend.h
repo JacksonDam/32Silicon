@@ -21,6 +21,7 @@ struct cpu_backend {
     int (*thread_state)(struct gthread *t, uint32_t regs[16], uint8_t fx[288]);
     void (*resume)(struct gthread *t, const struct cpu_state *s) __attribute__((noreturn));
     uint32_t (*leaf_work)(struct gthread *t, uint32_t (*work)(void *), void *opaque);
+    unsigned (*new_code)(struct gthread *t, uint32_t *out, unsigned most); /* where the code run for the first time starts, the last first */
 };
 
 extern const struct cpu_backend interp_backend;

@@ -255,6 +255,7 @@ static void print_code(uint32_t address, uint32_t before, uint32_t after)
     struct gimage *image = loader_image_at(address);
     uint32_t low = image ? image->low : address & ~0xfffu;
     uint32_t from = address - low < before ? low : address - before;
+    while (after > 32 && !gmem_is_mapped(from, address + after - from)) after -= 32;
     if (!gmem_is_mapped(from, address + after - from)) return;
     const uint8_t *p = g2code(from);
     for (uint32_t k = 0; k < address + after - from; ++k) {
@@ -387,11 +388,25 @@ void cpu_report_crash(const char *what, uint32_t eip, const uint32_t regs[8],
     if (!gheap_check(damage, sizeof(damage))) fprintf(s32_log_stream(), "  %s\n", damage);
 }
 
+static int follows_call(uint32_t address)
+{
+    if (address < 0x1000 || address >= STUB_BASE || !gmem_is_mapped(address - 7, 7) || gmem_page_prot(address) <= 0) return 0;
+    const uint8_t *p = g2code(address);
+    if (p[-5] == 0xe8) return 1;
+    for (int n = 2; n <= 7; ++n) {
+        unsigned mode = p[1 - n] >> 6, rm = p[1 - n] & 7u;
+        if (p[-n] != 0xff || (p[1 - n] & 0x38) != 0x10) continue;
+        int sib = mode != 3 && rm == 4, wide = mode == 2 || (!mode && (rm == 5 || (sib && n > 2 && (p[2 - n] & 7) == 5)));
+        if (n == 2 + sib + (wide ? 4 : mode == 1)) return 1;
+    }
+    return 0;
+}
+
 /* A program that handles its faults says little about a jump that went wrong: a return left its address below esp, a
-   call left its place on top of the stack. */
+   call left its place on top of the stack, and code that had not run before was translated last. */
 void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint32_t fault_address)
 {
-    enum { BELOW = 8, WORDS = 32 };
+    enum { BELOW = 8, WORDS = 32, CALLS = 5, NEW = 8 };
     static int told;
     if (__atomic_fetch_add(&told, 1, __ATOMIC_RELAXED) >= 3) return;
     int jump = fault_address == eip, returned = jump && gmem_is_mapped(regs[4] - 4, 4) && gr32(regs[4] - 4) == eip;
@@ -399,11 +414,29 @@ void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint
                                 : jump   ? "a jump to an address without code"
                                          : "a page fault at an address without code",
                  eip, regs, eflags, fault_address);
-    uint32_t from = regs[4] - BELOW * 4;
+    char where[512];
+    uint32_t from = regs[4] - BELOW * 4, seen[CALLS], fresh[NEW];
+    unsigned calls = 0;
     for (unsigned k = 0; k < WORDS && gmem_is_mapped(from + k * 4, 4); ++k)
         fprintf(s32_log_stream(), "%s%08x%s", k % 8 ? " " : k ? "\n    " : "  stack from 32 bytes below esp\n    ", gr32(from + k * 4), k == WORDS - 1 ? "\n" : "");
-    if (gmem_is_mapped(regs[4], 4)) print_code(gr32(regs[4]), 96, 32);
+    if (gmem_is_mapped(regs[4], 4)) print_code(seen[calls++] = gr32(regs[4]), 96, 160);
+    for (unsigned k = 0; k < WORDS && calls < CALLS && gmem_is_mapped(from + k * 4, 4); ++k) {
+        uint32_t address = gr32(from + k * 4);
+        int known = !follows_call(address);
+        for (unsigned n = 0; n < calls; ++n) known |= seen[n] == address;
+        if (known) continue;
+        seen[calls++] = address;
+        describe(where, sizeof(where), address);
+        fprintf(s32_log_stream(), "  return address at esp%+d: %08x %s\n", ((int)k - BELOW) * 4, address, where);
+        print_code(address, 96, 160);
+    }
     if (gmem_is_mapped(regs[5], 8)) print_code(gr32(regs[5] + 4), 32, 32);
+    unsigned count = backend && backend->new_code && self ? backend->new_code(self, fresh, NEW) : 0;
+    for (unsigned k = 0; k < count; ++k) {
+        describe(where, sizeof(where), fresh[k]);
+        fprintf(s32_log_stream(), "  %s: %08x %s\n", k ? "translated before that" : "last code translated", fresh[k], where);
+        if (!loader_image_at(fresh[k])) print_code(fresh[k], 0, 64);
+    }
 }
 
 /* the program's exception port hears of a fault first; most end the program or start its crash reporter */

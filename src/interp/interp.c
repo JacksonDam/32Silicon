@@ -150,6 +150,7 @@ struct ithread {
     uint64_t low_xmm[8];
     struct uop *low_xmm_for;
     struct block *jcache[JCACHE_SIZE];
+    uint32_t built[16], nbuilt; /* the last blocks */
 };
 
 #define TH(c) ((struct ithread *)(c))
@@ -3801,6 +3802,7 @@ static __attribute__((noinline)) struct block *block_build(struct ithread *t, ui
         b->tmask = ~UINT64_C(0) << (8 * (8 - len));
         snap[0] = raw64(p + b->toff) & b->tmask;
     }
+    t->built[t->nbuilt++ % 16] = start;
     b->start = start;
     b->len = (uint16_t)len;
     b->nsnap = (uint16_t)nsnap;
@@ -4708,6 +4710,14 @@ static int interp_thread_state(struct gthread *g, uint32_t regs[16], uint8_t fx[
     return 0;
 }
 
+static unsigned interp_new_code(struct gthread *g, uint32_t *out, unsigned most)
+{
+    const struct ithread *t = ithread_for(g);
+    unsigned n = 0;
+    for (; t && n < most && n < 16 && n < t->nbuilt; ++n) out[n] = t->built[(t->nbuilt - 1 - n) % 16];
+    return n;
+}
+
 #if S32_JIT
 static const char *interp_title(void) { return jit_enabled ? "translator (arm64)" : "interpreter"; }
 #endif
@@ -4732,4 +4742,5 @@ const struct cpu_backend interp_backend = {
     .thread_state = interp_thread_state,
     .resume = interp_resume,
     .leaf_work = interp_leaf_work,
+    .new_code = interp_new_code,
 };
