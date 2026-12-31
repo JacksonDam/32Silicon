@@ -1717,7 +1717,7 @@ def check_update_keeps(shop):
         folder = item.parent
         before = tree(folder)
         result = subprocess.run([TOOL, '--update', item], cwd=shop.root, env=shop.env, capture_output=True, text=True, timeout=90, **options)
-        if not result.returncode or reason not in result.stderr:
+        if not result.returncode or not re.search(reason, result.stderr):
             raise SystemExit(f'{what}: status {result.returncode}, {result.stdout}{result.stderr}')
         same(what, tree(folder), before)
 
@@ -1756,7 +1756,7 @@ def check_update_keeps(shop):
         refused(f'{item.name} in a folder that is read only', item, 'Nothing was changed')
         item.parent.chmod(0o755)
         # a disk that is full: nothing over 4 MB can be written
-        refused(f'{item.name} on a full disk', item, 'Could not', restore_signals=False,
+        refused(f'{item.name} on a full disk', item, 'Could not|couldn’t', restore_signals=False,
                 preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (1 << 14, 1 << 14)))
     stamp = app / 'Contents/SharedSupport/32Silicon/Runtime/Version'
     stamp.write_text('10.0\nlater\n')

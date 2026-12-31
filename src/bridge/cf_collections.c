@@ -93,18 +93,39 @@ uint32_t cf_copy_string_stub(void)
     return stubs[2];
 }
 
+/* A side with callbacks of the program that keep what it is given holds host objects, for Cocoa takes everything in a collection for
+   one. What isn't an object stays the word of the program, and so does everything in a side that keeps nothing. */
+static const void *held(const struct cbset *b, uint32_t w)
+{
+    const void *o = b->kinds[CB_RETAIN] == F_NULL ? NULL : s32_cf_from_guest(w);
+    return o ? o : P(w);
+}
+
+static uint32_t word_of(const struct cbset *b, const void *v)
+{
+    if ((uintptr_t)v < 0x100000000ull) return W(v);
+    if (b->kinds[CB_RETAIN] != F_NULL) return s32_cf_to_guest(v);
+    uint32_t h = handle_existing(v); /* a message put it there, and it may be gone by now */
+    return h ? h : W(v);
+}
+
+static const void *object_of(const void *v)
+{
+    return (uintptr_t)v < 0x100000000ull ? s32_cf_from_guest(W(v)) : v;
+}
+
 static const void *side_retain(const struct cbset *b, const void *v)
 {
-    uint32_t w = W(v);
+    uint32_t w = word_of(b, v);
     switch (b->kinds[CB_RETAIN]) {
     case F_CF:
         retain_guest(w);
         return v;
     case F_COPYSTR:
-        return P(copy_string_guest(w));
+        return held(b, copy_string_guest(w));
     case F_GUEST: {
         const uint32_t args[] = {0, w};
-        return P((uint32_t)cpu_call(b->guest[CB_RETAIN], args, 2));
+        return held(b, (uint32_t)cpu_call(b->guest[CB_RETAIN], args, 2));
     }
     }
     return v;
@@ -112,7 +133,7 @@ static const void *side_retain(const struct cbset *b, const void *v)
 
 static void side_release(const struct cbset *b, const void *v)
 {
-    uint32_t w = W(v);
+    uint32_t w = word_of(b, v);
     switch (b->kinds[CB_RELEASE]) {
     case F_CF:
         release_guest(w);
@@ -127,34 +148,34 @@ static void side_release(const struct cbset *b, const void *v)
 
 static CFStringRef side_describe(const struct cbset *b, const void *v)
 {
-    uint32_t w = W(v);
+    uint32_t w = word_of(b, v);
     if (b->kinds[CB_DESCRIBE] == F_GUEST) {
         const uint32_t args[] = {w};
         CFStringRef s = s32_cf_from_guest((uint32_t)cpu_call(b->guest[CB_DESCRIBE], args, 1));
         return s;
     }
-    const void *o = s32_cf_from_guest(w);
+    const void *o = object_of(v);
     return o ? CFCopyDescription(o) : CFStringCreateWithFormat(kCFAllocatorSystemDefault, NULL, CFSTR("<0x%08x>"), w);
 }
 
 static Boolean side_equal(const struct cbset *b, const void *x, const void *y)
 {
     if (b->kinds[CB_EQUAL] == F_GUEST) {
-        const uint32_t args[] = {W(x), W(y)};
+        const uint32_t args[] = {word_of(b, x), word_of(b, y)};
         return (cpu_call(b->guest[CB_EQUAL], args, 2) & 0xff) != 0;
     }
     if (x == y) return true;
-    const void *a = s32_cf_from_guest(W(x)), *z = s32_cf_from_guest(W(y));
+    const void *a = object_of(x), *z = object_of(y);
     return a && z && CFEqual(a, z);
 }
 
 static CFHashCode side_hash(const struct cbset *b, const void *v)
 {
     if (b->kinds[CB_HASH] == F_GUEST) {
-        const uint32_t args[] = {W(v)};
+        const uint32_t args[] = {word_of(b, v)};
         return (uint32_t)cpu_call(b->guest[CB_HASH], args, 1);
     }
-    const void *o = s32_cf_from_guest(W(v));
+    const void *o = object_of(v);
     return o ? CFHash(o) : W(v);
 }
 
@@ -321,7 +342,7 @@ static void host_value_callbacks(const struct cbset *b, int slot, int keys, CFDi
 
 static const void *value_in(const struct cbset *b, uint32_t w, int *ok)
 {
-    if (b->mode == M_RAW) return P(w);
+    if (b->mode == M_RAW) return held(b, w);
     const void *o = s32_cf_from_guest(w);
     if (!o && ok) {
         *ok = 0;
@@ -332,7 +353,7 @@ static const void *value_in(const struct cbset *b, uint32_t w, int *ok)
 
 static uint32_t value_out(const struct cbset *b, const void *v)
 {
-    return b->mode == M_RAW ? W(v) : s32_cf_to_guest(v);
+    return b->mode == M_RAW ? word_of(b, v) : s32_cf_to_guest(v);
 }
 
 CFArrayRef cf_array_of_objects(CFArrayRef array)
@@ -370,8 +391,8 @@ static CFTypeRef objects_within(CFTypeRef o, int depth)
     else if (n > 0) CFDictionaryGetKeysAndValues(o, keys, from);
     int changed = k->mode == M_RAW || v->mode == M_RAW, ok = 1;
     for (CFIndex j = 0; j < n && ok; ++j) {
-        if (!array && k->mode == M_RAW) keys[j] = s32_cf_from_guest(W(keys[j]));
-        values[j] = v->mode == M_RAW ? s32_cf_from_guest(W(from[j])) : from[j];
+        if (!array && k->mode == M_RAW) keys[j] = object_of(keys[j]);
+        values[j] = v->mode == M_RAW ? object_of(from[j]) : from[j];
         if (!values[j] || (!array && !keys[j])) ok = 0;
         else if (!(out[j] = objects_within(values[j], depth + 1))) ok = 0;
         else if (out[j] != values[j]) changed = 1;
@@ -1222,7 +1243,7 @@ struct heap_order {
     uint32_t info;
     uint32_t retain;
     uint32_t release;
-    int raw;
+    struct cbset values;
 };
 
 static const void *heap_order_retain(const void *info)
@@ -1247,7 +1268,7 @@ static void heap_order_release(const void *info)
 static CFComparisonResult heap_compare(const void *x, const void *y, void *context)
 {
     struct heap_order *o = context;
-    const uint32_t args[] = {o->raw ? W(x) : s32_cf_to_guest(x), o->raw ? W(y) : s32_cf_to_guest(y), o->info};
+    const uint32_t args[] = {value_out(&o->values, x), value_out(&o->values, y), o->info};
     return (int32_t)(uint32_t)cpu_call(o->function, args, 3);
 }
 
@@ -1270,7 +1291,7 @@ BRIDGE(b_CFBinaryHeapCreate)
     if (x.values.guest[CB_EQUAL]) {
         o = calloc(1, sizeof(*o));
         o->function = x.values.guest[CB_EQUAL];
-        o->raw = x.values.mode == M_RAW;
+        o->values = x.values;
         uint32_t guest = A(c, 3);
         if (guest) {
             o->info = gr32(guest + 4);
