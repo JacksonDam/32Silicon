@@ -39,6 +39,7 @@ enum {
 uint8_t *s32_window_port_pixels(uint32_t port, int32_t *row_bytes, int *width, int *height);
 int s32_window_port_opaque(uint32_t port);
 void s32_window_port_flush(uint32_t port);
+void s32_window_port_display(uint32_t port);
 int s32_window_port_bounds(uint32_t port, int16_t r[4]);
 int s32_window_port_origin(uint32_t port, int *left, int *top);
 
@@ -2298,6 +2299,12 @@ void qt_port_drawn(uint32_t port, const int16_t r[4])
     if (!q) return;
     if (q->kind == KIND_WINDOW) s32_window_port_flush(q->ref);
     else mark_drawn(q->ref, r);
+}
+
+void qt_port_display(uint32_t port)
+{
+    struct qd_port *q = port_of(port);
+    if (q && q->kind == KIND_WINDOW) s32_window_port_display(q->ref);
 }
 
 static void bitmap_drawn(uint32_t bitmap, const int16_t r[4])

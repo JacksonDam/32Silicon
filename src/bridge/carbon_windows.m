@@ -3821,6 +3821,21 @@ CGContextRef s32_window_port_context(uint32_t port_ref)
     return port ? port->context : NULL;
 }
 
+/* On the screen now, not at the event loop: the program may be in a loop of its own (StillDown, Delay, MoviesTask). */
+static void display_now(struct cwindow *w)
+{
+    if ((s32_headless() && !w->dialog) || !w->visible || !pthread_main_np()) return;
+    [w->ns displayIfNeeded];
+    [CATransaction flush];
+}
+
+void s32_window_port_display(uint32_t port_ref)
+{
+    struct cport *port = port_for(port_ref);
+    struct cwindow *w = port ? carbon_window(port->window) : NULL;
+    if (w && !updates_held()) display_now(w);
+}
+
 BRIDGE(b_QDFlushPortBuffer)
 {
     if (qt_port_flush(A(c, 0), A(c, 1))) return;
@@ -3833,7 +3848,9 @@ BRIDGE(b_QDFlushPortBuffer)
     struct cwindow *w = port ? carbon_window(port->window) : NULL;
     if (!w) return;
     render_window(w);
-    if (!updates_held()) port_flush(port);
+    if (updates_held()) return;
+    port_flush(port);
+    display_now(w);
 }
 
 static struct cview *nib_view(uint32_t ref);
@@ -7758,7 +7775,10 @@ BRIDGE(b_HIWindowFlush)
     }
     render_window(w);
     struct cport *port = port_for(w->port);
-    if (port && !updates_held()) port_flush(port);
+    if (port && !updates_held()) {
+        port_flush(port);
+        display_now(w);
+    }
     R32(c, noErr);
 }
 
