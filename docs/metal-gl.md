@@ -153,6 +153,21 @@ with the compiler's first complaint and the line it is about, and every step tha
 longer than 5 seconds (`work.m`, `S32_SLOW_SHADERS`). `S32_MGL_BUILDERS` sets the number
 of threads (default: two fewer than the Mac has cores, `0`: compile while linking).
 
+That gains nothing in a game that makes a program and draws with it at once, hundreds of
+times while it loads: every one of those draws waited for its own shaders. So the
+builders make the pipeline too, and the draw is recorded with a pipeline that isn't there
+yet (`ahead.m`). The thread that plays the record back (`encode.m`, the one of
+`S32_MGL_THREADED=1`) waits for it when it comes to that draw, while the game goes on and
+hands over the next program. Every draw is made, in the program's order. A draw whose
+pipeline Metal refuses is left out, as before. Recording costs some time, so a context
+begins with it when it needs a new pipeline, in the middle of a frame if need be, and stops
+after 120 frames without one. Contexts that share objects see each other's work by
+the order in Metal's queue; so before one hands over commands, it waits until the others'
+records have been played as far as they go. On an M1 the first load of a street in Deus Ex:
+Human Revolution takes 55 instead of 185 seconds, and its longest stop 1.7 instead of 8.
+`S32_MGL_PIPELINES_AHEAD=0` turns this off, `=2` lets every context record from the start
+(for tests). It is off with `S32_MGL_THREADED=0`, `S32_MGL_BUILDERS=0` and `S32_MGL_PASS_DUMP`.
+
 Vertex outputs and fragment inputs meet by name: the Metal attribute of a
 varying is made of its name and size, never of a number given out while the
 process runs. Stages of different programs, and those that the cache keeps from
