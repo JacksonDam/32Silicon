@@ -1572,7 +1572,7 @@ BRIDGE(b_vm_allocate)
     }
     uint32_t result = gmem_map(hint, size, GPROT_RW, !(flags & VM_FLAGS_ANYWHERE));
     uint32_t used = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
-    if (span && result == hint && host_page > GMEM_PAGE) {
+    if (span && result && result == hint && host_page > GMEM_PAGE) {
         /* one fresh piece: a memory entry ends at the first seam */
         mmap(g2h(result), span, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, S32_VM(S32_VM_GUEST), 0);
         if (span > used) gmem_spare(result + used, span - used);

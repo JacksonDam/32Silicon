@@ -1,0 +1,4 @@
+vm_allocate: over 2.5 GB 1, all of it 0, wrong 0, then (os/kern) no space available
+mmap: over 2.5 GB 1, all of it 0, wrong 0, then (os/kern) no space available
+malloc: over 2.5 GB 1, all of it 0, wrong 0, then (os/kern) no space available
+room again: 0
