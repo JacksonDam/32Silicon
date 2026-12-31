@@ -130,7 +130,14 @@ enum Shell {
             try? fileManager.removeItem(at: bundle.appendingPathComponent(".DS_Store"))
         }
         repairFrameworks(in: bundle.appendingPathComponent("Contents/Frameworks"))
+        let forks = try ResourceForks(of: bundle)
+        defer { forks.discard() }
         run("/usr/bin/xattr", ["-cr", bundle.path])
+        try seal(bundle)
+        try forks.putBack()
+    }
+
+    private static func seal(_ bundle: URL) throws {
         var reason = "it has 32-bit code that can't hold a signature"
         if !hasUnsignableCode(bundle) {
             let result = run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", bundle.path])
@@ -141,6 +148,49 @@ enum Shell {
             try signRuntimeOnly(in: bundle)
         } catch {
             throw ToolError("Could not sign \(bundle.lastPathComponent): \(reason)\n\(error.localizedDescription)")
+        }
+    }
+
+    /// codesign refuses files with resource forks or Finder information, where old programs have their pictures and sounds.
+    private struct ResourceForks {
+        private let bundle: URL, store: URL
+        private var kept: [(path: String, stored: String, mode: mode_t?)] = []
+
+        init(of bundle: URL) throws {
+            let fileManager = FileManager.default
+            self.bundle = bundle
+            store = bundle.deletingLastPathComponent().appendingPathComponent(".32silicon-forks-\(UUID().uuidString)")
+            for path in [""] + (fileManager.enumerator(atPath: bundle.path)?.compactMap { $0 as? String } ?? []) {
+                let file = bundle.appendingPathComponent(path).path
+                guard Self.has(file) else { continue }
+                if kept.isEmpty { try fileManager.createDirectory(at: store, withIntermediateDirectories: true) }
+                let stored = store.appendingPathComponent("\(kept.count)").path
+                guard fileManager.createFile(atPath: stored, contents: nil),
+                      copyfile(file, stored, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_NOFOLLOW)) == 0 else { throw Self.failure(path) }
+                removexattr(stored, "com.apple.quarantine", 0)
+                var info = stat()
+                let readOnly = lstat(file, &info) == 0 && info.st_mode & S_IWUSR == 0 && chmod(file, info.st_mode & 0o7777 | S_IWUSR) == 0
+                kept.append((path, stored, readOnly ? info.st_mode & 0o7777 : nil))
+            }
+        }
+
+        func putBack() throws {
+            for (path, stored, mode) in kept {
+                let file = bundle.appendingPathComponent(path).path
+                guard FileManager.default.fileExists(atPath: file) else { continue }
+                if !Self.has(file), copyfile(stored, file, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_NOFOLLOW)) != 0 { throw Self.failure(path) }
+                if let mode = mode { chmod(file, mode) }
+            }
+        }
+
+        func discard() { if !kept.isEmpty { try? FileManager.default.removeItem(at: store) } }
+
+        private static func has(_ file: String) -> Bool {
+            ["com.apple.ResourceFork", "com.apple.FinderInfo"].contains { (name: String) in getxattr(file, name, nil, 0, 0, XATTR_NOFOLLOW) > 0 }
+        }
+
+        private static func failure(_ path: String) -> Error {
+            ToolError("Could not keep the resources of \((path as NSString).lastPathComponent): \(String(cString: strerror(errno)))")
         }
     }
 
