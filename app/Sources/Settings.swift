@@ -29,10 +29,9 @@ enum Settings {
     struct Game: Identifiable, Equatable {
         let id: String
         let name: String
-        var folder: String?
     }
 
-    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name", folderKey = "Folder"
+    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name"
     private static let numberKeys: [(String, WritableKeyPath<Games, Int>)] = [("FrameLimit", \.limit), ("VSync", \.sync)]
     private static let pictureKeys: [(String, WritableKeyPath<Games, Bool>)] = [
         ("EnlargeFullScreen", \.enlarges), ("StretchFullScreen", \.stretches), ("SharpPixels", \.sharp),
@@ -72,7 +71,6 @@ enum Settings {
         if let game = game {
             var all = values[gamesKey] as? [String: Any] ?? [:]
             picture[nameKey] = game.name
-            picture[folderKey] = game.folder
             all[game.id] = picture
             values[gamesKey] = all
         } else {
@@ -83,7 +81,7 @@ enum Settings {
     }
 
     static func savedGames() -> [Game] {
-        games(in: saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key, folder: $0.value[folderKey] as? String) }
+        games(in: saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -95,13 +93,26 @@ enum Settings {
     }
 
     /// An exported copy has its app's identifier behind a prefix; both have the same settings.
-    static func game(at app: URL, named title: String? = nil) -> Game? {
-        let folder = SteamLibrary.installation(of: app)?.directory.lastPathComponent
-        let steam = folder.map { "steamapps/common/" + $0 }
-        var id = BundleInfo(app)?.identifier ?? ""
+    static func game(identifier: String?, name: String) -> Game? {
+        var id = identifier ?? ""
         if id.hasPrefix("32silicon.") { id.removeFirst("32silicon.".count) }
-        if !id.isEmpty { return Game(id: id, name: title ?? app.deletingPathExtension().lastPathComponent, folder: steam) }
-        return steam.map { Game(id: $0, name: title ?? folder ?? $0, folder: $0) }
+        return id.isEmpty ? nil : Game(id: id, name: name)
+    }
+
+    /// The game whose settings count for a program or an app: the outermost app it is in or, without an identifier, its folder
+    /// in Steam's library. The runtime finds the name in the same way, in src/bridge/saved_settings.m.
+    static func game(at url: URL, named title: String? = nil) -> Game? {
+        var found: Game?, folder = url.resolvingSymlinksInPath()
+        while folder.pathComponents.count > 1 {
+            if folder.pathExtension == "app" {
+                found = game(identifier: BundleInfo(folder)?.identifier, name: title ?? folder.deletingPathExtension().lastPathComponent) ?? found
+            }
+            folder.deleteLastPathComponent()
+        }
+        return found ?? SteamLibrary.installation(of: url).map {
+            let name = $0.directory.lastPathComponent
+            return Game(id: "steamapps/common/" + name, name: title ?? name)
+        }
     }
 
     private static func write(_ values: [String: Any]) throws {

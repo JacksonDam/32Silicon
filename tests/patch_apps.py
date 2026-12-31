@@ -588,6 +588,11 @@ int main(void)
 '''
 
 
+RUNS_ANOTHER = '''#include <unistd.h>
+int main(int argc, char **argv) { return argc < 2 ? 1 : execv(argv[1], argv + 1); }
+'''
+
+
 def check_settings(shop):
     """a patched game follows the app's settings from its next start"""
     points = ROOT / 'build/guest/nswindow_switched_mode_points.classic'
@@ -599,8 +604,9 @@ def check_settings(shop):
         said = shop.run(TOOL, '--settings', *changes)
         if said != settings + picture + frames:
             raise SystemExit(f'the settings after {changes} are {said}')
-        if shop.run(game) != (ROOT / f'tests/guest/{name}.expected').read_text():
-            raise SystemExit(f'with {settings} the game sees {shop.run(game)}')
+        command = game if isinstance(game, tuple) else (game,)
+        if (seen := shop.run(*command)) != (ROOT / f'tests/guest/{name}.expected').read_text():
+            raise SystemExit(f'with {settings} after {changes} {command} sees {seen}')
 
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', [], 'nswindow_switched_mode_points')
     expect('enlarge=off\nscaling=smooth\nsteady=off\n', ['enlarge=off'], 'nswindow_natural_points')
@@ -615,16 +621,13 @@ def check_settings(shop):
            'nswindow_switched_mode_points', 'stretch=off\ncamera=on\ncorners=square\n')
     expect('enlarge=off\nscaling=smooth\nsteady=off\n', [one, 'reset'], 'nswindow_natural_points')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['enlarge=on'], 'nswindow_switched_mode_points')
-    # an exported copy shares them; programs that are no apps have theirs by their folder in Steam's library, and so has a second app of a game
-    natural, folder = 'enlarge=off\nscaling=smooth\nsteady=off\n', shop.common / 'Settings'
+    # an exported copy shares them; programs that are no apps have theirs by their folder in Steam's library
+    usual, natural, folder = 'enlarge=on\nscaling=smooth\nsteady=off\n', 'enlarge=off\nscaling=smooth\nsteady=off\n', shop.common / 'Settings'
     copy = shop.root / 'A copy.app'
     shop.run(TOOL, '--export', shop.app('Settings again', points).parent, copy)
     info = plistlib.loads((copy / 'Contents/Info.plist').read_bytes())
     if info['CFBundleIdentifier'] != '32silicon.example.s32.Settings again':
         raise SystemExit(f'the copy is {info["CFBundleIdentifier"]}')
-    second = shop.app('Second', points).parent
-    second = second.rename(folder / 'Second.app')
-    shop.run(TOOL, '--patch', second)
     loose = shop.common / 'Loose settings'
     loose.mkdir()
     shutil.copy2(points, loose / 'game_osx')
@@ -632,28 +635,136 @@ def check_settings(shop):
     shop.run(TOOL, '--patch', loose / 'game_osx')
     game = copy / 'Contents/MacOS/A copy'
     expect(natural, [f'game={shop.common}/Settings again/Settings again.app', 'enlarge=off'], 'nswindow_natural_points')
-    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [f'game={copy}', 'reset'], 'nswindow_switched_mode_points')
-    game = second / 'Contents/MacOS/Game'
-    expect(natural, [one, 'enlarge=off'], 'nswindow_natural_points')
-    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [f'game={second}', 'enlarge=on'], 'nswindow_switched_mode_points')
+    expect(usual, [f'game={copy}', 'reset'], 'nswindow_switched_mode_points')
     game = loose / 'game_osx'
-    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [], 'nswindow_switched_mode_points')
+    expect(usual, [], 'nswindow_switched_mode_points')
     expect(natural, [f'game={game}', 'enlarge=off'], 'nswindow_natural_points')
-    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [f'game={game}', 'reset'], 'nswindow_switched_mode_points')
+    expect(usual, [f'game={game}', 'reset'], 'nswindow_switched_mode_points')
+    # apps in the same folder each have theirs, also one without an identifier and one that another starts; what is inside an app,
+    # or is no app and started by one, follows that app
+    contents = shop.app('Launcher', shop.build('runs another', RUNS_ANOTHER))
+    inner = contents / 'Resources/Inner.app/Contents'
+    (inner / 'MacOS').mkdir(parents=True)
+    shutil.copy2(points, inner / 'MacOS/Inner')
+    plist(inner / 'Info.plist', CFBundleIdentifier='example.s32.inner', CFBundleExecutable='Inner', CFBundlePackageType='APPL')
+    second, nameless = shop.app('Second', points), shop.app('Nameless', points)
+    plist(nameless / 'Info.plist', CFBundleExecutable='Game', CFBundlePackageType='APPL', CFBundleName='Nameless')
+    apps = [app.parent.rename(folder / app.parent.name) for app in (contents, second, nameless)]
+    launcher, second, nameless = [app / 'Contents/MacOS/Game' for app in apps]
+    for app in apps:
+        shop.run(TOOL, '--patch', app)
+    shop.run(TOOL, '--settings', f'game={apps[0]}', 'enlarge=off')
+    for game in ((second,), (launcher, second), (nameless,)):
+        expect(usual, [f'game={game[-1].parents[2]}'], 'nswindow_switched_mode_points')
+    inner = apps[0] / 'Contents/Resources/Inner.app'
+    game = launcher, inner / 'Contents/MacOS/Inner'
+    expect(natural, [f'game={inner}'], 'nswindow_natural_points')
+    shutil.copy2(points, folder / 'outside')
+    game = launcher, folder / 'outside'
+    expect(natural, [f'game={apps[0]}'], 'nswindow_natural_points')
+    game = nameless,
+    expect(natural, [f'game={apps[2]}', 'enlarge=off'], 'nswindow_natural_points')
+    game = second,
+    expect(usual, [f'game={apps[1]}'], 'nswindow_switched_mode_points')
+    for app in (apps[0], apps[2]):
+        shop.run(TOOL, '--settings', f'game={app}', 'reset')
     del shop.env['S32_HEADLESS_SCREEN']
     game = shop.app('Limit', ROOT / 'build/guest/frame_limit.classic') / 'MacOS/Game'
     shop.run(TOOL, '--patch', game.parents[2])
-    one, usual = f'game={game.parents[2]}', 'enlarge=on\nscaling=smooth\nsteady=off\n'
+    one = f'game={game.parents[2]}'
+
+    def notes():
+        log = shop.root / 'Library/Logs/32Silicon/Limit.log'
+        del shop.env['S32_NO_LOG_FILE']
+        shop.run(game)
+        shop.env['S32_NO_LOG_FILE'] = '1'
+        found = sorted(line for line in log.read_text().splitlines() if 'as the settings say' in line)
+        log.unlink()
+        return found
+
     expect(usual, [one, 'limit=100', 'vsync=off'], 'frame_limit', frames='limit=100\nvsync=off\n')
+    said = [notes()]
     expect(usual, [], 'frame_limit')
     expect(usual, [one, 'reset'], 'frame_limit_off')
+    said.append(notes())
     expect(usual, ['limit=100', 'vsync=on'], 'frame_limit', frames='limit=100\nvsync=on\n')
+    said.append(notes())
     expect(usual, ['reset'], 'frame_limit_off')
+    limit, sync = '32silicon: at most 100 frames a second, as the settings say', '32silicon: V-Sync is always %s, as the settings say'
+    if said != [[sync % 'off', limit], [], [sync % 'on', limit]]:
+        raise SystemExit(f'the logs say {said}')
     game = shop.app('Steady', ROOT / 'build/guest/steady_frames.classic') / 'MacOS/Game'
     shop.run(TOOL, '--patch', game.parents[2])
     expect('enlarge=on\nscaling=smooth\nsteady=on\n', ['steady=on'], 'steady_frames')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['steady=off'], 'steady_frames_off')
     print('settings passed')
+
+
+TYPED = r'''import Foundation
+let model = SettingsModel()
+func say(_ what: String) {
+    print(what, model.limitText.wrappedValue, Settings.games().limit, model.limitHint?.components(separatedBy: ". ").last ?? "-", separator: "|")
+}
+func type(_ texts: String...) {
+    for text in texts {
+        model.limitText.wrappedValue = text
+        say("typed")
+    }
+}
+model.limitChoice.wrappedValue = -1
+say("other")
+type("1", "14", "144", "14", "1", "", "2", "24", "240", "2400", "240")
+model.endTyping()
+say("left")
+type("24", "2", "")
+model.endTyping()
+say("left")
+type("75")
+model.limitChoice.wrappedValue = 60
+say("60")
+model.limitChoice.wrappedValue = -1
+type("", "9", "90")
+model.reset()
+say("reset")
+'''
+
+TYPED_EXPECTED = '''other||0|Until then there is no limit.
+typed|1|0|Until then there is no limit.
+typed|14|14|-
+typed|144|144|-
+typed|14|14|-
+typed|1|0|Until then there is no limit.
+typed||0|Until then there is no limit.
+typed|2|0|Until then there is no limit.
+typed|24|24|-
+typed|240|240|-
+typed|2400|0|Until then there is no limit.
+typed|240|240|-
+left|240|240|-
+typed|24|24|-
+typed|2|240|Until then the limit is 240.
+typed||240|Until then the limit is 240.
+left|240|240|-
+typed|75|75|-
+60|60|60|-
+typed||60|Until then the limit is 60.
+typed|9|60|Until then the limit is 60.
+typed|90|90|-
+reset||0|-
+'''
+
+
+def check_typed_limit(shop):
+    """What is typed on the way to a frame limit, or away from one, never stays in force."""
+    folder = shop.root / 'typed'
+    folder.mkdir()
+    (folder / 'main.swift').write_text(TYPED)
+    sources = [path for path in sorted((ROOT / 'app/Sources').glob('*.swift')) if path.name != 'main.swift']
+    sdk = subprocess.run(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], check=True, capture_output=True, text=True).stdout.strip()
+    subprocess.run(['xcrun', 'swiftc', '-sdk', sdk, *sources, folder / 'main.swift', '-o', folder / 'typed'], check=True, capture_output=True)
+    if (said := shop.run(folder / 'typed')) != TYPED_EXPECTED:
+        raise SystemExit(f'a typed limit\n{said}')
+    print('typed limit passed')
 
 
 def check_log(shop):
@@ -1468,7 +1579,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

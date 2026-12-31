@@ -7,74 +7,51 @@
 #include "saved_settings.h"
 #include "../loader/loader.h"
 
-static void add(NSMutableArray *names, NSString *name)
-{
-    if ([name length] && ![names containsObject:name]) [names addObject:name];
-}
-
 /* An exported copy has its app's identifier behind a prefix; both have the same settings. */
-static void add_app(NSMutableArray *names, NSString *folder)
+static NSString *identifier(NSString *app)
 {
-    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[folder stringByAppendingPathComponent:@"Contents/Info.plist"]];
+    NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[app stringByAppendingPathComponent:@"Contents/Info.plist"]];
     NSString *name = [info objectForKey:(NSString *)kCFBundleIdentifierKey];
-    if (![name isKindOfClass:[NSString class]]) return;
-    add(names, [name hasPrefix:@"32silicon."] ? [name substringFromIndex:10] : name);
+    if (![name isKindOfClass:[NSString class]]) return nil;
+    if ([name hasPrefix:@"32silicon."]) name = [name substringFromIndex:10];
+    return [name length] ? name : nil;
 }
 
-/* What the app may have kept a program's settings under: the identifier of the app it is in, of the one around that, and the
-   game's folder in Steam's library, as many of Valve's games are no apps. app/Sources/Settings.swift names them the same way. */
-static void add_names(NSMutableArray *names, const char *path)
+static NSString *app_around(const char *path)
 {
     char real[PATH_MAX];
-    NSString *folder = path ? [NSString stringWithUTF8String:realpath(path, real) ? real : path] : nil;
+    NSString *name = nil, *folder = path ? [NSString stringWithUTF8String:realpath(path, real) ? real : path] : nil;
     for (; [folder length] > 1; folder = [folder stringByDeletingLastPathComponent])
-        if ([[folder pathExtension] isEqualToString:@"app"]) add_app(names, folder);
+        if ([[folder pathExtension] isEqualToString:@"app"]) name = identifier(folder) ?: name;
+    return name;
 }
 
-static void add_steam_folder(NSMutableArray *names, const char *path)
+static NSString *steam_folder(const char *path)
 {
-    NSArray *parts = [path ? [NSString stringWithUTF8String:path] : @"" pathComponents];
-    for (NSUInteger k = 1; k + 1 < [parts count]; ++k)
-        if (![[parts objectAtIndex:k] caseInsensitiveCompare:@"common"] && ![[parts objectAtIndex:k - 1] caseInsensitiveCompare:@"steamapps"])
-            add(names, [@"steamapps/common/" stringByAppendingString:[parts objectAtIndex:k + 1]]);
+    NSArray *parts = path ? [[NSString stringWithUTF8String:path] pathComponents] : nil;
+    for (NSUInteger k = [parts count]; k-- > 2;)
+        if (![[parts objectAtIndex:k - 1] caseInsensitiveCompare:@"common"] && ![[parts objectAtIndex:k - 2] caseInsensitiveCompare:@"steamapps"])
+            return [@"steamapps/common/" stringByAppendingString:[parts objectAtIndex:k]];
+    return nil;
 }
 
-static NSArray *names_of_this_program(void)
+/* What the app keeps this program's settings under: the identifier of the outermost app it is in, or that runs it, or else, as
+   many of Valve's games are no apps, its folder in Steam's library. Settings.game in app/Sources/Settings.swift has to find the
+   same name, or the app shows other settings than those that count. */
+static NSString *name_of_this_program(void)
 {
-    NSMutableArray *names = [NSMutableArray array];
     const char *program = loader_process.executable_path ? loader_process.executable_path : loader_main ? loader_main->path : NULL;
-    char runtime[PATH_MAX];
-    uint32_t size = sizeof(runtime);
-    if (_NSGetExecutablePath(runtime, &size)) runtime[0] = '\0';
-    add_names(names, program);
-    add_names(names, runtime);
-    add_steam_folder(names, program);
-    add_steam_folder(names, runtime);
-    return names;
-}
-
-/* A game of several apps, such as a launcher and the game itself, has its settings under the one in the list of Steam games. */
-static NSDictionary *of_same_folder(NSDictionary *games, NSArray *names)
-{
-    NSDictionary *found = nil;
-    for (NSString *game in games) {
-        NSDictionary *entry = [games objectForKey:game];
-        if (![entry isKindOfClass:[NSDictionary class]] || ![names containsObject:[entry objectForKey:@"Folder"] ?: @""]) continue;
-        if (found) return nil;
-        found = entry;
-    }
-    return found;
+    char path[PATH_MAX];
+    uint32_t size = sizeof(path);
+    const char *runtime = _NSGetExecutablePath(path, &size) ? NULL : path;
+    return app_around(program) ?: app_around(runtime) ?: steam_folder(program) ?: steam_folder(runtime);
 }
 
 static NSDictionary *settings_of_this_program(NSDictionary *games)
 {
     if (![games isKindOfClass:[NSDictionary class]] || ![games count]) return nil;
-    NSArray *names = names_of_this_program();
-    for (NSString *game in names) {
-        NSDictionary *entry = [games objectForKey:game];
-        if ([entry isKindOfClass:[NSDictionary class]]) return entry;
-    }
-    return of_same_folder(games, names);
+    NSDictionary *entry = [games objectForKey:name_of_this_program() ?: @""];
+    return [entry isKindOfClass:[NSDictionary class]] ? entry : nil;
 }
 
 int s32_saved_setting(const char *name, int otherwise)

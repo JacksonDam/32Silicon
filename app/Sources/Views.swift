@@ -163,7 +163,7 @@ struct PackageCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    if model.canHaveSettings, let game = Settings.game(at: package.main, named: model.mainName) {
+                    if let game = model.settings {
                         Button("Settings…") { showSettings(game) }
                     }
                 }
@@ -454,16 +454,15 @@ struct SettingsView: View {
                 .labelsHidden()
                 .fixedSize()
                 if model.typesLimit {
-                    TextField("", text: model.limitText)
+                    // SwiftUI hands over the text once more after it says that the field was left.
+                    TextField("", text: model.limitText, onEditingChanged: { if !$0 { DispatchQueue.main.async(execute: model.endTyping) } })
                         .textFieldStyle(RoundedBorderTextFieldStyle())
                         .frame(width: 56)
                         .compatAccessibilityLabel("Frames per second")
                     Text("per second")
-                    if model.typedLimit == nil {
-                        Text(verbatim: "Type a number from \(Settings.limits.lowerBound) to \(Settings.limits.upperBound).").foregroundColor(.secondary)
-                    }
                 }
             }
+            if let hint = model.limitHint { Text(hint).foregroundColor(.secondary) }
             HStack(spacing: 8) {
                 label("V-Sync:")
                 Picker("V-Sync:", selection: model.binding(\.sync)) {

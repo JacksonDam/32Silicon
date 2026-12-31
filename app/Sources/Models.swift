@@ -22,10 +22,11 @@ final class AppsModel: ObservableObject {
         return true
     }
 
-    /// An app that is exported here, or was before
-    var canHaveSettings: Bool {
-        if case .ready? = verdict { return exported == nil }
-        return package?.mainInfo?.guestApp != nil
+    /// The game whose settings count for the copy that is exported here, or for one that was before
+    var settings: Settings.Game? {
+        guard let package = package, let info = package.mainInfo else { return nil }
+        if case .ready? = verdict { return exported == nil ? Settings.game(identifier: info.identifier, name: mainName) : nil }
+        return info.guestApp != nil ? Settings.game(at: package.main, named: mainName) : nil
     }
 
     var verdictText: String {
@@ -295,6 +296,7 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var typesLimit = false
     @Published private(set) var error: String?
     @Published private var typed = ""
+    private var limitBefore = 0
 
     static let limits = [30, 60, 120]
     private static let otherLimit = -1
@@ -320,7 +322,7 @@ final class SettingsModel: ObservableObject {
         saved = Settings.savedGames()
         games = Settings.games(for: game?.id)
         typesLimit = games.limit != 0 && !Self.limits.contains(games.limit)
-        typed = games.limit == 0 ? "" : String(games.limit)
+        endTyping()
         error = nil
     }
 
@@ -377,24 +379,36 @@ final class SettingsModel: ObservableObject {
         Binding(get: { self.typesLimit ? Self.otherLimit : self.games.limit },
                 set: { value in
                     self.typesLimit = value == Self.otherLimit
-                    if !self.typesLimit {
-                        self.typed = value == 0 ? "" : String(value)
-                        self.binding(\.limit).wrappedValue = value
-                    }
+                    if !self.typesLimit { self.binding(\.limit).wrappedValue = value }
+                    self.endTyping()
                 })
     }
 
+    /// While something is typed that can't be a limit, the one from before counts, not the last number on the way there.
     var limitText: Binding<String> {
         Binding(get: { self.typed },
                 set: { text in
                     guard text != self.typed else { return }
                     self.typed = text
-                    if let value = self.typedLimit, value != self.games.limit { self.binding(\.limit).wrappedValue = value }
+                    let value = self.typedLimit ?? self.limitBefore
+                    if value != self.games.limit { self.binding(\.limit).wrappedValue = value }
                 })
     }
 
-    /// What was typed, when it can be a limit
-    var typedLimit: Int? { Int(typed.trimmingCharacters(in: .whitespaces)).flatMap { Settings.limits.contains($0) ? $0 : nil } }
+    /// The field shows the limit that counts again.
+    func endTyping() {
+        limitBefore = games.limit
+        typed = games.limit == 0 ? "" : String(games.limit)
+    }
+
+    /// What to type, when it can't be a limit yet, and what counts until then
+    var limitHint: String? {
+        guard typesLimit, typedLimit == nil else { return nil }
+        return "Type a number from \(Settings.limits.lowerBound) to \(Settings.limits.upperBound). Until then "
+            + (games.limit == 0 ? "there is no limit." : "the limit is \(games.limit).")
+    }
+
+    private var typedLimit: Int? { Int(typed.trimmingCharacters(in: .whitespaces)).flatMap { Settings.limits.contains($0) ? $0 : nil } }
 }
 
 final class InstallersModel: ObservableObject {
