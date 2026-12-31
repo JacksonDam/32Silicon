@@ -22,14 +22,12 @@ private final class ActionItem: NSMenuItem {
 /// The Steam library as a row of boxes
 struct GameShelf: View {
     @ObservedObject var model: SteamModel
-    @ObservedObject var shelf: Shelf
+    let shelf: Shelf
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
     @LocalState private var showAll = false
 
-    private var games: [SteamGame] {
-        model.visible(all: showAll).sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-    }
+    private var games: [SteamGame] { model.visible(all: showAll) }
     private var game: SteamGame? { model.games.first { $0.id == shelf.middle } }
 
     var body: some View {
@@ -40,9 +38,12 @@ struct GameShelf: View {
             } else {
                 ZStack {
                     StageView(shelf: shelf, items: games.map(\.shelfItem), working: model.busy, fillMenu: fill)
-                    if let game = game { GameBack(model: model, shelf: shelf, game: game) }
+                    TurningBack(shelf: shelf) {
+                        if let game = game { GameBack(model: model, shelf: shelf, game: game) }
+                    }
                 }
-                caption
+                CaptionArea(shelf: shelf) { caption }
+                    .frame(height: CaptionArea.height)
             }
             HStack {
                 ShelfStylePicker()
@@ -73,20 +74,17 @@ struct GameShelf: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder private var caption: some View {
-        if let game = game {
-            let idle = model.busy == nil && !Activity.shared.has(game.app)
-            ShelfCaption(title: game.title, status: model.failures[game.id] ?? model.notes[game.id] ?? game.status,
-                         isWarning: model.failures[game.id] != nil, isWorking: model.busy == game.id) {
-                Button("Info") { shelf.turn() }
-                if game.settings != nil { Button("Settings…") { showSettings(game.settings!) } }
-                if game.canRestore { Button("Restore") { model.restore(game) }.disabled(!idle) }
-                if game.canUpdate { Button("Update") { model.update(game) }.disabled(!idle).compatProminent() }
-                if game.canPatch { Button("Patch") { model.patch(game) }.disabled(!idle).compatProminent() }
-            }
-        } else {
-            ShelfCaption(title: " ", status: "") { EmptyView() }
-        }
+    private var caption: Caption {
+        guard let game = game else { return Caption() }
+        let idle = model.busy == nil && !Activity.shared.has(game.app)
+        var caption = Caption(game.title, status: model.failures[game.id] ?? model.notes[game.id] ?? game.status,
+                              isWarning: model.failures[game.id] != nil, isWorking: model.busy == game.id)
+        caption.add("Info") { shelf.turn() }
+        if let settings = game.settings { caption.add("Settings…") { showSettings(settings) } }
+        if game.canRestore { caption.add("Restore", if: idle) { model.restore(game) } }
+        if game.canUpdate { caption.add("Update", if: idle, isMain: true) { model.update(game) } }
+        if game.canPatch { caption.add("Patch", if: idle, isMain: true) { model.patch(game) } }
+        return caption
     }
 
     private func fill(_ menu: NSMenu) {
@@ -98,11 +96,11 @@ struct GameShelf: View {
 
 struct GameBack: View {
     let model: SteamModel
-    @ObservedObject var shelf: Shelf
+    let shelf: Shelf
     let game: SteamGame
 
     var body: some View {
-        ShelfBack(title: game.title, app: game.app, close: shelf.turnBack) {
+        ShelfBack(title: game.title, app: game.app, architecture: game.architecture, close: shelf.turnBack) {
             Text(game.status + ".").fixedSize(horizontal: false, vertical: true)
             if let failure = model.failures[game.id] {
                 CompatLabel(failure, systemImage: "exclamationmark.triangle.fill")
@@ -111,8 +109,6 @@ struct GameBack: View {
             }
             Button("Show in Finder") { model.reveal(game) }
         }
-        .modifier(TurnedOver(turned: shelf.isTurned ? 1 : 0))
-        .allowsHitTesting(shelf.isTurned)
     }
 }
 
@@ -120,14 +116,13 @@ struct GameBack: View {
 struct AppShelf: View {
     @ObservedObject var model: AppsModel
     @ObservedObject var made: SteamModel
-    @ObservedObject var shelf: Shelf
+    let shelf: Shelf
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
 
     private var others: [SteamGame] {
         let shown = [model.package?.main, model.exported].compactMap { $0 }.map(Shell.realPath)
-        return made.games.filter { !shown.contains(Shell.realPath($0.app)) }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        return shown.isEmpty ? made.byTitle : made.byTitle.filter { !shown.contains($0.realPath) }
     }
     private var items: [ShelfItem] {
         let new = model.package.map {
@@ -142,23 +137,24 @@ struct AppShelf: View {
         VStack(spacing: 0) {
             ZStack {
                 StageView(shelf: shelf, items: items, working: model.working ? Shelf.droppedID : made.busy, isTargeted: model.isTargeted, fillMenu: fill)
-                if let game = game {
-                    GameBack(model: made, shelf: shelf, game: game)
-                } else if let package = model.package {
-                    ShelfBack(title: model.mainName, app: package.main, close: shelf.turnBack) {
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(model.verdictText).fixedSize(horizontal: false, vertical: true)
-                                if let report = model.imports { ImportSummary(report: report).id(report.programs.joined(separator: "\n")) }
+                TurningBack(shelf: shelf) {
+                    if let game = game {
+                        GameBack(model: made, shelf: shelf, game: game)
+                    } else if let package = model.package {
+                        ShelfBack(title: model.mainName, app: package.main, architecture: model.architecture, close: shelf.turnBack) {
+                            ScrollView {
+                                VStack(alignment: .leading, spacing: 10) {
+                                    Text(model.verdictText).fixedSize(horizontal: false, vertical: true)
+                                    if let report = model.imports { ImportSummary(report: report).id(report.programs.joined(separator: "\n")) }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                    .modifier(TurnedOver(turned: shelf.isTurned ? 1 : 0))
-                    .allowsHitTesting(shelf.isTurned)
                 }
             }
-            if let game = game { caption(of: game) } else { newCaption }
+            CaptionArea(shelf: shelf) { game.map(caption) ?? newCaption }
+                .frame(height: CaptionArea.height)
             HStack {
                 ShelfStylePicker()
                 Spacer()
@@ -179,42 +175,41 @@ struct AppShelf: View {
         model.choose()
     }
 
-    private func caption(of game: SteamGame) -> some View {
+    private func caption(of game: SteamGame) -> Caption {
         let idle = made.busy == nil && !Activity.shared.has(game.app)
-        return ShelfCaption(title: game.title, status: made.failures[game.id] ?? made.notes[game.id] ?? game.status,
-                            isWarning: made.failures[game.id] != nil, isWorking: made.busy == game.id) {
-            Button("Info") { shelf.turn() }
-            if game.settings != nil { Button("Settings…") { showSettings(game.settings!) } }
-            Button("Show in Finder") { made.reveal(game) }
-            if game.canUpdate { Button("Update") { made.update(game) }.disabled(!idle).compatProminent() }
-        }
+        var caption = Caption(game.title, status: made.failures[game.id] ?? made.notes[game.id] ?? game.status,
+                              isWarning: made.failures[game.id] != nil, isWorking: made.busy == game.id)
+        caption.add("Info") { shelf.turn() }
+        if let settings = game.settings { caption.add("Settings…") { showSettings(settings) } }
+        caption.add("Show in Finder") { made.reveal(game) }
+        if game.canUpdate { caption.add("Update", if: idle, isMain: true) { made.update(game) } }
+        return caption
     }
 
-    @ViewBuilder private var newCaption: some View {
-        if model.package == nil {
-            ShelfCaption(title: "Run an older Mac app", status: model.error ?? model.progress ?? "Drop a 32-bit Intel app, or a .zip or .dmg with one inside, to make a copy that runs on this Mac.",
-                         isWarning: model.error != nil, isWorking: model.progress != nil) { EmptyView() }
-        } else if let exported = model.exported {
-            ShelfCaption(title: model.mainName, status: model.error ?? "\(model.updated ? "Updated" : "Saved") \(exported.lastPathComponent)",
-                         isWarning: model.error != nil) {
-                Button("Start Over") { model.clear() }
-                if let game = Settings.game(at: exported) { Button("Settings…") { showSettings(game) } }
-                Button("Show in Finder") { model.revealExport() }
-                Button("Open") { model.openExport() }
-            }
-        } else {
-            ShelfCaption(title: model.mainName, status: status, isWarning: isWarning, isWorking: model.working || model.checkingImports) {
-                Button("Start Over") { model.clear() }
-                    .disabled(model.working)
-                Button("Info") { shelf.turn() }
-                if let game = model.settings { Button("Settings…") { showSettings(game) } }
-                if let made = model.made {
-                    if made.canUpdate { Button("Update") { model.update() }.disabled(!model.canUpdate).compatProminent() }
-                } else {
-                    Button("Export…") { model.export() }.disabled(!model.canExport).compatProminent()
-                }
-            }
+    private var newCaption: Caption {
+        guard model.package != nil else {
+            return Caption("Run an older Mac app", status: model.error ?? model.progress ?? "Drop a 32-bit Intel app, or a .zip or .dmg with one inside, to make a copy that runs on this Mac.",
+                           isWarning: model.error != nil, isWorking: model.progress != nil)
         }
+        if let exported = model.exported {
+            var caption = Caption(model.mainName, status: model.error ?? "\(model.updated ? "Updated" : "Saved") \(exported.lastPathComponent)",
+                                  isWarning: model.error != nil)
+            caption.add("Start Over") { model.clear() }
+            if let game = Settings.game(at: exported) { caption.add("Settings…") { showSettings(game) } }
+            caption.add("Show in Finder") { model.revealExport() }
+            caption.add("Open") { model.openExport() }
+            return caption
+        }
+        var caption = Caption(model.mainName, status: status, isWarning: isWarning, isWorking: model.working || model.checkingImports)
+        caption.add("Start Over", if: !model.working) { model.clear() }
+        caption.add("Info") { shelf.turn() }
+        if let game = model.settings { caption.add("Settings…") { showSettings(game) } }
+        if let made = model.made {
+            if made.canUpdate { caption.add("Update", if: model.canUpdate, isMain: true) { model.update() } }
+        } else {
+            caption.add("Export…", if: model.canExport, isMain: true) { model.export() }
+        }
+        return caption
     }
 
     private var status: String {
@@ -240,6 +235,4 @@ struct AppShelf: View {
 
 extension SteamGame {
     var shelfItem: ShelfItem { ShelfItem(id: id, title: title, status: status, app: app, onChip: state == .patched || state == .exported) }
-    /// Those that it can have instead of the ones for all games
-    var settings: Settings.Game? { state == .patched || state == .exported ? Settings.game(at: app, named: title) : nil }
 }

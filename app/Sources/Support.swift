@@ -398,6 +398,13 @@ struct BundleInfo {
     /// Whether 32Silicon patched or exported it.
     var isMade: Bool { plist.keys.contains(where: Diagnostics.guestKeys.contains) }
     var isMacProtect: Bool { plist["S32Treatment"] as? String == "macprotect" }
+    /// Many older games name no category. They open no documents, and draw with one of these.
+    var isGame: Bool {
+        if let inside = guestApp.flatMap({ BundleInfo(url.appendingPathComponent("Contents/" + $0)) }) { return inside.isGame }
+        if let category = plist["LSApplicationCategoryType"] as? String { return category.contains("game") }
+        guard plist["CFBundleDocumentTypes"] == nil, let program = executableURL else { return false }
+        return MachOFile.names(in: program, anyOf: ["/OpenGL.framework/", "SDL", "/DrawSprocket.framework/"])
+    }
     var guestImage: String? { plist["S32GuestImage"] as? String }
     var guestApp: String? { plist["S32GuestApp"] as? String }
 

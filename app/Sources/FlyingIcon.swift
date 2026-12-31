@@ -59,7 +59,7 @@ final class FlyingIcon {
     private var next: (x: CGFloat, height: CGFloat, turns: CGFloat)?
     private var hand = CGPoint.zero
     private var boxTop: CGFloat?
-    private var picture: CGImage?
+    private var picture: Cutout?
     private var size = CGSize(width: 1, height: 1)
 
     var home = CGPoint.zero // on the floor
@@ -72,10 +72,6 @@ final class FlyingIcon {
     private static let gravity: CGFloat = 2700
 
     init() {
-        body.contentsGravity = .resizeAspect
-        body.shadowOpacity = 0.45
-        body.shadowRadius = 10
-        body.shadowOffset = CGSize(width: 0, height: -4)
         mirror.contentsGravity = .resizeAspect
         clip.addSublayer(body)
         world.addSublayer(clip)
@@ -95,25 +91,25 @@ final class FlyingIcon {
 
     func isAt(_ point: CGPoint) -> Bool { state != .away && frame.insetBy(dx: -4, dy: -4).contains(point) }
 
-    private func wear(_ picture: CGImage) {
+    private func wear(_ picture: Cutout) {
         self.picture = picture
-        body.contents = picture
-        mirror.contents = picture
+        body.contents = picture.shaded.contents
+        mirror.contents = picture.plain.contents
         fit()
     }
 
     private func fit() {
         guard let picture = picture else { return }
-        let scale = side / CGFloat(max(picture.width, picture.height))
-        size = CGSize(width: CGFloat(picture.width) * scale, height: CGFloat(picture.height) * scale)
-        body.bounds.size = size
+        let scale = side / CGFloat(max(picture.plain.width, picture.plain.height))
+        size = CGSize(width: CGFloat(picture.plain.width) * scale, height: CGFloat(picture.plain.height) * scale)
+        body.bounds.size = CGSize(width: CGFloat(picture.shaded.width) * scale, height: CGFloat(picture.shaded.height) * scale)
         mirror.bounds.size = size
     }
 
     // MARK: What it does
 
     /// Out of the box in the middle, whose upper edge hides it until it is through, or out of the picture on its front
-    func appear(_ picture: CGImage, from box: CGRect, isPrinted: Bool) {
+    func appear(_ picture: Cutout, from box: CGRect, isPrinted: Bool) {
         wear(picture)
         world.isHidden = false
         mirror.isHidden = false
@@ -131,7 +127,7 @@ final class FlyingIcon {
     }
 
     /// From where it was let go, or from above the window
-    func drop(_ picture: CGImage, from point: CGPoint) {
+    func drop(_ picture: Cutout, from point: CGPoint) {
         wear(picture)
         world.isHidden = false
         mirror.isHidden = false
@@ -142,7 +138,7 @@ final class FlyingIcon {
         fly(to: home.x, height: 30, turns: 0)
     }
 
-    func stand(_ picture: CGImage) {
+    func stand(_ picture: Cutout) {
         wear(picture)
         world.isHidden = false
         mirror.isHidden = false
@@ -160,8 +156,7 @@ final class FlyingIcon {
         mirror.isHidden = true
         guard animated, let picture = picture else { return world.isHidden = true }
         let shadow = CALayer()
-        shadow.contents = picture
-        shadow.contentsGravity = .resizeAspect
+        shadow.contents = picture.shaded.contents
         shadow.bounds = body.bounds
         shadow.position = body.position
         shadow.transform = body.transform

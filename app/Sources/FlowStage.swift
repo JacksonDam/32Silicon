@@ -12,15 +12,19 @@ struct ShelfItem: Equatable {
 /// The boxes of the games in a row, turned to the middle, with the icon of the one in the middle in front of it
 final class FlowStage: NSView {
     var chosen: (String) -> Void = { _ in }
+    var passed: (String) -> Void = { _ in }
     var turnedOver: () -> Void = {}
     var fillMenu: (NSMenu) -> Void = { _ in }
     var first: String? // the one in the middle when the stage was last shown
 
-    private(set) var items: [ShelfItem] = []
+    private(set) var items: [ShelfItem] = [] { didSet { places = Dictionary(items.enumerated().map { ($1.id, $0) }) { first, _ in first } } }
+    private var places: [String: Int] = [:]
     private var boxes: [String: GameBox] = [:]
     private var position: CGFloat = 0, target: CGFloat = 0, speed: CGFloat = 0
     private var isMoved = false // by hand, or by a swipe that is still going
     private var middle: String?
+    private var told: (id: String?, at: CFTimeInterval) = (nil, 0)
+    private var isPassing = false, seen: CGFloat = 0
     private var turned: CGFloat = 0
     private var isTurned = false
     private var working: String?
@@ -35,7 +39,7 @@ final class FlowStage: NSView {
 
     private let ground = CALayer(), space = CALayer(), front = CALayer(), backlight = CAGradientLayer(), pool = CALayer(), poolFade = CAGradientLayer()
     private let floor = ChipFloor(), icon = FlyingIcon()
-    private var link: AnyObject?
+    private var link: Heartbeat?
     private var lastTick: CFTimeInterval = 0
     private weak var sky: SkyWindow?
 
@@ -101,10 +105,10 @@ final class FlowStage: NSView {
             boxes.values.forEach { $0.layer.removeFromSuperlayer() }
             boxes = [:]
             middle = nil
+            told.id = nil
             icon.leave(to: boxX, animated: false)
             return wake()
         }
-        let places = Dictionary(uniqueKeysWithValues: new.enumerated().map { ($1.id, $0) })
         var goal = CGFloat(max(0, min(new.count - 1, Int(target.rounded()))))
         let dropped = old.isEmpty ? nil : new.first { item in item.app != nil && !old.contains { $0.id == item.id } && item.id == Shelf.droppedID }
         if let place = dropped.flatMap({ places[$0.id] }) ?? kept.flatMap({ places[$0] }) { goal = CGFloat(place) }
@@ -131,7 +135,7 @@ final class FlowStage: NSView {
     }
 
     func go(to id: String) {
-        guard let place = items.firstIndex(where: { $0.id == id }), CGFloat(place) != target else { return }
+        guard let place = places[id], CGFloat(place) != target else { return }
         isMoved = false
         target = CGFloat(place)
         wake()
@@ -181,6 +185,7 @@ final class FlowStage: NSView {
         self.sky = sky
         sky.sky.addSublayer(icon.world)
         NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: NSWindow.didResizeNotification, object: window)
+        NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didChangeScreenNotification, object: window)
         window.makeFirstResponder(self)
         needsLayout = true
         wake()
@@ -199,36 +204,31 @@ final class FlowStage: NSView {
         needsLayout = true
     }
 
+    @objc private func screenChanged() {
+        sleep()
+        wake()
+    }
+
     private func wake() {
         guard link == nil, window != nil else { return }
         lastTick = 0
-        if #available(macOS 14.0, *) {
-            let link = displayLink(target: self, selector: #selector(tick))
-            link.add(to: .main, forMode: .common)
-            self.link = link
-        } else {
-            let timer = Timer(timeInterval: 1 / 60, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
-            RunLoop.main.add(timer, forMode: .common)
-            link = timer
-        }
+        link = Heartbeat(for: self) { [weak self] in self?.tick($0) }
     }
 
     private func sleep() {
-        if #available(macOS 14.0, *) { (link as? CADisplayLink)?.invalidate() }
-        (link as? Timer)?.invalidate()
+        link?.end()
         link = nil
     }
 
-    @objc private func tick() {
-        let now = CACurrentMediaTime()
-        let passed = lastTick == 0 ? 1 / 60 : min(1 / 20, now - lastTick)
+    private func tick(_ now: CFTimeInterval) {
+        let passed = lastTick == 0 ? 1 / 120 : max(0, min(1 / 20, now - lastTick))
         lastTick = now
         advance(by: CGFloat(passed))
         if isStill { sleep() }
     }
 
     private var isStill: Bool {
-        position == target && press == nil && !isMoved && pending.isEmpty && icon.isStill && floor.isStill
+        position == target && told.id == middle && !isPassing && press == nil && !isMoved && pending.isEmpty && icon.isStill && floor.isStill
             && turned == (isTurned ? 1 : 0) && boxes.values.allSatisfy { $0.isStill }
             && (!icon.isAway || current == nil || current!.isBlank)
     }
@@ -251,8 +251,10 @@ final class FlowStage: NSView {
         let wanted: CGFloat = isTurned ? 1 : 0
         turned = wanted > turned ? min(1, turned + dt / 0.45) : max(0, turned - dt / 0.45)
         noteMiddle()
+        tellMiddle(abs(position - seen) / max(dt, 0.001))
+        seen = position
         makeBoxes()
-        for (id, box) in boxes { if let index = items.firstIndex(where: { $0.id == id }) { place(box, at: CGFloat(index), dt: dt) } }
+        for (id, box) in boxes { if let index = places[id] { place(box, at: CGFloat(index), dt: dt) } }
         actOut()
         icon.isWorking = working != nil && working == middle
         for _ in 0..<4 { icon.advance(by: dt / 4) }
@@ -264,15 +266,27 @@ final class FlowStage: NSView {
         guard !items.isEmpty else { return }
         let item = items[max(0, min(items.count - 1, Int(position.rounded())))]
         guard item.id != middle else { return }
-        if let left = current {
-            left.isOut = false
+        if middle != nil { // whose box may be gone already
+            current?.isOut = false
             icon.leave(to: pose(position > target ? 1 : -1).x, animated: !isCalm)
             if isMoved { NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now) }
         }
         middle = item.id
         if isTurned { turnedOver() }
-        // Not while SwiftUI is still handing over the items
-        DispatchQueue.main.async { [weak self] in if self?.middle == item.id { self?.chosen(item.id) } }
+    }
+
+    /// While the boxes rush past, only their names are shown, and no more of them than can be read.
+    private func tellMiddle(_ pace: CGFloat) {
+        guard let middle = middle, told.id != middle || isPassing else { return }
+        if isMoved ? pace < 5 : abs(target - position) < (isPassing ? 0.12 : 0.5) {
+            told = (middle, CACurrentMediaTime())
+            isPassing = false
+            chosen(middle)
+        } else if told.id != middle, CACurrentMediaTime() - told.at > 0.1, let place = places[middle] {
+            told = (middle, CACurrentMediaTime())
+            isPassing = true
+            passed(items[place].title)
+        }
     }
 
     private func makeBoxes() {
@@ -309,7 +323,7 @@ final class FlowStage: NSView {
         }
         let up = 1 - pow(1 - box.rise, 3)
         box.set(x: x, z: z, turn: turn, bottom: floorY - (1 - up) * boxHeight * 1.15, size: CGSize(width: boxWidth, height: boxHeight),
-                shade: 0.42 * min(1, abs(away)) + 0.045 * max(0, abs(away) - 1), hidden: hidden, isEmpty: box.item.app == nil)
+                shade: 0.42 * min(1, abs(away)) + 0.045 * max(0, abs(away) - 1), hidden: hidden)
     }
 
     /// The icon's part: it comes out of the box that stopped in the middle, and shows what became of the work on its game.
@@ -319,7 +333,7 @@ final class FlowStage: NSView {
         icon.width = 0...bounds.width
         icon.step = ChipFloor.height * floor.shown
         guard let box = current else { return }
-        let settled = abs(position - target) < 0.12 && !isMoved && Int(target.rounded()) == items.firstIndex(where: { $0.id == middle })
+        let settled = abs(position - target) < 0.12 && !isMoved && Int(target.rounded()) == middle.flatMap { places[$0] }
         if icon.isAway {
             floor.wanted = box.item.onChip || floor.isCalled ? 1 : 0
             guard settled, let picture = box.picture else { return }
@@ -358,6 +372,7 @@ final class FlowStage: NSView {
 
     private func draw() {
         icon.draw()
+        pool.isHidden = icon.isAway || icon.place.y > floorY + min(iconSide, floorY)
         floor.draw(at: iconHome, side: iconSide * 1.22)
         let corner = convert(CGPoint.zero, to: nil)
         icon.world.position = CGPoint(x: corner.x + SkyWindow.margin, y: corner.y + SkyWindow.margin)
@@ -402,7 +417,6 @@ final class FlowStage: NSView {
         box.load { [weak self] in self?.wake() }
         position = target
         middle = item.id
-        DispatchQueue.main.async { [weak self] in self?.chosen(item.id) }
     }
 
     // MARK: Hand
@@ -585,14 +599,14 @@ private final class GameBox {
     private let front = CALayer(), left = CALayer(), right = CALayer()
     private let mirroredFront = CALayer(), mirroredLeft = CALayer(), mirroredRight = CALayer()
     private let shades: [CALayer]
-    private(set) var picture: CGImage?
+    private(set) var picture: Cutout?
     private(set) var glow: CGColor?
     var lag: CGFloat = 0, rise: CGFloat = 1, spread: CGFloat = 0
     var isArriving = false
     private(set) var isBlank = false // there is no picture of it
     private var art: BoxArt?
     var isPrinted: Bool { art?.left != nil }
-    var isOut = false { didSet { if let art = art, isOut != oldValue { front.contents = isOut ? art.left ?? art.front : art.front } } }
+    var isOut = false { didSet { if let art = art, isOut != oldValue { front.contents = (isOut ? art.left ?? art.front : art.front).contents } } }
 
     var isStill: Bool { lag == 0 && rise == 1 && spread == 0 }
 
@@ -612,7 +626,7 @@ private final class GameBox {
 
     func load(_ done: @escaping () -> Void) {
         guard let app = item.app else {
-            picture = AppPicture.icon(of: Bundle.main.bundleURL)
+            picture = Self.chip
             glow = CGColor(srgbRed: 0.36, green: 0.3, blue: 0.75, alpha: 1)
             front.contents = Self.emptyPlace
             front.contentsGravity = .resize
@@ -627,21 +641,24 @@ private final class GameBox {
             self.art = art
             self.picture = art.icon
             self.glow = art.glow
-            self.front.contents = art.front
-            self.left.contents = art.spine
-            self.right.contents = art.spine
-            self.mirroredFront.contents = art.mirroredFront
-            self.mirroredLeft.contents = art.mirroredSpine
-            self.mirroredRight.contents = art.mirroredSpine
+            self.front.contents = art.front.contents
+            self.left.contents = art.spine.contents
+            self.right.contents = art.spine.contents
+            self.mirroredFront.contents = art.mirroredFront.contents
+            self.mirroredLeft.contents = art.mirroredSpine.contents
+            self.mirroredRight.contents = art.mirroredSpine.contents
         }
     }
 
-    func set(x: CGFloat, z: CGFloat, turn: CGFloat, bottom: CGFloat, size: CGSize, shade: CGFloat, hidden: Bool, isEmpty: Bool) {
+    private struct Pose: Equatable {
+        var x: CGFloat, z: CGFloat, turn: CGFloat, bottom: CGFloat, shade: CGFloat, rise: CGFloat, hidden: Bool
+    }
+    private var pose: Pose?, size = CGSize.zero
+
+    private func fit(_ new: CGSize) {
+        guard new != size else { return }
+        size = new
         let deep = size.width * BoxArt.thickness, pool = size.height * BoxArt.mirrored
-        layer.isHidden = hidden
-        layer.position = CGPoint(x: x, y: bottom)
-        layer.zPosition = z
-        layer.transform = CATransform3DMakeRotation(turn, 0, 1, 0)
         front.bounds.size = size
         front.position = CGPoint(x: 0, y: size.height / 2)
         front.transform = CATransform3DMakeTranslation(0, 0, deep / 2)
@@ -649,8 +666,6 @@ private final class GameBox {
         mirroredFront.position = CGPoint(x: 0, y: -pool / 2)
         mirroredFront.transform = front.transform
         for (part, mirrored, side) in [(left, mirroredLeft, -1), (right, mirroredRight, 1)] as [(CALayer, CALayer, CGFloat)] {
-            part.isHidden = isEmpty || turn * side >= 0
-            mirrored.isHidden = part.isHidden
             part.bounds.size = CGSize(width: deep, height: size.height)
             part.position = CGPoint(x: side * size.width / 2, y: size.height / 2)
             part.transform = CATransform3DMakeRotation(side * .pi / 2, 0, 1, 0)
@@ -658,10 +673,23 @@ private final class GameBox {
             mirrored.position = CGPoint(x: side * size.width / 2, y: -pool / 2)
             mirrored.transform = part.transform
         }
-        for (part, dark) in zip([front, left, right], shades) {
-            dark.frame = part.bounds
-            dark.opacity = isEmpty ? 0 : Float(min(0.85, part === front ? shade : shade * 0.5))
+        for (part, dark) in zip([front, left, right], shades) { dark.frame = part.bounds }
+    }
+
+    func set(x: CGFloat, z: CGFloat, turn: CGFloat, bottom: CGFloat, size: CGSize, shade: CGFloat, hidden: Bool) {
+        fit(size)
+        let new = Pose(x: x, z: z, turn: turn, bottom: bottom, shade: shade, rise: rise, hidden: hidden), isEmpty = item.app == nil
+        guard new != pose else { return }
+        pose = new
+        layer.isHidden = hidden
+        layer.position = CGPoint(x: x, y: bottom)
+        layer.zPosition = z
+        layer.transform = CATransform3DMakeRotation(turn, 0, 1, 0)
+        for (part, mirrored, side) in [(left, mirroredLeft, -1), (right, mirroredRight, 1)] as [(CALayer, CALayer, CGFloat)] {
+            part.isHidden = isEmpty || turn * side >= 0
+            mirrored.isHidden = part.isHidden
         }
+        for (part, dark) in zip([front, left, right], shades) { dark.opacity = isEmpty ? 0 : Float(min(0.85, part === front ? shade : shade * 0.5)) }
         for part in [mirroredFront, mirroredLeft, mirroredRight] { part.opacity = Float(max(0, 1 - shade) * min(1, max(0, rise))) }
         layer.opacity = isEmpty ? Float(1 - 0.5 * min(1, shade)) : 1
     }
@@ -674,6 +702,7 @@ private final class GameBox {
                       width: wide, height: size.height * scale)
     }
 
+    private static let chip = Cutout(AppPicture.icon(of: Bundle.main.bundleURL))
     private static let emptyPlace: CGImage? = {
         guard let canvas = BoxArt.canvas(480, 720) else { return nil }
         canvas.setStrokeColor(CGColor(gray: 1, alpha: 0.5))

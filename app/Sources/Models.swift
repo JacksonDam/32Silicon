@@ -67,8 +67,14 @@ final class AppsModel: ObservableObject {
     /// The game whose settings count for the copy that is exported here, or for one that was before
     var settings: Settings.Game? {
         guard let package = package, let info = package.mainInfo else { return nil }
-        if case .ready? = verdict { return exported == nil ? Settings.game(identifier: info.identifier, name: mainName) : nil }
+        if case .ready? = verdict { return exported == nil ? Settings.game(identifier: info.identifier, name: mainName, isGame: info.isGame) : nil }
         return info.guestApp != nil ? Settings.game(at: package.main, named: mainName) : nil
+    }
+
+    var architecture: String? {
+        if made != nil { return made?.architecture }
+        if case .ready? = verdict { return MachOInfo.Arch.i386.name }
+        return MachOFile.architecture(of: package?.mainInfo?.executableURL)
     }
 
     var canUpdate: Bool {
@@ -290,7 +296,10 @@ final class SteamModel: ObservableObject {
         ]
     }
 
-    @Published var games: [SteamGame] = []
+    @Published var games: [SteamGame] = [] {
+        didSet { byTitle = games.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
+    }
+    private(set) var byTitle: [SteamGame] = []
     @Published var selected: Set<String> = []
     @Published var scanning = false
     @Published var busy: String?
@@ -306,7 +315,7 @@ final class SteamModel: ObservableObject {
 
     /// Without those that 32Silicon has nothing to do for, unless all are asked for
     func visible(all: Bool) -> [SteamGame] {
-        all ? games : games.filter { game in
+        all ? byTitle : byTitle.filter { game in
             switch game.state {
             case .native, .unsupported: return false
             case .exported: return game.canUpdate
@@ -319,9 +328,9 @@ final class SteamModel: ObservableObject {
 
     /// Another part of the window may have updated a game in the list.
     private func look(at path: String) {
-        guard (games + outdated).contains(where: { Shell.realPath($0.app) == path }) else { return }
+        guard (games + outdated).contains(where: { $0.realPath == path }) else { return }
         let now = { (game: SteamGame) -> SteamGame in
-            guard Shell.realPath(game.app) == path else { return game }
+            guard game.realPath == path else { return game }
             return SteamGame(app: game.app, title: game.title, state: SteamLibrary.classify(game.app), startsFromSteam: game.startsFromSteam)
         }
         games = games.map(now)
@@ -510,7 +519,7 @@ final class SettingsModel: ObservableObject {
     /// The games to choose from: those with settings, and the one that is shown
     var list: [Settings.Game] { saved + (chosen.map { game in saved.contains { $0.id == game.id } ? [] : [game] } ?? []) }
 
-    /// The identifier of the game whose settings are shown, or nothing for all games
+    /// The identifier of the game or app whose settings are shown, or nothing for all
     var choice: Binding<String> {
         Binding(get: { self.chosen?.id ?? "" }, set: { id in self.show(self.list.first { $0.id == id }) })
     }
@@ -538,10 +547,10 @@ final class SettingsModel: ObservableObject {
         panel.treatsFilePackagesAsDirectories = false
         panel.allowedFileTypes = ["app"]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.message = "Choose the game that gets different settings."
+        panel.message = "Choose the app or game that gets different settings."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let game = Settings.game(at: url) else {
-            error = "\(url.lastPathComponent) has no identifier, so it can only follow the settings for all games."
+            error = "\(url.lastPathComponent) has no identifier, so it can only follow the settings for all apps and games."
             return
         }
         show(saved.first { $0.id == game.id } ?? game)

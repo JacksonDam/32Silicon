@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -332,6 +333,41 @@ def check_dropped(shop):
     print('dropping an app passed')
 
 
+def check_kinds(shop):
+    """what Info says a program was built for, and whether Settings calls it an app or a game"""
+    numbers = {'i386': 7, 'x86_64': 0x1000007, 'ppc': 18, 'ppc64': 0x1000012}
+
+    def program(name, load=''):
+        text = load.encode().ljust(64, b'\0')
+        order = '>' if name.startswith('ppc') else '<'
+        return struct.pack(order + '7I', 0xfeedfacf if '64' in name else 0xfeedface, numbers[name], 0, 2, 1, len(text) + 24, 0) + \
+            bytes(4 if '64' in name else 0) + struct.pack(order + '6I', 0xc, len(text) + 24, 24, 0, 0, 0) + text
+
+    def fat(*names):
+        parts = [program(name) for name in names]
+        head = struct.pack('>2I', 0xcafebabe, len(parts))
+        for index, name in enumerate(names):
+            head += struct.pack('>5I', numbers[name], 0, 4096 * (index + 1), len(parts[index]), 12)
+        return head.ljust(4096, b'\0') + b''.join(part.ljust(4096, b'\0') for part in parts)
+
+    gl, documents = '/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL', {'CFBundleDocumentTypes': [{'CFBundleTypeName': 'Film'}]}
+    samples = [(program('i386'), {}, '32-bit Intel app'), (program('x86_64'), {}, '64-bit Intel app'), (program('ppc'), {}, '32-bit PowerPC app'),
+               (program('ppc64'), {}, '64-bit PowerPC app'), (fat('ppc', 'i386'), {}, '32-bit Intel app'), (fat('ppc', 'ppc64'), {}, '32-bit PowerPC app'),
+               (b'Joy!peffpwpc'.ljust(64, b'\0'), {}, '32-bit PowerPC app'), (b'#!/bin/sh\n'.ljust(64), {}, '- app'),
+               (program('i386', gl), {}, '32-bit Intel game'), (program('i386', gl), documents, '32-bit Intel app'),
+               (program('i386', gl), {'LSApplicationCategoryType': 'public.app-category.video'}, '32-bit Intel app'),
+               (program('i386'), {'LSApplicationCategoryType': 'public.app-category.puzzle-games', **documents}, '32-bit Intel game')]
+    apps = []
+    for index, (data, more, _) in enumerate(samples):
+        app = shop.root / 'Kinds' / f'{index}.app'
+        (app / 'Contents/MacOS').mkdir(parents=True)
+        (app / 'Contents/MacOS/It').write_bytes(data)
+        patch_apps.plist(app / 'Contents/Info.plist', CFBundleIdentifier=f'example.s32.kind{index}', CFBundleExecutable='It', **more)
+        apps.append(app)
+    expect('the kinds of apps', shop.run(PROGRAM, 'kind', *apps).splitlines(), [said for *_, said in samples])
+    print('kinds of apps passed')
+
+
 def main():
     build()
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), GitHub)
@@ -343,6 +379,7 @@ def main():
             check_versions(shop)
             check_releases(shop, server)
             check_notes(shop)
+            check_kinds(shop)
             shop.env['S32_NO_NETWORK'] = '1'
             check_renewal(shop, server)
             check_update_all(shop)

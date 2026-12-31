@@ -29,9 +29,12 @@ enum Settings {
     struct Game: Identifiable, Equatable {
         let id: String
         let name: String
+        var isGame = true // or another app
+
+        var kind: String { isGame ? "game" : "app" }
     }
 
-    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name"
+    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name", kindKey = "IsGame"
     private static let numberKeys: [(String, WritableKeyPath<Games, Int>)] = [("FrameLimit", \.limit), ("VSync", \.sync)]
     private static let pictureKeys: [(String, WritableKeyPath<Games, Bool>)] = [
         ("EnlargeFullScreen", \.enlarges), ("StretchFullScreen", \.stretches), ("SharpPixels", \.sharp),
@@ -71,6 +74,7 @@ enum Settings {
         if let game = game {
             var all = values[gamesKey] as? [String: Any] ?? [:]
             picture[nameKey] = game.name
+            picture[kindKey] = game.isGame
             all[game.id] = picture
             values[gamesKey] = all
         } else {
@@ -81,7 +85,7 @@ enum Settings {
     }
 
     static func savedGames() -> [Game] {
-        games(in: saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key) }
+        games(in: saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key, isGame: $0.value[kindKey] as? Bool ?? true) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -93,23 +97,25 @@ enum Settings {
     }
 
     /// An exported copy has its app's identifier behind a prefix; both have the same settings.
-    static func game(identifier: String?, name: String) -> Game? {
+    static func game(identifier: String?, name: String, isGame: Bool) -> Game? {
         var id = identifier ?? ""
         if id.hasPrefix("32silicon.") { id.removeFirst("32silicon.".count) }
-        return id.isEmpty ? nil : Game(id: id, name: name)
+        return id.isEmpty ? nil : Game(id: id, name: name, isGame: isGame)
     }
 
     /// The game whose settings count for a program or an app: the outermost app it is in or, without an identifier, its folder
     /// in Steam's library. The runtime finds the name in the same way, in src/bridge/saved_settings.m.
     static func game(at url: URL, named title: String? = nil) -> Game? {
+        let inSteam = SteamLibrary.installation(of: url)
         var found: Game?, folder = url.resolvingSymlinksInPath()
         while folder.pathComponents.count > 1 {
             if folder.pathExtension == "app" {
-                found = game(identifier: BundleInfo(folder)?.identifier, name: title ?? folder.deletingPathExtension().lastPathComponent) ?? found
+                let info = BundleInfo(folder), name = title ?? folder.deletingPathExtension().lastPathComponent
+                found = game(identifier: info?.identifier, name: name, isGame: inSteam != nil || info?.isGame == true) ?? found
             }
             folder.deleteLastPathComponent()
         }
-        return found ?? SteamLibrary.installation(of: url).map {
+        return found ?? inSteam.map {
             let name = $0.directory.lastPathComponent
             return Game(id: "steamapps/common/" + name, name: title ?? name)
         }

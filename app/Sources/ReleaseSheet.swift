@@ -9,7 +9,7 @@ struct ReleaseSheet: View {
     private var title: String {
         if let newer = model.newer { return "32Silicon \(newer) is out" }
         if model.release != nil { return "32Silicon is up to date" }
-        return model.step == .asking ? "Looking for a new version…" : "New versions of 32Silicon"
+        return model.step == .asking ? "Looking for a new version…" : "Updates for 32Silicon"
     }
 
     private var line: String {

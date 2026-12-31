@@ -113,6 +113,11 @@ case "drop":
     state()
     wait(for: 90) { made.busy == nil && !made.scanning }
     state()
+case "kind":
+    for path in arguments.dropFirst() {
+        let app = URL(fileURLWithPath: path), info = BundleInfo(app)
+        print(MachOFile.architecture(of: info?.executableURL) ?? "-", Settings.game(at: app)?.kind ?? "-")
+    }
 case "archive":
     let apps = AppsModel()
     apps.load(URL(fileURLWithPath: arguments[1]))

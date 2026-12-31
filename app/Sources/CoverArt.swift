@@ -1,14 +1,42 @@
 import AppKit
 import ImageIO
+import IOSurface
+
+/// A picture in memory that the window server shares. A layer takes it at once, where it would copy an image on the main thread.
+struct Picture {
+    let contents: Any
+    let width: Int
+    let height: Int
+
+    init(_ image: CGImage) {
+        (width, height) = (image.width, image.height)
+        let shape: [IOSurfacePropertyKey: Any] = [.width: width, .height: height, .bytesPerElement: 4, .pixelFormat: kCVPixelFormatType_32BGRA]
+        guard let surface = IOSurface(properties: shape), let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else {
+            contents = image
+            return
+        }
+        surface.lock(options: [], seed: nil)
+        defer { surface.unlock(options: [], seed: nil) }
+        guard let canvas = CGContext(data: surface.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: surface.bytesPerRow,
+                                     space: sRGB, bitmapInfo: BoxArt.format), let colors = sRGB.copyPropertyList() else {
+            contents = image
+            return
+        }
+        canvas.setBlendMode(.copy)
+        canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        IOSurfaceSetValue(unsafeBitCast(surface, to: IOSurfaceRef.self), kIOSurfaceColorSpace, colors)
+        contents = surface
+    }
+}
 
 /// The box that stands for a game or an app, and what the floor mirrors of it
 struct BoxArt {
-    let front: CGImage
-    let left: CGImage? // the front of a box that shows the icon, once the icon has left it
-    let spine: CGImage
-    let mirroredFront: CGImage
-    let mirroredSpine: CGImage
-    let icon: CGImage
+    let front: Picture
+    let left: Picture? // the front of a box that shows the icon, once the icon has left it
+    let spine: Picture
+    let mirroredFront: Picture
+    let mirroredSpine: Picture
+    let icon: Cutout
     let glow: CGColor
 
     static let shape = CGSize(width: 2, height: 3)
@@ -18,23 +46,26 @@ struct BoxArt {
 
     init?(app: URL, title: String) {
         let cover = SteamCovers.file(for: app).flatMap { BoxArt.load($0, longest: 720) }
-        guard let icon = app.pathExtension == "app" || cover == nil ? AppPicture.icon(of: app) : AppPicture.cut(from: cover!),
+        guard let icon = app.pathExtension == "app" || cover == nil ? AppPicture.icon(of: app) : AppPicture.cut(from: cover!), let cutout = Cutout(icon),
               let front = cover.flatMap(BoxArt.fill) ?? BoxArt.print(icon, title: title, isThere: true),
               let color = BoxArt.average(front), let spine = BoxArt.spine(title, color: color),
               let mirroredFront = BoxArt.mirror(front), let mirroredSpine = BoxArt.mirror(spine) else { return nil }
-        self.icon = icon
-        self.front = front
-        left = cover == nil ? BoxArt.print(icon, title: title, isThere: false) : nil
-        self.spine = spine
-        self.mirroredFront = mirroredFront
-        self.mirroredSpine = mirroredSpine
+        self.icon = cutout
+        self.front = Picture(front)
+        left = cover == nil ? BoxArt.print(icon, title: title, isThere: false).map(Picture.init) : nil
+        self.spine = Picture(spine)
+        self.mirroredFront = Picture(mirroredFront)
+        self.mirroredSpine = Picture(mirroredSpine)
         glow = NSColor(hue: color.hueComponent, saturation: min(1, color.saturationComponent * 1.3),
                        brightness: max(0.35, min(0.7, color.brightnessComponent * 1.2)), alpha: 1).cgColor
     }
 
+    /// The order of bytes that Core Animation takes without converting it
+    static let format = CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
+
     static func canvas(_ width: Int, _ height: Int) -> CGContext? {
         CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: format)
     }
 
     private static func load(_ file: URL, longest: Int) -> CGImage? {
@@ -63,11 +94,11 @@ struct BoxArt {
         small.draw(icon, in: CGRect(x: -1, y: -1, width: 5, height: 6))
         guard let colors = small.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
         let color = { (row: Int) in
-            CGColor(srgbRed: CGFloat(colors[row * small.bytesPerRow + 4]) / 255 * 0.8, green: CGFloat(colors[row * small.bytesPerRow + 5]) / 255 * 0.8,
-                    blue: CGFloat(colors[row * small.bytesPerRow + 6]) / 255 * 0.8, alpha: 1)
+            CGColor(srgbRed: CGFloat(colors[row * small.bytesPerRow + 6]) / 255 * 0.8, green: CGFloat(colors[row * small.bytesPerRow + 5]) / 255 * 0.8,
+                    blue: CGFloat(colors[row * small.bytesPerRow + 4]) / 255 * 0.8, alpha: 1)
         }
         if let ground = CGGradient(colorsSpace: nil, colors: [color(0), color(3)] as CFArray, locations: [0, 1]) {
-            canvas.drawLinearGradient(ground, start: CGPoint(x: 0, y: 720), end: CGPoint(x: 120, y: 0), options: [])
+            canvas.drawLinearGradient(ground, start: CGPoint(x: 0, y: 720), end: CGPoint(x: 120, y: 0), options: .drawsAfterEndLocation)
         }
         let place = CGRect(x: printed.minX * 480, y: printed.minY * 720, width: printed.width * 480, height: printed.height * 720)
         let halo = [CGColor(gray: 1, alpha: 0.28), CGColor(gray: 1, alpha: 0)] as CFArray
@@ -177,7 +208,24 @@ struct BoxArt {
         canvas.interpolationQuality = .medium
         canvas.draw(picture, in: CGRect(x: 0, y: 0, width: 1, height: 1))
         guard let bytes = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
-        return NSColor(srgbRed: CGFloat(bytes[0]) / 255, green: CGFloat(bytes[1]) / 255, blue: CGFloat(bytes[2]) / 255, alpha: 1)
+        return NSColor(srgbRed: CGFloat(bytes[2]) / 255, green: CGFloat(bytes[1]) / 255, blue: CGFloat(bytes[0]) / 255, alpha: 1)
+    }
+}
+
+/// An icon, and the same with its shadow, which is drawn once instead of in every frame
+struct Cutout {
+    let plain: Picture
+    let shaded: Picture
+
+    init?(_ picture: CGImage?) {
+        guard let picture = picture else { return nil }
+        let side = CGFloat(max(picture.width, picture.height)), rim = Int(side * 0.17)
+        guard let canvas = BoxArt.canvas(picture.width + 2 * rim, picture.height + 2 * rim) else { return nil }
+        canvas.setShadow(offset: CGSize(width: 0, height: -side * 0.024), blur: side * 0.12, color: CGColor(gray: 0, alpha: 0.45))
+        canvas.draw(picture, in: CGRect(x: rim, y: rim, width: picture.width, height: picture.height))
+        guard let shaded = canvas.makeImage() else { return nil }
+        plain = Picture(picture)
+        self.shaded = Picture(shaded)
     }
 }
 
