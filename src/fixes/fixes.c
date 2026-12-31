@@ -21,7 +21,7 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_source_drawing_togl, &fix_source_drawing_launcher, &fix_left_4_dead_2_steam,
                                                &fix_age_of_wonders_3, &fix_age_of_wonders_3_debug,
                                                &fix_duke_nukem_forever_focus, &fix_civilization_iv_messages,
-                                               &fix_civilization_iv_sizes,
+                                               &fix_civilization_iv_sizes, &fix_aspyr_first_display,
                                                &fix_equilibrio_full_screen, &fix_mini_ninjas_pointer, &fix_mini_ninjas_pause, &fix_steady_frames,
                                                &fix_wheres_waldo_clock, &fix_wheres_waldo_video_levels,
                                                &fix_wheres_waldo_wide_picture, &fix_age_of_empires_3_shaders};
@@ -67,6 +67,21 @@ int fixes_jump(uint32_t from, uint32_t to)
 int fixes_call(uint32_t from, uint32_t to)
 {
     return write_branch(0xe8, from, to);
+}
+
+uint32_t fixes_find(const uint8_t *code, uint32_t size, const int16_t *pattern, uint32_t length, unsigned *count)
+{
+    uint32_t found = 0;
+    for (const uint8_t *p = code, *end = code + size; p + length <= end; ++p) {
+        p = memchr(p, pattern[0], (size_t)(end - p) - length + 1);
+        if (!p) break;
+        uint32_t k = 1;
+        while (k < length && (pattern[k] == FIXES_ANY || pattern[k] == p[k])) ++k;
+        if (k < length) continue;
+        found = (uint32_t)(p - code);
+        ++*count;
+    }
+    return found;
 }
 
 /* Points the image's imports that replacement returns a function for at that function, and returns how many. */
