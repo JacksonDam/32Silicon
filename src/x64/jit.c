@@ -582,7 +582,7 @@ void j_interpret(struct jit *j, const struct xinsn *i)
     j_const(j, T5, (uint64_t)keep(i));
     call_stub(j, stub_exec, 1);
     after_interpreter(j);
-    if (i->op == 0x1ae && j->light) j->fp = 0;
+    if (i->op == 0x1ae || !j->light) j->fp = 0;
 }
 
 void j_interpret_cold(struct jit *j, const struct xinsn *i, unsigned from, unsigned back)
@@ -595,6 +595,10 @@ void j_interpret_cold(struct jit *j, const struct xinsn *i, unsigned from, unsig
     j_common(j, reads | (j_live(j) & ~kills));
     j_const(j, T5, (uint64_t)keep(i));
     call_stub(j, stub_exec, 1);
+    if (j->fp && !j->light) {
+        o(j, a_ldr(8, T0, R_CPU, AT_J(JS_FPCR)));
+        o(j, a_msr_fpcr(T0));
+    }
     j_branch(j, a_b(0), back);
     j_hot(j);
     after_interpreter(j);
@@ -2045,24 +2049,18 @@ static void make_stubs(struct jit *j)
     put_registers(j, 1);
     o(j, a_br(T5));
 
-    /* T5: the instruction */
+    /* T5: the instruction. FPCR is 0 afterwards. */
     stub_exec = here(j);
     o(j, a_stp_pre(EA0, EA1, SP, -16));
     o(j, a_stp_pre(R_LR, T5, SP, -16));
     put_registers(j, 0);
-    o(j, a_mrs_fpcr(T0));
-    o(j, a_str(8, T0, SP, 8));
-    o(j, a_tbz(0, T0, host_mark, 2));
-    o(j, a_msr_fpcr(ZR));
+    host_fp(j);
     o(j, a_mov(1, 0, R_CPU));
     o(j, a_mov(1, 1, T5));
     call_c(j, carry_out);
     unsigned leave = j_label(j);
     j_branch(j, a_cbz(0, 1, 0, 0), leave);
-    o(j, a_ldp(R_LR, T0, SP, 0));
-    o(j, a_tbz(0, T0, host_mark, 3));
-    o(j, a_ldr(8, T0, R_CPU, AT_J(JS_FPCR)));
-    o(j, a_msr_fpcr(T0));
+    o(j, a_ldr(8, R_LR, SP, 0));
     put_registers(j, 1);
     o(j, a_ldp(EA0, EA1, SP, 16));
     o(j, a_addi(1, 0, 0, SP, SP, 32, 0));

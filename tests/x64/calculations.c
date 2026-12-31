@@ -14,7 +14,7 @@
 static uint64_t bits(double d) { uint64_t v; memcpy(&v, &d, 8); return v; }
 static double number(uint64_t v) { double d; memcpy(&d, &v, 8); return d; }
 
-struct result { uint64_t sum, product, quotient, root, least, most, converted, rest, single, both[2]; int64_t rounded; int less; };
+struct result { uint64_t sum, product, quotient, root, least, most, converted, rest, single, both[2], wide, after; int64_t rounded; int less; };
 
 __attribute__((noinline)) static struct result calculate(double a, double b, __m128d pair)
 {
@@ -47,13 +47,17 @@ __attribute__((noinline)) static struct result calculate(double a, double b, __m
     labs(-3);
     _mm_storeu_pd((double *)r.both, _mm_mul_pd(pair, w));
     r.less = x < y;
+    long double e = (long double)x * 3; /* x87 between the others */
+    e = e / 7 + y;
+    r.wide = bits((double)e);
+    r.after = bits(x * 3 + y);
     return r;
 }
 
 static void show(const char *name, struct result r)
 {
-    printf("%s: %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx %lld %d\n", name, r.sum, r.product, r.quotient, r.root, r.least, r.most, r.converted, r.rest, r.single,
-           r.both[0], r.both[1], r.rounded, r.less);
+    printf("%s: %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx %llx %lld %d\n", name, r.sum, r.product, r.quotient, r.root, r.least, r.most, r.converted, r.rest, r.single,
+           r.both[0], r.both[1], r.wide, r.after, r.rounded, r.less);
 }
 
 static void all(const char *when)
