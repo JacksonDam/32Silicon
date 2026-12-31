@@ -7,7 +7,6 @@
 
 #include <errno.h>
 #include <mach-o/loader.h>
-#include <string.h>
 
 /* Peggle Deluxe, Peggle Nights, Plants vs. Zombies and any other PopCap game with the same sound code.
 
@@ -17,7 +16,7 @@
 
    The fix makes that one wait return every 25 ms, so its loop looks at the state again. */
 
-enum { WAIT_NANOSECONDS = 25000000, ANY = -1 };
+enum { WAIT_NANOSECONDS = 25000000, ANY = FIXES_ANY };
 
 static const int16_t plain[] = {0x83, 0xc0, 0x44,       /* add $0x44, %eax: the mutex */
                                 0x8b, 0x55, 0x08,       /* mov 0x8(%ebp), %edx */
@@ -42,28 +41,13 @@ BRIDGE(b_wait_briefly)
     R32(c, r == ETIMEDOUT ? 0 : r);
 }
 
-static uint32_t find(const uint8_t *code, uint32_t size, const int16_t *pattern, uint32_t length, unsigned *count)
-{
-    uint32_t found = 0;
-    for (const uint8_t *p = code, *end = code + size; p + length <= end; ++p) {
-        p = memchr(p, pattern[0], (size_t)(end - p) - length + 1);
-        if (!p) break;
-        uint32_t k = 1;
-        while (k < length && (pattern[k] == ANY || pattern[k] == p[k])) ++k;
-        if (k < length) continue;
-        found = (uint32_t)(p - code);
-        ++*count;
-    }
-    return found;
-}
-
 static void apply(struct gimage *image)
 {
     const struct gsection *text = image->filetype == MH_EXECUTE ? loader_section(image, "__TEXT", "__text") : NULL;
     if (!text || !gmem_is_mapped(text->addr, text->size)) return;
     unsigned count = 0;
-    uint32_t site = find(g2h(text->addr), text->size, plain, sizeof(plain) / sizeof(plain[0]), &count) + 16;
-    if (!count) site = find(g2h(text->addr), text->size, optimised, sizeof(optimised) / sizeof(optimised[0]), &count) + 10;
+    uint32_t site = fixes_find(g2h(text->addr), text->size, plain, sizeof(plain) / sizeof(plain[0]), &count) + 16;
+    if (!count) site = fixes_find(g2h(text->addr), text->size, optimised, sizeof(optimised) / sizeof(optimised[0]), &count) + 10;
     if (count != 1) return;
     site += text->addr;
     wait_for = bridge_lookup("_pthread_cond_timedwait_relative_np");

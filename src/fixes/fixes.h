@@ -26,6 +26,9 @@ uint32_t fixes_code_hash(uint32_t address, uint32_t length);
 int fixes_patch(uint32_t address, const void *bytes, uint32_t length);
 int fixes_jump(uint32_t from, uint32_t to);
 int fixes_call(uint32_t from, uint32_t to);
+/* Where the pattern is in the code, whose bytes it gives or leaves open with FIXES_ANY; with more than one, the last. */
+enum { FIXES_ANY = -1 };
+uint32_t fixes_find(const uint8_t *code, uint32_t size, const int16_t *pattern, uint32_t length, unsigned *count);
 unsigned fixes_imports(struct gimage *image, uint32_t (*replacement)(const char *name));
 
 extern const struct game_fix fix_portal_fonts;
@@ -60,6 +63,7 @@ extern const struct game_fix fix_age_of_wonders_3_debug;
 extern const struct game_fix fix_duke_nukem_forever_focus;
 extern const struct game_fix fix_civilization_iv_messages;
 extern const struct game_fix fix_civilization_iv_sizes;
+extern const struct game_fix fix_aspyr_first_display;
 extern const struct game_fix fix_equilibrio_full_screen;
 extern const struct game_fix fix_mini_ninjas_pointer;
 extern const struct game_fix fix_mini_ninjas_pause;
