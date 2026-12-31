@@ -22,11 +22,17 @@ static uint32_t table_capacity;
 static uint32_t table_count;
 static uint32_t next_handle = HANDLE_BASE;
 static uint32_t mapped_end = HANDLE_BASE;
-static uint32_t free_list;
 static uint32_t live;
+
+/* A handle has as much memory as the object had on Mac OS X, because a program's categories may write to its instance
+   variables: more[] is how many places of 16 bytes it takes after the first. */
+enum { PLACES = 64 };
+static uint8_t more[HANDLE_SIZE / HANDLE_STRIDE];
+static uint32_t free_lists[PLACES];
+
 enum { CHUNK_SLOTS = 4096, CHUNKS = HANDLE_SIZE / HANDLE_STRIDE / CHUNK_SLOTS };
 static const void **host_chunks[CHUNKS];
-static uint32_t (*isa_provider)(const void *host);
+static uint32_t (*isa_provider)(const void *host, uint32_t *size);
 static void (*layout_provider)(const void *host, uint32_t handle);
 static uint32_t (*object_to_guest)(const void *host);
 static void *(*object_to_host)(uint32_t guest);
@@ -94,9 +100,11 @@ void handles_init(void)
     mapped_end = HANDLE_BASE + HANDLE_SIZE;
 }
 
+static uint32_t index_of(uint32_t handle) { return (handle - HANDLE_BASE) / HANDLE_STRIDE; }
+
 static const void **host_cell(uint32_t handle, int create)
 {
-    uint32_t index = (handle - HANDLE_BASE) / HANDLE_STRIDE;
+    uint32_t index = index_of(handle);
     const void **chunk = __atomic_load_n(&host_chunks[index / CHUNK_SLOTS], __ATOMIC_ACQUIRE);
     if (!chunk && create) {
         chunk = calloc(CHUNK_SLOTS, sizeof(*chunk));
@@ -106,16 +114,24 @@ static const void **host_cell(uint32_t handle, int create)
     return chunk ? &chunk[index % CHUNK_SLOTS] : NULL;
 }
 
-static uint32_t allocate_locked(void)
+static uint32_t places_for(uint32_t size)
 {
-    if (free_list) {
-        uint32_t handle = free_list;
-        free_list = gr32(handle + 8);
-        return handle;
+    uint32_t places = (size + HANDLE_STRIDE - 1) / HANDLE_STRIDE;
+    return places < 1 ? 1 : places > PLACES ? PLACES : places;
+}
+
+static uint32_t allocate_locked(uint32_t places)
+{
+    uint32_t handle = free_lists[places - 1], size = places * HANDLE_STRIDE;
+    if (handle) {
+        free_lists[places - 1] = gr32(handle + 8);
+    } else {
+        if (size > mapped_end - next_handle) s32_fatal("out of guest handles for host objects");
+        handle = next_handle;
+        next_handle += size;
+        more[index_of(handle)] = (uint8_t)(places - 1);
     }
-    if (next_handle + HANDLE_STRIDE > mapped_end) s32_fatal("out of guest handles for host objects");
-    uint32_t handle = next_handle;
-    next_handle += HANDLE_STRIDE;
+    memset(g2h(handle), 0, size);
     return handle;
 }
 
@@ -170,25 +186,28 @@ static uint32_t make_handle(const void *host, int object, int *created)
     if (!host) return 0;
     pthread_mutex_lock(&lock);
     struct slot *s = find_locked(host);
+    uint32_t isa = 0, size = 0;
     if (s && !(object && s->opaque)) {
         uint32_t handle = s->handle;
         Class now = object && !s->opaque && s->isa ? class_of(host) : NULL;
-        if (now && now != (Class)s->isa) {
+        int other = now && now != (Class)s->isa && !related(now, (Class)s->isa) && isa_provider;
+        if (other) isa = isa_provider(host, &size);
+        if (!other || places_for(size) <= 1u + more[index_of(handle)]) {
             /* another object lives there now */
-            if (!related(now, (Class)s->isa) && isa_provider) gw32(handle, isa_provider(host));
-            s->isa = now;
+            if (other) gw32(handle, isa);
+            if (now) s->isa = now;
+            pthread_mutex_unlock(&lock);
+            return handle;
         }
-        pthread_mutex_unlock(&lock);
-        return handle;
     }
     /* An object at the address of freed memory whose handle was never dropped is not that memory. */
     if (s) remove_locked(host);
     if (created) *created = 1;
     if ((table_count + 1) * 2 > table_capacity) grow_locked();
-    uint32_t handle = allocate_locked();
+    if (object && isa_provider) isa = isa_provider(host, &size);
+    uint32_t handle = allocate_locked(places_for(size));
     __atomic_store_n(host_cell(handle, 1), host, __ATOMIC_RELEASE);
-    struct guest_proxy proxy = {object && isa_provider ? isa_provider(host) : 0, HANDLE_MAGIC, {0, 0}};
-    memcpy(g2h(handle), &proxy, sizeof(proxy));
+    gw32(handle, isa);
     uint32_t h = hash_pointer(host) & (table_capacity - 1);
     while (table[h].host) h = (h + 1) & (table_capacity - 1);
     table[h].host = host;
@@ -203,17 +222,22 @@ static uint32_t make_handle(const void *host, int object, int *created)
     return handle;
 }
 
+static void *host_of(uint32_t guest)
+{
+    if (guest < HANDLE_BASE || guest >= next_handle || (guest - HANDLE_BASE) % HANDLE_STRIDE) return NULL;
+    const void **cell = host_cell(guest, 0);
+    return cell ? (void *)__atomic_load_n(cell, __ATOMIC_ACQUIRE) : NULL;
+}
+
 int handle_is(uint32_t guest)
 {
-    if (guest < HANDLE_BASE || guest >= next_handle || (guest - HANDLE_BASE) % HANDLE_STRIDE) return 0;
-    return gr32(guest + 4) == HANDLE_MAGIC;
+    return host_of(guest) != NULL;
 }
 
 void *handle_host(uint32_t handle)
 {
-    if (!handle_is(handle)) return handle && object_to_host ? object_to_host(handle) : NULL;
-    const void **cell = host_cell(handle, 0);
-    return cell ? (void *)__atomic_load_n(cell, __ATOMIC_ACQUIRE) : NULL;
+    void *host = host_of(handle);
+    return host || !handle || !object_to_host ? host : object_to_host(handle);
 }
 
 static int is_tagged(const void *p)
@@ -302,15 +326,13 @@ void handle_drop(uint32_t handle)
     if (s && s->handle == handle) remove_locked(host);
     if (cell) __atomic_store_n(cell, NULL, __ATOMIC_RELEASE);
     gw32(handle, 0);
-    gw32(handle + 4, 0);
-    gw32(handle + 8, free_list);
-    gw32(handle + 12, 0);
-    free_list = handle;
+    gw32(handle + 8, free_lists[more[index_of(handle)]]);
+    free_lists[more[index_of(handle)]] = handle;
     --live;
     pthread_mutex_unlock(&lock);
 }
 
-void handle_set_isa_provider(uint32_t (*provider)(const void *host))
+void handle_set_isa_provider(uint32_t (*provider)(const void *host, uint32_t *size))
 {
     isa_provider = provider;
 }

@@ -51,6 +51,7 @@ enum {
     GC_CACHE = 32,
     GC_PROTOCOLS = 36,
     GC_STRUCT = 48,
+    GC_KNOWN = GC_STRUCT, /* after the class of a host class: how much memory its objects have */
 };
 
 enum {

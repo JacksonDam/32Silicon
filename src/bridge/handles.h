@@ -7,13 +7,6 @@ enum {
     HANDLE_BASE = 0xf8000000u, /* programs ask for 0xf0000000 themselves */
     HANDLE_SIZE = 0x04000000u,
     HANDLE_STRIDE = 16,
-    HANDLE_MAGIC = 0x53333248u,
-};
-
-struct guest_proxy {
-    uint32_t isa;
-    uint32_t magic;
-    uint32_t legacy[2];
 };
 
 struct handle_class {
@@ -34,7 +27,7 @@ void handle_set_class(uint32_t handle, const struct handle_class *cls);
 const struct handle_class *handle_class_of(uint32_t handle);
 void handle_detach(uint32_t handle);
 void handle_drop(uint32_t handle);
-void handle_set_isa_provider(uint32_t (*provider)(const void *host));
+void handle_set_isa_provider(uint32_t (*provider)(const void *host, uint32_t *size));
 void handle_set_layout_provider(void (*provider)(const void *host, uint32_t handle));
 void handle_set_object_hooks(uint32_t (*to_guest)(const void *host), void *(*to_host)(uint32_t guest));
 uint32_t handle_count(void);

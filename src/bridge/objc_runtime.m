@@ -425,10 +425,9 @@ void gclass_destruct(struct gclass *cls, uint32_t object)
 #include "class_sizes.h"
 
 /* what 32-bit programs were told; the host's own classes are bigger */
-static uint32_t legacy_size(Class cls)
+static uint32_t listed_size(Class cls)
 {
     const char *name = class_getName(cls);
-    if (class_isMetaClass(cls)) return GC_STRUCT;
     size_t low = 0, high = sizeof(class_sizes) / sizeof(class_sizes[0]);
     while (low < high) {
         size_t middle = (low + high) / 2;
@@ -437,7 +436,21 @@ static uint32_t legacy_size(Class cls)
         if (order < 0) low = middle + 1;
         else high = middle;
     }
-    return (uint32_t)class_getInstanceSize(cls);
+    return 0;
+}
+
+static uint32_t legacy_size(Class cls)
+{
+    if (class_isMetaClass(cls)) return GC_STRUCT;
+    return listed_size(cls) ?: (uint32_t)class_getInstanceSize(cls);
+}
+
+/* of the nearest class that programs knew */
+static uint32_t known_size(Class cls)
+{
+    uint32_t size = 0;
+    while (cls && !size) size = listed_size(cls), cls = class_getSuperclass(cls);
+    return size;
 }
 
 uint32_t objc_mirror(Class cls)
@@ -454,13 +467,14 @@ uint32_t objc_mirror(Class cls)
         s32_rlock_unlock(&objc_lock);
         return (uint32_t)v;
     }
-    uint32_t m = gcalloc(1, GC_STRUCT);
+    uint32_t m = gcalloc(1, GC_STRUCT + 4);
     umap_put(&mirror_by_class, (uintptr_t)cls, m);
     umap_put(&class_by_mirror, m, (uintptr_t)cls);
     fixed_put(&fixed_class_by_mirror, m, (uintptr_t)cls);
     gw32(m + GC_NAME, gstrdup(class_getName(cls)));
     gw32(m + GC_INFO, class_isMetaClass(cls) ? GCLS_META | GCLS_INITIALIZED : GCLS_CLASS | GCLS_INITIALIZED);
     gw32(m + GC_SIZE, legacy_size(cls));
+    gw32(m + GC_KNOWN, known_size(cls));
     gw32(m + GC_SUPER, objc_mirror(class_getSuperclass(cls)));
     gw32(m + GC_ISA, objc_mirror(object_getClass((id)cls)));
     s32_rlock_unlock(&objc_lock);
@@ -649,9 +663,15 @@ static void *identity_for_guest(uint32_t guest)
     return NULL;
 }
 
-static uint32_t isa_for_handle(const void *host)
+static uint32_t isa_for_handle(const void *host, uint32_t *size)
 {
-    return objc_mirror(object_getClass((id)host));
+    uint64_t v;
+    Class cls = object_getClass((id)host);
+    uint32_t isa = objc_mirror(cls);
+    s32_rlock_lock(&objc_lock);
+    *size = umap_get(&class_by_shadow, (uintptr_t)cls, &v) ? 0 : gr32(isa + GC_KNOWN);
+    s32_rlock_unlock(&objc_lock);
+    return isa;
 }
 
 static Class font_class(void)
