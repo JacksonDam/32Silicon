@@ -10,7 +10,10 @@ WEAK const struct x64_replacement x64_objc_functions[] = {{NULL, NULL}};
 WEAK const struct x64_replacement x64_bundle_functions[] = {{NULL, NULL}};
 WEAK void x64_bundles_start(void) {}
 WEAK void x64_bundle_of(const char *path) {}
-WEAK uint64_t x64_before_swift(void) { return 0; }
+WEAK uint64_t x64_swift_symbol(const char *path, const char *name) { return 0; }
+WEAK void x64_swift_image(struct x64_image *image) {}
+WEAK const struct x64_replacement x64_swift_functions[] = {{NULL, NULL}};
+WEAK uint64_t x64_tagged_class(uint64_t object) { return 0; }
 WEAK uint64_t x64_objc_symbol(const char *name) { return 0; }
 WEAK uint64_t x64_objc_missing(const char *name) { return 0; }
 WEAK int x64_takes_result(uint64_t return_address) { return 0; }

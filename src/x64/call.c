@@ -698,6 +698,14 @@ static int call_described(struct x64_cpu *c, uint64_t function, const struct x64
     if (s->varies || list) {
         uint64_t format;
         memcpy(&format, (s->format_stack ? arguments : (uint8_t *)c) + s->format_at, 8);
+        struct { /* a format of a class of the program is read by its methods, in these registers */
+            uint64_t r[16];
+            x64_xmm x[8];
+        } kept;
+        if (s->text_format == 1) {
+            memcpy(kept.r, c->r, sizeof(kept.r));
+            memcpy(kept.x, c->x, sizeof(kept.x));
+        }
         if (list) {
             struct intel_list *given, copy;
             memcpy(&given, (list->from_stack ? arguments : (uint8_t *)c) + list->from, 8);
@@ -708,6 +716,10 @@ static int call_described(struct x64_cpu *c, uint64_t function, const struct x64
             save_registers(c, saved);
             struct intel_list l = {8u * s->integers, 48 + 16u * s->vectors, arguments + s->guest_stack, saved};
             collect(s, format, &l, &w, want, &wants);
+        }
+        if (s->text_format == 1) {
+            memcpy(c->r, kept.r, sizeof(kept.r));
+            memcpy(c->x, kept.x, sizeof(kept.x));
         }
     }
     size_t bytes = (s->host_stack + (list ? 0 : 8u * w.count) + 15) & ~(size_t)15;

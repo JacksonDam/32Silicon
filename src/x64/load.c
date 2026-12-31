@@ -577,9 +577,9 @@ static unsigned missing;
 
 static uint64_t resolve_or_miss(struct x64_image *image, const char *name, int ordinal, int weak)
 {
-    /* Programs up to 2019 bring the libraries of Swift, and those stop from 10.14.4 on, where macOS has its own. */
-    if (!strcmp(name, "_OBJC_CLASS_$_NSProcessInfo") && !strcmp(strrchr(image->path, '/') + 1, "libswiftCore.dylib")) return x64_before_swift();
-    uint64_t found = resolve(image, name, ordinal);
+    uint64_t found = x64_swift_symbol(image->path, name);
+    if (found) return found;
+    found = resolve(image, name, ordinal);
     if (found || weak) return found;
     if (!strcmp(name, "_dyld_stub_binder") || !strcmp(name, "dyld_stub_binder")) return x64_missing(name);
     const char *library = ordinal > 0 && ordinal <= (int)image->nlibraries ? image->library[ordinal - 1].name : "any library";
@@ -1126,6 +1126,7 @@ struct x64_image *x64_load(const char *name, struct x64_image *loader, void **sy
         old_linker(new);
         failed = fix(new);
         if (!failed && new->info) failed = bind(new, new->info->weak_bind_off, new->info->weak_bind_size, 0, 1);
+        x64_swift_image(new);
         announce_code(new, 1); /* a resolver of one image may be needed for the next */
     }
     if (failed) {
@@ -1261,6 +1262,7 @@ static void start(void)
     x64_replace(x64_bundle_functions);
     x64_replace(x64_child_functions);
     x64_replace(x64_module_functions);
+    x64_replace(x64_swift_functions);
     x64_bundles_start();
 }
 

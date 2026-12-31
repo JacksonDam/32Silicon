@@ -28,7 +28,7 @@ int main(int argc, char **argv)
     int check = !strcmp(started, "check");
     program = strdup(program);
     CFBundleGetMainBundle();
-    x64_started(program);
+    x64_started();
     s32_log_init();
     return check ? x64_check(program) : x64_main(program, argc, argv, environ);
 }

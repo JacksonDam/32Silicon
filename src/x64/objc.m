@@ -14,6 +14,7 @@
 /* for programs that make images without dyld: macOS 13 and later */
 extern void _objc_map_images(unsigned count, const char *const *paths, const struct mach_header *const *headers) __attribute__((weak_import));
 extern void _objc_load_image(const char *path, const struct mach_header *header) __attribute__((weak_import));
+extern Class objc_readClassPair(Class class, const void *info);
 extern char _objc_empty_cache;
 extern id objc_retain(id object);
 extern void objc_release(id object);
@@ -153,6 +154,26 @@ static void prepare_categories(void *start, uint64_t size, void *context)
     }
 }
 
+/* The Swift libraries that programs bring know their classes by bit 0 of data, and the runtime moves that to bit 1 when it
+   reads a class. There macOS's Swift would take them for classes of arm64. */
+static void keep_swift_mark(struct x64_class *class)
+{
+    for (int meta = 0; meta < 2 && class; ++meta, class = class->meta)
+        if ((class->data & 3) == 2) class->data ^= 3;
+}
+
+static void swift_marks(void *start, uint64_t size, void *context)
+{
+    struct x64_class **list = start;
+    for (uint64_t n = 0; n < size / 8; ++n) *(int *)context |= list[n]->data & 1;
+}
+
+static void mark_classes(void *start, uint64_t size, void *context)
+{
+    struct x64_class **list = start;
+    for (uint64_t n = 0; n < size / 8; ++n) if (image_with((uint64_t)list[n])) keep_swift_mark(list[n]);
+}
+
 struct message {
     uint64_t function;
     const char *selector;
@@ -242,7 +263,10 @@ int x64_objc_image(const void *start, intptr_t slide)
     each_section(header, slide, "__objc_catlist", prepare_categories, NULL);
     const char *path = x64_image_path(header);
     const struct mach_header *plain = (const void *)header;
+    int marked = 0;
+    each_section(header, slide, "__objc_classlist", swift_marks, &marked);
     _objc_map_images(1, &path, &plain);
+    if (marked) each_section(header, slide, "__objc_classlist", mark_classes, NULL);
     return 0;
 }
 
@@ -416,6 +440,16 @@ static int run_dispose_class(struct x64_cpu *c) /* the next class may get its ad
 {
     memset(found, 0, sizeof(found));
     x64_call_host_as(c, (uint64_t)objc_disposeClassPair, NULL);
+    return 1;
+}
+
+static int run_read_class(struct x64_cpu *c)
+{
+    uint64_t class = c->r[X_RDI];
+    int marked = class && ((struct x64_class *)class)->data & 1;
+    if (class) prepare_classes(&class, 8, NULL);
+    x64_call_host_as(c, (uint64_t)objc_readClassPair, NULL);
+    if (marked) keep_swift_mark((struct x64_class *)c->r[X_RAX]);
     return 1;
 }
 
@@ -734,6 +768,7 @@ const struct x64_replacement x64_objc_functions[] = {
     {"_method_getImplementation", run_get_code},
     {"_imp_implementationWithBlock", run_block_code},
     {"_objc_disposeClassPair", run_dispose_class},
+    {"_objc_readClassPair", run_read_class},
     {"_objc_copyImageNames", run_image_names},
     {"_objc_copyClassNamesForImage", run_class_names},
     {"_objc_autoreleaseReturnValue", run_give_result},

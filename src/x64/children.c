@@ -20,7 +20,7 @@ extern char **environ;
 
 /* Programs that the program starts: those for Intel only run here as well, the others as they are. */
 
-enum { NO_RANDOM_ADDRESSES = 0x0100, OURS = 5 };
+enum { NO_RANDOM_ADDRESSES = 0x0100, OURS = 4 };
 
 static uint64_t argument(const struct x64_cpu *c, unsigned n)
 {
@@ -100,14 +100,6 @@ static int script(const char *path, char *program, char *option)
     return 1;
 }
 
-static int brings_swift(const char *program)
-{
-    char path[PATH_MAX];
-    const char *name = strrchr(program, '/');
-    snprintf(path, sizeof(path), "%.*s/../Frameworks/libswiftCore.dylib", name ? (int)(name - program) : 1, name ? program : ".");
-    return !access(path, F_OK);
-}
-
 /* posix_spawn for an Intel program. It needs its addresses, where macOS may have put something else, and the frameworks look
    at the arguments and at the program's bundle before main runs. */
 int x64_start(pid_t *pid, const char *program, const posix_spawn_file_actions_t *actions, const posix_spawnattr_t *attributes, short more, char *const *argv, char *const *envp,
@@ -132,7 +124,6 @@ int x64_start(pid_t *pid, const char *program, const posix_spawn_file_actions_t 
     snprintf(text[added++], sizeof(text[0]), "X64_PROGRAM=%s", program);
     if (realpath(program, full)) snprintf(text[added++], sizeof(text[0]), "CFProcessPath=%s", full);
     if (home && home[0] && !fixed) snprintf(text[added++], sizeof(text[0]), "CFFIXED_USER_HOME=%s", home);
-    if (brings_swift(program)) snprintf(text[added++], sizeof(text[0]), "OBJC_DISABLE_TAGGED_POINTERS=YES");
     for (unsigned k = 0; k < added; ++k) all[kept++] = text[k];
     all[kept] = NULL;
     if (!attributes) {
@@ -148,11 +139,10 @@ int x64_start(pid_t *pid, const char *program, const posix_spawn_file_actions_t 
     return error;
 }
 
-void x64_started(const char *program)
+void x64_started(void)
 {
     static const char *const names[] = {"X64_STARTED", "X64_PROGRAM", "CFProcessPath"};
     for (unsigned k = 0; k < sizeof(names) / sizeof(names[0]); ++k) unsetenv(names[k]);
-    if (brings_swift(program)) unsetenv("OBJC_DISABLE_TAGGED_POINTERS");
 }
 
 /* 1: it is one for us, and *error is what has come of it */
