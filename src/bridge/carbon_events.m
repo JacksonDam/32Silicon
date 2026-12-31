@@ -86,14 +86,14 @@ struct ctimer {
     uint32_t ref;
     uint32_t proc;
     uint32_t user;
-    int idle, idling, interrupted;
+    int idle, idling, interrupted, refs;
     double delay, interval;
     CFRunLoopTimerRef timer;
-    struct ctimer *next_idle, *next;
+    struct ctimer *next;
 };
 
-static struct ctimer *idle_timers;
 static struct ctimer *timers;
+static int idle_timers;
 static pthread_mutex_t timers_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct ctarget *targets;
 static uint32_t app_target, dispatcher_target, focus_target_ref;
@@ -1152,10 +1152,14 @@ void carbon_input_note_event(uint32_t event)
         set_modifier_keys(input.modifiers);
     }
     input.last_user_event = e->when > 0 ? e->when : now_seconds();
-    for (struct ctimer *t = idle_timers; t; t = t->next_idle) {
-        if (!t->idling || t->interrupted) continue;
-        t->interrupted = 1;
-        CFRunLoopTimerSetNextFireDate(t->timer, CFAbsoluteTimeGetCurrent());
+    if (__atomic_load_n(&idle_timers, __ATOMIC_RELAXED)) {
+        pthread_mutex_lock(&timers_lock);
+        for (struct ctimer *t = timers; t; t = t->next) {
+            if (!t->idling || t->interrupted) continue;
+            t->interrupted = 1;
+            CFRunLoopTimerSetNextFireDate(t->timer, CFAbsoluteTimeGetCurrent());
+        }
+        pthread_mutex_unlock(&timers_lock);
     }
     carbon_menu_note_input(event);
     if (e->cls == kEventClassMouse) {
@@ -3547,8 +3551,32 @@ static CFAbsoluteTime fire_date(double delay)
     return delay < 0 ? CFAbsoluteTimeGetCurrent() + 1e10 : CFAbsoluteTimeGetCurrent() + delay;
 }
 
+static const void *retain_timer(const void *info)
+{
+    __atomic_add_fetch(&((struct ctimer *)(uintptr_t)info)->refs, 1, __ATOMIC_RELAXED);
+    return info;
+}
+
 /* A program may remove a timer again that is gone: Scrabble does so four times a second, after a second change to or from full
-   screen. The handle can be something else's by then. */
+   screen. So a new timer does not get the reference of one that went a moment ago. */
+static void release_timer(const void *info)
+{
+    static struct ctimer *gone[1024];
+    static unsigned at;
+    struct ctimer *t = (struct ctimer *)(uintptr_t)info;
+    if (__atomic_sub_fetch(&t->refs, 1, __ATOMIC_ACQ_REL)) return;
+    CFRelease(t->timer);
+    pthread_mutex_lock(&timers_lock);
+    struct ctimer *old = gone[at];
+    gone[at] = t;
+    at = (at + 1) % (sizeof(gone) / sizeof(gone[0]));
+    pthread_mutex_unlock(&timers_lock);
+    if (!old) return;
+    handle_drop(old->ref);
+    free(old);
+}
+
+/* Taken out of the list, or retained */
 static struct ctimer *timer_for(uint32_t ref, int take)
 {
     pthread_mutex_lock(&timers_lock);
@@ -3556,6 +3584,7 @@ static struct ctimer *timer_for(uint32_t ref, int take)
     while (*k && (*k)->ref != ref) k = &(*k)->next;
     struct ctimer *t = *k;
     if (t && take) *k = t->next;
+    else if (t) retain_timer(t);
     pthread_mutex_unlock(&timers_lock);
     return t;
 }
@@ -3567,24 +3596,22 @@ static void install_timer(struct gcall *c, uint32_t loop, double delay, double i
     t->idle = idle;
     t->delay = delay;
     t->interval = interval;
-    if (idle) {
-        t->next_idle = idle_timers;
-        idle_timers = t;
-    }
+    t->refs = 1;
     t->proc = proc;
     t->user = user;
     t->ref = handle_for_opaque(t);
-    CFRunLoopTimerContext context = {0, t, NULL, NULL, NULL};
+    CFRunLoopTimerContext context = {0, t, retain_timer, release_timer, NULL};
     t->timer = CFRunLoopTimerCreate(NULL, fire_date(delay), interval > 0 ? interval : 1e10, 0, 0, timer_fired, &context);
     pthread_mutex_lock(&timers_lock);
     t->next = timers;
     timers = t;
+    if (idle) __atomic_add_fetch(&idle_timers, 1, __ATOMIC_RELAXED);
     pthread_mutex_unlock(&timers_lock);
+    if (out) gw32(out, t->ref);
+    s32_debug("carbon: %stimer %08x every %gs after %gs calls 0x%08x", idle ? "idle " : "", t->ref, interval, delay, proc);
     CFRunLoopRef on = copy_run_loop(idle ? 0 : loop);
     CFRunLoopAddTimer(on, t->timer, kCFRunLoopCommonModes);
     CFRelease(on);
-    s32_debug("carbon: %stimer %08x every %gs after %gs calls 0x%08x", idle ? "idle " : "", t->ref, interval, delay, proc);
-    if (out) gw32(out, t->ref);
     R32(c, noErr);
 }
 
@@ -3605,15 +3632,9 @@ BRIDGE(b_RemoveEventLoopTimer)
         R32(c, (uint32_t)paramErr);
         return;
     }
+    if (t->idle) __atomic_sub_fetch(&idle_timers, 1, __ATOMIC_RELAXED);
     CFRunLoopTimerInvalidate(t->timer);
-    CFRelease(t->timer);
-    for (struct ctimer **k = &idle_timers; *k; k = &(*k)->next_idle) {
-        if (*k != t) continue;
-        *k = t->next_idle;
-        break;
-    }
-    handle_drop(A(c, 0));
-    free(t);
+    release_timer(t);
     R32(c, noErr);
 }
 
@@ -3625,6 +3646,7 @@ BRIDGE(b_SetEventLoopTimerNextFireTime)
         return;
     }
     CFRunLoopTimerSetNextFireDate(t->timer, fire_date(AD(c, 1)));
+    release_timer(t);
     R32(c, noErr);
 }
 
