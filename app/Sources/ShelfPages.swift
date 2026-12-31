@@ -23,6 +23,7 @@ private final class ActionItem: NSMenuItem {
 struct GameShelf: View {
     @ObservedObject var model: SteamModel
     @ObservedObject var shelf: Shelf
+    let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
     @LocalState private var showAll = false
 
@@ -52,6 +53,7 @@ struct GameShelf: View {
                 Spacer()
                 Button("Restore All") { model.restoreAll() }
                     .disabled(model.restorable.isEmpty || model.scanning || model.busy != nil)
+                UpdateAllButton(run: updateAll)
                 Button("Patch All") { model.patchAll() }
                     .disabled(model.patchable.isEmpty || model.scanning || model.busy != nil)
             }
@@ -119,6 +121,7 @@ struct AppShelf: View {
     @ObservedObject var model: AppsModel
     @ObservedObject var made: SteamModel
     @ObservedObject var shelf: Shelf
+    let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
 
     private var others: [SteamGame] {
@@ -159,6 +162,7 @@ struct AppShelf: View {
             HStack {
                 ShelfStylePicker()
                 Spacer()
+                UpdateAllButton(run: updateAll)
                 Button("Choose…") { choose() }
                     .disabled(model.working)
             }

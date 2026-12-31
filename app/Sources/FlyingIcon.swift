@@ -28,6 +28,9 @@ final class SkyWindow: NSWindow {
         let sky = SkyWindow()
         sky.cover(window)
         window.addChildWindow(sky, ordered: .above)
+        for (name, alpha) in [(NSWindow.willBeginSheetNotification, 0), (NSWindow.didEndSheetNotification, 1)] as [(Notification.Name, CGFloat)] {
+            NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak sky] _ in sky?.animator().alphaValue = alpha }
+        }
         return sky
     }
 

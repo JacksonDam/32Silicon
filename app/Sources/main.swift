@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.titlebarAppearsTransparent = true
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = .black
-        window.contentMinSize = NSSize(width: 760, height: 600)
+        window.contentMinSize = NSSize(width: 820, height: 600)
         window.contentView = NSHostingView(rootView: RootView(apps: apps, steam: steam, installers: installers, settings: settings,
                                                                  made: made, releases: releases))
         window.center()
@@ -40,6 +40,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         installers.clear()
     }
 
+    @objc func checkForUpdates(_ sender: Any?) {
+        window?.makeKeyAndOrderFront(nil)
+        releases.show(askingAgain: true)
+    }
+
     @objc func saveDiagnostics(_ sender: Any?) {
         Diagnostics.saveInteractively()
     }
@@ -53,6 +58,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let main = NSMenu()
         let app = NSMenu(title: title)
         app.addItem(withTitle: "About \(title)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        app.addItem(withTitle: "Check for Updates…", action: #selector(AppDelegate.checkForUpdates(_:)), keyEquivalent: "")
         app.addItem(withTitle: "Save Diagnostics…", action: #selector(AppDelegate.saveDiagnostics(_:)), keyEquivalent: "")
         app.addItem(.separator())
         app.addItem(withTitle: "Hide \(title)", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")

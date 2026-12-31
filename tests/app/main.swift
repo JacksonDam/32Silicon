@@ -9,27 +9,15 @@ func wait(for seconds: TimeInterval, until done: () -> Bool = { false }) {
     while Date() < end, !done() { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
 }
 
-func first<T: NSView>(_ kind: T.Type, in view: NSView) -> T? { view as? T ?? view.subviews.lazy.compactMap { first(kind, in: $0) }.first }
-
-/// The window is never shown: its views are drawn into a picture.
-func draw<Content: View>(_ view: Content, tab: String, dark: Bool, size inside: NSSize = NSSize(width: 700, height: 580), to path: String) {
+/// The window is never shown: its views are drawn into a picture, with the plain list, since the boxes are layers.
+func draw<Content: View>(_ view: Content, size inside: NSSize, to path: String) {
     let window = NSWindow(contentRect: NSRect(origin: .zero, size: inside), styleMask: [.titled, .resizable], backing: .buffered, defer: true)
     window.isReleasedWhenClosed = false
-    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.appearance = NSAppearance(named: .darkAqua)
     let host = NSHostingView(rootView: view)
     window.contentView = host
     window.setContentSize(inside)
-    wait(for: 0.5)
-    // newer systems have the tabs in the title bar
     let frame = host.superview!
-    if let bar = first(NSTabView.self, in: frame), let item = bar.tabViewItems.first(where: { $0.label == tab }) {
-        bar.selectTabViewItem(item)
-    } else if let bar = first(NSSegmentedControl.self, in: frame), let index = (0..<bar.segmentCount).first(where: { bar.label(forSegment: $0) == tab }) {
-        bar.selectedSegment = index
-        bar.sendAction(bar.action, to: bar.target)
-    } else {
-        fatalError("there is no tab \(tab)")
-    }
     wait(for: 1)
     let size = frame.bounds.size
     let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2, bitsPerSample: 8,
@@ -57,11 +45,30 @@ case "order":
     }
     print(signs.joined(separator: " "))
 case "look":
-    let model = ReleaseModel()
+    let model = ReleaseModel(question: URL(string: arguments[1])!)
     var finished = false
-    model.look(at: URL(string: arguments[1])!, for: Version(arguments[2]), now: Date(timeIntervalSince1970: Double(arguments[3])!)) { finished = true }
+    model.look(for: Version(arguments[2]), now: Date(timeIntervalSince1970: Double(arguments[3])!)) { finished = true }
     wait(for: 40) { finished }
-    print(finished ? model.newer?.description ?? "none" : "no end")
+    print(finished ? model.newer?.description ?? "none" : "no end", model.isShown ? "shown" : "")
+case "renew":
+    let model = ReleaseModel(question: URL(string: arguments[1])!, site: arguments[2], app: URL(fileURLWithPath: arguments[3]))
+    var reopened: URL?, most: Int64 = 0, last = ReleaseModel.Step.idle
+    model.update { reopened = $0 }
+    wait(for: 40) {
+        if case .loading(let got) = model.step {
+            most = max(most, got)
+            if arguments.count > 4, got > 0 { model.cancel() }
+        }
+        last = model.step
+        return !model.isWorking
+    }
+    if case .failed(let reason) = last { print(reason) } else { print(last, most > 0, reopened?.path ?? "-") }
+case "notes":
+    let text = Notes.text(try! String(contentsOfFile: arguments[1], encoding: .utf8))
+    print(text.string)
+    text.enumerateAttribute(.link, in: NSRange(location: 0, length: text.length)) { link, range, _ in
+        if let link = link as? URL { print("->", (text.string as NSString).substring(with: range), link.absoluteString) }
+    }
 case "want":
     let settings = SettingsModel()
     settings.releases.wrappedValue = arguments[1] == "on"
@@ -113,37 +120,41 @@ case "archive":
 case "draw":
     NSApplication.shared.setActivationPolicy(.prohibited)
     let folder = arguments[1]
-    let apps = AppsModel(), steam = SteamModel(), made = SteamModel(scan: MadeApps.scan), settings = SettingsModel(), releases = ReleaseModel()
-    let root = RootView(apps: apps, steam: steam, installers: InstallersModel(), settings: settings, made: made, releases: releases)
+    let apps = AppsModel(), steam = SteamModel(), made = SteamModel(scan: MadeApps.scan), settings = SettingsModel()
+    let releases = ReleaseModel(question: URL(string: arguments[2])!), installers = InstallersModel()
     steam.rescan()
     made.rescan()
     wait(for: 20) { !steam.outdated.isEmpty && !made.outdated.isEmpty }
     var looked = false
-    releases.look(at: URL(string: arguments[2])!) { looked = true }
+    releases.look { looked = true }
     wait(for: 20) { looked }
-    let titles = ["Apps", "Steam Games", "Installers", "Settings"]
-    for dark in [false, true] {
-        let name = { (part: String) in "\(folder)/\(part) \(dark ? "dark" : "light").png" }
-        for title in titles { draw(root, tab: title, dark: dark, to: name(title)) }
-        apps.load(made.outdated[0].app)
-        draw(root, tab: "Apps", dark: dark, to: name("Apps, one dropped"))
-        apps.clear()
-        let first = steam.outdated[0]
-        steam.round = SteamModel.Round(done: 1, total: 4, title: first.title)
-        steam.busy = first.id
-        steam.notes[first.id] = "Adding the 32Silicon runtime…"
-        draw(root, tab: "Steam Games", dark: dark, to: name("Updating"))
-        steam.round = nil
-        steam.busy = nil
-        steam.notes = [:]
-        steam.failures[first.id] = "Quit \(first.title) first."
-        draw(root, tab: "Steam Games", dark: dark, to: name("Not updated"))
-        for title in titles where !dark { draw(root, tab: title, dark: dark, size: NSSize(width: 640, height: 520), to: name("Smallest, \(title)")) }
-        steam.failures = [:]
-        let (games, others) = (steam.outdated, made.outdated)
-        (steam.outdated, made.outdated, steam.updated) = ([], [], 4)
-        draw(root, tab: "Steam Games", dark: dark, to: name("Updated"))
-        (steam.outdated, made.outdated, steam.updated) = (games, others, 0)
+    releases.isShown = false
+    ShelfStyle.shared.isList = true
+    let pages: [(String, RootView.Page)] = [("Apps", .apps), ("Steam Games", .steam), ("Installers", .installers), ("Settings", .settings)]
+    let show = { (page: RootView.Page, name: String, size: NSSize) in
+        draw(RootView(apps: apps, steam: steam, installers: installers, settings: settings, made: made, releases: releases, page: page),
+             size: size, to: "\(folder)/\(name).png")
     }
+    let usual = NSSize(width: 900, height: 680), smallest = NSSize(width: 820, height: 600)
+    for (name, page) in pages {
+        show(page, name, usual)
+        show(page, "Smallest, \(name)", smallest)
+    }
+    apps.load(made.outdated[0].app)
+    show(.apps, "Apps, one dropped", usual)
+    apps.clear()
+    let first = steam.outdated[0]
+    steam.round = SteamModel.Round(done: 1, total: 4, title: first.title)
+    steam.busy = first.id
+    steam.notes[first.id] = "Adding the 32Silicon runtime…"
+    show(.steam, "Updating", usual)
+    steam.round = nil
+    steam.busy = nil
+    steam.notes = [:]
+    steam.failures[first.id] = "Quit \(first.title) first."
+    show(.steam, "Not updated", usual)
+    steam.failures = [:]
+    (steam.outdated, made.outdated, steam.updated) = ([], [], 4)
+    show(.steam, "Updated", usual)
 default: exit(64)
 }

@@ -9,9 +9,9 @@ struct RootView: View {
     @ObservedObject var made: SteamModel
     @ObservedObject var releases: ReleaseModel
     @ObservedObject private var style = ShelfStyle.shared
-    @LocalState private var page = Page.apps
+    @LocalState var page = Page.apps
 
-    private enum Page { case apps, steam, installers, settings }
+    enum Page { case apps, steam, installers, settings }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -25,31 +25,43 @@ struct RootView: View {
             .labelsHidden()
             .fixedSize()
             .frame(height: 52)
-            NoticeBar(steam: steam, made: made, settings: settings, releases: releases)
+            NoticeBar(steam: steam, made: made, settings: settings, releases: releases, updateAll: updateAll)
                 .padding(.horizontal, 20)
             shown
         }
-        .frame(minWidth: 760, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
+        .frame(minWidth: 820, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
         .background(Color.black)
         .edgesIgnoringSafeArea(.top)
+        .sheet(isPresented: $releases.isShown) {
+            ReleaseSheet(model: releases, isBusy: !Activity.shared.apps.isEmpty || apps.working || installers.working)
+        }
     }
 
     @ViewBuilder private var shown: some View {
         switch page {
         case .apps:
             if style.isList {
-                AppsView(model: apps, made: made, showSettings: showSettings).padding(20)
+                AppsView(model: apps, made: made, updateAll: updateAll, showSettings: showSettings).padding(20)
             } else {
-                AppShelf(model: apps, made: made, shelf: apps.shelf, showSettings: showSettings)
+                AppShelf(model: apps, made: made, shelf: apps.shelf, updateAll: updateAll, showSettings: showSettings)
             }
         case .steam:
             if style.isList {
-                SteamView(model: steam, showSettings: showSettings).padding(20)
+                SteamView(model: steam, updateAll: updateAll, showSettings: showSettings).padding(20)
             } else {
-                GameShelf(model: steam, shelf: steam.shelf, showSettings: showSettings)
+                GameShelf(model: steam, shelf: steam.shelf, updateAll: updateAll, showSettings: showSettings)
             }
         case .installers: InstallersView(model: installers, apps: apps, showApps: { page = .apps }).padding(20)
-        case .settings: SettingsView(model: settings).padding(20)
+        case .settings: SettingsView(model: settings, releases: releases).padding(20)
+        }
+    }
+
+    /// All games and apps, whichever page the button is on. Nothing while there is nothing to do or something is being done.
+    private var updateAll: (() -> Void)? {
+        guard !(steam.outdated + made.outdated).isEmpty, Activity.shared.apps.isEmpty, steam.busy == nil, made.busy == nil else { return nil }
+        return {
+            steam.updateAll()
+            made.updateAll()
         }
     }
 
@@ -65,6 +77,7 @@ struct NoticeBar: View {
     @ObservedObject var made: SteamModel
     @ObservedObject var settings: SettingsModel
     @ObservedObject var releases: ReleaseModel
+    let updateAll: (() -> Void)?
 
     private var release: Version? { settings.looksForReleases ? releases.newer : nil }
     private var rounds: [SteamModel.Round] { [steam.round, made.round].compactMap { $0 } }
@@ -79,18 +92,16 @@ struct NoticeBar: View {
         VStack(spacing: 8) {
             if release != nil {
                 line("arrow.down.circle", "32Silicon \(release!.description) is out. This is version \(Version.current?.description ?? "").") {
-                    Button("Show Release") { releases.open() }
+                    Button("Release Notes") { releases.show() }
+                    Button("Update") { releases.update() }
+                        .disabled(!Activity.shared.apps.isEmpty)
                 }
             }
             if !rounds.isEmpty {
                 line(nil, updating) { EmptyView() }
             } else if !steam.outdated.isEmpty || !made.outdated.isEmpty {
                 line("arrow.triangle.2.circlepath", NoticeBar.count(games: steam.outdated.count, apps: made.outdated.count)) {
-                    Button("Update All") {
-                        steam.updateAll()
-                        made.updateAll()
-                    }
-                    .disabled(!Activity.shared.apps.isEmpty)
+                    UpdateAllButton(run: updateAll)
                 }
                 if failed != nil {
                     line("exclamationmark.triangle.fill", "\(failed!.game.title) was not updated: \(failed!.reason)") { EmptyView() }
@@ -135,6 +146,14 @@ struct NoticeBar: View {
     }
 }
 
+struct UpdateAllButton: View {
+    let run: (() -> Void)?
+
+    var body: some View {
+        Button("Update All") { run?() }.disabled(run == nil)
+    }
+}
+
 // In newer SDKs @State is a macro that needs Xcode; through this name it stays the property wrapper.
 typealias LocalState = SwiftUI.State
 
@@ -160,6 +179,7 @@ struct AppIcon: View {
 struct AppsView: View {
     @ObservedObject var model: AppsModel
     @ObservedObject var made: SteamModel
+    let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
 
     var body: some View {
@@ -210,6 +230,7 @@ struct AppsView: View {
                         .disabled(model.working)
                 }
                 Spacer()
+                UpdateAllButton(run: updateAll)
                 Button("Choose…") { model.choose() }
                     .disabled(model.working)
                 if model.made != nil {
@@ -393,6 +414,7 @@ struct ImportSummary: View {
 
 struct SteamView: View {
     @ObservedObject var model: SteamModel
+    let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
     @LocalState private var showAll = false
 
@@ -444,6 +466,7 @@ struct SteamView: View {
                 Spacer()
                 Button("Restore All") { model.restoreAll() }
                     .disabled(model.restorable.isEmpty || model.scanning || model.busy != nil)
+                UpdateAllButton(run: updateAll)
                 Button("Patch All") { model.patchAll() }
                     .disabled(model.patchable.isEmpty || model.scanning || model.busy != nil)
                 Button(model.selectedCount == 1 ? "Patch 1 Game" : "Patch \(model.selectedCount) Games") {
@@ -543,6 +566,7 @@ struct GameRow: View {
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject var releases: ReleaseModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -660,9 +684,14 @@ struct SettingsView: View {
             if model.chosen == nil {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("New versions of 32Silicon").font(.headline)
-                    Toggle("Look for a new version once a day", isOn: model.releases)
-                        .toggleStyle(CheckboxToggleStyle())
-                    Text("When you open this app, it asks GitHub for the number of the newest version. It sends nothing about you or your Mac, and it doesn't download or install anything.")
+                    HStack {
+                        Toggle("Look for a new version once a day", isOn: model.releases)
+                            .toggleStyle(CheckboxToggleStyle())
+                        Spacer()
+                        Button("Check Now") { releases.show(askingAgain: true) }
+                            .disabled(releases.isWorking)
+                    }
+                    Text("When you open this app, it asks GitHub for the newest version and its release notes. It sends nothing about you or your Mac, and it downloads the new version only when you press Update.")
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
