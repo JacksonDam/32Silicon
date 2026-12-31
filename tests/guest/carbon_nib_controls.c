@@ -11,6 +11,8 @@ extern int CreateWindowFromNib(void *nib, CFStringRef name, void **window);
 extern int GetControlByID(void *window, const struct control_id *id, void **control);
 extern int GetControlKind(void *control, unsigned kind[2]);
 extern int GetControlData(void *control, short part, unsigned tag, long size, void *data, long *actual);
+extern int GetControlFeatures(void *control, unsigned *features);
+extern int EmbedControl(void *control, void *container);
 extern int CountSubControls(void *control, unsigned short *count);
 extern int GetControl32BitValue(void *control);
 extern int GetControl32BitMinimum(void *control);
@@ -27,7 +29,7 @@ static const char *xml =
     "<?xml version=\"1.0\" standalone=\"yes\"?>\n<object class=\"NSIBObjectData\">"
     "<object name=\"rootObject\" class=\"NSCustomObject\" id=\"1\"/><array count=\"2\" name=\"allObjects\">"
     "<object class=\"IBCarbonRootControl\" id=\"20\"><string name=\"bounds\">0 0 200 200</string>"
-    "<array count=\"16\" name=\"subviews\">\n"
+    "<array count=\"17\" name=\"subviews\">\n"
     C("StaticText", 1, I("controlSize", 3)) C("StaticText", 2, I("controlSize", 1)) C("StaticText", 3, I("controlSize", 2))
     C("CheckBox", 4, B("hidden", "TRUE") I("controlSize", 1)) C("RadioButton", 5, B("enabled", "FALSE"))
     C("BevelButton", 6, I("bevelThickness", 1) I("textAlignment", -1) I("textOffset", 1))
@@ -46,7 +48,7 @@ static const char *xml =
     C("RadioGroup", 14, I("numRows", 3) I("selectedRow", 2) "<array count=\"3\" name=\"radioTitles\">"
       "<array count=\"1\"><string>A</string></array><array count=\"1\"><string>B</string></array>"
       "<array count=\"1\"><string>C</string></array></array>")
-    C("RoundButton", 15, "")
+    C("RoundButton", 15, "") C("UserPane", 16, I("featureBits", 2))
     "</array></object>"
     "<object class=\"IBCarbonWindow\" id=\"30\"><string name=\"windowRect\">100 100 300 300</string>"
     "<reference name=\"rootControl\" idRef=\"20\"/></object></array>"
@@ -76,7 +78,7 @@ int main(void)
     CFBundleRef bundle = make_bundle();
     int err = bundle ? CreateNibReferenceWithCFBundle(bundle, CFSTR("Test"), &nib) : -1;
     printf("nib %d, window %d\n", err, nib ? CreateWindowFromNib(nib, CFSTR("Controls"), &window) : -1);
-    for (int k = 1; window && k <= 15; ++k) {
+    for (int k = 1; window && k <= 16; ++k) {
         struct control_id id = {0, k};
         void *control = NULL;
         unsigned kind[2] = {0, 0};
@@ -99,6 +101,15 @@ int main(void)
             GetControlData(control, tab, 'enab', 1, &enabled, NULL);
             printf("tab %d \"%.*s\" enabled %d\n", tab, info.name[0], (char *)info.name + 1, enabled);
         }
+    }
+    for (int k = 12; window && k <= 16; k += 4) {
+        struct control_id id = {0, k}, button = {0, 15};
+        void *pane = NULL, *inside = NULL;
+        unsigned features = 0;
+        GetControlByID(window, &id, &pane);
+        GetControlByID(window, &button, &inside);
+        int err = GetControlFeatures(pane, &features);
+        printf("pane %d: features %d, embeds %u, a button in it %d\n", k, err, features >> 1 & 1, EmbedControl(inside, pane));
     }
     return 0;
 }

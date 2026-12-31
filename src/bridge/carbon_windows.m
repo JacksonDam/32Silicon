@@ -4191,6 +4191,7 @@ static void nib_control_details(struct cnib *nib, NSXMLElement *e, struct ctl_ni
     n->icon_creator = (uint32_t)int_named(e, @"iconCreator", 0);
     n->icon_type = (uint32_t)int_named(e, @"iconType", 0);
     n->direction = int_named(e, @"direction", 0);
+    n->features = (uint32_t)int_named(e, @"featureBits", 0);
     n->title_kind = int_named(e, @"titleType", CTL_NIB_TITLE_TEXT);
     n->primary = !child_named(e, @"primary") || bool_named(e, @"primary");
     n->indeterminate = !child_named(e, @"indeterminate") || bool_named(e, @"indeterminate");

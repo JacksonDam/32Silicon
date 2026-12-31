@@ -468,7 +468,7 @@ The creation calls make visible controls (`NewControl` and `GetNewControl` as th
 | `IBCarbonTab` | tabs: `size`, `tabItems` (a dictionary for each with `tabName`, `tabEnabled`, `contentResID` and `userPane`); the app shows the pane of the chosen tab | `CreateTabsControl` |
 | `IBCarbonRadioGroup` | radio group with a radio button for each title of `radioTitles` (an array for each row), in equal cells `intercellHeight` and `intercellWidth` apart; `selectedRow`, `selectedCol` | `CreateRadioGroupControl` |
 | `IBCarbonRoundButton` | round button: `contentType`, `contentResID`, `iconCreator`, `iconType` | `CreateRoundButtonControl` |
-| `IBCarbonUserPane` | user pane | `CreateUserPaneControl` |
+| `IBCarbonUserPane` | user pane with the features of `featureBits`, as in `Controls.h` (2 is `kControlSupportsEmbedding`); a pane with subviews in the archive can embed too | `CreateUserPaneControl` |
 | any other class | a user pane with the object's bounds and ID, visible, and a warning naming the class | `CreateUserPaneControl` |
 
   Every control also reads `hidden` and `enabled`. The numbers are the constants of `Controls.h` themselves: `controlSize` 3 is `kControlSizeMini`, and 2 is `kControlSizeLarge`. The archive lists only what differs from Interface Builder's defaults, so an absent `primary` or `indeterminate` is TRUE. These names come from the seven `objects.xib` files of iPoker 4.3.1; `carbon_nib_controls` covers them.
