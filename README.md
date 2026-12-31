@@ -2,13 +2,15 @@
 
 **[Join the 32Silicon community on Discord](https://discord.gg/eprRswCCpw)** to talk about games, get help and share what works for you.
 
+<table><tr><td width="50%" valign="top">
+
 https://github.com/user-attachments/assets/60123841-60ab-4ec4-a121-61405b6508ca
 
-<table><tr><td width="480">
-
-**Gameplay demo**
+</td><td width="50%" valign="top">
 
 https://github.com/user-attachments/assets/121be7f8-c2bb-42a1-93a8-7e384b772020
+
+**Gameplay demo**
 
 </td></tr></table>
 
