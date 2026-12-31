@@ -226,13 +226,27 @@ static const char *fork_path(const char *path, char *out, size_t size)
     return (size_t)snprintf(out, size, "%s/..namedfork/rsrc", link ? target : file) < size ? out : path;
 }
 
+/* Apple's programs moved to /System/Applications in macOS 10.15, and System Preferences got another name in macOS 13. */
+static const char *moved_program(const char *path, char *out, size_t size)
+{
+    static const char before[] = "/Applications/", preferences[] = "System Preferences.app";
+    struct stat st;
+    if (strncmp(path, before, sizeof(before) - 1) || lstat(path, &st) == 0 || errno != ENOENT) return path;
+    const char *rest = path + sizeof(before) - 1, *more = rest + sizeof(preferences) - 1;
+    if ((size_t)snprintf(out, size, "/System%s", path) < size && lstat(out, &st) == 0) return out;
+    if (strncmp(rest, preferences, sizeof(preferences) - 1) || (*more && *more != '/')) return path;
+    return (size_t)snprintf(out, size, "/System/Applications/System Settings.app%s", more) < size && lstat(out, &st) == 0 ? out : path;
+}
+
 const char *s32_old_path(const char *path)
 {
     static _Thread_local char files[2][PATH_MAX];
     static _Thread_local unsigned turn;
     if (!path) return path;
     char library[PATH_MAX], *out = files[turn & 1];
-    const char *found = s32_library_file(path, library, sizeof(library)), *fork = fork_path(found, out, PATH_MAX);
+    const char *found = s32_library_file(path, library, sizeof(library));
+    if (found == path) found = moved_program(path, library, sizeof(library));
+    const char *fork = fork_path(found, out, PATH_MAX);
     if (fork == path) return path;
     if (fork != out) strlcpy(out, fork, PATH_MAX);
     ++turn;

@@ -1,0 +1,6 @@
+/Applications/System Preferences.app: stat 1, FSRef 1, path 1, program 1
+/Applications/TextEdit.app: stat 1, FSRef 1, path 1, program 1
+/Applications/TextEdit.app/Contents/Info.plist: stat 1, FSRef 1, path 1, program 0
+/Applications/Utilities/Terminal.app: stat 1, FSRef 1, path 1, program 1
+/Applications/System Preferences: stat 0, FSRef 0, path 0, program 0
+/Applications/No Such Program.app: stat 0, FSRef 0, path 0, program 0
