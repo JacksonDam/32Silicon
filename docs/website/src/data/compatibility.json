@@ -94,7 +94,7 @@
   {"name": "Up", "kind": "game", "publisher": "", "status": "no", "seen": "report", "issues": [69]},
   {"name": "Victoria 2", "kind": "game", "publisher": "Paradox Interactive", "status": "plays", "since": "0.1.3", "version": "Steam", "seen": "tests"},
   {"name": "Wedding Dash", "kind": "game", "publisher": "PlayFirst", "status": "plays", "since": "0.3.0", "version": "Mac App Store", "seen": "report", "issues": [83]},
-  {"name": "Where's Waldo? The Fantastic Journey", "kind": "game", "publisher": "Ludia", "status": "confirm", "since": "0.4.0", "version": "Mac App Store", "note": "A patch by the reporter makes both kinds of level work on their Mac.", "issues": [60, 108]},
+  {"name": "Where's Waldo? The Fantastic Journey", "kind": "game", "publisher": "Ludia", "status": "plays", "since": "0.4.0", "version": "Mac App Store", "seen": "report", "issues": [60, 108]},
   {"name": "XCOM: Enemy Unknown", "kind": "game", "publisher": "Feral Interactive", "status": "plays", "since": "0.4.0", "version": "Steam", "seen": "tests", "issues": [103]},
   {"name": "Zuma Deluxe", "kind": "game", "publisher": "PopCap", "status": "plays", "since": "0.1.0", "version": "Steam", "seen": "tests"},
   {"name": "Zuma's Revenge", "kind": "game", "publisher": "PopCap", "status": "plays", "since": "0.1.0", "version": "Steam", "seen": "tests"},
