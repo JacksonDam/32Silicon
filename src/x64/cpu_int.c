@@ -149,6 +149,13 @@ uint64_t x64_flags(struct x64_cpu *c)
     return c->flags;
 }
 
+void x64_set_flags(struct x64_cpu *c, uint64_t flags)
+{
+    c->flags = flags;
+    x64_raw_store(c, flags);
+    E(c)->lf_op = LF_RAW;
+}
+
 static inline int cond(struct x64_cpu *c, unsigned cc)
 {
     struct xengine *e = E(c);

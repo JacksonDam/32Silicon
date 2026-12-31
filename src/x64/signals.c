@@ -1,4 +1,5 @@
 #include "call.h"
+#include "cpu.h"
 #include "load.h"
 #include "../log.h"
 
@@ -109,6 +110,10 @@ static void die(struct x64_cpu *c, int number, uint64_t address)
     _exit(128 + number);
 }
 
+_Static_assert(offsetof(struct intel_state, mxcsr) - offsetof(struct intel_state, control) == 24 && offsetof(struct intel_state, x) - offsetof(struct intel_state, control) == 160, "FXSAVE");
+
+enum { AFTER_WANTED = offsetof(struct x64_cpu, wanted) + sizeof(uint32_t) };
+
 /* Runs the program's handler; what it changes in the context goes into c. */
 static void deliver(struct x64_cpu *c, const siginfo_t *info, const sigset_t *mask)
 {
@@ -119,12 +124,14 @@ static void deliver(struct x64_cpu *c, const siginfo_t *info, const sigset_t *ma
                             .rflags = c->flags, .cs = 0x2b, .control = 0x37f, .mxcsr = c->mxcsr, .mxcsr_mask = 0xffff};
     static const uint8_t order[] = {X_RAX, X_RBX, X_RCX, X_RDX, X_RDI, X_RSI, X_RBP, X_RSP, X_R8, X_R9, X_R10, X_R11, X_R12, X_R13, X_R14, X_R15};
     struct x64_cpu saved = *c;
+    int had_engine = c->engine != NULL;
     siginfo_t copy = *info;
     int use_other = how.sa_flags & X_ONSTACK && !(other->ss_flags & (SS_DISABLE | SS_ONSTACK));
     struct intel_context context = {use_other, *mask, *other, NULL, sizeof(s), &s};
     for (unsigned k = 0; k < 16; ++k) (&s.rax)[k] = c->r[order[k]];
     s.rip = c->rip;
-    memcpy(s.x, c->x, sizeof(s.x));
+    if (had_engine) x64_fxsave(c, (uint8_t *)&s.control, 1);
+    else memcpy(s.x, c->x, sizeof(s.x));
     uint64_t rsp = c->r[X_RSP] - 128;
     if (use_other) {
         rsp = (uint64_t)other->ss_sp + other->ss_size;
@@ -136,17 +143,19 @@ static void deliver(struct x64_cpu *c, const siginfo_t *info, const sigset_t *ma
     c->r[X_RDX] = (uint64_t)&context;
     x64_enter(c, (uint64_t)how.sa_handler, rsp & ~(uint64_t)15);
     if (use_other) other->ss_flags &= ~SS_ONSTACK;
-    void *engine = c->engine;
-    uint32_t wanted = c->wanted;
-    *c = saved;
-    c->engine = engine;
-    c->wanted = wanted;
+    saved.engine = c->engine;
+    memcpy(c, &saved, AFTER_WANTED - sizeof(c->wanted)); /* somebody may be setting it now */
+    memcpy((uint8_t *)c + AFTER_WANTED, (uint8_t *)&saved + AFTER_WANTED, sizeof(saved) - AFTER_WANTED);
     for (unsigned k = 0; k < 16; ++k) c->r[order[k]] = (&s.rax)[k];
     c->rip = s.rip;
-    x64_flags(c);
-    c->flags = s.rflags;
-    c->mxcsr = s.mxcsr;
-    memcpy(c->x, s.x, sizeof(s.x));
+    x64_set_flags(c, s.rflags);
+    s.mxcsr &= 0xffff;
+    if (had_engine) {
+        x64_fxrstor(c, (const uint8_t *)&s.control, 1);
+    } else {
+        c->mxcsr = s.mxcsr;
+        memcpy(c->x, s.x, sizeof(s.x));
+    }
 }
 
 void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
@@ -180,18 +189,36 @@ void x64_wanted(struct x64_cpu *c)
 }
 
 /* In a function of the system. When the handler has changed rip the program goes on there, and nothing comes back to the function. */
-static void deliver_in_system(struct x64_cpu *c, const siginfo_t *info, const ucontext_t *u)
+static void deliver_in_system(struct x64_cpu *c, const siginfo_t *info, const sigset_t *mask)
 {
     struct x64_thread *t = X64_THREAD(c);
     uint32_t in_system = t->in_system;
     uint64_t rip = c->rip;
     t->in_system = 0;
-    deliver(c, info, &u->uc_sigmask);
+    deliver(c, info, mask);
     if (c->rip != rip && t->frame) {
-        pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
+        pthread_sigmask(SIG_SETMASK, mask, NULL);
         x64_resume(c);
     }
     t->in_system = in_system;
+}
+
+/* Those that came just before a function of the system, which may wait for them, or during another handler. */
+void x64_signals_in_system(struct x64_cpu *c)
+{
+    struct x64_thread *t = X64_THREAD(c);
+    uint32_t signals;
+    while ((signals = __atomic_exchange_n(&t->signals, 0, __ATOMIC_ACQ_REL))) {
+        for (int number = 1; number < SIGNALS; ++number) {
+            if (!(signals >> number & 1) || !handled(number)) continue;
+            siginfo_t info = t->waiting[number];
+            sigset_t mask, more = handlers[number].sa_mask;
+            if (!(handlers[number].sa_flags & X_NODEFER)) sigaddset(&more, number);
+            pthread_sigmask(SIG_BLOCK, &more, &mask);
+            deliver_in_system(c, &info, &mask);
+            pthread_sigmask(SIG_SETMASK, &mask, NULL);
+        }
+    }
 }
 
 /* A signal from outside. In a function of the system the program's handler runs at once, as that function may be waiting for it. */
@@ -202,7 +229,8 @@ static void from_outside(int number, siginfo_t *info, void *context)
     int error = errno;
     if (!handled(number)) return;
     if (t->in_system || !t->frame) {
-        deliver_in_system(c, info, context);
+        deliver_in_system(c, info, &((ucontext_t *)context)->uc_sigmask);
+        x64_signals_in_system(c);
     } else {
         t->waiting[number] = *info;
         __atomic_or_fetch(&t->signals, 1u << number, __ATOMIC_ACQ_REL);
@@ -248,7 +276,7 @@ static void fault(int number, siginfo_t *info, void *context)
         x64_resume(c);
     }
     if (handled(number) && t->in_system) {
-        deliver_in_system(c, info, u);
+        deliver_in_system(c, info, &u->uc_sigmask);
         return;
     }
     fprintf(stderr, "x64silicon: %s in native code (address 0x%llx)\n", strsignal(number), address);

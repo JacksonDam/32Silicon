@@ -657,6 +657,7 @@ void x64_run(struct x64_cpu *c)
     if (x64_place_save(l.at) || !quick_run(c, &l)) run(c, &l);
     c->translated[JS_SHADOW] = l.returns;
     if (l.direct) {
+        e->lf_op = LF_RAW; /* as the translated code leaves them that goes on now */
         if (e->seen != l.seen) c->wanted = 1; /* the caller's code may be gone */
         c->translated[JS_DIRECT] = 1;
     } else if (!l.held) {

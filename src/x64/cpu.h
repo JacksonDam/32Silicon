@@ -126,6 +126,7 @@ struct xengine {
 int x64_decode(uint64_t rip, struct xinsn *i);
 void x64_exec(struct x64_cpu *c, const struct xinsn *i);
 uint64_t x64_raw_flags(struct x64_cpu *c);
+void x64_raw_store(struct x64_cpu *c, uint64_t flags);
 __attribute__((noreturn)) void x64_raise(struct x64_cpu *c, int kind);
 
 int x64_sse(struct x64_cpu *c, const struct xinsn *i);

@@ -1431,10 +1431,20 @@ static void only_nearest(struct jit *j)
     j_place(j, usual);
 }
 
+/* NE afterwards, in T0: somebody wants something */
+static void from_system(struct jit *j)
+{
+    o(j, a_str(4, ZR, R_CPU, AT_IN_SYSTEM));
+    o(j, a_str(8, ZR, R_CPU, AT_J(JS_DIRECT)));
+    o(j, a_ldr(4, T0, R_CPU, offsetof(struct x64_cpu, wanted)));
+}
+
 /* Before a function of the system runs in the place of translated code: its arguments are where it looks for them, and
-   what a callback, a signal or an exception needs to know goes to memory. */
+   what a callback, a signal or an exception needs to know goes to memory. From here on a signal is delivered at once; one
+   that came before goes to the dispatcher, as the function may wait for it. */
 static void to_system(struct jit *j)
 {
+    unsigned ready = j_label(j);
     o(j, a_stp(G(X_RBX), G(X_RSP), R_CPU, (int)AT_R(X_RBX)));
     o(j, a_str(8, G(X_RBP), R_CPU, AT_R(X_RBP)));
     o(j, a_stp(G(12), G(13), R_CPU, (int)AT_R(12)));
@@ -1442,16 +1452,13 @@ static void to_system(struct jit *j)
     o(j, a_str(8, R_SHADOW, R_CPU, AT_J(JS_SHADOW)));
     o(j, a_str(8, T5, R_CPU, offsetof(struct x64_cpu, rip)));
     o(j, a_movz(0, T0, 1, 0));
-    o(j, a_str(4, T0, R_CPU, AT_IN_SYSTEM));
     o(j, a_str(8, T0, R_CPU, AT_J(JS_DIRECT)));
-}
-
-/* NE afterwards, in T0: somebody wants something */
-static void from_system(struct jit *j)
-{
-    o(j, a_str(4, ZR, R_CPU, AT_IN_SYSTEM));
-    o(j, a_str(8, ZR, R_CPU, AT_J(JS_DIRECT)));
+    o(j, a_str(4, T0, R_CPU, AT_IN_SYSTEM));
     o(j, a_ldr(4, T0, R_CPU, offsetof(struct x64_cpu, wanted)));
+    j_branch(j, a_cbz(0, 0, T0, 0), ready);
+    from_system(j);
+    call_stub(j, stub_host, 0);
+    j_place(j, ready);
 }
 
 /* as ret does it */

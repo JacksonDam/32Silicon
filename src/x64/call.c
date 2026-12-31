@@ -602,6 +602,7 @@ static int guarded(struct call *k, void (*how)(void *))
     if (__builtin_expect(rounding != wanted, 0)) __arm_wsr64("fpcr", wanted);
     uint32_t outer = t->in_system;
     t->in_system = 1;
+    if (__builtin_expect(t->signals, 0)) x64_signals_in_system(k->c);
     k->take = (uint64_t)x64_takes_result(*(uint64_t *)k->c->r[X_RSP]);
     int thrown = x64_guarded(k->c, how, k);
     if (k->take && !thrown) x64_give_result(k->c, k->h ? k->h->x[0] : k->c->r[X_RAX]);

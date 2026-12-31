@@ -125,6 +125,7 @@ struct x64_thread {
 #define X64_THREAD(c) ((struct x64_thread *)(c))
 struct x64_thread *x64_thread_of(mach_port_t port); /* NULL: it has not run anything of the program yet */
 void x64_park(struct x64_thread *t);
+void x64_signals_in_system(struct x64_cpu *c);
 int x64_exception(struct x64_cpu *c, int number, int code, uint64_t address); /* 1: the program has dealt with it */
 int x64_get_state(struct x64_cpu *c), x64_set_state(struct x64_cpu *c), x64_suspend(struct x64_cpu *c), x64_set_ports(struct x64_cpu *c), x64_get_ports(struct x64_cpu *c),
     x64_swap_ports(struct x64_cpu *c);
