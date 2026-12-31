@@ -2661,6 +2661,43 @@ static void watch_launch(void)
                                                   }];
 }
 
+/* A program that switches between a window and the full screen hides its window, and may ask whether that is the key one before it
+   shows it again. Zuma's Revenge takes a no for being inactive: it stops drawing, or ignores the mouse, for good. The window that
+   was key last still answers yes until the run loop turns. setFullScreen of an NSOpenGLContext had no window of its own either:
+   while ours has the keys, the program's answers for it. */
+static const void *last_key_window; /* only compared */
+static int key_window_left;
+
+static int is_full_screen_window(NSWindow *window)
+{
+    return window && [window isKindOfClass:objc_getClass("S32FullScreenWindow")];
+}
+
+/* A program may also hide its key window for good while a full screen context shows its picture, as Zuma's Revenge does when its
+   options close. AppKit gives the keys to no other window then, and the next click would only make ours the key one. */
+static void full_screen_window_takes_keys(void)
+{
+    if (![NSApp isActive] || [NSApp keyWindow]) return;
+    for (NSWindow *window in [NSApp orderedWindows]) {
+        if (!is_full_screen_window(window) || ![window isVisible]) continue;
+        s32_debug("appkit: the full screen window takes the keys, no other has them");
+        [window makeKeyWindow];
+        return;
+    }
+}
+
+@implementation NSWindow (S32Key)
+- (BOOL)s32_isKeyWindow
+{
+    BOOL key = ((BOOL(*)(id, SEL))class_getMethodImplementation([NSWindow class], @selector(isKeyWindow)))(self, @selector(isKeyWindow));
+    if (key || self != last_key_window || ![NSApp isActive]) return key;
+    NSWindow *now = [NSApp keyWindow];
+    if (now ? !is_full_screen_window(now) : !key_window_left) return key;
+    s32_debug("appkit: the window that was key last still is, %s", now ? "for the full screen one" : "until the run loop turns");
+    return YES;
+}
+@end
+
 static IMP original_send_event;
 
 static void send_event(id self, SEL _cmd, NSEvent *event)
@@ -2854,6 +2891,16 @@ static void install_on_screen(void)
                                                   usingBlock:^(NSNotification *note) {
                                                       (void)note;
                                                       app_was_active = 1;
+                                                  }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResignKeyNotification object:nil
+                                                       queue:nil
+                                                  usingBlock:^(NSNotification *note) {
+                                                      if (is_full_screen_window([note object])) return;
+                                                      last_key_window = [note object];
+                                                      ++key_window_left;
+                                                      dispatch_async(dispatch_get_main_queue(), ^{
+                                                          if (!--key_window_left) full_screen_window_takes_keys();
+                                                      });
                                                   }];
 }
 
@@ -3570,6 +3617,62 @@ static void operation_start(id self, SEL _cmd)
     s32_main_queue_leave(entered);
 }
 
+// Text in a property list used to be allowed to run on past a zero character. macOS now turns the whole list down when it
+// is written as XML, so a game that counts the terminator in its text's length (Zuma's Revenge) saves nothing at all. Only
+// then is the list written again, with each text ending where C code reading it back would end it.
+static id plist_ending_text_at_zero(id value, BOOL *cut)
+{
+    if ([value isKindOfClass:[NSString class]]) {
+        NSUInteger length = [value length], end = 0;
+        while (end < length && [value characterAtIndex:end]) ++end;
+        if (end == length) return value;
+        *cut = YES;
+        return [value substringToIndex:end];
+    }
+    if ([value isKindOfClass:[NSArray class]]) {
+        NSMutableArray *copy = [NSMutableArray arrayWithCapacity:[value count]];
+        for (id item in value) [copy addObject:plist_ending_text_at_zero(item, cut)];
+        return copy;
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        NSMutableDictionary *copy = [NSMutableDictionary dictionaryWithCapacity:[value count]];
+        for (id key in value) [copy setObject:plist_ending_text_at_zero([value objectForKey:key], cut)
+                                       forKey:plist_ending_text_at_zero(key, cut)];
+        return copy;
+    }
+    return value;
+}
+
+static IMP original_plist_data, original_plist_data_old;
+
+static NSData *plist_data(id self, SEL _cmd, id list, NSPropertyListFormat format, NSUInteger options, NSError **error)
+{
+    NSData *(*write)(id, SEL, id, NSPropertyListFormat, NSUInteger, NSError **) = (void *)original_plist_data;
+    NSData *data = write(self, _cmd, list, format, options, error);
+    if (data || format != NSPropertyListXMLFormat_v1_0) return data;
+    BOOL cut = NO;
+    id copy = plist_ending_text_at_zero(list, &cut);
+    if (!cut) return nil;
+    data = write(self, _cmd, copy, format, options, NULL);
+    if (data && error) *error = nil;
+    return data;
+}
+
+static NSData *plist_data_old(id self, SEL _cmd, id list, NSPropertyListFormat format, NSString **error)
+{
+    NSData *(*write)(id, SEL, id, NSPropertyListFormat, NSString **) = (void *)original_plist_data_old;
+    NSString *why = nil;
+    NSData *data = write(self, _cmd, list, format, &why);
+    if (!data && format == NSPropertyListXMLFormat_v1_0) {
+        BOOL cut = NO;
+        id copy = plist_ending_text_at_zero(list, &cut);
+        NSString *again = nil;
+        if (cut) data = write(self, _cmd, copy, format, &again);
+    }
+    if (error) *error = data ? nil : why;
+    return data;
+}
+
 void objc_foundation_register(void)
 {
     bridge_register(objc_foundation_bridges, sizeof(objc_foundation_bridges) / sizeof(objc_foundation_bridges[0]));
@@ -3584,6 +3687,9 @@ void objc_foundation_register(void)
         original_bundle_for_class = method_getImplementation(for_class);
         method_setImplementation(for_class, (IMP)bundle_for_class);
     }
+    Class lists = object_getClass((id)objc_getClass("NSPropertyListSerialization"));
+    original_plist_data = replace(lists, @selector(dataWithPropertyList:format:options:error:), (IMP)plist_data);
+    original_plist_data_old = replace(lists, @selector(dataFromPropertyList:format:errorDescription:), (IMP)plist_data_old);
     Class controller = objc_getClass("NSUserDefaultsController");
     if (controller) replace(object_getClass((id)controller), @selector(sharedUserDefaultsController), (IMP)shared_defaults_controller);
     Class pict = objc_getClass("NSPICTImageRep");

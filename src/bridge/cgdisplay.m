@@ -202,6 +202,11 @@ int s32_display_mapped(void)
     return switched || s32_display_strip() > 0;
 }
 
+int s32_title_bar_height(void)
+{
+    return (int)[NSWindow frameRectForContentRect:NSMakeRect(0, 0, 200, 200) styleMask:NSWindowStyleMaskTitled].size.height - 200;
+}
+
 int s32_display_captured(void)
 {
     return captured;

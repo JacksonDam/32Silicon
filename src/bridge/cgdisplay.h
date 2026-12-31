@@ -11,6 +11,7 @@ void s32_display_pixels(uint32_t *width, uint32_t *height); /* the largest mode:
 int s32_display_mapped(void);
 double s32_display_strip(void); /* points at the top of the main screen, beside the camera, that no program is told of */
 int s32_display_captured(void);
+int s32_title_bar_height(void);
 void s32_display_host_frame(double frame[4]);
 int s32_display_stretched(void); /* the switched mode fills the display, whatever its shape */
 int s32_display_sharp(void); /* pictures of the switched mode are enlarged without smoothing */
