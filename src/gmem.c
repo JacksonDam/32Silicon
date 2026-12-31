@@ -2,6 +2,7 @@
 #include "log.h"
 #include "footprint.h"
 
+#include <stdatomic.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
 #include <os/lock.h>
@@ -1263,7 +1264,9 @@ void gfree(uint32_t pointer)
 {
     if (!pointer) return;
     if (!heap_valid(pointer)) {
+        static _Atomic uint32_t before;
         char name[256];
+        if (atomic_exchange(&before, pointer) == pointer) return;
         s32_warn("free of a pointer the guest heap does not own: 0x%08x (%s)", pointer, heap_name(name, pointer));
         return;
     }
