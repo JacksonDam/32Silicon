@@ -116,6 +116,18 @@ enum Shell {
         try? fileManager.moveItem(at: aside, to: new)
     }
 
+    /// macOS gives up when something of the same name goes to the Trash at that moment.
+    @discardableResult
+    static func trash(_ item: URL) throws -> URL? {
+        var trashed: NSURL?
+        for wait in [0.1, 0.5] {
+            if (try? FileManager.default.trashItem(at: item, resultingItemURL: &trashed)) != nil { return trashed as URL? }
+            Thread.sleep(forTimeInterval: wait)
+        }
+        try FileManager.default.trashItem(at: item, resultingItemURL: &trashed)
+        return trashed as URL?
+    }
+
     static func sign(_ bundle: URL) throws {
         let fileManager = FileManager.default
         let loose = ((try? fileManager.contentsOfDirectory(atPath: bundle.path)) ?? []).filter { $0 != "Contents" }

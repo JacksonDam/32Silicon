@@ -32,7 +32,7 @@ enum Exporter {
         try checkSpace(for: size, from: folder, to: output.deletingLastPathComponent(), name: package.mainInfo?.name ?? package.main.lastPathComponent)
         try build(package, at: staging, named: output.deletingPathExtension().lastPathComponent, companions: companions, progress: progress)
         if fileManager.fileExists(atPath: output.path) {
-            try fileManager.trashItem(at: output, resultingItemURL: nil)
+            try Shell.trash(output)
         }
         try fileManager.moveItem(at: staging, to: output)
         LSRegisterURL(output as CFURL, true)

@@ -548,14 +548,13 @@ enum SteamPatcher {
         progress("Keeping what the game saved…")
         try AddedFiles(in: game.app, madeFrom: game.hasBackup ? game.backup : original)
             .copy(to: original, keepingPrograms: game.hasPopSiliconCopy)
-        var trashed: NSURL?
-        try fileManager.trashItem(at: game.app, resultingItemURL: &trashed)
+        let trashed = try Shell.trash(game.app)
         do {
             try fileManager.moveItem(at: original, to: game.app)
         } catch {
-            if let patched = trashed as URL? { try? fileManager.moveItem(at: patched, to: game.app) }
+            if let patched = trashed { try? fileManager.moveItem(at: patched, to: game.app) }
             throw error
         }
-        return trashed as URL?
+        return trashed
     }
 }

@@ -28,9 +28,9 @@ enum Updater {
         progress("Installing…")
         try SteamPatcher.ensureNotRunning(game)
         try Shell.exchange(fresh, game.app)
-        var trashed: NSURL?
+        let trashed: URL?
         do {
-            try FileManager.default.trashItem(at: fresh, resultingItemURL: &trashed)
+            trashed = try Shell.trash(fresh)
         } catch {
             try Shell.exchange(fresh, game.app)
             throw ToolError("Nothing was changed, because the app that the new one replaces can't go to the Trash: \(error.localizedDescription)")
@@ -40,7 +40,7 @@ enum Updater {
         } else {
             try? SteamLaunchSettings.addMissingFolders(for: game.app)
         }
-        return trashed as URL?
+        return trashed
     }
 
     private static func isOlder(_ game: SteamGame) throws -> Bool {
