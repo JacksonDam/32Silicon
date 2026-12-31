@@ -155,6 +155,35 @@ static int low_reservation_present(void)
 }
 #endif
 
+static struct gmem_watch *watches; /* under heap_lock */
+
+void gmem_unwatch(struct gmem_watch *watch)
+{
+    take_heap_lock();
+    struct gmem_watch **at = &watches;
+    while (*at && *at != watch) at = &(*at)->next;
+    if (*at) *at = watch->next;
+    os_unfair_lock_unlock(&heap_lock);
+}
+
+void gmem_watch(struct gmem_watch *watch, uint32_t address)
+{
+    gmem_unwatch(watch);
+    take_heap_lock();
+    *watch = (struct gmem_watch){address, 0, watches};
+    watches = watch;
+    os_unfair_lock_unlock(&heap_lock);
+}
+
+static void given_up(uint32_t address, uint32_t size)
+{
+    if (__builtin_expect(!__atomic_load_n(&watches, __ATOMIC_RELAXED), 1)) return;
+    take_heap_lock();
+    for (struct gmem_watch *w = watches; w; w = w->next)
+        if (w->address - address < size) __atomic_store_n(&w->gone, 1, __ATOMIC_RELAXED);
+    os_unfair_lock_unlock(&heap_lock);
+}
+
 static uint64_t guest_window(void)
 {
     return UINT64_C(0x100000000);
@@ -575,6 +604,7 @@ uint32_t gmem_map(uint32_t address, uint32_t size, int prot, int fixed)
 {
     size = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
     if (!size) return 0;
+    if (fixed) given_up(address, size);
     if (fixed && gmem_code_hook) gmem_code_hook(address, size, 0);
     os_unfair_lock_lock(&map_lock);
     uint32_t result = 0;
@@ -623,6 +653,7 @@ uint32_t gmem_map_top_down(uint32_t size, uint32_t below, int prot)
 void gmem_spare(uint32_t address, uint32_t size)
 {
     if (!size || identity_mode || !range_ok(address, size)) return;
+    given_up(address, size);
     os_unfair_lock_lock(&map_lock);
     pages_changing_locked();
     memset(pages + (address >> 12), PAGE_SPARE, size >> 12);
@@ -636,6 +667,7 @@ int gmem_unmap(uint32_t address, uint32_t size)
         errno = EINVAL;
         return -1;
     }
+    given_up(address, size);
     if (gmem_code_hook) gmem_code_hook(address, size, 0);
     os_unfair_lock_lock(&map_lock);
     pages_changing_locked();
@@ -654,6 +686,7 @@ uint32_t gmem_reserve(uint32_t address, uint32_t size, uint32_t align, int prot,
     if (align < GMEM_PAGE) align = GMEM_PAGE;
     size = (uint32_t)(((uint64_t)size + align - 1) & ~(uint64_t)(align - 1));
     if (!size) return 0;
+    if (fixed) given_up(address, size);
     if (fixed && gmem_code_hook) gmem_code_hook(address, size, 0);
     os_unfair_lock_lock(&map_lock);
     uint32_t result = 0;
@@ -681,6 +714,7 @@ void gmem_forget(uint32_t address, uint32_t size)
 {
     size = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
     if (!range_ok(address, size)) return;
+    given_up(address, size);
     if (gmem_code_hook) gmem_code_hook(address, size, 0);
     os_unfair_lock_lock(&map_lock);
     pages_changing_locked();
@@ -1273,6 +1307,7 @@ void gfree(uint32_t pointer)
     if (__builtin_expect(heap_check_every, 0)) heap_check_call();
     struct heap_header *header = heap_header_of(pointer);
     uint32_t good = gmalloc_good_size(header->requested);
+    given_up(pointer, header->capacity);
     if (header->offset) {
         uint32_t region = pointer - header->offset;
         uint32_t total = header->offset + header->capacity + HEAP_TAIL;

@@ -23,7 +23,6 @@ struct s32_vdf {
     int32_t offscreen_rowbytes;
     int offscreen_color_size;
     int offscreen_left; /* the program let go of the memory, but may still draw */
-    size_t offscreen_block; /* of the heap, 0 when the memory comes from elsewhere */
     uint64_t offscreen_hash; /* of the picture last seen in the memory */
 };
 

@@ -224,6 +224,7 @@ struct cgl_ctx {
     GLint want_size[2], shown_size[2];
     int view_size[2];
     struct s32_vdf vdf;
+    struct gmem_watch memory; /* that the program lets it draw into */
     NSOpenGLContext *ns;
     S32GLView *view;
     int view_live;
@@ -999,6 +1000,9 @@ static void leave_offscreen(struct cgl_ctx *ctx)
 {
     if (ctx->vdf.offscreen_base && !ctx->vdf.offscreen_left) copy_out(ctx, 1);
     s32_pbuffer_leave(ctx);
+    if (!ctx->vdf.offscreen_base) return;
+    gmem_unwatch(&ctx->memory);
+    ctx->vdf.offscreen_base = 0;
 }
 
 static void view_release(struct cgl_ctx *ctx)
@@ -1160,7 +1164,6 @@ void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height)
 {
     leave_offscreen(ctx);
     leave_fullscreen(ctx);
-    ctx->vdf.offscreen_base = 0;
     attach_vdf(ctx, width, height);
 }
 
@@ -1250,7 +1253,6 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program)
     leave_fullscreen(ctx);
     ctx->fullscreen = 1;
     __atomic_add_fetch(&fullscreen_contexts, 1, __ATOMIC_RELAXED);
-    ctx->vdf.offscreen_base = 0;
     forget_gone(ctx);
     if (program && !ctx->ns && !ctx->mgl && !s32_headless()) {
         ctx->ns = program;
@@ -1268,7 +1270,7 @@ void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowby
     attach_vdf(ctx, width, height);
     ctx->vdf.offscreen_rowbytes = rowbytes;
     ctx->vdf.offscreen_left = 0;
-    ctx->vdf.offscreen_block = gmalloc_size(base);
+    gmem_watch(&ctx->memory, base);
     GLint color = 32;
     CGLPixelFormatObj format = CGLGetPixelFormat(ctx->host);
     if (format) CGLDescribePixelFormat(format, 0, kCGLPFAColorSize, &color);
@@ -1281,7 +1283,7 @@ void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowby
 int s32_cgl_let_go_of_buffer(struct cgl_ctx *ctx)
 {
     if (ctx->kind != DRAWABLE_VDF || !ctx->vdf.offscreen_base) return 0;
-    leave_offscreen(ctx);
+    if (!ctx->vdf.offscreen_left) copy_out(ctx, 1);
     ctx->vdf.offscreen_left = 1;
     return 1;
 }
@@ -1294,7 +1296,6 @@ void s32_cgl_detach(struct cgl_ctx *ctx)
     vdf_release(ctx);
     view_release(ctx);
     ctx->kind = DRAWABLE_NONE;
-    ctx->vdf.offscreen_base = 0;
 }
 
 int s32_cgl_is_fullscreen(CGLContextObj host)
@@ -1450,7 +1451,7 @@ static void copy_out(struct cgl_ctx *ctx, int changed)
 {
     struct s32_vdf *v = &ctx->vdf;
     if (ctx->kind != DRAWABLE_VDF || !v->offscreen_base || ctx->vdf_pending) return;
-    if (v->offscreen_left && gmalloc_size(v->offscreen_base) != v->offscreen_block) return;
+    if (__atomic_load_n(&ctx->memory.gone, __ATOMIC_RELAXED)) return;
     int bpp = v->offscreen_color_size / 8;
     size_t row = (size_t)v->width * (size_t)bpp;
     __block uint8_t *pixels = NULL;
@@ -2124,7 +2125,7 @@ CGLError s32_cgl_make_current(struct cgl_ctx *ctx)
 
 static void destroy_record(struct cgl_ctx *ctx)
 {
-    s32_pbuffer_leave(ctx);
+    leave_offscreen(ctx);
     pthread_mutex_lock(&lock);
     for (struct cgl_ctx **link = &contexts; *link; link = &(*link)->next) {
         if (*link == ctx) {

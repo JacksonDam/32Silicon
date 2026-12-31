@@ -164,6 +164,15 @@ uint32_t gcalloc(size_t count, size_t size);
 uint32_t grealloc(uint32_t pointer, size_t size);
 void gfree(uint32_t pointer);
 size_t gmalloc_size(uint32_t pointer);
+/* Memory of the program that the host writes to later: gone is set when the block or the mapping with this address in it is
+   given up, also when another one takes its place. */
+struct gmem_watch {
+    uint32_t address;
+    int gone;
+    struct gmem_watch *next;
+};
+void gmem_watch(struct gmem_watch *watch, uint32_t address);
+void gmem_unwatch(struct gmem_watch *watch);
 /* The same for the program's own calls, when it was built for a macOS that hands freed large blocks out as they are. */
 uint32_t gmalloc_as_is(size_t size);
 uint32_t gmemalign_as_is(size_t alignment, size_t size);
