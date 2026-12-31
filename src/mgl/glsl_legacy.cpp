@@ -920,7 +920,7 @@ std::string rewriter::run()
         std::string d = uniform_decl(n);
         if (!d.empty()) h += d + "\n";
     }
-    return h + structs + support + body + "\n" + tail;
+    return h + structs + support + "#line 0\n" + body + "\n" + tail;
 }
 
 }
