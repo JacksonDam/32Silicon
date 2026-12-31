@@ -9,6 +9,17 @@ type 4: 000010 to 1 nan
 type 5: 000001 to 1 nan
 equal 1 strict 0 1
 made undefined null true -0.125
+[not in Lion: JSValueIsArray]
+[not in Lion: JSValueIsArray]
+[not in Lion: JSValueIsDate]
+[not in Lion: JSValueIsDate]
+array 246 246 date 246 246
+[not in Lion: JSGlobalContextCopyName]
+global context 1, no name 0[not in Lion: JSGlobalContextSetName]
+[not in Lion: JSGlobalContextCopyName]
+[crashes in JSStringIsEqual]
+, then 246
+[crashes in JSStringRelease]
 syntax 0 1 line 3 and 1
 evaluate 0 1 SyntaxError
 [thrown] 

@@ -1,4 +1,7 @@
 create suspended: 0
 ran before resume: 0
+count 1, suspend: 0, count 2, resume: 0, count 1, ran 0
 resume: 0
 join: 0, value 42, ran 1
+suspended once: 100
+ran: 100

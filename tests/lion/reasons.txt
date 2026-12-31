@@ -68,8 +68,8 @@ mach_more: open ^thread_(set_state other|create):
 mach_more: version ^task_set_ras_pc
 longtail_system: version ^zone info
 sysctl_identity: version ^(sysname|release|version names|kern\.os(release|version)|hw\.machine)
-sysctl_clock: machine 1000000000
-sysctl_x86: cpu ^(hw\.optional|machdep\.cpu\.features)
+sysctl_clock: machine ^(hw\.(cpu|bus|tb)frequency|same (highest|time stamps))
+sysctl_x86: cpu ^(hw\.optional|machdep\.cpu\.(features|cache))
 os_version_default: version .*
 nswindow_represented: removed ^(document window|no file)
 signals_process: better ^waitid
@@ -93,7 +93,7 @@ ct_frames: machine ^display link
 ct_frames: open ^gl buffer
 gl_ct_more: opengl ^(gl extensions|teximage)
 nsopengl_fullscreen: machine ^mode
-cgl_offscreen: opengl ^(set offscreen|bad offscreen|viewport|left|after flush|read back|flush drawable|error|get offscreen|still current|query renderers)
+cgl_offscreen: opengl ^(depth|set offscreen|bad offscreen|viewport|left|after flush|read back|flush drawable|error|get offscreen|still current|query renderers)
 agl_offscreen: opengl ^(offscreen|viewport|swapped|dispatch|renderers)
 agl_offscreen: argument ^bad context
 gl_tess_control_points: opengl .*
@@ -244,7 +244,7 @@ carbon_core_files: open ^(attributes: file ids|cat search)
 carbon_core_folders: better ^not enclosed 0 0
 carbon_core_folders: removed ^(descriptor 0|unknown descriptor|notification register|unregister 0)
 carbon_core_folders: better ^(open orphan|after UseResFile found|close orphan)
-find_folder_domains: better ^system disk application support
+find_folder_domains: better ^(system disk|appropriate disk|any) application support
 find_folder_domains: machine ^local temporary items
 carbon_files: machine ^user (Movies|Music|Pictures|Downloads) folder
 core_leftovers: removed ^thread count
@@ -349,10 +349,11 @@ vimage_filters: better ^(Scale_PlanarF|with it)
 app_draw_sprocket: machine ^(reserve 0$|(active|back|front|swap|current|global|colors|set one color|the program is left|and used again|inactive|release):? )
 security_asn1: better ^(implicit left out|leading zeros, signed|empty string)
 javascript_core: open ^finalized as more are made
+javascript_core: version (^array |^global context 1|, then)
 toolbox_versions: version ^toolbox 463
 
 # faults given to signal handlers
-fault_instructions: cpu ^(fstpt|popal|lock; xaddl|xchgl %ecx,|  ends differently)
+fault_instructions: cpu ^(cld; repn?e; |fstpt|popal|lock; xaddl|xchgl %ecx,|  ends differently)
 fault_instructions: after ^0 wrong$
 format_order: argument ^%(\.1-6s|llhx|l ld)\|%d +cf
 
