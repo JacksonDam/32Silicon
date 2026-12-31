@@ -78,7 +78,8 @@ enum Exporter {
             "S32GuestApp": "SharedSupport/32Silicon/Guest/\(package.main.lastPathComponent)",
             "S32Treatment": treatment.key,
         ]
-        for key in ["LSUIElement", "LSBackgroundOnly"] { plist[key] = info.plist[key] }
+        for key in ["LSUIElement", "LSBackgroundOnly", "NSAppTransportSecurity"] { plist[key] = info.plist[key] }
+        BundleInfo.allowPlainAddresses(&plist)
         let copyIcon = { (icon: String) throws -> String? in
             let name = icon.hasSuffix(".icns") ? icon : icon + ".icns"
             let source = package.main.appendingPathComponent("Contents/Resources/\(name)")

@@ -679,6 +679,25 @@ def check_colon_paths(shop):
     print('folders named with colons passed')
 
 
+def check_plain_addresses(shop):
+    """macOS refuses http:// to a program built today unless its Info.plist asks for it"""
+    program = shop.build('plain', 'int main(void) { return 0; }\n')
+    for name, rules in (('Old', None), ('Newer', {'NSAllowsLocalNetworking': True})):
+        contents = shop.app(name, program)
+        if rules:
+            info = plistlib.loads((contents / 'Info.plist').read_bytes())
+            plist(contents / 'Info.plist', **info, NSAppTransportSecurity=rules)
+        exported = shop.root / f'Exported {name}.app'
+        shop.run(TOOL, '--export', contents.parent, exported)
+        shop.run(TOOL, '--patch', contents.parent)
+        for path in (exported / 'Contents', contents):
+            said = plistlib.loads((path / 'Info.plist').read_bytes()).get('NSAppTransportSecurity')
+            if said != (rules or {'NSAllowsArbitraryLoads': True}):
+                raise SystemExit(f'{path} has {said}')
+        shutil.rmtree(exported)
+    print('plain addresses passed')
+
+
 ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
 #include <signal.h>
@@ -1407,7 +1426,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

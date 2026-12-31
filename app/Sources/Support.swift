@@ -238,6 +238,11 @@ struct BundleInfo {
         for key in ["LSArchitecturePriority", "LSRequiresNativeExecution", "LSPrefersPPC", "LSPrefersCarbon"] {
             plist.removeValue(forKey: key)
         }
+        allowPlainAddresses(&plist)
+    }
+
+    static func allowPlainAddresses(_ plist: inout [String: Any]) {
+        if plist["NSAppTransportSecurity"] == nil { plist["NSAppTransportSecurity"] = ["NSAllowsArbitraryLoads": true] }
     }
 
     static func write(_ plist: [String: Any], to bundle: URL) throws {
