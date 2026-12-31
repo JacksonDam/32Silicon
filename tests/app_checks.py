@@ -200,7 +200,7 @@ def check_intel64(shop):
     """what the window says about an app for 64-bit Intel Macs, which has no settings and which nobody has to patch"""
     if not patch_apps_64.here():
         return
-    original, app = patch_apps.Samples(shop).drm(shop.root), shop.make(shop.root / 'Wide', 'Probe')
+    original, app = patch_apps.Samples(shop).drm(shop.root / 'Wide'), shop.make(shop.root / 'Wide', 'Probe')
     shop.run(patch_apps.TOOL, '--export', app, app.with_name('Out.app'))
     expect('a 64-bit app', shop.run(PROGRAM, 'show', app, app.with_name('Out.app'), original).splitlines(),
            ['true no settings 64-bit Intel app No missing functions', 'false no settings Exported with 32Silicon. There is nothing to update. not checked',

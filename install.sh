@@ -91,7 +91,7 @@ if have_tools; then
 fi
 
 fetched=1
-for project in libstdcxx libunwind llvm glslang SPIRV-Cross FFmpeg; do [ -d "vendor/$project/.git" ] || fetched=0; done
+for project in libstdcxx libunwind llvm llvm-22 libffi glslang SPIRV-Cross FFmpeg; do [ -d "vendor/$project/.git" ] || fetched=0; done
 for project in Python Python-2.7 OpenSSL-0.9.7 OpenSSL-0.9.8; do [ -d "vendor/$project" ] || fetched=0; done
 if [ "$fetched" = 1 ]; then
     good "sources of the libraries it uses"
@@ -105,7 +105,7 @@ fi
 if [ "$check_only" = 1 ]; then printf '\nEverything is there. Run ./install.sh to build.\n'; exit 0; fi
 
 step "Building"
-echo "  The first build downloads about 60 MB and takes a few minutes."
+echo "  The first build downloads about 100 MB and takes a few minutes."
 mkdir -p build
 log=$PWD/build/install.log
 started=$SECONDS
