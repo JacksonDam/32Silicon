@@ -4,11 +4,43 @@
 #include "call.h"
 #include "load.h"
 
+#include <dlfcn.h>
 #include <limits.h>
 #include <mach-o/loader.h>
 #include <string.h>
 
 /* Bundles with code for Intel: Foundation and CoreFoundation can only load what this Mac's processor runs. */
+
+@interface X64ProcessInfoBeforeSwift : NSProcessInfo
+@end
+@implementation X64ProcessInfoBeforeSwift
++ (NSProcessInfo *)processInfo
+{
+    static id one;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ one = [[self alloc] init]; });
+    return one;
+}
+- (NSOperatingSystemVersion)operatingSystemVersion { return (NSOperatingSystemVersion){10, 14, 3}; }
+- (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)v
+{
+    return v.majorVersion < 10 || (v.majorVersion == 10 && (v.minorVersion < 14 || (v.minorVersion == 14 && v.patchVersion <= 3)));
+}
+@end
+
+uint64_t x64_before_swift(void) { return (uint64_t)[X64ProcessInfoBeforeSwift class]; }
+
+/* Without tagged pointers (main.c) Foundation makes some for method signatures all the same, and then the runtime does not
+   know their class. */
+static void repair_signatures(void)
+{
+    const uintptr_t *mask = dlsym(RTLD_DEFAULT, "objc_debug_taggedpointer_mask");
+    Class *plain = dlsym(RTLD_DEFAULT, "objc_debug_taggedpointer_classes"), *more = dlsym(RTLD_DEFAULT, "objc_debug_taggedpointer_ext_classes");
+    uintptr_t signature = (uintptr_t)[NSMethodSignature signatureWithObjCTypes:"v@:"];
+    if (!mask || *mask || !plain || !more || !(signature >> 63) || (signature & 7) != 7) return;
+    if (!plain[7]) plain[7] = objc_getClass("__NSUnrecognizedTaggedPointer");
+    if (!more[signature >> 55 & 0xff]) more[signature >> 55 & 0xff] = [NSMethodSignature class];
+}
 
 /* The bundles around the program's libraries, so that they are found by their identifiers. They are kept. */
 void x64_bundle_of(const char *path)
@@ -139,6 +171,7 @@ static IMP replace(SEL selector, IMP with)
 
 void x64_bundles_start(void)
 {
+    repair_signatures();
     before_load = replace(@selector(load), (IMP)just_load);
     before_load_error = replace(@selector(loadAndReturnError:), (IMP)load_error);
     before_preflight = replace(@selector(preflightAndReturnError:), (IMP)preflight);

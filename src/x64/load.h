@@ -65,6 +65,7 @@ extern void (*x64_image_added)(struct x64_image *image);
 /* bundles.m */
 void x64_bundles_start(void);
 void x64_bundle_of(const char *path);
+uint64_t x64_before_swift(void); /* the class NSProcessInfo that says macOS 10.14.3 */
 extern const struct x64_replacement x64_bundle_functions[];
 
 /* replaced.c */
