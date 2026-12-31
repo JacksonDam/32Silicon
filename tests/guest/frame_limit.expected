@@ -3,4 +3,5 @@ a slow frame now and then: 100 a second
 two contexts by turns: 100 a second
 CGL in full screen: 100 a second
 AGL in full screen: 100 a second
+GLUT: 100 a second
 DrawSprocket: 100 a second

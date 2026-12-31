@@ -497,6 +497,8 @@ struct SettingsView: View {
                 }
                 .pickerStyle(RadioGroupPickerStyle())
                 .disabled(!model.games.enlarges)
+                Toggle("Square corners, where macOS rounds the game's window", isOn: model.binding(\.squareCorners))
+                    .toggleStyle(CheckboxToggleStyle())
             }
             .settingsGroup()
             VStack(alignment: .leading, spacing: 12) {
@@ -506,8 +508,6 @@ struct SettingsView: View {
                 Text("The picture gets larger, but the camera hides a small part of it.")
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Toggle("Square corners", isOn: model.binding(\.squareCorners))
-                    .toggleStyle(CheckboxToggleStyle())
             }
             .settingsGroup()
             if model.chosen == nil {

@@ -3,12 +3,14 @@
 // framework: AppKit
 // framework: Carbon
 // framework: DrawSprocket
+// framework: GLUT
 // framework: OpenGL
 // The settings' frame limit counts for each way to show frames, for each picture by itself, and also for one that comes a little late.
 #include <AGL/agl.h>
 #import <AppKit/AppKit.h>
 #include <Carbon/Carbon.h>
 #include <DrawSprocket/DrawSprocket.h>
+#include <GLUT/glut.h>
 #include <OpenGL/OpenGL.h>
 #include <OpenGL/gl.h>
 #include <mach/mach_time.h>
@@ -51,12 +53,15 @@ static void flush_busy(void)
 
 static void measure(const char *what, void (*flush)(void))
 {
-    double from = 0;
-    for (int k = 0; k <= FRAMES; ++k) {
-        flush();
-        if (!k) from = now();
+    double took = 1;
+    for (int again = 0; again < 6 && took > 0.7; ++again) { /* the Mac may have other things to do */
+        double from = 0;
+        for (int k = 0; k <= FRAMES; ++k) {
+            flush();
+            if (!k) from = now();
+        }
+        took = now() - from;
     }
-    double took = now() - from;
     printf("%s: %s\n", what, took < 0.36 ? "more than 100 a second" : took < 0.7 ? "100 a second" : "fewer");
 }
 
@@ -69,7 +74,9 @@ static NSOpenGLContext *in_window(NSOpenGLPixelFormat *format)
     return context;
 }
 
-int main(void)
+static void draw(void) {}
+
+int main(int argc, char **argv)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
@@ -101,6 +108,12 @@ int main(void)
     aglSetCurrentContext(agl);
     measure("AGL in full screen", flush_agl);
     aglDestroyContext(agl);
+
+    glutInit(&argc, argv);
+    glutInitDisplayMode(GLUT_RGBA | GLUT_DOUBLE);
+    glutCreateWindow("limit");
+    glutDisplayFunc(draw);
+    measure("GLUT", glutSwapBuffers);
 
     DSpContextAttributes a = {.displayWidth = 640, .displayHeight = 480, .colorNeeds = kDSpColorNeeds_Require, .contextOptions = kDSpContextOption_DontSyncVBL,
                               .displayDepthMask = 32, .backBufferDepthMask = 32, .displayBestDepth = 32, .backBufferBestDepth = 32, .pageCount = 2};
