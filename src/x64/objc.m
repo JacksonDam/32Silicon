@@ -14,6 +14,7 @@
 /* for programs that make images without dyld: macOS 13 and later */
 extern void _objc_map_images(unsigned count, const char *const *paths, const struct mach_header *const *headers) __attribute__((weak_import));
 extern void _objc_load_image(const char *path, const struct mach_header *header) __attribute__((weak_import));
+extern Class objc_readClassPair(Class class, const void *info);
 extern char _objc_empty_cache;
 extern id objc_retain(id object);
 extern void objc_release(id object);
@@ -76,9 +77,26 @@ static int gives_char(struct x64_class *class, int meta, const char *name)
     return types && *without_qualifiers(types) == 'c';
 }
 
+static int is_a(const char *name, void *class)
+{
+    Class wanted = objc_getClass(name);
+    for (Class k = class; k && wanted; k = class_getSuperclass(k)) if (k == wanted) return 1;
+    return 0;
+}
+
+/* class: the system's class that the method comes from or that the program's class descends from */
+static const struct x64_signature *describe(Class class, const char *name, const char *types)
+{
+    const char *numbers = class ? x64_numbers_method(name, is_a, (void *)class) : NULL;
+    return numbers ? x64_signature_objc(numbers) : x64_signature_method(name, types);
+}
+
 static const struct x64_signature *describe_program(struct x64_class *class, int meta, const char *name, const char *types)
 {
     if (!types || !*types) return NULL;
+    struct x64_class *system = class;
+    while (system && image_with((uint64_t)system)) system = system->super;
+    if (!meta && system && x64_numbers_method(name, is_a, system)) return describe((Class)system, name, types);
     const char *result = without_qualifiers(types);
     if (*result != 'c' || gives_char(class, meta, name)) return x64_signature_method(name, types);
     char *changed = strdup(types);
@@ -134,6 +152,26 @@ static void prepare_categories(void *start, uint64_t size, void *context)
         list[n]->methods = with_entries(list[n]->methods, list[n]->class, 0);
         list[n]->class_methods = with_entries(list[n]->class_methods, list[n]->class, 1);
     }
+}
+
+/* The Swift libraries that programs bring know their classes by bit 0 of data, and the runtime moves that to bit 1 when it
+   reads a class. There macOS's Swift would take them for classes of arm64. */
+static void keep_swift_mark(struct x64_class *class)
+{
+    for (int meta = 0; meta < 2 && class; ++meta, class = class->meta)
+        if ((class->data & 3) == 2) class->data ^= 3;
+}
+
+static void swift_marks(void *start, uint64_t size, void *context)
+{
+    struct x64_class **list = start;
+    for (uint64_t n = 0; n < size / 8; ++n) *(int *)context |= list[n]->data & 1;
+}
+
+static void mark_classes(void *start, uint64_t size, void *context)
+{
+    struct x64_class **list = start;
+    for (uint64_t n = 0; n < size / 8; ++n) if (image_with((uint64_t)list[n])) keep_swift_mark(list[n]);
 }
 
 struct message {
@@ -225,7 +263,10 @@ int x64_objc_image(const void *start, intptr_t slide)
     each_section(header, slide, "__objc_catlist", prepare_categories, NULL);
     const char *path = x64_image_path(header);
     const struct mach_header *plain = (const void *)header;
+    int marked = 0;
+    each_section(header, slide, "__objc_classlist", swift_marks, &marked);
     _objc_map_images(1, &path, &plain);
+    if (marked) each_section(header, slide, "__objc_classlist", mark_classes, NULL);
     return 0;
 }
 
@@ -351,7 +392,7 @@ static const struct plan *plan_for(Class class, uint64_t selector, uint64_t code
     Method method = class_getInstanceMethod(class, (SEL)selector);
     struct plan *p = malloc(sizeof(*p));
     *p = (struct plan){first, code, selector, x64_is_code(code) ? code : 0,
-                       x64_signature_method(sel_getName((SEL)selector), method ? method_getTypeEncoding(method) : NULL), 0};
+                       describe(class_isMetaClass(class) ? Nil : class, sel_getName((SEL)selector), method ? method_getTypeEncoding(method) : NULL), 0};
     if (!p->program && !copies_block(code, selector)) p->direct = x64_direct_as(p->how);
     while (!atomic_compare_exchange_weak(place, &p->next, p)) {}
     return p;
@@ -399,6 +440,16 @@ static int run_dispose_class(struct x64_cpu *c) /* the next class may get its ad
 {
     memset(found, 0, sizeof(found));
     x64_call_host_as(c, (uint64_t)objc_disposeClassPair, NULL);
+    return 1;
+}
+
+static int run_read_class(struct x64_cpu *c)
+{
+    uint64_t class = c->r[X_RDI];
+    int marked = class && ((struct x64_class *)class)->data & 1;
+    if (class) prepare_classes(&class, 8, NULL);
+    x64_call_host_as(c, (uint64_t)objc_readClassPair, NULL);
+    if (marked) keep_swift_mark((struct x64_class *)c->r[X_RAX]);
     return 1;
 }
 
@@ -717,6 +768,7 @@ const struct x64_replacement x64_objc_functions[] = {
     {"_method_getImplementation", run_get_code},
     {"_imp_implementationWithBlock", run_block_code},
     {"_objc_disposeClassPair", run_dispose_class},
+    {"_objc_readClassPair", run_read_class},
     {"_objc_copyImageNames", run_image_names},
     {"_objc_copyClassNamesForImage", run_class_names},
     {"_objc_autoreleaseReturnValue", run_give_result},

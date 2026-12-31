@@ -519,6 +519,21 @@ int x64_at_fault(struct x64_cpu *c, void *context)
     return 1;
 }
 
+int x64_read_class(struct x64_cpu *c)
+{
+    struct xinsn *i = &E(c)->one;
+    if (!x64_decode(c->rip, i) || !i->has_modrm || i->mod == 3 || i->base == 0xff || i->index != 0xff || i->disp || i->seg || i->osz != 8) return 0;
+    if (i->op != 0x8b && i->op != 0x23 && i->op != 0x3b && i->op != 0x39 && i->op != 0x85) return 0;
+    uint64_t object = c->r[i->base], class = x64_tagged_class(object);
+    if (!class) return 0;
+    c->r[i->base] = (uint64_t)&class;
+    c->rip = i->next;
+    x64_exec(c, i);
+    x64_flags(c);
+    if (c->r[i->base] == (uint64_t)&class) c->r[i->base] = object;
+    return 1;
+}
+
 void x64_resume_at(struct x64_cpu *c, uint64_t rsp)
 {
     while (E(c)->level->rsp != rsp) E(c)->level = E(c)->level->outer;

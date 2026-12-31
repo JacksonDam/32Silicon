@@ -256,7 +256,7 @@ static void fault(int number, siginfo_t *info, void *context)
         number = info->si_signo = SIGSEGV; /* the end of its stack */
     info->si_code = number == SIGSEGV ? SEGV_MAPERR : BUS_ADRERR;
     if (!t->in_system && x64_at_fault(c, context)) {
-        if (!x64_exception(c, number, info->si_code, address)) {
+        if (!x64_read_class(c) && !x64_exception(c, number, info->si_code, address)) {
             if (!handled(number)) die(c, number, address);
             deliver(c, info, &u->uc_sigmask);
         }

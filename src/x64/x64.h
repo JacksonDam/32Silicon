@@ -53,6 +53,8 @@ long double x64_st0(struct x64_cpu *c); /* pops */
 void x64_push_st0(struct x64_cpu *c, double value);
 int x64_engine_fault(struct x64_cpu *c, void *context); /* 1: a fault that the engine made for itself: go back and try again */
 int x64_at_fault(struct x64_cpu *c, void *context); /* in the handler of a fault: 1, an instruction of the program caused it, and c is as before it */
+int x64_read_class(struct x64_cpu *c); /* 1: the instruction was to read the class from the address of an object that is a tagged pointer, and has it now */
+uint64_t x64_tagged_class(uint64_t object); /* swift.m: 0, it is none */
 __attribute__((noreturn)) void x64_resume(struct x64_cpu *c); /* gives up the native code of the running engine and goes on at c->rip */
 __attribute__((noreturn)) void x64_resume_at(struct x64_cpu *c, uint64_t rsp); /* the same in the x64_run that began with this rsp */
 extern const char x64_return[]; /* the address the program returns to when a call from the system is over */
@@ -88,6 +90,7 @@ struct x64_replacement {
    description every register is passed on as it is. */
 const struct x64_signature *x64_signature_of(uint64_t host_function);
 const struct x64_signature *x64_signature_objc(const char *types); /* a method's type encoding */
+const char *x64_numbers_method(const char *selector, int (*is)(const char *class, void *context), void *context); /* with other numbers for arm64, or NULL */
 const struct x64_signature *x64_signature_method(const char *selector, const char *types); /* also for what types leave out */
 void *x64_entry(uint64_t guest_function, const struct x64_signature *how); /* an address that the system can call */
 uint64_t x64_entry_target(const void *entry); /* 0: not one of ours */
