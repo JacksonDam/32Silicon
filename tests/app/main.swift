@@ -102,6 +102,21 @@ case "drop":
     state()
     wait(for: 90) { made.busy == nil && !made.scanning }
     state()
+case "show":
+    let apps = AppsModel()
+    for app in arguments.dropFirst() {
+        apps.load(URL(fileURLWithPath: app))
+        wait(for: 30) { !apps.checkingImports }
+        print(apps.canExport, apps.settings?.name ?? "no settings", apps.verdictText, apps.imports?.lines.first ?? "not checked")
+    }
+case "games":
+    let steam = SteamModel()
+    steam.rescan()
+    wait(for: 20) { !steam.games.isEmpty && !steam.scanning }
+    for game in steam.games.sorted(by: { $0.title < $1.title }) { print(game.title, game.canPatch, game.needsPatch, game.status) }
+    steam.patchAll()
+    wait(for: 60) { steam.busy == nil && !steam.scanning }
+    for game in steam.games.sorted(by: { $0.title < $1.title }) { print(game.title, game.status) }
 case "archive":
     let apps = AppsModel()
     apps.load(URL(fileURLWithPath: arguments[1]))
@@ -128,6 +143,12 @@ case "draw":
         apps.load(made.outdated[0].app)
         draw(root, tab: "Apps", dark: dark, to: name("Apps, one dropped"))
         apps.clear()
+        if arguments.count > 3 {
+            apps.load(URL(fileURLWithPath: arguments[3]))
+            wait(for: 30) { !apps.checkingImports }
+            draw(root, tab: "Apps", dark: dark, to: name("Apps, a 64-bit one"))
+            apps.clear()
+        }
         let first = steam.outdated[0]
         steam.round = SteamModel.Round(done: 1, total: 4, title: first.title)
         steam.busy = first.id

@@ -532,8 +532,12 @@ def check_broken(shop):
     print('broken app passed')
 
 
+def here():
+    return platform.machine() == 'arm64' and int(platform.mac_ver()[0].split('.')[0]) >= 13
+
+
 def main():
-    if platform.machine() != 'arm64' or int(platform.mac_ver()[0].split('.')[0]) < 13:
+    if not here():
         print('not tested: 64-bit Intel apps need Apple silicon and macOS 13')
         return
     checks = [check_export, check_patch, check_helpers, check_unsealed, check_script, check_old, check_refused, check_report, check_update, check_replaced, check_forks, check_broken]

@@ -13,6 +13,7 @@ import threading
 import time
 
 import patch_apps
+import patch_apps_64
 
 ROOT = patch_apps.ROOT
 PROGRAM = ROOT / 'build/app' / f'checks-{os.uname().machine}'
@@ -195,23 +196,42 @@ def check_dropped(shop):
     print('dropping an app passed')
 
 
+def check_intel64(shop):
+    """what the window says about an app for 64-bit Intel Macs, which has no settings and which nobody has to patch"""
+    if not patch_apps_64.here():
+        return
+    original, app = patch_apps.Samples(shop).drm(shop.root), shop.make(shop.root / 'Wide', 'Probe')
+    shop.run(patch_apps.TOOL, '--export', app, app.with_name('Out.app'))
+    expect('a 64-bit app', shop.run(PROGRAM, 'show', app, app.with_name('Out.app'), original).splitlines(),
+           ['true no settings 64-bit Intel app No missing functions', 'false no settings Exported with 32Silicon. There is nothing to update. not checked',
+            f"true {original.stem} Uses Steam's DRM; Steam must be running and signed in No missing functions"])
+    shutil.rmtree(shop.common)
+    for name, source in (('Probe', app), ('Older', original)):
+        shutil.copytree(source, shop.common / name / (name + '.app'))
+    expect('Patch All', shop.run(PROGRAM, 'games').splitlines(),
+           ["Older true true Uses Steam's DRM; Steam must be running and signed in", 'Probe true false 64-bit Intel app', 'Older Patched with 32Silicon', 'Probe 64-bit Intel app'])
+    print('64-bit apps passed')
+
+
 def main():
     build()
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), GitHub)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix='app checks ') as work:
-        shop = patch_apps.Workshop(os.path.realpath(work))
+        shop = patch_apps_64.Workshop(os.path.realpath(work))
         shop.env['S32_APP_RUNTIME'] = str(Path(patch_apps.TOOL).parents[1] / 'Resources/Runtime')
         if len(sys.argv) == 1:
             check_versions(shop)
             check_releases(shop, server)
             check_update_all(shop)
             check_dropped(shop)
+            check_intel64(shop)
             return
         library(shop)
+        more = [shop.make(shop.root / 'Wide', 'Text Editor')] if patch_apps_64.here() else []
         del shop.env['S32_NO_NETWORK']
         GitHub.answer = 200, b'{"tag_name": "v0.6.0"}'
-        print(shop.run(PROGRAM, 'draw', sys.argv[1], f'http://127.0.0.1:{server.server_port}/'), end='')
+        print(shop.run(PROGRAM, 'draw', sys.argv[1], f'http://127.0.0.1:{server.server_port}/', *more), end='')
 
 
 if __name__ == '__main__':
