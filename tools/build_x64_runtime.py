@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Build what a 64-bit Intel program needs in Intel code: libunwind, libc++abi, libc++, libstdc++ and libffi.
+"""Build what a 64-bit Intel program needs in Intel code: libunwind, libc++abi, libc++, libstdc++, libffi and
+libx64system, the functions that only the system for Intel has (src/x64/intel and LLVM's compiler-rt).
 
 macOS has them for Apple silicon only, with other layouts (std::string) and for other registers (the unwinder). The
 sources are LLVM's and Apple's open-source releases (tools/fetch_runtime_sources.py); the results go to
@@ -78,6 +79,14 @@ def site_headers():
 ''')
 
 
+def helpers():
+    """LLVM's helpers for the compiler, without those for types that macOS has not"""
+    folder = os.path.join(LLVM, 'compiler-rt', 'lib', 'builtins')
+    others = r'(tf|tc|bf|hf|hc)\d?(\W|[a-z]{2}\W)|^(apple|atomic|aarch|arm|cpu|crt|emutls|enable|eprintf|gcc|clear|os_|trampoline|fp_mode|udivmodti4|divmod)'
+    found = [p for p in sorted(glob.glob(os.path.join(folder, '*.c'))) if not re.search(others, os.path.basename(p))]
+    return found + [os.path.join(folder, 'udivmodti4.c')]
+
+
 def libraries():
     cxx, abi, unwind = (os.path.join(LLVM, n) for n in ('libcxx', 'libcxxabi', 'libunwind'))
     llvm = ['-nostdinc++', '-std=c++26', '-fvisibility-inlines-hidden', '-isystem', HEADERS, '-I' + os.path.join(cxx, 'include'), '-I' + os.path.join(abi, 'include'),
@@ -104,12 +113,14 @@ def libraries():
          'sources': [os.path.join(FFI, 'src', n) for n in ('prep_cif.c', 'types.c', 'raw_api.c', 'closures.c', 'tramp.c', 'x86/ffi64.c', 'x86/ffiw64.c',
                                                            'x86/unix64.S', 'x86/win64.S')],
          'flags': ['-I' + os.path.join(HEADERS, 'ffi'), '-I' + os.path.join(FFI, 'include'), '-I' + os.path.join(FFI, 'src', 'x86')], 'cxxflags': [], 'link': []},
+        {'name': 'libx64system.dylib', 'install': '/usr/lib/libx64system.dylib', 'sources': sorted(glob.glob(os.path.join(ROOT, 'src', 'x64', 'intel', '*.c'))) + helpers(),
+         'flags': ['-fno-builtin', '-I' + os.path.join(LLVM, 'compiler-rt', 'lib', 'builtins')], 'cxxflags': [], 'link': [], 'missing': ['_closedir$NOCANCEL']},
     ]
 
 
 def compile_one(job):
     library, source, sysroot = job
-    kind = os.path.relpath(source, VENDOR).replace('/', '_')
+    kind = os.path.relpath(source, VENDOR).replace('../', '').replace('/', '_')
     obj = os.path.join(OBJECTS, library['name'], kind + '.o')
     cxx = source.endswith(('.cc', '.cpp'))
     command = (['clang', '-target', 'x86_64-apple-macos11.0', '-isysroot', sysroot, '-O2', '-fexceptions', '-DNDEBUG', '-w', '-ffile-prefix-map=%s/=' % ROOT] +
@@ -125,7 +136,7 @@ def link(library, objects, sysroot):
     again = [arg for path in dependencies if path.endswith('c++abi.dylib') for arg in ['-Wl,-reexport_library,' + path]]
     plain = [path for path in dependencies if not path.endswith('c++abi.dylib')]
     command = ['clang', '-target', 'x86_64-apple-macos11.0', '-isysroot', sysroot, '-dynamiclib', '-nostdlib++', '-install_name', library['install'],
-               '-current_version', '7.9' if 'stdc' in library['name'] else '27.0' if 'ffi' in library['name'] else '1.0', '-Wl,-x'] + objects + plain + again + ['-o', output]
+               '-current_version', '7.9' if 'stdc' in library['name'] else '27.0' if 'ffi' in library['name'] else '1.0', '-Wl,-x'] + [f for name in library.get('missing', []) for f in ('-Wl,-U,' + name, '-Wl,-not_for_dyld_shared_cache')] + objects + plain + again + ['-o', output]
     if record.make(command, output, objects + dependencies):
         print('  %s (%d objects)' % (os.path.relpath(output, ROOT), len(objects)))
 
@@ -135,7 +146,7 @@ def main():
     parser.add_argument('-j', '--jobs', type=int, default=os.cpu_count() or 4)
     parser.add_argument('-v', '--verbose', action='store_true')
     options = parser.parse_args()
-    if not all(os.path.isdir(p) for p in (LLVM, STDCXX, FFI)):
+    if not all(os.path.isdir(p) for p in (os.path.join(LLVM, 'compiler-rt'), STDCXX, FFI)):
         subprocess.run([sys.executable, os.path.join(ROOT, 'tools', 'fetch_runtime_sources.py')], check=True)
     record.verbose = options.verbose
     sysroot = os.path.realpath(subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True, check=True).stdout.strip())

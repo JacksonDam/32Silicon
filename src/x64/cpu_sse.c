@@ -1,6 +1,7 @@
 #pragma STDC FENV_ACCESS ON
 #pragma STDC FP_CONTRACT OFF
 
+#include <arm_acle.h>
 #include <fenv.h>
 #include <math.h>
 #include <stdint.h>
@@ -992,6 +993,19 @@ static int farith(struct x64_cpu *c, const struct xinsn *i, int p, int op)
     return 1;
 }
 
+/* The flags of what happened are the host's until they are read or set. */
+static uint32_t flags_of_host(void)
+{
+    uint64_t f = __arm_rsr64("fpsr");
+    return (uint32_t)((f & 1) | (f << 1 & 0x3c) | (f >> 6 & 2));
+}
+
+static void set_mxcsr(struct x64_cpu *c, uint32_t v)
+{
+    c->mxcsr = v;
+    __arm_wsr64("fpsr", 0);
+}
+
 static void put16(uint8_t *p, uint16_t v) { memcpy(p, &v, 2); }
 static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 
@@ -1005,7 +1019,7 @@ void x64_fxsave(struct x64_cpu *c, uint8_t img[512], int wide)
     put16(img + 6, e->fop);
     memcpy(img + 8, &e->fip, wide ? 8 : 4);
     memcpy(img + 16, &e->fdp, wide ? 8 : 4);
-    put32(img + 24, c->mxcsr);
+    put32(img + 24, c->mxcsr | flags_of_host());
     put32(img + 28, MX_MASK);
     for (unsigned j = 0; j < 8; j++) memcpy(img + 32 + 16 * j, &e->st[(e->top + j) & 7], 10);
     memcpy(img + 160, c->x, 256);
@@ -1030,7 +1044,7 @@ int x64_fxrstor(struct x64_cpu *c, const uint8_t img[512], int wide)
     memcpy(&e->fdp, img + 16, wide ? 8 : 4);
     for (unsigned j = 0; j < 8; j++) memcpy(&e->st[(e->top + j) & 7], img + 32 + 16 * j, 10);
     memcpy(c->x, img + 160, 256);
-    c->mxcsr = mx;
+    set_mxcsr(c, mx);
     return 1;
 }
 
@@ -1068,9 +1082,9 @@ static int grp15(struct x64_cpu *c, const struct xinsn *i, int p)
     case 2:
         v = ld32(a);
         if (v & ~MX_MASK) x64_raise(c, X_EXC_GP);
-        c->mxcsr = v;
+        set_mxcsr(c, v);
         return 1;
-    case 3: st32(a, c->mxcsr); return 1;
+    case 3: st32(a, c->mxcsr | flags_of_host()); return 1;
     case 7: return 1;
     }
     return 0;
