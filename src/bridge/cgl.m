@@ -25,6 +25,7 @@
 
 struct cwindow *carbon_window_for_ns(NSWindow *ns);
 id objc_loadWeakRetained(id *location);
+IMP objc_native_imp(id self, SEL sel);
 
 #include <objc/runtime.h>
 #include <pthread.h>
@@ -794,10 +795,21 @@ void s32_gl_view_attached(CGLContextObj host, int width, int height)
 
 static __thread int clearing_own_view;
 
+/* past the program's addSubview:, which knows nothing of the view a surface needs here */
+static void add_surface_view(NSView *parent, NSView *view)
+{
+    ((void (*)(id, SEL, id))objc_native_imp(parent, @selector(addSubview:)))(parent, @selector(addSubview:), view);
+}
+
 #ifdef S32_MGL
 static void release_object(void *object)
 {
     [(id)object release];
+}
+
+static NSAutoresizingMaskOptions filling(NSView *parent)
+{
+    return NSEqualRects(s32_shown_part(parent), [parent bounds]) ? NSViewWidthSizable | NSViewHeightSizable : NSViewNotSizable;
 }
 
 static void metal_place(S32MetalSurface *surface, NSView *parent)
@@ -808,12 +820,12 @@ static void metal_place(S32MetalSurface *surface, NSView *parent)
     pthread_mutex_unlock(&lock);
     if (!current) return;
     if (parent) {
-        if (fill) frame = [parent bounds];
+        if (fill) frame = s32_shown_part(parent);
         if (!surface->view) surface->view = [[S32MetalView alloc] initWithFrame:frame layer:surface->layer];
-        [surface->view setAutoresizingMask:fill ? NSViewWidthSizable | NSViewHeightSizable : NSViewNotSizable];
+        [surface->view setAutoresizingMask:fill ? filling(parent) : NSViewNotSizable];
         if ([surface->view superview] != parent) {
             [surface->view removeFromSuperview];
-            [parent addSubview:surface->view];
+            add_surface_view(parent, surface->view);
         }
         [surface->view setFrame:frame];
         s32_window_surface_opengl_changed([parent window]);
@@ -916,10 +928,16 @@ void s32_cgl_headless_whole(CGLContextObj host, NSView *view)
 static NSSize metal_fill(NSView *view)
 {
     NSView *parent = [view superview];
-    if (!parent || NSEqualRects([view frame], [parent bounds])) return [view bounds].size;
-    if ([NSThread isMainThread]) [view setFrame:[parent bounds]];
-    else s32_main_turn(^{ metal_fill(view); });
-    return [parent bounds].size;
+    if (!parent) return [view bounds].size;
+    const NSRect part = s32_shown_part(parent);
+    if (NSEqualRects([view frame], part)) return part.size;
+    if ([NSThread isMainThread]) {
+        [view setAutoresizingMask:filling(parent)];
+        [view setFrame:part];
+    } else {
+        s32_main_turn(^{ metal_fill(view); });
+    }
+    return part.size;
 }
 
 static void metal_measure(struct cgl_ctx *ctx)
@@ -932,12 +950,14 @@ static void metal_measure(struct cgl_ctx *ctx)
     int placed = surface->placed, fill = surface->fill;
     pthread_mutex_unlock(&lock);
     if (placed && fill) points = metal_fill(view);
-    else if (placed || fill) points = [view bounds].size;
+    else if (fill) points = s32_shown_part(view).size;
+    else if (placed) points = [view bounds].size;
     /* asked of the window: an OpenGL view drawn at one pixel a point answers with its points, and until the surface's
        own view is placed the view here is the program's */
     NSWindow *window = [view window];
     NSSize pixels = window ? [window convertRectToBacking:[view convertRect:(NSRect){NSZeroPoint, points} toView:nil]].size
                            : [view convertSizeToBacking:points];
+    points = s32_view_points(view, points);
     NSScreen *screen = [window screen];
     int covers = screen && ([window styleMask] & NSWindowStyleMaskFullScreen || NSContainsRect([window frame], s32_screen_area(screen)));
     int refresh = 0;
@@ -1157,7 +1177,7 @@ static void place_view(struct cgl_ctx *ctx, NSView *parent, NSRect frame, int fi
     [ctx->view setAutoresizingMask:fill ? NSViewWidthSizable | NSViewHeightSizable : NSViewNotSizable];
     if ([ctx->view superview] != parent) {
         [ctx->view removeFromSuperview];
-        [parent addSubview:ctx->view];
+        add_surface_view(parent, ctx->view);
     }
     [ctx->view setFrame:frame];
     int visible = [[ctx->view window] isVisible];

@@ -14,6 +14,8 @@ void s32_mode_window_fill(NSWindow *window, NSView *view);
 NSRect s32_mode_guest_frame(NSWindow *window);     /* the frame the program gave it */
 NSSize s32_mode_scale(NSWindow *window);           /* how much larger than that it is shown */
 int s32_mode_scaled(NSWindow *window);
+NSRect s32_shown_part(NSView *view);
+NSSize s32_view_points(NSView *view, NSSize size); /* in the window as the program sees it */
 NSRect s32_screen_area(NSScreen *screen);          /* the part of it that is a program's screen */
 int s32_display_is_shield(NSWindow *window);
 int s32_display_covered_by(NSWindow *window);

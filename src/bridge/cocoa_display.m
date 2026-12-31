@@ -59,6 +59,25 @@ NSRect s32_mode_guest_frame(NSWindow *window) { return guest_frame(window); }
 NSSize s32_mode_scale(NSWindow *window) { return scale_of(window); }
 int s32_mode_scaled(NSWindow *window) { return !NSEqualSizes(scale_of(window), NSMakeSize(1, 1)); }
 
+/* The part of a view that the scroll view around it shows: an OpenGL surface covers no more than this. */
+NSRect s32_shown_part(NSView *view)
+{
+    NSView *clip = [view superview];
+    while (clip && ![clip isKindOfClass:[NSClipView class]]) clip = [clip superview];
+    const NSRect all = [view bounds];
+    if (!clip) return all;
+    const NSRect part = NSIntersectionRect(all, [view convertRect:[clip bounds] fromView:clip]);
+    return NSIsEmptyRect(part) ? all : part;
+}
+
+/* A surface is as large as its view is in the window, whatever the view's coordinates are. */
+NSSize s32_view_points(NSView *view, NSSize size)
+{
+    const NSSize scale = scale_of([view window]);
+    size = [view convertRect:(NSRect){NSZeroPoint, size} toView:nil].size;
+    return NSMakeSize(size.width / scale.width, size.height / scale.height);
+}
+
 static NSSize mode_size(void)
 {
     uint32_t w = 0, h = 0;
@@ -452,17 +471,11 @@ static NSSize pixels_of(NSView *view)
     r = NATIVE(NSRect, self, @selector(convertRect:toView:), NSRect, NSView *)(self, @selector(convertRect:toView:), r, view);
     return view ? r : rect_times(r, inverse(scale_of([self window])));
 }
-- (NSPoint)s32_modeConvertPointToBase:(NSPoint)v { return times(NATIVE(NSPoint, self, @selector(convertPointToBase:), NSPoint)(self, @selector(convertPointToBase:), v), inverse(scale_of([self window]))); }
 - (NSPoint)s32_modeConvertPointToBacking:(NSPoint)v { return times(NATIVE(NSPoint, self, @selector(convertPointToBacking:), NSPoint)(self, @selector(convertPointToBacking:), v), inverse(pixels_of(self))); }
-- (NSPoint)s32_modeConvertPointFromBase:(NSPoint)v { return NATIVE(NSPoint, self, @selector(convertPointFromBase:), NSPoint)(self, @selector(convertPointFromBase:), times(v, scale_of([self window]))); }
 - (NSPoint)s32_modeConvertPointFromBacking:(NSPoint)v { return NATIVE(NSPoint, self, @selector(convertPointFromBacking:), NSPoint)(self, @selector(convertPointFromBacking:), times(v, pixels_of(self))); }
-- (NSSize)s32_modeConvertSizeToBase:(NSSize)v { return size_times(NATIVE(NSSize, self, @selector(convertSizeToBase:), NSSize)(self, @selector(convertSizeToBase:), v), inverse(scale_of([self window]))); }
 - (NSSize)s32_modeConvertSizeToBacking:(NSSize)v { return size_times(NATIVE(NSSize, self, @selector(convertSizeToBacking:), NSSize)(self, @selector(convertSizeToBacking:), v), inverse(pixels_of(self))); }
-- (NSSize)s32_modeConvertSizeFromBase:(NSSize)v { return NATIVE(NSSize, self, @selector(convertSizeFromBase:), NSSize)(self, @selector(convertSizeFromBase:), size_times(v, scale_of([self window]))); }
 - (NSSize)s32_modeConvertSizeFromBacking:(NSSize)v { return NATIVE(NSSize, self, @selector(convertSizeFromBacking:), NSSize)(self, @selector(convertSizeFromBacking:), size_times(v, pixels_of(self))); }
-- (NSRect)s32_modeConvertRectToBase:(NSRect)v { return rect_times(NATIVE(NSRect, self, @selector(convertRectToBase:), NSRect)(self, @selector(convertRectToBase:), v), inverse(scale_of([self window]))); }
 - (NSRect)s32_modeConvertRectToBacking:(NSRect)v { return rect_times(NATIVE(NSRect, self, @selector(convertRectToBacking:), NSRect)(self, @selector(convertRectToBacking:), v), inverse(pixels_of(self))); }
-- (NSRect)s32_modeConvertRectFromBase:(NSRect)v { return NATIVE(NSRect, self, @selector(convertRectFromBase:), NSRect)(self, @selector(convertRectFromBase:), rect_times(v, scale_of([self window]))); }
 - (NSRect)s32_modeConvertRectFromBacking:(NSRect)v { return NATIVE(NSRect, self, @selector(convertRectFromBacking:), NSRect)(self, @selector(convertRectFromBacking:), rect_times(v, pixels_of(self))); }
 @end
 

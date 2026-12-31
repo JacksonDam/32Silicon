@@ -598,6 +598,7 @@ static void set_registration(NSDictionary *values)
     if (!key) return nil;
     id value = [argument_domain() objectForKey:key];
     if (!value) value = [(id)s32_prefs_copy_app_value((CFStringRef)key, (CFStringRef)domain) autorelease];
+    if (!value && [key hasPrefix:@"NS"]) value = [(NSDictionary *)s32_language_settings() objectForKey:key];
     return value ?: [registration() objectForKey:key];
 }
 
@@ -778,6 +779,7 @@ static void set_registration(NSDictionary *values)
 - (NSDictionary *)dictionaryRepresentation
 {
     NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:registration()];
+    [result addEntriesFromDictionary:(NSDictionary *)s32_language_settings()];
     [result addEntriesFromDictionary:[(NSDictionary *)s32_prefs_copy_search_list((CFStringRef)domain) autorelease]];
     [result addEntriesFromDictionary:argument_domain()];
     return result;
@@ -3211,6 +3213,13 @@ static void install_window_frames(void)
     original_set_content = replace(objc_getClass("NSWindow"), @selector(setContentView:), (IMP)set_content);
     [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification object:nil queue:nil
                                                   usingBlock:^(NSNotification *note) { resize_lost_content(note); }];
+    /* up to 10.7 a clip view that doesn't copy had everything in it drawn again */
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSViewBoundsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        NSClipView *clip = [note object];
+        if (![clip isKindOfClass:[NSClipView class]] || [clip copiesOnScroll]) return;
+        NSView *page = [clip documentView];
+        [page setNeedsDisplayInRect:[page visibleRect]];
+    }];
     for (NSNotificationName name in @[ NSWindowWillEnterFullScreenNotification, NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification ])
         [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             full_screen_title_bar([note object], name != NSWindowDidExitFullScreenNotification);

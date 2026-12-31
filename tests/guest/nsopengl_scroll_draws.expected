@@ -1,0 +1,18 @@
+shown
+  draw 0 0 200 150, visible 0 0 200 150
+with copying
+  draw 0 150 200 20, visible 0 20 200 150
+on
+  draw 0 400 200 150, visible 0 400 200 150
+back
+  draw 0 390 200 10, visible 0 390 200 150
+same
+  draw 0 0 200 150, visible 0 0 200 150
+without copying
+  draw 0 20 200 150, visible 0 20 200 150
+on
+  draw 0 400 200 150, visible 0 400 200 150
+back
+  draw 0 390 200 150, visible 0 390 200 150
+same
+  draw 0 0 200 150, visible 0 0 200 150

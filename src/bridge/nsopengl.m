@@ -7,6 +7,7 @@
 #include "bridge.h"
 #include "cfm.h"
 #include "cgdisplay.h"
+#include "cocoa_display.h"
 #include "glcontext.h"
 #include "handles.h"
 #include "surface_texture.h"
@@ -138,9 +139,11 @@ static void default_resolution(NSView *view)
 static void attach_headless(NSOpenGLContext *context, NSView *view)
 {
     if (pthread_main_np()) default_resolution(view);
-    NSSize size = view ? [view bounds].size : NSMakeSize(640, 480);
+    NSSize size = view ? s32_shown_part(view).size : NSMakeSize(640, 480);
     if (wants_best(view) && !s32_display_mode_switched())
         size = [view convertSizeToBacking:size];
+    else if (view)
+        size = s32_view_points(view, size);
     if (size.width < 1 || size.height < 1) size = NSMakeSize(640, 480);
     s32_gl_attach_offscreen([context CGLContextObj], (int)size.width, (int)size.height);
 #ifdef S32_MGL
@@ -183,6 +186,24 @@ static void note_view_size(NSOpenGLContext *context, NSView *view)
 }
 
 
+/* Today's AppKit moves the finished picture of a scrolled view, and there is none of an OpenGL surface. */
+static void display_exposed(NSView *view, NSRect before, NSRect now)
+{
+    const NSRect kept = NSIntersectionRect(before, now);
+    if (NSIsEmptyRect(kept)) {
+        [view setNeedsDisplayInRect:now];
+        return;
+    }
+    const NSRect parts[] = {
+        NSMakeRect(NSMinX(now), NSMinY(now), NSWidth(now), NSMinY(kept) - NSMinY(now)),
+        NSMakeRect(NSMinX(now), NSMaxY(kept), NSWidth(now), NSMaxY(now) - NSMaxY(kept)),
+        NSMakeRect(NSMinX(now), NSMinY(kept), NSMinX(kept) - NSMinX(now), NSHeight(kept)),
+        NSMakeRect(NSMaxX(kept), NSMinY(kept), NSMaxX(now) - NSMaxX(kept), NSHeight(kept)),
+    };
+    for (int k = 0; k < 4; ++k)
+        if (!NSIsEmptyRect(parts[k])) [view setNeedsDisplayInRect:parts[k]];
+}
+
 static void watch_view(NSOpenGLContext *context, NSView *view)
 {
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
@@ -212,9 +233,18 @@ static void watch_view(NSOpenGLContext *context, NSView *view)
         else note_view_size(context, view);
     };
     id frame = [center addObserverForName:NSViewFrameDidChangeNotification object:view queue:nil usingBlock:changed];
+    __block NSRect shown = s32_shown_part(view);
+    id scrolled = [center addObserverForName:NSViewBoundsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        NSView *clip = [note object];
+        if (![clip isKindOfClass:[NSClipView class]] || ![view isDescendantOf:clip]) return;
+        changed(note);
+        const NSRect before = shown;
+        shown = s32_shown_part(view);
+        display_exposed(view, before, shown);
+    }];
     if (!s32_headless() && !is_metal(context)) {
         id global = [center addObserverForName:NSViewGlobalFrameDidChangeNotification object:view queue:nil usingBlock:changed];
-        objc_setAssociatedObject(context, &frame_observer, @[ frame, global ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(context, &frame_observer, @[ frame, scrolled, global ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     /* AppKit says this only of views it draws OpenGL in itself. */
@@ -226,7 +256,7 @@ static void watch_view(NSOpenGLContext *context, NSView *view)
         place = now;
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewGlobalFrameDidChangeNotification object:view];
     }];
-    objc_setAssociatedObject(context, &frame_observer, @[ frame, parents ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(context, &frame_observer, @[ frame, scrolled, parents ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 /* What AppKit does inside setView: when a context reaches an OpenGL view: the view's prepareOpenGL, once for each context,
