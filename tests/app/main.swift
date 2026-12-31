@@ -17,13 +17,16 @@ func draw<Content: View>(_ view: Content, size inside: NSSize, to path: String) 
     let host = NSHostingView(rootView: view)
     window.contentView = host
     window.setContentSize(inside)
-    let frame = host.superview!
     wait(for: 1)
-    let size = frame.bounds.size
+    picture(of: window, to: path)
+}
+
+func picture(of window: NSWindow, to path: String) {
+    let frame = window.contentView!.superview!, size = frame.bounds.size
     let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width) * 2, pixelsHigh: Int(size.height) * 2, bitsPerSample: 8,
                                    samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
     picture.size = size
-    window.appearance!.performAsCurrentDrawingAppearance {
+    window.effectiveAppearance.performAsCurrentDrawingAppearance {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: picture)
         NSColor.windowBackgroundColor.setFill()
@@ -80,6 +83,7 @@ case "update all":
     made.rescan()
     wait(for: 20) { !steam.outdated.isEmpty && !made.outdated.isEmpty }
     print(NoticeBar.count(games: steam.outdated.count, apps: made.outdated.count))
+    print(NoticeBar.question(games: steam.outdated.count, apps: made.outdated.count).messageText)
     steam.updateAll()
     made.updateAll()
     var old = 0
@@ -156,5 +160,9 @@ case "draw":
     steam.failures = [:]
     (steam.outdated, made.outdated, steam.updated) = ([], [], 4)
     show(.steam, "Updated", usual)
+    let alert = NoticeBar.question(games: 3, apps: 2)
+    alert.layout()
+    alert.window.appearance = NSAppearance(named: .darkAqua)
+    picture(of: alert.window, to: "\(folder)/Question.png")
 default: exit(64)
 }

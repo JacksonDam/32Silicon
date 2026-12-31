@@ -57,7 +57,7 @@ struct ShelfStylePicker: View {
 
     var body: some View {
         Picker("View", selection: $style.isList) {
-            Text("Boxes").tag(false)
+            Text("Carousel").tag(false)
             Text("List").tag(true)
         }
         .pickerStyle(SegmentedPickerStyle())

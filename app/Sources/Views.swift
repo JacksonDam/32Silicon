@@ -60,6 +60,7 @@ struct RootView: View {
     private var updateAll: (() -> Void)? {
         guard !(steam.outdated + made.outdated).isEmpty, Activity.shared.apps.isEmpty, steam.busy == nil, made.busy == nil else { return nil }
         return {
+            guard NoticeBar.question(games: steam.outdated.count, apps: made.outdated.count).runModal() == .alertFirstButtonReturn else { return }
             steam.updateAll()
             made.updateAll()
         }
@@ -120,6 +121,15 @@ struct NoticeBar: View {
 
     static func count(games: Int, apps: Int) -> String {
         both(games, apps) + (games + apps == 1 ? " uses" : " use") + " an older version of 32Silicon."
+    }
+
+    static func question(games: Int, apps: Int) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Update \(both(games, apps)) to this version of 32Silicon?"
+        alert.informativeText = "Saves and settings inside them stay, and the replaced copies go to the Trash. Games and apps that are open are left out."
+        alert.addButton(withTitle: "Update All")
+        alert.addButton(withTitle: "Cancel")
+        return alert
     }
 
     static func done(games: Int, apps: Int) -> String {

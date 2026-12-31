@@ -294,10 +294,10 @@ def check_update_all(shop):
     busy.chmod(0o755)
     for name in ('Victoria 2', 'Firefox', 'Adium'):
         take_from_trash(shop, name + mark + '.app')
-    expect('the first update of all', said[:3], ['3 games and 2 apps use an older version of 32Silicon.', '1 game uses an older version of 32Silicon. 1',
-                                                 '2 games and 2 apps now use this version of 32Silicon.'])
-    if len(said) != 4 or not said[3].startswith(f'Braid{mark}.app Nothing was changed'):
-        raise SystemExit(f'the reason is {said[3:]}')
+    expect('the first update of all', said[:4], ['3 games and 2 apps use an older version of 32Silicon.', 'Update 3 games and 2 apps to this version of 32Silicon?',
+                                                 '1 game uses an older version of 32Silicon. 1', '2 games and 2 apps now use this version of 32Silicon.'])
+    if len(said) != 5 or not said[4].startswith(f'Braid{mark}.app Nothing was changed'):
+        raise SystemExit(f'the reason is {said[4:]}')
     print('updating everything at once passed')
 
 
