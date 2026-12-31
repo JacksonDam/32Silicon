@@ -70,7 +70,7 @@ enum Exporter {
             try Guest.writeImage(from: package.main, treatment: treatment,
                                  to: guest.appendingPathComponent("Contents/MacOS/\(guestName)"), progress: progress)
         }
-        let wrapped = try Guest.wrapPrograms(in: guest, with: engine, progress: progress) + Guest.wrapHelpers(in: guest, with: engine, progress: progress)
+        let wrapped = try Guest.wrapPrograms(in: guest, with: engine, sharing: engine == .x86_64, progress: progress) + Guest.wrapHelpers(in: guest, with: engine, progress: progress)
         if wrapped > 0 {
             try Guest.keepSignedFiles(of: package.main, in: guest.appendingPathComponent("Contents"), programs: "../../../../../MacOS")
         }

@@ -156,6 +156,7 @@ Patched and exported apps are laid out like the 32-bit ones, with these differen
 
 - macOS and its frameworks behave as they did for the SDK that a program was made with, and take that from the running file. So each program gets a copy of `x64silicon` with its SDK version in it. Programs from before 10.8 don't have one; for them it follows from the version of `libSystem` they were linked with.
 - `LSMinimumSystemVersion` of a patched app stays, because AppKit lays out some windows by it.
+- An app inside the app has the runtime's libraries in it, in case it is copied out. All other helpers use those of the app around them.
 - XPC services in `Contents/XPCServices` are prepared like apps inside the app. macOS looks for them in the app that it started, so an exported app has a link there to the ones in the guest app.
 - They have no settings, and an exported app isn't shown a shorter path.
 - Programs in one folder share `32Silicon/Runtime`, so 32-bit and 64-bit ones that are no apps can't be patched beside each other.

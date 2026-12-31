@@ -321,6 +321,8 @@ def check_helpers(shop):
         programs = [(second, app), (third, third.parent), (inner / 'Contents/MacOS/Main', inner)]
         for program, _ in programs:
             expect(f'{program}, SDK', hex(sdk(program)), hex(YOSEMITE))
+        expect('runtimes', sorted(str(f.parent.relative_to(launcher.parents[2])) for f in launcher.parents[2].rglob('Runtime/Version')),
+               sorted(str((contents / 'SharedSupport/32Silicon/Runtime').relative_to(launcher.parents[2])) for contents in (launcher.parents[1], inner / 'Contents')))
         expect('a program in a framework', fourth.read_bytes()[-2000:] == shop.program().read_bytes()[-2000:], True)
         note = 'note: found\n'
         wanted = line(shop.root, app / 'Contents/MacOS/Main', app) + note
@@ -339,6 +341,9 @@ def check_helpers(shop):
             pairs = [f'{a!r}\n    instead of {b!r}' for a, b in zip(said.splitlines(), wanted.splitlines()) if a != b]
             raise SystemExit(f'helpers, {form}:\n' + '\n'.join(pairs[:6] or [said]))
         verify(launcher.parents[2])
+        away = folder / 'Away.app'
+        shutil.copytree(inner, away)
+        expect('an app that was copied out', shop.run(away / 'Contents/MacOS/Main'), line(shop.root, away / 'Contents/MacOS/Main', away).replace('s64.Away', 's64.Inner') + note)
         shutil.rmtree(folder)
     print('helpers passed')
 

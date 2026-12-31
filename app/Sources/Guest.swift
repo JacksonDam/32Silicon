@@ -299,7 +299,7 @@ enum Guest {
 
     /// The Intel programs in Contents/MacOS besides the app's own: macOS refuses them when a script or a shell starts them.
     @discardableResult
-    static func wrapPrograms(in bundle: URL, with engine: Engine, progress: (String) -> Void) throws -> Int {
+    static func wrapPrograms(in bundle: URL, with engine: Engine, sharing: Bool = false, progress: (String) -> Void) throws -> Int {
         let fileManager = FileManager.default
         guard let info = BundleInfo(bundle), let executable = info.executableURL else {
             throw ToolError("\(bundle.lastPathComponent) can't be read.")
@@ -316,7 +316,7 @@ enum Guest {
             try wrap(contents.appendingPathComponent("MacOS/\(program.name)"), to: images.appendingPathComponent(program.name), with: engine)
             wrapped[program.name] = "SharedSupport/32Silicon/Images/\(program.name)"
         }
-        try Runtime.installLibraries(engine, beside: support)
+        if !sharing { try Runtime.installLibraries(engine, beside: support) }
         var plist = info.plist
         plist["S32GuestImages"] = wrapped
         try BundleInfo.write(plist, to: bundle)
@@ -349,7 +349,7 @@ enum Guest {
                 let support = directory.appendingPathComponent("32Silicon")
                 try fileManager.createDirectory(at: support, withIntermediateDirectories: true)
                 try wrap(item, to: support.appendingPathComponent(name), with: engine)
-                try Runtime.installLibraries(engine, beside: support)
+                if engine == .i386 { try Runtime.installLibraries(engine, beside: support) }
                 count += 1
             }
         }
@@ -361,7 +361,9 @@ enum Guest {
         let machO = MachOFile.inspect(executable)
         // a 32-bit app in a 64-bit one has the runtime for 32-bit programs
         let engine = machO.map { !engine.runs($0) && Engine.i386.runs($0) } == true ? .i386 : engine
-        var count = try wrapPrograms(in: app, with: engine, progress: progress)
+        // x64silicon looks for its libraries in the apps around it. An app inside may be copied out of them, a service can't.
+        let isService = engine == .x86_64 && app.pathExtension == "xpc"
+        var count = try wrapPrograms(in: app, with: engine, sharing: isService, progress: progress)
         if let machO = machO, engine.runs(machO) {
             let treatment = engine == .i386 ? Treatment.plain : .intel64
             progress("Preparing \(app.lastPathComponent)…")
@@ -369,7 +371,7 @@ enum Guest {
             try keepSignedFiles(of: app, in: contents)
             let image = contents.appendingPathComponent("SharedSupport/32Silicon/\(name)")
             try writeImage(from: app, treatment: treatment, to: image, progress: progress)
-            try Runtime.install(engine, into: contents, executableName: name, sdk: engine == .i386 ? nil : MachOFile.sdk(of: image))
+            try Runtime.install(engine, into: contents, executableName: name, sdk: engine == .i386 ? nil : MachOFile.sdk(of: image), sharing: isService)
             var plist = BundleInfo(app)?.plist ?? info.plist
             plist["S32GuestImage"] = "SharedSupport/32Silicon/\(name)"
             plist["S32Treatment"] = treatment.key

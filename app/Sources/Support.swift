@@ -494,8 +494,8 @@ enum Runtime {
         try Shell.copy(libraries(engine), to: folder)
     }
 
-    static func install(_ engine: Engine, into contents: URL, executableName: String, sdk: UInt32? = nil) throws {
-        try installLibraries(engine, beside: contents.appendingPathComponent("SharedSupport/32Silicon"))
+    static func install(_ engine: Engine, into contents: URL, executableName: String, sdk: UInt32? = nil, sharing: Bool = false) throws {
+        if !sharing { try installLibraries(engine, beside: contents.appendingPathComponent("SharedSupport/32Silicon")) }
         let macOS = contents.appendingPathComponent("MacOS")
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
         try place(engine, at: macOS.appendingPathComponent(executableName), sdk: sdk)

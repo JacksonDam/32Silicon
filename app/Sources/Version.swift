@@ -12,7 +12,6 @@ struct Version: Comparable, CustomStringConvertible {
         parts = numbers
     }
 
-    static let oldest = Version("0")!
     static var current: Version? { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).flatMap { Version($0) } }
 
     var description: String { parts.map(String.init).joined(separator: ".") }

@@ -883,6 +883,14 @@ static void old_linker(const struct x64_image *image)
 
 /* Where libraries are */
 
+static int has_runtime(char folder[PATH_MAX], const char *base, const char *place)
+{
+    char library[PATH_MAX];
+    snprintf(folder, PATH_MAX, "%s/%s", base, place);
+    snprintf(library, sizeof(library), "%s/libx64system.dylib", folder);
+    return !access(library, F_OK);
+}
+
 static const char *runtime_folder(void)
 {
     static char folder[PATH_MAX];
@@ -898,8 +906,11 @@ static const char *runtime_folder(void)
     *strrchr(real, '/') = '\0';
     static const char *const places[] = {"../SharedSupport/32Silicon/Runtime", "32Silicon/Runtime", "Runtime", "x86_64", "../runtime/x86_64", "../Frameworks/x86_64"};
     for (unsigned k = 0; k < sizeof(places) / sizeof(places[0]); ++k) {
-        snprintf(folder, sizeof(folder), "%s/%s", real, places[k]);
-        if (!access(folder, F_OK)) return folder;
+        if (has_runtime(folder, real, places[k])) return folder;
+    }
+    for (char *slash; (slash = strrchr(real, '/')) && slash > real;) { // a helper uses the one of the app it is in
+        *slash = '\0';
+        if (has_runtime(folder, real, "SharedSupport/32Silicon/Runtime")) return folder;
     }
     return folder;
 }
