@@ -433,30 +433,33 @@ static NSRect rect_between(NSRect r, NSPoint (*convert)(NSPoint p))
     return NSMakeRect(a.x, a.y, b.x - a.x, b.y - a.y);
 }
 
+/* Also a window that was not shown yet. SDL asks one like that for the pointer while a full screen context covers it. */
+static BOOL is_on_mode(NSWindow *window) { return state_of(window) || s32_mode_window_fills(window); }
+
 /* The frame of a window that does not fill the mode's screen is the host's, but the pointer is on the mode's. */
 @implementation NSWindow (S32Mode)
 - (NSRect)s32_modeFrame { return guest_frame(self); }
 - (NSPoint)s32_modeConvertBaseToScreen:(NSPoint)p
 {
-    if (!state_of(self)) return s32_guest_screen_point([self convertPointToScreen:p]);
+    if (!is_on_mode(self)) return s32_guest_screen_point([self convertPointToScreen:p]);
     NSPoint origin = guest_frame(self).origin;
     return NSMakePoint(p.x + origin.x, p.y + origin.y);
 }
 - (NSPoint)s32_modeConvertScreenToBase:(NSPoint)p
 {
-    if (!state_of(self)) return [self convertPointFromScreen:s32_host_screen_point(p)];
+    if (!is_on_mode(self)) return [self convertPointFromScreen:s32_host_screen_point(p)];
     NSPoint origin = guest_frame(self).origin;
     return NSMakePoint(p.x - origin.x, p.y - origin.y);
 }
 - (NSRect)s32_modeConvertRectToScreen:(NSRect)r
 {
-    if (!state_of(self)) return rect_between([self convertRectToScreen:r], s32_guest_screen_point);
+    if (!is_on_mode(self)) return rect_between([self convertRectToScreen:r], s32_guest_screen_point);
     NSPoint origin = guest_frame(self).origin;
     return NSOffsetRect(r, origin.x, origin.y);
 }
 - (NSRect)s32_modeConvertRectFromScreen:(NSRect)r
 {
-    if (!state_of(self)) return [self convertRectFromScreen:rect_between(r, s32_host_screen_point)];
+    if (!is_on_mode(self)) return [self convertRectFromScreen:rect_between(r, s32_host_screen_point)];
     NSPoint origin = guest_frame(self).origin;
     return NSOffsetRect(r, -origin.x, -origin.y);
 }
