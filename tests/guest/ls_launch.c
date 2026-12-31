@@ -118,6 +118,10 @@ int main(int argc, char **argv)
     err = LSOpenApplication(&p, &psn);
     wait_note("LSOpenApplication", err);
     printf("serial number %d\n", psn.lowLongOfPSN != 0);
+    p.argv = CFArrayCreate(NULL, words, 2, NULL);
+    p.environment = CFDictionaryCreate(NULL, &key, &value, 1, NULL, NULL);
+    err = LSOpenApplication(&p, &psn);
+    wait_note("LSOpenApplication, plain containers", err);
     p.argv = NULL;
     p.environment = NULL;
     p.application = &file;

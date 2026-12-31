@@ -255,26 +255,29 @@ BRIDGE(b_LSSharedFileListItemMove)
     R32(c, (uint32_t)host_LSSharedFileListItemMove(list, item, place_of(A(c, 2))));
 }
 
-BRIDGE(b_LSSharedFileListInsertItemURL)
+static LSSharedFileListItemRef insert_item(const struct gcall *c, CFURLRef url)
 {
     LSSharedFileListRef list = (LSSharedFileListRef)s32_cf_from_guest(A(c, 0));
-    if (!list) FAIL(c, 0);
+    if (!list || !url) return NULL;
+    CFDictionaryRef set = cf_plist_of_objects(s32_cf_from_guest(A(c, 5)));
+    CFArrayRef cleared = cf_array_of_objects(s32_cf_from_guest(A(c, 6)));
     LSSharedFileListItemRef item = host_LSSharedFileListInsertItemURL(
-        list, place_of(A(c, 1)), (CFStringRef)s32_cf_from_guest(A(c, 2)), NULL,
-        (CFURLRef)s32_cf_from_guest(A(c, 4)), (CFDictionaryRef)s32_cf_from_guest(A(c, 5)), (CFArrayRef)s32_cf_from_guest(A(c, 6)));
+        list, place_of(A(c, 1)), (CFStringRef)s32_cf_from_guest(A(c, 2)), NULL, url, set, cleared);
+    if (set) CFRelease(set);
+    if (cleared) CFRelease(cleared);
+    return item;
+}
+
+BRIDGE(b_LSSharedFileListInsertItemURL)
+{
+    LSSharedFileListItemRef item = insert_item(c, (CFURLRef)s32_cf_from_guest(A(c, 4)));
     R32(c, item ? cf_give(item) : 0);
 }
 
 BRIDGE(b_LSSharedFileListInsertItemFSRef)
 {
-    LSSharedFileListRef list = (LSSharedFileListRef)s32_cf_from_guest(A(c, 0));
     CFURLRef url = url_of(A(c, 4));
-    LSSharedFileListItemRef item = list && url ? host_LSSharedFileListInsertItemURL(
-                                                     list, place_of(A(c, 1)),
-                                                     (CFStringRef)s32_cf_from_guest(A(c, 2)), NULL, url,
-                                                     (CFDictionaryRef)s32_cf_from_guest(A(c, 5)),
-                                                     (CFArrayRef)s32_cf_from_guest(A(c, 6)))
-                                               : NULL;
+    LSSharedFileListItemRef item = insert_item(c, url);
     if (url) CFRelease(url);
     R32(c, item ? cf_give(item) : 0);
 }

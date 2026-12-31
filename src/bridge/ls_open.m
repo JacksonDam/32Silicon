@@ -47,6 +47,15 @@ static NSURL *ref_url(uint32_t ref, OSStatus *err)
     return [NSURL fileURLWithPath:[NSString stringWithUTF8String:path]];
 }
 
+/* Arrays and dictionaries made without callbacks hold guest references. */
+static OSStatus containers(struct launch *l, uint32_t items, uint32_t arguments, uint32_t environment)
+{
+    if (items) l->items = [(NSArray *)cf_array_of_objects(s32_cf_from_guest(items)) autorelease];
+    if (arguments) l->arguments = [(NSArray *)cf_array_of_objects(s32_cf_from_guest(arguments)) autorelease];
+    if (environment) l->environment = [(NSDictionary *)cf_plist_of_objects(s32_cf_from_guest(environment)) autorelease];
+    return (items && !l->items) || (arguments && !l->arguments) || (environment && !l->environment) ? paramErr : noErr;
+}
+
 static int exists(NSURL *url) { return ![url isFileURL] || access([url fileSystemRepresentation], F_OK) == 0; }
 
 OSStatus s32_ls_check_items(CFArrayRef urls)
@@ -195,9 +204,9 @@ BRIDGE(b_LSOpenFromURLSpec)
     if (!spec) FAIL(c, paramErr);
     if (gr32(spec + 8)) s32_warn("LSOpenFromURLSpec: the pass-through Apple event parameters are not passed on");
     struct launch l = {.app = (NSURL *)s32_cf_from_guest(gr32(spec)),
-                       .items = (NSArray *)s32_cf_from_guest(gr32(spec + 4)),
                        .flags = gr32(spec + 12)};
-    OSStatus err = start(&l);
+    OSStatus err = containers(&l, gr32(spec + 4), 0, 0);
+    if (!err) err = start(&l);
     if (!err) give_url(&l, A(c, 1));
     R32(c, (uint32_t)err);
 }
@@ -229,10 +238,8 @@ BRIDGE(b_LSOpenApplication)
     if (gr32(p + 24)) s32_warn("LSOpenApplication: the initial Apple event is not passed on");
     OSStatus err = noErr;
     struct launch l = {.app = ref_url(gr32(p + 8), &err),
-                       .flags = gr32(p + 4),
-                       .environment = (NSDictionary *)s32_cf_from_guest(gr32(p + 16)),
-                       .arguments = (NSArray *)s32_cf_from_guest(gr32(p + 20))};
-    if (!l.app) FAIL(c, err);
+                       .flags = gr32(p + 4)};
+    if (!l.app || (err = containers(&l, 0, gr32(p + 20), gr32(p + 16)))) FAIL(c, err);
     err = start(&l);
     if (!err && A(c, 1)) {
         gw32(A(c, 1), 0);

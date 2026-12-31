@@ -93,8 +93,9 @@ BRIDGE(b_AXUIElementCopyAttributeValues)
 
 BRIDGE(b_AXUIElementCopyMultipleAttributeValues)
 {
-    CFArrayRef v = NULL;
-    AXError err = AXUIElementCopyMultipleAttributeValues(ELEM(c, 0), (CFArrayRef)s32_cf_from_guest(A(c, 1)), A(c, 2), &v);
+    CFArrayRef v = NULL, names = cf_array_of_objects(s32_cf_from_guest(A(c, 1)));
+    AXError err = AXUIElementCopyMultipleAttributeValues(ELEM(c, 0), names, A(c, 2), &v);
+    if (names) CFRelease(names);
     give_out(A(c, 3), v);
     R32(c, (uint32_t)err);
 }

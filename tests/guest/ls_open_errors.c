@@ -71,6 +71,13 @@ int main(void)
     lu = (CFURLRef)0x5;
     e = LSOpenFromURLSpec(&s, &lu);
     printf("spec missing item %d %x\n", e, (int)lu);
+    s.itemURLs = CFArrayCreate(NULL, (const void **)&it, 1, NULL);
+    e = LSOpenFromURLSpec(&s, &lu);
+    printf("spec missing item in a plain array %d %x\n", e, (int)lu);
+    it = CFURLCreateWithString(NULL, CFSTR("zzqqx://hello"), NULL);
+    s.itemURLs = CFArrayCreate(NULL, (const void **)&it, 1, NULL);
+    e = LSOpenFromURLSpec(&s, &lu);
+    printf("spec unknown scheme in a plain array %d %x\n", e, (int)lu);
     LSLaunchFSRefSpec f;
     memset(&f, 0, sizeof f);
     e = LSOpenFromRefSpec(&f, NULL);

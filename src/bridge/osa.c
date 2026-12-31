@@ -843,7 +843,9 @@ BRIDGE(b_ASCopySourceAttributes)
 BRIDGE(b_ASSetSourceAttributes)
 {
     HOST(h, A(c, 0));
-    R32(c, (uint32_t)ASSetSourceAttributes(h, (CFArrayRef)s32_cf_from_guest(A(c, 1))));
+    CFArrayRef styles = cf_array_of_objects(s32_cf_from_guest(A(c, 1)));
+    R32(c, (uint32_t)ASSetSourceAttributes(h, styles));
+    if (styles) CFRelease(styles);
 }
 
 static const struct bridge_def defs[] = {

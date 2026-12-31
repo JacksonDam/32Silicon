@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "cf.h"
 #include "cfm.h"
 #include "handles.h"
 #include "../cpu/cpu.h"
@@ -248,7 +249,9 @@ static void give_buffer(uint32_t out, CVReturn r, CVPixelBufferRef buffer)
 BRIDGE(b_CVPixelBufferCreate)
 {
     CVPixelBufferRef buffer = NULL;
-    CVReturn r = CVPixelBufferCreate(NULL, A(c, 1), A(c, 2), A(c, 3), (CFDictionaryRef)s32_cf_from_guest(A(c, 4)), &buffer);
+    CFDictionaryRef attributes = cf_plist_of_objects(s32_cf_from_guest(A(c, 4)));
+    CVReturn r = CVPixelBufferCreate(NULL, A(c, 1), A(c, 2), A(c, 3), attributes, &buffer);
+    if (attributes) CFRelease(attributes);
     give_buffer(A(c, 5), r, buffer);
     R32(c, (uint32_t)r);
 }
@@ -278,8 +281,10 @@ BRIDGE(b_CVPixelBufferCreateWithBytes)
     struct release_info *info = calloc(1, sizeof(*info));
     *info = (struct release_info){A(c, 6), A(c, 7), A(c, 4), 0, 0, 0};
     CVPixelBufferRef buffer = NULL;
+    CFDictionaryRef attributes = cf_plist_of_objects(s32_cf_from_guest(A(c, 8)));
     CVReturn r = CVPixelBufferCreateWithBytes(NULL, A(c, 1), A(c, 2), A(c, 3), g2h(A(c, 4)), A(c, 5), release_bytes, info,
-                                              (CFDictionaryRef)s32_cf_from_guest(A(c, 8)), &buffer);
+                                              attributes, &buffer);
+    if (attributes) CFRelease(attributes);
     if (r != kCVReturnSuccess) free(info);
     give_buffer(A(c, 9), r, buffer);
     R32(c, (uint32_t)r);
@@ -320,9 +325,11 @@ BRIDGE(b_CVPixelBufferCreateWithPlanarBytes)
     for (size_t p = 0; p < planes; ++p) gw32(copy + 4 * (uint32_t)p, gr32(A(c, 7) + 4 * (uint32_t)p));
     *info = (struct release_info){A(c, 11), A(c, 12), A(c, 4), A(c, 5), (uint32_t)planes, copy};
     CVPixelBufferRef buffer = NULL;
+    CFDictionaryRef attributes = cf_plist_of_objects(s32_cf_from_guest(A(c, 13)));
     CVReturn r = CVPixelBufferCreateWithPlanarBytes(NULL, A(c, 1), A(c, 2), A(c, 3), A(c, 4) ? g2h(A(c, 4)) : NULL, A(c, 5),
                                                     planes, bases, widths, heights, rows, release_planar, info,
-                                                    (CFDictionaryRef)s32_cf_from_guest(A(c, 13)), &buffer);
+                                                    attributes, &buffer);
+    if (attributes) CFRelease(attributes);
     if (r != kCVReturnSuccess) {
         gfree(copy);
         free(info);
