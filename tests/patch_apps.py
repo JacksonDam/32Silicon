@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import platform
 import plistlib
 import re
 import resource
@@ -1264,8 +1265,10 @@ def check_other_processors(shop):
 
     power, power64, intel64 = 18, 0x01000012, 0x01000007
     fragment = b'Joy!peffpwpc' + struct.pack('>7I', 1, 0, 0, 0, 0, 0, 0)
-    powerpc = 'This is a PowerPC app. 32Silicon runs 32-bit Intel apps only.'
-    rosetta = 'This is a 64-bit Intel app, which Rosetta runs. 32Silicon runs 32-bit Intel apps only.'
+    wide = platform.machine() == 'arm64' and int(platform.mac_ver()[0].split('.')[0]) >= 13
+    what = '32Silicon runs Intel apps only.' if wide else '32Silicon runs 32-bit Intel apps only.'
+    powerpc = 'This is a PowerPC app. ' + what
+    rosetta = 'This is a 64-bit Intel app, which Rosetta runs. 32Silicon runs those on macOS 13 and later only.'
     programs = {
         'Panther': (thin(power, 2), 'powerpc', powerpc),
         'Tiger': (fat((power, thin(power, 2)), (power64, thin(power64, 2, magic=0xfeedfacf))), 'powerpc', powerpc),
@@ -1274,7 +1277,7 @@ def check_other_processors(shop):
         'Text': (b'nothing that runs, only some words', "unreadable: Its program file is missing or isn't a Mac program.",
                  "Its program file is missing or isn't a Mac program."),
     }
-    if os.uname().machine != 'arm64':
+    if wide or os.uname().machine != 'arm64':
         del programs['Leopard']
     wrong = []
 
@@ -1294,7 +1297,7 @@ def check_other_processors(shop):
     loose = shop.root / 'program Classic'
     result = subprocess.run([TOOL, '--open-archive', loose], env=shop.env, capture_output=True, text=True)
     expect('loose', (result.returncode, result.stderr.strip()),
-           (1, 'program Classic is a PowerPC program. 32Silicon runs 32-bit Intel apps only.'))
+           (1, 'program Classic is a PowerPC program. ' + what))
     expect('loose program', shop.run(TOOL, '--check-app', loose).strip(), 'program Classic: not checked (powerpc)')
 
     library = shop.build('libmixed.dylib', ANSWER, install_name='@executable_path/../Frameworks/libmixed.dylib')
