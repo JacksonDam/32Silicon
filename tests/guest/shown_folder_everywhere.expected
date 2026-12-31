@@ -1,0 +1,21 @@
+currentDirectoryPath: the folder
+NSTask: the folder
+relative NSURL: /One.bundle
+relative CFURL: /One.bundle
+F_GETPATH: /One.bundle/a.txt
+fgetattrlist: /One.bundle/a.txt
+  name a.txt, length right 1
+stringByStandardizingPath: /One.bundle/a.txt
+URLByStandardizingPath: /One.bundle
+bundlePath: /One.bundle
+resourcePath: /One.bundle
+pathForResource: /One.bundle/a.txt
+URLForResource: /One.bundle/a.txt
+fileReferenceURL: /One.bundle/a.txt
+filePathURL: /One.bundle/a.txt
+the parent: /One.bundle
+a bookmark: /One.bundle/a.txt
+a bookmark through Core Foundation: /One.bundle/a.txt
+CFURLCreateFilePathURL: /One.bundle/a.txt
+the parent through Core Foundation: /One.bundle
+a neighbour stays 1
