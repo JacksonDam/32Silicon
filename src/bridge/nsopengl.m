@@ -191,8 +191,12 @@ static void watch_view(NSOpenGLContext *context, NSView *view)
     objc_setAssociatedObject(context, &frame_observer, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (!view) return;
     [view setPostsFrameChangedNotifications:YES];
+    NSHashTable *watching = [NSHashTable weakObjectsHashTable]; /* the context, which would never go if this kept it */
+    [watching addObject:context];
     void (^changed)(NSNotification *) = ^(NSNotification *note) {
         (void)note;
+        NSOpenGLContext *context = [watching anyObject];
+        if (!context) return;
         if (s32_headless()) attach_headless(context, view);
 #ifdef S32_MGL
         else if (is_metal(context)) {
