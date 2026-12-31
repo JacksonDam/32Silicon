@@ -1165,10 +1165,38 @@ BRIDGE(b_CGCursorIsVisible)
 
 static _Atomic int pointer_detached;
 static int detach_hid_cursor;
+static int came_back;
+
+/* Whoever comes back to a program by a click on its title bar is about to move the window, so the pointer is left alone there. */
+static int on_title_bar(void)
+{
+    static int found;
+    if (!came_back) return 0;
+    if (found && [NSEvent pressedMouseButtons]) return 1;
+    NSPoint at = [NSEvent mouseLocation];
+    came_back = 0;
+    for (NSWindow *w in [NSApp orderedWindows]) {
+        if (![w isVisible] || !NSPointInRect(at, [w frame])) continue;
+        came_back = ([w styleMask] & NSWindowStyleMaskTitled) && !([w styleMask] & NSWindowStyleMaskFullScreen) &&
+                    !NSPointInRect(at, [w contentRectForFrameRect:[w frame]]);
+        break;
+    }
+    return found = came_back;
+}
 
 static void apply_association(void)
 {
+    static int looks_again;
     int detach = pointer_detached && [NSApp isActive];
+    if (detach && on_title_bar()) {
+        detach = 0;
+        if (!looks_again++) {
+            s32_main_turn_after(0.1, ^{
+                looks_again = 0;
+                apply_association();
+            });
+        }
+    }
     CGAssociateMouseAndMouseCursorPosition(!detach);
     if (detach != detach_hid_cursor) {
         if (detach) CGDisplayHideCursor(kCGDirectMainDisplay);
@@ -1192,6 +1220,8 @@ BRIDGE(b_CGAssociateMouseAndMouseCursorPosition)
             s32_at_exit(reattach_at_exit);
             s32_main_turn(^{
                 NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+                [center addObserverForName:NSApplicationWillBecomeActiveNotification object:nil queue:nil
+                                usingBlock:^(NSNotification *n) { came_back = 1; }];
                 for (NSString *name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification])
                     [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { apply_association(); }];
             });
@@ -1222,7 +1252,7 @@ BRIDGE(b_CGSetLocalEventsSuppressionInterval)
 
 static void warp_now(CGPoint to)
 {
-    if ([NSApp isActive]) {
+    if ([NSApp isActive] && !on_title_bar()) {
         double h, v;
         s32_display_to_guest(to.x, to.y, &h, &v);
         s32_hid_warp(h, v, to.x, to.y, ^{ CGWarpMouseCursorPosition(to); });
