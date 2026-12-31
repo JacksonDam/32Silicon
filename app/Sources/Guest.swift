@@ -175,7 +175,7 @@ enum Guest {
                 }
             } else {
                 var plist = info.plist.filter { !$0.key.hasPrefix("S32") }
-                if info.plist["S32Treatment"] != nil, plist["LSMinimumSystemVersion"] as? String == info.engine.leastSystem {
+                if info.plist["S32Treatment"] != nil, info.engine == .i386, plist["LSMinimumSystemVersion"] as? String == info.engine.leastSystem {
                     plist["LSMinimumSystemVersion"] = info.plist["S32MinimumSystemVersion"]
                 }
                 try BundleInfo.write(plist, to: bundle)

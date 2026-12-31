@@ -418,13 +418,13 @@ struct BundleInfo {
     }
 
     static func allowOnThisMac(_ plist: inout [String: Any], with engine: Engine) {
-        if plist["S32MinimumSystemVersion"] == nil { plist["S32MinimumSystemVersion"] = plist["LSMinimumSystemVersion"] }
-        let asked = plist["LSMinimumSystemVersion"] as? String ?? ""
-        if engine == .i386 || (Version(asked) ?? .oldest) < Version(engine.leastSystem)! { plist["LSMinimumSystemVersion"] = engine.leastSystem }
         for key in ["LSArchitecturePriority", "LSRequiresNativeExecution", "LSPrefersPPC", "LSPrefersCarbon"] {
             plist.removeValue(forKey: key)
         }
-        if engine == .i386 { allowPlainAddresses(&plist) }
+        guard engine == .i386 else { return }  // AppKit draws a program's windows by its least version
+        if plist["S32MinimumSystemVersion"] == nil { plist["S32MinimumSystemVersion"] = plist["LSMinimumSystemVersion"] }
+        plist["LSMinimumSystemVersion"] = engine.leastSystem
+        allowPlainAddresses(&plist)
     }
 
     static func allowPlainAddresses(_ plist: inout [String: Any]) {

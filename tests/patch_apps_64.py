@@ -276,7 +276,7 @@ def check_patch(shop):
     expect('SDK', hex(sdk(program)), hex(YOSEMITE))
     info = info_of(app)
     expect('Info.plist', [info.get(key) for key in ('LSMinimumSystemVersion', 'S32MinimumSystemVersion', 'S32GuestImage', 'LSRequiresNativeExecution', 'LSArchitecturePriority')],
-           ['13.0', '10.9', 'SharedSupport/32Silicon/Main', None, None])
+           ['10.9', None, 'SharedSupport/32Silicon/Main', None, None])
     verify(app)
     expect('the program that was moved', (app / 'Contents/SharedSupport/32Silicon/Main').read_bytes(), shop.program().read_bytes())
     same('the original', tree(app.with_name('Probe.app.bak')), before)
