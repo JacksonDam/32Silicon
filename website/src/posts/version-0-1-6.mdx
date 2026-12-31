@@ -1,0 +1,27 @@
+export const post = {
+  title: '32Silicon 0.1.6',
+  date: '2026-12-27T13:12:16Z',
+  about: 'Valve\'s older games now run: Counter-Strike, Half-Life, Half-Life 2, Left 4 Dead, Team Fortress 2 and more.',
+};
+
+Valve's older games now run: Counter-Strike, Half-Life, Half-Life 2, Left 4 Dead, Team Fortress 2 and more
+
+## Changes
+
+- **Half-Life and other GoldSrc games:** Half-Life, Blue Shift, Opposing Force, Counter-Strike, Condition Zero, Condition Zero Deleted Scenes, Day of Defeat, Deathmatch Classic, Ricochet and Team Fortress Classic now run with the build that Steam installs. Earlier versions of 32Silicon crashed without switching builds on Steam. If you chose `steam_legacy` for Half-Life, you can switch it back in Steam.
+- **Half-Life 2 and more Source games:** Half-Life 2, Episode One, Episode Two, Lost Coast, Half-Life: Source and Left 4 Dead now run.
+- **Team Fortress 2:** Works now but would recommend the excellent [tf2-mt](https://github.com/HorrorPills/tf2mt/releases) project for playing the Windows version on a Mac.
+- **Counter-Strike: Source, Day of Defeat: Source, Half-Life 2: Deathmatch and Half-Life Deathmatch: Source:** these four need an older build, because the current one doesn't start on Mac. In Steam, open the game's Properties and choose this under Betas: `steam_legacy` for Half-Life 2: Deathmatch, `previous_build` for the other three. Steam also has no Play button for them on a Mac. The README shows how to start them. The older build can't join servers that run the current version.
+- **Faster with V-Sync off:** further improved performance for Source games with uncapped framerate.
+- **Faster starts:** Source games start faster.
+- **Crashes when you quit:** Steam games could crash at random while closing, fixed some cases of this.
+- **Games open in front:** fixed games that could open behind Steam's window.
+- **Batman: Arkham Asylum:** on some systems the game froze with a black screen for about two minutes after the logos when you started it for the first time. Gameplay should work now.
+
+## Playing online
+
+For most of Valve's games, 32Silicon now only changes the script that starts the game. The game's program and libraries stay as Valve made them. If you patched one with an earlier version, press **Restore** and then **Patch** to switch it over. Left 4 Dead is the exception: Steam starts it without the script, so its program file is still replaced.
+
+32Silicon doesn't add `-insecure` and doesn't block any servers. But I have not tested it on protected servers and a VAC ban is permanent. Although the ban risk is likely low, to stay off protected servers, add `-insecure` to the game's launch options in Steam.
+
+[32Silicon 0.1.6 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.6)

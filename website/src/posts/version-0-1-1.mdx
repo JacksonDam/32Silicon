@@ -1,0 +1,16 @@
+export const post = {
+  title: '32Silicon 0.1.1',
+  date: '2026-12-26T04:48:17Z',
+  about: 'Left 4 Dead 2 now runs.',
+};
+
+Left 4 Dead 2 now runs.
+
+## Changes
+
+- The game's built-in web browser stopped it at launch, because 32Silicon kept each thread's private values where macOS 10.7 and later keep them, while telling the game that it was on 10.6. They now sit where the reported version kept them.
+- A program now sees the macOS version of the SDK it was built with, if its file names one. Left 4 Dead 2 refuses to start on anything older than 10.7.
+
+Online play in Left 4 Dead 2 has not been tried. 32Silicon replaces the game's program file, and I don’t know how Valve's anti-cheat (VAC) reacts to that. Add `-insecure` to the launch options in Steam to stay off protected servers for now.
+
+[32Silicon 0.1.1 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.1)

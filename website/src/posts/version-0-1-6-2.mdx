@@ -1,0 +1,14 @@
+export const post = {
+  title: '32Silicon 0.1.6.2',
+  date: '2026-12-27T16:18:30Z',
+  about: 'Clean audio in DiRT 3 on M1 and M2 Macs.',
+};
+
+Clean audio in DiRT 3 on M1 and M2 Macs
+
+## Changes
+
+- **DiRT 3 on M1 and M2:** the sound broke up during races. The game mixes its sound samples in a floating point mode that 32Silicon handled with M3+ only behaviour, so on the M1 and M2 samples of audio came too late and was left out. This also caused slight performance losses on M2 and below which is now fixed. Other games that use it, such as GRID 2, BioShock Infinite and Batman: Arkham Asylum, take the same faster audio path. Thanks to [@aptonline](https://github.com/aptonline) for the report and the video.
+- **Building it yourself:** the build no longer stops with an error about `lodBias` when your Mac has the macOS 26.0 SDK.
+
+[32Silicon 0.1.6.2 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.6.2)

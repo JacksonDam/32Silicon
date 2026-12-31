@@ -1,0 +1,13 @@
+export const post = {
+  title: '32Silicon 0.1.6.3',
+  date: '2026-12-27T16:49:16Z',
+  about: 'Window crash fix for Deus Ex: Human Revolution.',
+};
+
+Window crash fix for Deus Ex: Human Revolution
+
+## Changes
+
+- **Deus Ex: Human Revolution – Director's Cut:** the game quit after you pressed Play on the launcher. It sets its window title from a background thread, which current macOS no longer allows. 32Silicon now passes these window calls on to the main thread, for every game. Thanks to [@electricsheep14](https://github.com/electricsheep14) for the report and the logs.
+
+[32Silicon 0.1.6.3 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.6.3)

@@ -1,0 +1,19 @@
+export const post = {
+  title: '32Silicon 0.1.4',
+  date: '2026-12-26T22:06:24Z',
+  about: 'Eight improvements for old Mac apps, contributed by @scottso. Thank you!',
+};
+
+Eight improvements for old Mac apps, contributed by [@scottso](https://github.com/scottso). Thank you!
+
+## Changes
+
+- **Apps with RegexKitLite:** they stopped at launch because the text search functions that they use were missing. Those functions now work.
+- **Documents and windows that call back:** some apps, such as Boxer, crashed when macOS handed one of their blocks or objects back to them, for example while closing documents to quit.
+- **Animations:** an app that animates the position or size of its views no longer stops with an error.
+- **Values that an app watches for changes:** setting a position, size or other structure now gives the right value, and no longer raises an error while something is watching it.
+- **Methods that an app adds to Apple's classes:** those that take a variable number of arguments now receive all of them.
+- **OpenGL views on Retina screens:** the view now reports the scale that it is really drawn at.
+- **Save Diagnostics:** the file now includes the end of each program's log from the last 30 days, finds more crash reports, and says why a program ended itself. Logs hold whatever the programs printed, which can include account names, so please look through the file before you share it. The path of your home folder is still hidden.
+
+[32Silicon 0.1.4 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.4)

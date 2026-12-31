@@ -1,0 +1,35 @@
+import poster from '../assets/video-0-2-0.webp';
+
+export const post = {
+  title: '32Silicon 0.2.0',
+  date: '2026-12-29T00:28:19Z',
+  about: 'DiRT Showdown and Deus Ex: Human Revolution work, and games are up to 2.5x as fast as on 0.1.0.',
+};
+
+DiRT Showdown and Deus Ex: Human Revolution work, and games are up to 2.5x as fast as on 0.1.0
+
+<video src="https://github.com/user-attachments/assets/3e067220-b473-4d85-b937-b322900b6061" poster={poster} width="1920" height="1080" controls preload="none" />
+
+All numbers are from a Mac mini with M4, with V-Sync off, at 1920 × 1080.
+
+## Changes
+
+- **Faster drawing:** preparing a draw call with unchanged state is now O(1) instead of O(U), where U is the number of uniforms in the shader program. Looking up a uniform or a pair of ARB shaders went from O(N) to O(1), and creating N display lists or stream buffers from O(N²) to O(N). When the indices of a draw call from client memory are far apart, only the vertices it uses are copied, not the whole range between them. Compared with 0.1.0, Portal and Half-Life 2 draw 2.3x as many frames, and BioShock Infinite 11% more. Thanks to [@jaysonvirissimo](https://github.com/jaysonvirissimo), who found all seven places in [#53](https://github.com/JacksonDam/32Silicon/issues/53).
+- **Valve's games are faster:** Left 4 Dead and Portal 2 now draw on a 2nd thread, which their Mac versions never did. Team Fortress 2 and Left 4 Dead 2 do less repeated work in every frame. Since 0.1.0, Left 4 Dead went from 142 to 355 fps and Portal 2 from 388 to 869 fps.
+- **DiRT 3, GRID 2 and Deus Ex** ask macOS to run their graphics on a 2nd thread. 32Silicon now does that. Since 0.1.0, DiRT 3 went from 142 to 201 fps and GRID 2 from 87 to 127 fps. Deus Ex did not start on 0.1.0 and now reaches 310 fps while walking.
+- **Faster in every game:** large games benefit from a translation cache, and the small calls that games make tens of thousands of times per frame take a shorter route.
+- **Fix inaccurate sleep:** short sleeps could last longer on current macOS than a game asked for. They now last as long as they should.
+- **Faster on M1 and M2:** to keep x86's memory order between threads, 32Silicon translates loads and stores to the ordered instructions `ldapur` and `stlur`. On these chips, an ordered load is slow when it reads what an ordered store has just written, and 32-bit code passes every function argument on the stack that way. Stack slots that no other thread can reach now use plain loads and stores. [@jaysonvirissimo](https://github.com/jaysonvirissimo) wrote this and measured 46 to 60 fps in Deus Ex on an M1.
+- **Fix wasted frames in GPU-bound situations:** with V-Sync off, more of the finished frames now reach the screen.
+- **Shorter first starts:** shaders are compiled in parallel. The very first start of Surgeon Simulator takes 14 seconds; on 0.1.0 it took 50.
+- **DiRT Showdown** now works and gets in-game.
+- **Deus Ex: Human Revolution – Director's Cut:** the game crashed when it started, its tutorial videos were green, the Dock and menu bar stayed visible in full screen, and two small windows about gamepads and signing in stayed open over it. It also showed artifacts after about five minutes. All of this is fixed. Patch the game again to get the last fix. Thanks to [@electricsheep14](https://github.com/electricsheep14) for the report and to [@jaysonvirissimo](https://github.com/jaysonvirissimo) for working out the crash and the videos.
+- **Batman: Arkham Asylum:** the black lines and patches with anti-aliasing turned on are gone. Thanks to [@dxdeejay](https://github.com/dxdeejay) for the report. The mouse now moves the camera, which it did not do in any earlier version. Controllers do not work in this game yet.
+- **Age of Wonders III:** pressing Play could do nothing at all, without an error. This happened after the game had once been opened without its launcher. Thanks to [@mmower](https://github.com/mmower) for all the logs.
+- **Left 4 Dead 2 on MacBooks:** the game can now use the full Retina resolution of the display. The game could also get stuck thinking it was backgrounded, where it runs slowly and ignores the mouse. Thanks to [@D34dPixe1](https://github.com/D34dPixe1) for the report.
+- **Braid:** the launcher window could be completely blank. It now shows its settings. Thanks to [@cgrand](https://github.com/cgrand) for reporting Braid in [#21](https://github.com/JacksonDam/32Silicon/issues/21).
+- **Halo: Combat Evolved** refused to start with a message about a slash, backslash or period in its path. Apps made in the **Apps** tab no longer cause this message. Thanks to [@johnsTanner](https://github.com/johnsTanner) for the report.
+- **Patch All and Restore All:** two new buttons in the app patch or restore all your Steam games at once.
+- **Nine fixes by [@kelvSYC](https://github.com/kelvSYC):** windows open where a program asks for them, more kinds of controls from interface files work, a view is no longer drawn twice, H.263 video plays, property lists with containers made without callbacks no longer crash, voice names keep their accents, a menu command that opens a modal dialog no longer opens it twice, a control click carries its mouse button and click count, and pictures open before `EnterMovies`.
+
+[32Silicon 0.2.0 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.2.0)

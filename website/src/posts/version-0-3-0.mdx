@@ -1,0 +1,30 @@
+export const post = {
+  title: '32Silicon 0.3.0',
+  date: '2026-12-29T19:51:07Z',
+  about: 'Less memory in every game tested, support for newer Xbox and PlayStation controllers, and LEGO Star Wars: The Complete Saga works.',
+};
+
+Less memory in every game tested, support for newer Xbox and PlayStation controllers, and LEGO Star Wars: The Complete Saga works
+
+All numbers are from a Mac mini with M4.
+
+## Changes
+
+- **Less memory:** all 33 games and apps tested use less memory than on 0.2.1.2, 15% less at the median. Surgeon Simulator went from 2,684 to 1,127 MB, because its textures now stay compressed. Portal went from 984 to 711 MB, and DiRT 3 from 2,130 to 1,788 MB in a race. Decoded instructions are released once they are translated, the size of the translation table is sized correctly for each app. Textures that a game deleted are now freed properly too.
+- **Newer controllers:** many games only recognise the wired Xbox 360 controller. 32Silicon now shows 12 newer Xbox and PlayStation controllers as the wired Xbox 360 controller, so controllers work in games such as Batman: Arkham Asylum. Thanks to [@dxdeejay](https://github.com/dxdeejay) for the report.
+- **LEGO Star Wars: The Complete Saga** no longer crashes when it starts. Thanks to [@MaddTheSane](https://github.com/MaddTheSane) for the report. It was also held to a low frame rate, because macOS 27 delivers some events with a rate cap. Thanks to [@ArvidSU](https://github.com/ArvidSU), who found the cause and wrote the fix in [#95](https://github.com/JacksonDam/32Silicon/issues/95).
+- **Deus Ex: Human Revolution – Director's Cut:** the game now closes properly when you quit it, and its menu is no longer open when you come back with Cmd+Tab. Both fixes are by [@jaysonvirissimo](https://github.com/jaysonvirissimo).
+- **Open Sonic** starts and can be played. The same fix helps other games made with Allegro 4, and apps that were saved by Script Editor now run. Thanks to [@shadowrx777](https://github.com/shadowrx777) for the report.
+- **TextMate 1** starts. Thanks to [@byroot](https://github.com/byroot) for the report.
+- **REALbasic apps** such as Longhand no longer crash when they start. Thanks to [@gpieffet](https://github.com/gpieffet), who provided logs for this.
+- **Python 2.7** is included for programs that use the Python 2.5, 2.6 or 2.7 of Mac OS X. Previously, only 2.3 was.
+- **Full screen:** more games that switch the display to a low resolution now fill the display. Two fixes by [@kelvSYC](https://github.com/kelvSYC): with two displays, full screen games stay on the main display.
+- **Administrator password:** an old installer can now ask for it. macOS shows its usual system prompt, and 32Silicon never sees the password.
+- **Cmd+Q:** Cocoa programs now finish their cleanup correctly when you quit them.
+- **Better diagnostics:** the log now says more about how an app ended, which controller it found and more info on failed file writes.
+
+## Fixes for games that could not be tested (not owned and not enough info yet)
+
+These games have a likely fix, based on the logs and other info in the reports: Bone: Out from Boneville, Bub & Bob X, Gabriel Knight: Sins of the Fathers 20th Anniversary Edition, Harry Potter and the Order of the Phoenix, Hoyle Casino, Mafia II, Mini Ninjas, SEGA Superstars Tennis, Sonic & SEGA All-Stars Racing, and Strong Bad's Cool Game for Attractive People. Thanks to [@shadowrx777](https://github.com/shadowrx777), [@steak-hub](https://github.com/steak-hub) and [@YunaVirtua](https://github.com/YunaVirtua) for the reports.
+
+[32Silicon 0.3.0 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.3.0)

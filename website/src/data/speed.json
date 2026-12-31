@@ -1,0 +1,14 @@
+{
+  "fps": {"unit": "Average frames per second, higher is better", "games": [
+    {"name": "BioShock Infinite", "bars": [["32Silicon", 304], ["bioshock-infinite-recomp", 84]]},
+    {"name": "Portal 2", "bars": [["32Silicon", 942], ["portal2-recomp", 250], ["Windows version in Wine", 116]]},
+    {"name": "DiRT 3", "bars": [["32Silicon", 151], ["DiRT 3 Launcher", 39]]}]},
+  "cpu": {"unit": "CPU time for each frame in milliseconds, over all cores, lower is better", "games": [
+    {"name": "BioShock Infinite", "bars": [["32Silicon", 5.8], ["bioshock-infinite-recomp", 14.5]]},
+    {"name": "Portal 2", "bars": [["32Silicon", 2.2], ["portal2-recomp", 3.8], ["Windows version in Wine", 20.2]]},
+    {"name": "DiRT 3", "bars": [["32Silicon", 17.6], ["DiRT 3 Launcher", 78.9]]}]},
+  "memory": {"unit": "Memory while playing in MB, lower is better", "games": [
+    {"name": "BioShock Infinite", "bars": [["32Silicon", 1427], ["bioshock-infinite-recomp", 1659]]},
+    {"name": "Portal 2", "bars": [["32Silicon", 2033], ["portal2-recomp", 1825], ["Windows version in Wine", 955]]},
+    {"name": "DiRT 3", "bars": [["32Silicon", 1919], ["DiRT 3 Launcher", 1988]]}]}
+}

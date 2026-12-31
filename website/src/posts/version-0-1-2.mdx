@@ -1,0 +1,23 @@
+export const post = {
+  title: '32Silicon 0.1.2',
+  date: '2026-12-26T15:59:16Z',
+  about: 'Fixes for problems that you reported. Thank you!',
+};
+
+Fixes for problems that you reported. Thank you!
+
+## Changes
+
+- **Steam scan:** it lists only programs. Version 0.1.1 also offered patching for all of a game's libraries, about ten of them for Half-Life, and patching one of those broke the game.
+- **Left 4 Dead 2:** the app now finds it. Version 0.1.1 could run the game but did not list it correctly. The game audio is also fixed.
+- **Grey or empty windows:** some games start their whole engine in a step called `prepareOpenGL`, which 32Silicon left out when it draws through Metal. It now runs at the same moment as on an old Mac. Thank you to ferropop on Reddit for raising this one.
+- **"Bundle format is ambiguous":** games with older or incomplete frameworks inside, such as Sanctum and Chains, failed with this error. 32Silicon now repairs such frameworks before it signs the game. That includes the old Qt4 frameworks.
+- **Launchers:** games that a launcher starts through a script now run. This may help titles such as Trine.
+- **Half-Life:** Valve's current Mac version appears broken at least on macOS 27. In Steam, open Half-Life's **Properties**, choose `steam_legacy` under **Betas**, then press **Rescan** and patch it to play HL1.
+- **Call of Duty 2:** the Mac demo starts and its mission can be played. It asks for a graphics card with a 24-bit depth buffer, which 32Silicon did not report previously.
+- **Exports:** an exported app also brings along the data folder that its settings files name.
+- Games built with Apple's newer C++ library, or with functions from later 32-bit versions of macOS, have fixes in this release.
+
+Civilization IV still stops at "Init Python". It needs a 32-bit Python, which is planned for 0.1.3.
+
+[32Silicon 0.1.2 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.2)

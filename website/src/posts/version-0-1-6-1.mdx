@@ -1,0 +1,17 @@
+export const post = {
+  title: '32Silicon 0.1.6.1',
+  date: '2026-12-27T14:18:51Z',
+  about: 'Age of Wonders III now starts from its launcher.',
+};
+
+Age of Wonders III now starts from its launcher
+
+## Changes
+
+- **Age of Wonders III:** when you pressed Play in the launcher, the game stopped with "Error loading profile!" or closed at once. The launcher passes the name of your profile in an unusual place, and 32Silicon dropped it. The same could happen with other games that have a launcher. Thanks to [@mmower](https://github.com/mmower) for the report and the log files.
+- **Games that opened but stayed invisible:** a game started by a launcher could run without its window ever showing, because macOS had ignored its request to come to the front. 32Silicon now ensures that the game is in front.
+- **Waiting at the start:** a game that looks up your Mac's name on the network could stand still at the start. 32Silicon now answers that itself.
+
+**If you play Age of Wonders III:** patch it again with **Restore** and then **Patch**, then restart your Mac once before you play. A failed start can leave a hidden copy of the game running, and the game will not open while that copy is there.
+
+[32Silicon 0.1.6.1 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.6.1)

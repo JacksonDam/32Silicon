@@ -1,0 +1,23 @@
+export const post = {
+  title: '32Silicon 0.1.0',
+  date: '2026-12-26T02:48:33Z',
+  about: 'The first public version of 32Silicon.',
+};
+
+The first public version of 32Silicon: 32-bit Intel Mac apps and games on Apple silicon, without Rosetta or Wine.
+
+## What it does
+
+- Runs the original 32-bit Mac version of a program. Its code is translated to arm64 while it runs, and its OpenGL is drawn with Metal.
+- Patches 32-bit Mac games in your Steam library so that they start from Steam as before, and restores them with one click.
+- Makes a copy of any other 32-bit app that opens like a normal app, and unpacks old installer packages.
+- Tested with 16 games, among them Portal, Portal 2, BioShock Infinite, DiRT 3, GRID 2 and Plants vs. Zombies. The [README](https://github.com/JacksonDam/32Silicon#readme) has the list, the measurements and a comparison with other ways to run old games.
+
+## Good to know
+
+- Built and tested on macOS 27 on an M4. The build is written for macOS 14 and later, but older versions than 27 have not been tried.
+- A program that has not been tried may not work. **Save Diagnostics…** in the 32Silicon menu makes a file that you can attach to an issue.
+- Controller support is hit and miss.
+- You need a copy of every program.
+
+[32Silicon 0.1.0 on GitHub](https://github.com/JacksonDam/32Silicon/releases/tag/v0.1.0)
