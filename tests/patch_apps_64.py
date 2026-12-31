@@ -348,6 +348,31 @@ def check_helpers(shop):
     print('helpers passed')
 
 
+def check_older_inside(shop):
+    """A 32-bit app inside a 64-bit one gets the runtime for 32-bit programs."""
+    if not os.environ.get('S32_SDK_10_6'):
+        return
+    older = shop.build('older inside', patch_apps.HELPER)
+    for form in ('exported', 'patched'):
+        folder = shop.root / ('Older ' + form)
+        app = shop.make(folder, 'Probe')
+        shop.make(app / 'Contents/Resources', 'Older', older)
+        before = tree(app)
+        out = folder / 'Out.app'
+        shop.run(TOOL, *(('--export', app, out) if form == 'exported' else ('--patch', app)))
+        launcher = out / 'Contents/MacOS/Out' if form == 'exported' else app / 'Contents/MacOS/Main'
+        inner = (out / 'Contents/SharedSupport/32Silicon/Guest/Probe.app' if form == 'exported' else app) / 'Contents/Resources/Older.app'
+        expect('its kind', info_of(inner)['S32Treatment'], 'plain')
+        for how in ('shell', 'spawn', 'task'):
+            said = shop.run(launcher, f'{how}={inner}/Contents/MacOS/Main')
+            expect(f'a 32-bit app, {how}, {form}', ', 32 bits, in Main\n' in said, True)
+        if form == 'patched':
+            patch_apps.restore(shop, app)
+            same('restored', tree(app), before)
+        shutil.rmtree(folder)
+    print('32-bit app inside passed')
+
+
 def check_unsealed(shop):
     """codesign refuses some apps as a whole; then only the runtime in them is signed."""
     folder = shop.root / 'Unsealed'
@@ -573,7 +598,7 @@ def main():
     if not here():
         print('not tested: 64-bit Intel apps need Apple silicon and macOS 13')
         return
-    checks = [check_export, check_patch, check_helpers, check_unsealed, check_script, check_start_script, check_old, check_refused, check_report, check_update, check_replaced, check_forks, check_broken]
+    checks = [check_export, check_patch, check_helpers, check_older_inside, check_unsealed, check_script, check_start_script, check_old, check_refused, check_report, check_update, check_replaced, check_forks, check_broken]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
