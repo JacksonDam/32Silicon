@@ -28,6 +28,46 @@ static void put(struct jit *j, unsigned n, unsigned v)
     j->mmx |= 1u << (n & 7);
 }
 
+/* fldcw, fnstcw and fnstsw, which functions put around conversions; the rest of x87 is left to the interpreter */
+int j_x87(struct jit *j, const struct xinsn *i)
+{
+    unsigned g = i->reg & 7, slow, back;
+    if (i->op == 0xdf && i->mod == 3 && g == 4 && !(i->rm & 7)) {
+        begin(j);
+        o(j, a_ldr(2, T0, ENGINE, AT_E(sw)));
+        o(j, a_ldr(1, T1, ENGINE, AT_E(top)));
+        o(j, a_bfm(0, BFM, T0, T1, 21, 2));
+        o(j, a_bfm(1, BFM, rw(j, X_RAX), T0, 0, 15));
+        return 1;
+    }
+    if (i->mod == 3 || i->op != 0xd9 || (g != 5 && g != 7)) return 0;
+    if (g == 7) {
+        struct jmem m = j_mem(j, i, 2);
+        begin(j);
+        o(j, a_ldr(2, T0, ENGINE, AT_E(cw)));
+        j_store(j, 2, T0, m);
+        return 1;
+    }
+    slow = j_label(j);
+    back = j_label(j);
+    j_load(j, 2, T0, j_mem(j, i, 2));
+    o(j, a_logici(0, L_AND, T1, T0, a_bitmask(0, 0x3f)));
+    o(j, a_addi(0, 1, 0, T1, T1, 0x3f, 0));
+    j_branch(j, a_cbz(0, 1, T1, 0), slow); /* an exception that is not masked */
+    begin(j);
+    o(j, a_logici(0, L_AND, T0, T0, a_bitmask(0, 0x1fff)));
+    o(j, a_logici(0, L_AND, T0, T0, a_bitmask(0, ~0xc0u)));
+    o(j, a_logici(0, L_ORR, T0, T0, a_bitmask(0, 0x40)));
+    o(j, a_str(2, T0, ENGINE, AT_E(cw)));
+    o(j, a_ldr(2, T0, ENGINE, AT_E(sw)));
+    o(j, a_logici(0, L_AND, T0, T0, a_bitmask(0, ~0x00800080u)));
+    o(j, a_logici(0, L_AND, T0, T0, a_bitmask(0, 0x7fff)));
+    o(j, a_str(2, T0, ENGINE, AT_E(sw)));
+    j_interpret_cold(j, i, slow, back);
+    j_place(j, back);
+    return 1;
+}
+
 static unsigned get(struct jit *j, unsigned n, unsigned v)
 {
     o(j, a_vldr(8, v, ENGINE, AT_MM(n)));

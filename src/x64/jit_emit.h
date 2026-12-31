@@ -105,6 +105,7 @@ A a_cset(unsigned d, unsigned cond) { return a_csel(0, CSINC, d, ZR, ZR, cond ^ 
 A a_rmif(unsigned n, unsigned r, unsigned mask) { return 0xba000400u | (r & 63) << 15 | n << 5 | mask; }
 A a_mrs_nzcv(unsigned d) { return 0xd53b4200u | d; }
 A a_msr_nzcv(unsigned n) { return 0xd51b4200u | n; }
+A a_mrs_threads(unsigned d) { return 0xd53bd060u | d; } /* tpidrro_el0 */
 A a_mrs_fpcr(unsigned d) { return 0xd53b4400u | d; }
 A a_msr_fpcr(unsigned n) { return 0xd51b4400u | n; }
 
@@ -129,6 +130,7 @@ A a_stur(unsigned sz, unsigned t, unsigned n, int disp) { return a_store_ordered
 A a_ldr(unsigned sz, unsigned t, unsigned n, unsigned disp) { return 0x39400000u | a_log2(sz) << 30 | (disp >> a_log2(sz)) << 10 | n << 5 | t; }
 A a_str(unsigned sz, unsigned t, unsigned n, unsigned disp) { return 0x39000000u | a_log2(sz) << 30 | (disp >> a_log2(sz)) << 10 | n << 5 | t; }
 A a_str_pre(unsigned t, unsigned n, int disp) { return 0xf8000c00u | ((uint32_t)disp & 0x1ff) << 12 | n << 5 | t; }
+A a_ldrx(unsigned t, unsigned n, unsigned m, unsigned scaled) { return 0xf8606800u | m << 16 | scaled << 12 | n << 5 | t; }
 A a_ldrhx(unsigned t, unsigned n, unsigned m) { return 0x78607800u | m << 16 | n << 5 | t; } /* m counts halfwords */
 A a_ldr_post(unsigned t, unsigned n, int disp) { return 0xf8400400u | ((uint32_t)disp & 0x1ff) << 12 | n << 5 | t; }
 A a_ldp(unsigned t, unsigned t2, unsigned n, int disp) { return 0xa9400000u | ((uint32_t)(disp / 8) & 0x7f) << 15 | t2 << 10 | n << 5 | t; }

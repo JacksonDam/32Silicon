@@ -1,5 +1,6 @@
 #include "jit.h"
 #include "call.h"
+#include "load.h"
 
 #include <arm_acle.h>
 #include <libkern/OSCacheControl.h>
@@ -28,7 +29,10 @@ const uint8_t x64_host_reg[16] = {8, 3, 2, 19, 21, 20, 1, 0, 4, 5, 6, 7, 22, 23,
 struct target { uint64_t rip, code; };
 struct method { uint64_t code, selector, to, sum; }; /* sum: the three with xor, as they are not written at once. to: bit 0: natively, bit 1: with the stack */
 
-int x64_jit, x64_afp, x64_ordered;
+int x64_jit, x64_afp, x64_ordered, x64_solo;
+static uint32_t *soft_map; /* a bit for each word of the code */
+static int threads_direct; /* what pthread_getspecific gives, without the call */
+static int plan = 1; /* X64_PLAN=0: every load is ordered */
 static int private = 1; /* X64_PRIVATE=0: ordered accesses to the stack as well */
 static uint32_t room = HALF; /* X64_JIT_ROOM: MB, for tests */
 static unsigned turns; /* how often the other half was taken */
@@ -49,7 +53,7 @@ static struct half {
     unsigned kept_count;
 } half[2], *now;
 static struct jblock *known[1 << 14], *near_page[1 << 12]; /* the second one without the dead ones */
-static uint32_t *stub_enter, *stub_leave, *stub_out, *stub_link, *stub_miss, *stub_exec, *stub_exec_out, *stub_ret_miss, *stub_host, *stub_caught, *stub_direct[X64_TAKE + 1], *direct_end;
+static uint32_t *stub_enter, *stub_leave, *stub_out, *stub_link, *stub_miss, *stub_exec, *stub_exec_out, *stub_ret_miss, *stub_host, *stub_caught, *stub_direct[X64_THREAD_VARIABLE + 1], *direct_end;
 static struct jit work;
 static FILE *dump;
 
@@ -256,8 +260,15 @@ struct jmem j_mem(struct jit *j, const struct xinsn *i, unsigned size)
     return (struct jmem){EA0 + k, (int)(i->disp - off)};
 }
 
-void j_load(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_load_ordered(sz, t, m.reg, m.disp) ^ j_order(j)); }
-void j_store(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_store_ordered(sz, t, m.reg, m.disp) ^ j_order(j)); }
+void j_access(struct jit *j, uint32_t insn)
+{
+    int soft = x64_solo && x64_ordered && !j->alone[j->k] && j->softs < sizeof(j->soft) / sizeof(j->soft[0]);
+    if (soft) j->soft[j->softs++] = (uint32_t)j->side << 31 | j->code[j->side].n;
+    o(j, soft || !x64_ordered || j->alone[j->k] ? insn ^ A_PLAIN : insn);
+}
+
+void j_load(struct jit *j, unsigned sz, unsigned t, struct jmem m) { j_access(j, a_load_ordered(sz, t, m.reg, m.disp)); }
+void j_store(struct jit *j, unsigned sz, unsigned t, struct jmem m) { j_access(j, a_store_ordered(sz, t, m.reg, m.disp)); }
 
 unsigned j_address(struct jit *j, struct jmem m, unsigned temp)
 {
@@ -637,6 +648,39 @@ static void after_call(struct jit *j, unsigned back)
     forget_addresses(j);
 }
 
+/* the block of the image's variables, 0: this thread has none yet */
+static void thread_block(struct jit *j, unsigned d)
+{
+    o(j, a_mrs_threads(d));
+    o(j, a_logici(1, L_AND, d, d, a_bitmask(1, ~7ull)));
+}
+
+/* lea or mov of the variable to rdi, then call *(%rdi) */
+static int thread_variable(struct jit *j, const struct xinsn *i)
+{
+    const struct xinsn *before = i - 1;
+    unsigned long key;
+    uint64_t offset, at;
+    if (!threads_direct || !j->k || i->mod || i->base != X_RDI || i->index != 0xff || i->disp || i->seg || i->pfx) return 0;
+    if ((before->op != 0x8d && before->op != 0x8b) || before->mod == 3 || before->base != 0xff || before->index != 0xff || before->seg || before->pfx ||
+        before->osz != 8 || before->reg != X_RDI) return 0;
+    at = (uint64_t)before->disp;
+    if (before->op == 0x8b) {
+        if (!x64_image_at(at)) return 0;
+        at = *(const uint64_t *)at;
+    }
+    if (!x64_thread_place(at, &key, &offset) || key > 4095) return 0;
+    struct xinsn call = {.rip = i->rip, .next = i->next, .op = OP_THREAD_VARIABLE, .len = i->len, .osz = 8, .base = 0xff, .index = 0xff};
+    unsigned none = j_label(j), back = j_label(j);
+    thread_block(j, T0);
+    o(j, a_ldr(8, T0, T0, 8 * (unsigned)key));
+    j_branch(j, a_cbz(1, 0, T0, 0), none);
+    j_add(j, rw(j, X_RAX), T0, (int64_t)offset);
+    j_interpret_cold(j, &call, none, back);
+    j_place(j, back);
+    return 1;
+}
+
 static void load_target(struct jit *j, const struct xinsn *i)
 {
     if (i->mod == 3) o(j, a_mov(1, T5, G(i->rm)));
@@ -697,6 +741,7 @@ static int control(struct jit *j, const struct xinsn *i)
             return 1;
         }
         if ((i->reg & 7) != 2) return 0;
+        if (thread_variable(j, i)) return 1;
         back = j_label(j);
         j_common(j, all_flags ? LV_ALL : LV_NZCV);
         load_target(j, i);
@@ -802,7 +847,7 @@ static int emit(struct jit *j)
 {
     int fp = 0, any_call = 0, loop = 0, checked;
     j->side = j->bad = j->ended = 0;
-    j->labels = j->fixes = j->lits = j->exits = j->spots = j->cold_spots = 0;
+    j->labels = j->fixes = j->lits = j->exits = j->softs = j->spots = j->cold_spots = 0;
     j->code[0].n = j->code[1].n = 0;
     j->fk = FK_SUB;
     j->fp = j->mmx = 0;
@@ -811,6 +856,7 @@ static int emit(struct jit *j)
     find_live(j);
     if (x64_ordered) x64_private_read(j->start);
     for (unsigned k = 0; k < j->count; ++k) j->alone[k] = (uint8_t)(private && x64_ordered && x64_private(j->in[k].rip));
+    if (x64_ordered && plan) x64_plan_order(j);
     for (unsigned k = 0; k < j->count; ++k) {
         unsigned op = j->in[k].op;
         if (backward(j, k) == 2) loop = 1; /* looks at the start instead */
@@ -844,6 +890,20 @@ static int emit(struct jit *j)
 static void allow_writing(int yes) { pthread_jit_write_protect_np(!yes); }
 void x64_jit_in_child(void) { allow_writing(0); } /* which may begin with memory that can be written instead of run */
 
+void x64_jit_share(void)
+{
+    uint32_t *code = (uint32_t *)(arena + TABLE_BYTES);
+    x64_solo = 0;
+    allow_writing(1);
+    for (size_t w = 0; w < CODE / 128; ++w) {
+        if (!soft_map[w]) continue;
+        for (uint32_t bits = soft_map[w]; bits; bits &= bits - 1) code[32 * w + (unsigned)__builtin_ctz(bits)] ^= A_PLAIN;
+        sys_icache_invalidate(&code[32 * w], 128);
+    }
+    allow_writing(0);
+    munmap(soft_map, CODE / 32);
+}
+
 int x64_jit_full(void)
 {
     struct half *h = now;
@@ -860,6 +920,7 @@ int x64_jit_other_half(int free_now)
     struct half *h = now == half ? half + 1 : half;
     if (free_now) {
         for (unsigned k = 0; k < h->count; ++k) free(h->blocks[k]);
+        if (x64_solo) memset(soft_map + (h->base - (arena + TABLE_BYTES)) / 128, 0, HALF / 128);
         h->count = h->split_count = h->kept_count = 0;
         h->piece = h->hot = h->cold = 0;
     }
@@ -919,6 +980,10 @@ static void hand_over(struct jit *j, struct jblock *b)
     allow_writing(1);
     memcpy(b->hot, j->code[0].w, 4 * b->hot_words);
     memcpy(b->cold, cold->w, 4 * b->cold_words);
+    for (unsigned k = 0; k < j->softs; ++k) {
+        size_t n = (size_t)((j->soft[k] >> 31 ? b->cold : b->hot) + (j->soft[k] & 0x7fffffff) - (uint32_t *)(arena + TABLE_BYTES));
+        soft_map[n >> 5] |= 1u << (n & 31);
+    }
     for (unsigned k = 0; k < j->fixes; ++k) {
         uint32_t *at = place_of(b, (j->fix[k].at & 0x80000000u) | ((j->fix[k].at & 0x7fffffff) + 1)), *to = place_of(b, j->label[j->fix[k].label]);
         *at = distance(*at, to - at);
@@ -1121,10 +1186,11 @@ void x64_jit_set_method(uint64_t code, uint64_t selector, const uint32_t *to, in
     m->to = v;
 }
 
-void x64_jit_target_host(uint64_t function)
+int x64_jit_target_host(uint64_t function)
 {
     int how = x64_direct(function);
     set_target(function, how ? stub_direct[how] : stub_host);
+    return how;
 }
 
 void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b))
@@ -1535,6 +1601,23 @@ static void make_direct(struct jit *j)
     call_stub(j, stub_direct[X64_DIRECT], 0);
     j_place(j, miss);
     go_back(j);
+
+    /* a variable of the thread whose descriptor is at rdi */
+    miss = j_label(j);
+    stub_direct[X64_THREAD_VARIABLE] = here(j);
+    if (threads_direct) {
+        o(j, a_ldr(8, T0, G(X_RDI), 8));
+        j_const(j, T1, offsetof(struct x64_image, thread_key));
+        o(j, a_ldrx(T0, T0, T1, 0));
+        thread_block(j, T1);
+        o(j, a_ldrx(T0, T1, T0, 1));
+        j_branch(j, a_cbz(1, 0, T0, 0), miss);
+        o(j, a_ldr(8, T1, G(X_RDI), 16));
+        o(j, a_add(1, 0, 0, G(X_RAX), T0, T1, LSL, 0));
+        go_back(j);
+    }
+    j_place(j, miss);
+    call_stub(j, stub_host, 0);
     direct_end = here(j);
 }
 
@@ -1767,6 +1850,17 @@ static int off(const char *name)
     return v && !strcmp(v, "0");
 }
 
+/* whether the values of pthread_setspecific are where dyld looks for them */
+static int threads_as_known(void)
+{
+    pthread_key_t key;
+    if (pthread_key_create(&key, NULL)) return 0;
+    pthread_setspecific(key, &key);
+    int same = ((void **)(__arm_rsr64("tpidrro_el0") & ~7ull))[key] == (void *)&key;
+    pthread_key_delete(key);
+    return same;
+}
+
 void x64_jit_init(void)
 {
     if (off("X64_JIT") || !has("hw.optional.arm.FEAT_LSE2") || !has("hw.optional.arm.FEAT_FlagM2") || !has("hw.optional.arm.FEAT_FRINTTS")) return;
@@ -1775,6 +1869,7 @@ void x64_jit_init(void)
     host_mark = x64_afp ? 1 : 19; /* AH, or a bit that only numbers of 16 bits mind */
     all_flags = getenv("X64_ALL_FLAGS") ? atoi(getenv("X64_ALL_FLAGS")) : 0;
     if (off("X64_PRIVATE")) private = 0;
+    if (off("X64_PLAN")) plan = 0;
     if (getenv("X64_JIT_ROOM")) room = (uint32_t)atoi(getenv("X64_JIT_ROOM")) * PIECE;
     const char *name = getenv("X64_JIT_DUMP");
     if (name && *name) dump = fopen(name, "w");
@@ -1795,6 +1890,11 @@ void x64_jit_init(void)
         half[k].kept = (struct xinsn *)(kept + k * KEPT);
     }
     now = half;
+    if (x64_ordered && !(getenv("X64_ORDER") && !strcmp(getenv("X64_ORDER"), "1"))) {
+        soft_map = mmap(NULL, CODE / 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        x64_solo = soft_map != MAP_FAILED;
+    }
+    threads_direct = threads_as_known();
     j->code[0].base = (uint64_t)code;
     j->code[0].n = 0;
     make_stubs(j);

@@ -1,8 +1,15 @@
 #include "x64.h"
 
 #include <arm_acle.h>
+#include <errno.h>
+#include <mach/mach_time.h>
+#include <malloc/malloc.h>
 #include <math.h>
+#include <os/lock.h>
+#include <pthread.h>
+#include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 /* Changing FPCR takes longer than most of these functions. They may keep the mode of the translated code (scalar results
    leave the rest of the register alone, NaNs have the other sign) when that makes no difference to them, which depends on
@@ -69,8 +76,19 @@ static int keeps(void *function, enum shape shape)
     return 1;
 }
 
+/* these do not calculate */
+extern void __bzero(void *, size_t);
+extern void *__memcpy_chk(void *, const void *, size_t, size_t), *__memmove_chk(void *, const void *, size_t, size_t), *__memset_chk(void *, int, size_t, size_t);
+extern int __maskrune(int, unsigned long), __tolower(int), __toupper(int);
+static void *const no_numbers[] = {
+    __error, strlen, strcmp, strncmp, strchr, strrchr, strcpy, strncpy, strcat, memcpy, memmove, memset, memcmp, memchr, bzero, __bzero, __memcpy_chk, __memmove_chk,
+    __memset_chk, __maskrune, __tolower, __toupper, malloc, calloc, realloc, free, malloc_size, pthread_getspecific, pthread_setspecific, pthread_self, pthread_mutex_lock,
+    pthread_mutex_trylock, pthread_mutex_unlock, os_unfair_lock_lock, os_unfair_lock_trylock, os_unfair_lock_unlock, mach_absolute_time,
+};
+
 int x64_keeps_mode(uint64_t function)
 {
+    for (unsigned k = 0; k < sizeof(no_numbers) / sizeof(no_numbers[0]); ++k) if ((uint64_t)no_numbers[k] == function) return 1;
     for (unsigned k = 0; k < COUNT; ++k) {
         if ((uint64_t)functions[k].function != function) continue;
         if (state[k] == UNTRIED) state[k] = keeps(functions[k].function, functions[k].shape) ? KEEPS : NEEDS;
