@@ -3,6 +3,8 @@
 
 #include "x64.h"
 
+#include <mach/mach.h>
+#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 
@@ -93,8 +95,16 @@ struct x64_frame {
     uint32_t depth;
 };
 
+struct x64_port {
+    mach_port_t port;
+    exception_behavior_t behavior;
+    thread_state_flavor_t flavor;
+};
+
 struct x64_thread {
     struct x64_cpu cpu; /* first */
+    struct x64_thread *next;
+    pthread_t thread;
     struct x64_frame *frame;
     uint64_t frames;
     uint8_t *stack;
@@ -105,7 +115,19 @@ struct x64_thread {
     stack_t other_stack; /* sigaltstack */
     char *dl_error, *dl_error_given;
     volatile uint32_t in_system; /* in a function of the system, everything of the program is in cpu */
+    uint32_t park; /* who waits for it to stop between two instructions */
+    volatile uint32_t parked; /* everything is in cpu, and what is changed there counts */
+    struct x64_port ports[EXC_TYPES_COUNT];
+    uint16_t trap;
+    uint32_t trap_error; /* of an access: 4, and 2 for a write */
+    uint64_t trap_address;
 };
 #define X64_THREAD(c) ((struct x64_thread *)(c))
+struct x64_thread *x64_thread_of(mach_port_t port); /* NULL: it has not run anything of the program yet */
+void x64_park(struct x64_thread *t);
+int x64_exception(struct x64_cpu *c, int number, int code, uint64_t address); /* 1: the program has dealt with it */
+int x64_get_state(struct x64_cpu *c), x64_set_state(struct x64_cpu *c), x64_suspend(struct x64_cpu *c), x64_set_ports(struct x64_cpu *c), x64_get_ports(struct x64_cpu *c),
+    x64_swap_ports(struct x64_cpu *c);
+int x64_stack_of(pthread_t thread, uint64_t *start, uint64_t *size); /* 0: it has not run anything of the program yet */
 
 #endif

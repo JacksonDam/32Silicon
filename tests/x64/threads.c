@@ -52,6 +52,16 @@ static void *deep(void *argument)
     return (void *)(long)((char *)big < top && (char *)big > top - size && size >= 1 << 20);
 }
 
+static char *_Atomic inside;
+static dispatch_semaphore_t seen;
+static void *holds_still(void *argument)
+{
+    char here;
+    inside = &here;
+    dispatch_semaphore_wait(seen, DISPATCH_TIME_FOREVER);
+    return NULL;
+}
+
 static void add(void *context, size_t index) { atomic_fetch_add((atomic_int *)context, (int)index); }
 static void signal_it(void *context) { dispatch_semaphore_signal(context); }
 
@@ -76,6 +86,13 @@ int main(void)
     void *result;
     pthread_join(threads[0], &result);
     printf("%ld %ld\n", (long)result, (long)deep(NULL));
+    seen = dispatch_semaphore_create(0);
+    pthread_create(&threads[0], NULL, holds_still, NULL);
+    while (!inside) usleep(100);
+    char *top = pthread_get_stackaddr_np(threads[0]), *bottom = top - pthread_get_stacksize_np(threads[0]);
+    printf("%d %d\n", inside > bottom && inside < top, (int)((long)bottom & 4095));
+    dispatch_semaphore_signal(seen);
+    pthread_join(threads[0], NULL);
     atomic_int sum = 0;
     dispatch_apply_f(1000, dispatch_get_global_queue(0, 0), &sum, add);
     printf("%d\n", sum);

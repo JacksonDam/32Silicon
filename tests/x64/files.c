@@ -106,6 +106,6 @@ int main(void)
     printf("%d\n", WEXITSTATUS(status));
     snprintf(path, sizeof(path), "rm -r %s", folder);
     printf("%d\n", system(path));
-    printf("%d %d\n", getpagesize(), access(folder, F_OK));
+    printf("%ld %d\n", sysconf(_SC_PAGESIZE), access(folder, F_OK));
     return 0;
 }

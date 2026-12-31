@@ -357,9 +357,14 @@ static int do_program_least(struct x64_cpu *c) { return give(c, x64_program->lea
 
 static int do_stack_address(struct x64_cpu *c)
 {
-    pthread_t thread = (pthread_t)argument(c, 0);
-    if (!pthread_equal(thread, pthread_self())) return give(c, (uint64_t)pthread_get_stackaddr_np(thread));
-    return give(c, (uint64_t)X64_THREAD(c)->stack + X64_THREAD(c)->stack_size);
+    uint64_t start, size;
+    return give(c, x64_stack_of((pthread_t)argument(c, 0), &start, &size) ? start + size : (uint64_t)pthread_get_stackaddr_np((pthread_t)argument(c, 0)));
+}
+
+static int do_stack_size(struct x64_cpu *c)
+{
+    uint64_t start, size;
+    return give(c, x64_stack_of((pthread_t)argument(c, 0), &start, &size) ? size : pthread_get_stacksize_np((pthread_t)argument(c, 0)));
 }
 
 static int do_fork(struct x64_cpu *c) { return give(c, (uint64_t)(int64_t)fork()); }
@@ -440,6 +445,43 @@ static int protect_pages(uint64_t start, uint64_t size, int protection)
 
 static int do_mprotect(struct x64_cpu *c) { return give(c, (uint64_t)(int64_t)protect_pages(argument(c, 0), argument(c, 1), (int)argument(c, 2))); }
 
+static int do_msync(struct x64_cpu *c)
+{
+    uint64_t start = argument(c, 0), in = start & (PAGE - 1);
+    if (start & (INTEL_PAGE - 1)) in = 0;
+    return give(c, (uint64_t)(int64_t)msync((void *)(start - in), argument(c, 1) + in, (int)argument(c, 2)));
+}
+
+/* macOS would give up all of a page of which the program gives up a part */
+static int do_madvise(struct x64_cpu *c)
+{
+    uint64_t start = argument(c, 0), size = argument(c, 1);
+    int advice = (int)argument(c, 2);
+    if (advice == MADV_ZERO) {
+        x64_kernel_writes(start, size);
+        memset((void *)start, 0, size);
+        return give(c, 0);
+    }
+    if (advice == MADV_FREE || (advice > MADV_FREE && advice != MADV_PAGEOUT)) {
+        uint64_t end = (start + size) & ~(uint64_t)(PAGE - 1);
+        start = (start + PAGE - 1) & ~(uint64_t)(PAGE - 1);
+        if (start >= end) return give(c, 0);
+        size = end - start;
+    }
+    return give(c, (uint64_t)(int64_t)madvise((void *)start, size, advice));
+}
+
+static int do_mincore(struct x64_cpu *c)
+{
+    uint64_t start = argument(c, 0) & ~(uint64_t)(INTEL_PAGE - 1), end = argument(c, 0) + argument(c, 1);
+    char *there = (char *)argument(c, 2), page = 0;
+    for (uint64_t at = start; at < end; at += INTEL_PAGE) {
+        if ((at == start || !(at & (PAGE - 1))) && mincore((void *)(at & ~(uint64_t)(PAGE - 1)), 1, &page)) return give(c, (uint64_t)-1);
+        there[(at - start) / INTEL_PAGE] = page;
+    }
+    return give(c, 0);
+}
+
 static int do_vm_protect(struct x64_cpu *c)
 {
     if (argument(c, 0) != mach_task_self() || argument(c, 3) & 1)
@@ -489,7 +531,9 @@ static int do_vm_remap(struct x64_cpu *c)
     return give(c, (uint64_t)result);
 }
 
-static int do_page_size(struct x64_cpu *c) { return give(c, INTEL_PAGE); }
+/* Who asks for it here can live with any answer and gets the true one: a virtual machine that takes the access to a page away
+   needs that. Memory allocators that are built for 4 KB ask sysconf and end the program when it says something else. */
+static int do_page_size(struct x64_cpu *c) { return give(c, PAGE); }
 
 static int do_sysconf(struct x64_cpu *c) { return give(c, (int)argument(c, 0) == _SC_PAGESIZE ? INTEL_PAGE : (uint64_t)sysconf((int)argument(c, 0))); }
 
@@ -626,7 +670,8 @@ static int raw_fork(struct x64_cpu *c)
 void x64_system_call(struct x64_cpu *c)
 {
     static const struct { int number; int (*run)(struct x64_cpu *c); } calls[] = {
-        {SYS_fork, raw_fork}, {SYS_vfork, raw_fork}, {SYS_sigaction, raw_sigaction}, {SYS_mmap, do_mmap}, {SYS_munmap, do_munmap}, {SYS_mprotect, do_mprotect}};
+        {SYS_fork, raw_fork}, {SYS_vfork, raw_fork}, {SYS_sigaction, raw_sigaction}, {SYS_mmap, do_mmap}, {SYS_munmap, do_munmap}, {SYS_mprotect, do_mprotect}, {SYS_msync, do_msync},
+        {SYS_madvise, do_madvise}, {SYS_mincore, do_mincore}};
     unsigned class = (unsigned)c->r[X_RAX] >> 24, number = (unsigned)c->r[X_RAX] & 0xffffff;
     const uint64_t *stack = (const uint64_t *)c->r[X_RSP];
     uint64_t a[8] = {c->r[X_RDI], c->r[X_RSI], c->r[X_RDX], c->r[X_R10], c->r[X_R8], c->r[X_R9], stack[1], stack[2]};
@@ -701,10 +746,23 @@ const struct x64_replacement x64_functions[] = {
     {"_bsd_signal", x64_set_signal},
     {"_sigaltstack", x64_sigaltstack},
     {"_pthread_get_stackaddr_np", do_stack_address},
+    {"_thread_get_state", x64_get_state},
+    {"_thread_set_state", x64_set_state},
+    {"_thread_suspend", x64_suspend},
+    {"_task_set_exception_ports", x64_set_ports},
+    {"_task_get_exception_ports", x64_get_ports},
+    {"_task_swap_exception_ports", x64_swap_ports},
+    {"_thread_set_exception_ports", x64_set_ports},
+    {"_thread_get_exception_ports", x64_get_ports},
+    {"_thread_swap_exception_ports", x64_swap_ports},
+    {"_pthread_get_stacksize_np", do_stack_size},
     {"_vfork", do_fork},
     {"_mmap", do_mmap},
     {"_munmap", do_munmap},
     {"_mprotect", do_mprotect},
+    {"_msync", do_msync},
+    {"_madvise", do_madvise},
+    {"_mincore", do_mincore},
     {"_vm_protect", do_vm_protect},
     {"_mach_vm_protect", do_vm_protect},
     {"_vm_write", do_vm_write},

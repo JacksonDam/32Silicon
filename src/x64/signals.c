@@ -2,6 +2,7 @@
 #include "load.h"
 #include "../log.h"
 
+#include <dlfcn.h>
 #include <errno.h>
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
@@ -52,27 +53,48 @@ static int handled(int number)
     return number > 0 && number < SIGNALS && handlers[number].sa_handler != SIG_DFL && handlers[number].sa_handler != SIG_IGN;
 }
 
+static void show_place(uint64_t at)
+{
+    uint64_t start = 0;
+    struct x64_image *image;
+    Dl_info info = {0};
+    const char *name = x64_symbol_at(at, &start, &image);
+    if (!name && !image && dladdr((void *)at, &info) && info.dli_fname) {
+        name = info.dli_sname;
+        start = (uint64_t)info.dli_saddr;
+    }
+    const char *path = image ? image->path : info.dli_fname;
+    fprintf(stderr, "    0x%-16llx %s", at, name ? name : path ? "?" : "not the program's code");
+    if (name) fprintf(stderr, " + %llu", at - start);
+    if (path) fprintf(stderr, "  %s", strrchr(path, '/') + 1);
+    fputc('\n', stderr);
+}
+
+static int peek(uint64_t from, uint64_t *to, unsigned count)
+{
+    mach_vm_size_t got = 0;
+    return mach_vm_read_overwrite(mach_task_self(), from, count * 8, (mach_vm_address_t)to, &got) == KERN_SUCCESS;
+}
+
+static void show_frames(uint64_t frame, unsigned most)
+{
+    uint64_t next[2];
+    while (most-- && peek(frame, next, 2) && next[1]) {
+        show_place(next[1] & (1ull << 47) - 1);
+        if (next[0] <= frame) break;
+        frame = next[0];
+    }
+}
+
 static void show(struct x64_cpu *c, int number, uint64_t address)
 {
     static const char *const names[] = {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"};
-    char text[128];
+    uint64_t back;
     fprintf(stderr, "x64silicon: %s at 0x%llx (address 0x%llx)\n", strsignal(number), c->rip, address);
     for (unsigned k = 0; k < 16; ++k) fprintf(stderr, "%s%-3s %016llx%s", k % 4 ? "  " : "    ", names[k], c->r[k], k % 4 == 3 ? "\n" : "");
-    uint64_t at = c->rip, frame = c->r[X_RBP];
-    for (unsigned k = 0; k < 40 && at; ++k) {
-        uint64_t start = 0, next[2];
-        struct x64_image *image;
-        const char *name = x64_symbol_at(at, &start, &image);
-        snprintf(text, sizeof(text), "0x%llx", at);
-        fprintf(stderr, "    %-18s %s", text, name ? name : image ? "?" : "not the program's code");
-        if (name) fprintf(stderr, " + %llu", at - start);
-        if (image) fprintf(stderr, "  %s", strrchr(image->path, '/') + 1);
-        fputc('\n', stderr);
-        mach_vm_size_t got = 0;
-        if (mach_vm_read_overwrite(mach_task_self(), frame, sizeof(next), (mach_vm_address_t)next, &got) != KERN_SUCCESS || next[0] <= frame) break;
-        frame = next[0];
-        at = next[1];
-    }
+    show_place(c->rip);
+    if (!x64_is_code(c->rip) && peek(c->r[X_RSP], &back, 1)) show_place(back);
+    show_frames(c->r[X_RBP], 40);
 }
 
 static void die(struct x64_cpu *c, int number, uint64_t address)
@@ -93,7 +115,7 @@ static void deliver(struct x64_cpu *c, const siginfo_t *info, const sigset_t *ma
     int number = info->si_signo;
     stack_t *other = &X64_THREAD(c)->other_stack;
     struct sigaction how = handlers[number];
-    struct intel_state s = {.address = (uint64_t)info->si_addr, .trap = number == SIGSEGV || number == SIGBUS ? 14 : number == SIGFPE ? 0 : 6,
+    struct intel_state s = {.address = (uint64_t)info->si_addr, .error = number == SIGSEGV || number == SIGBUS ? X64_THREAD(c)->trap_error : 0, .trap = number == SIGSEGV || number == SIGBUS ? 14 : number == SIGFPE ? 0 : 6,
                             .rflags = c->flags, .cs = 0x2b, .control = 0x37f, .mxcsr = c->mxcsr, .mxcsr_mask = 0xffff};
     static const uint8_t order[] = {X_RAX, X_RBX, X_RCX, X_RDX, X_RDI, X_RSI, X_RBP, X_RSP, X_R8, X_R9, X_R10, X_R11, X_R12, X_R13, X_R14, X_R15};
     struct x64_cpu saved = *c;
@@ -129,6 +151,8 @@ static void deliver(struct x64_cpu *c, const siginfo_t *info, const sigset_t *ma
 void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
 {
     siginfo_t info = {.si_signo = number, .si_code = code, .si_addr = (void *)address};
+    X64_THREAD(c)->trap_error = 4;
+    if (x64_exception(c, number, code, address)) return;
     if (!handled(number)) die(c, number, address);
     sigset_t mask, more = handlers[number].sa_mask;
     if (!(handlers[number].sa_flags & X_NODEFER)) sigaddset(&more, number);
@@ -141,6 +165,7 @@ void x64_wanted(struct x64_cpu *c)
 {
     struct x64_thread *t = X64_THREAD(c);
     c->wanted = 0;
+    x64_park(t);
     uint32_t signals = __atomic_exchange_n(&t->signals, 0, __ATOMIC_ACQ_REL);
     for (int number = 1; number < SIGNALS; ++number) {
         if (!(signals >> number & 1) || !handled(number)) continue;
@@ -197,9 +222,15 @@ static void fault(int number, siginfo_t *info, void *context)
     struct x64_cpu *c = x64_this_thread();
     struct x64_thread *t = X64_THREAD(c);
     if (x64_engine_fault(c, context)) return;
+    t->trap_error = 4 | (u->uc_mcontext->__es.__esr >> 5 & 2);
+    if (number == SIGBUS && address < (uint64_t)t->stack && address >= (uint64_t)t->stack - 0x4000 && pthread_main_np())
+        number = info->si_signo = SIGSEGV; /* the end of its stack */
+    info->si_code = number == SIGSEGV ? SEGV_MAPERR : BUS_ADRERR;
     if (!t->in_system && x64_at_fault(c, context)) {
-        if (!handled(number)) die(c, number, address);
-        deliver(c, info, &u->uc_sigmask);
+        if (!x64_exception(c, number, info->si_code, address)) {
+            if (!handled(number)) die(c, number, address);
+            deliver(c, info, &u->uc_sigmask);
+        }
         pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
         x64_resume(c);
     }
@@ -209,11 +240,20 @@ static void fault(int number, siginfo_t *info, void *context)
         pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
         x64_resume(c);
     }
+    uint64_t rip = c->rip;
+    if (t->in_system && x64_exception(c, number, info->si_code, address)) {
+        if (c->rip == rip) return;
+        pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
+        x64_resume(c);
+    }
     if (handled(number) && t->in_system) {
         deliver_in_system(c, info, u);
         return;
     }
-    fprintf(stderr, "x64silicon: %s in native code at 0x%llx (address 0x%llx)\n", strsignal(number), pc, address);
+    fprintf(stderr, "x64silicon: %s in native code (address 0x%llx)\n", strsignal(number), address);
+    show_place(pc);
+    show_place(u->uc_mcontext->__ss.__lr & (1ull << 47) - 1);
+    show_frames(u->uc_mcontext->__ss.__fp, 60);
     show(c, number, address);
     sigaction(number, &before[number], NULL);
 }

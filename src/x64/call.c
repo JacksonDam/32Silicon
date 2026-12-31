@@ -27,6 +27,8 @@ static const uint8_t order[] = {X_RDI, X_RSI, X_RDX, X_RCX, X_R8, X_R9};
 /* Threads */
 
 static pthread_key_t thread_key;
+static struct x64_thread *threads;
+static pthread_mutex_t threads_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void thread_ends(void *value)
 {
@@ -35,6 +37,13 @@ static void thread_ends(void *value)
         pthread_setspecific(thread_key, t);
         return;
     }
+    pthread_mutex_lock(&threads_lock);
+    for (struct x64_thread **p = &threads; *p; p = &(*p)->next) {
+        if (*p != t) continue;
+        *p = t->next;
+        break;
+    }
+    pthread_mutex_unlock(&threads_lock);
     x64_engine_end(&t->cpu);
     free(t->dl_error);
     free(t->dl_error_given);
@@ -60,7 +69,34 @@ static struct x64_thread *new_thread(void)
     t->cpu.gs = base & ~(uint64_t)7; /* the thread's variables lie in the same order on both */
     t->other_stack.ss_flags = SS_DISABLE;
     pthread_setspecific(thread_key, t);
+    t->thread = pthread_self();
+    pthread_mutex_lock(&threads_lock);
+    t->next = threads;
+    threads = t;
+    pthread_mutex_unlock(&threads_lock);
     return t;
+}
+
+struct x64_thread *x64_thread_of(mach_port_t port)
+{
+    pthread_mutex_lock(&threads_lock);
+    struct x64_thread *t = threads;
+    while (t && pthread_mach_thread_np(t->thread) != port) t = t->next;
+    pthread_mutex_unlock(&threads_lock);
+    return t;
+}
+
+int x64_stack_of(pthread_t thread, uint64_t *start, uint64_t *size)
+{
+    pthread_mutex_lock(&threads_lock);
+    struct x64_thread *t = threads;
+    while (t && !pthread_equal(t->thread, thread)) t = t->next;
+    if (t) {
+        *start = (uint64_t)t->stack;
+        *size = t->stack_size;
+    }
+    pthread_mutex_unlock(&threads_lock);
+    return t != NULL;
 }
 
 struct x64_cpu *x64_this_thread(void)
