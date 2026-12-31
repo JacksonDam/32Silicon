@@ -355,6 +355,7 @@ struct ctl_nib {
     uint32_t menu;
     int16_t thickness, text_align, text_offset, graphic_align, placement, content_type, content_id;
     int ticks, title_kind, primary, indeterminate, hidden, disabled;
+    uint32_t features; /* of a user pane */
     uint32_t icon_creator, icon_type;
     int direction, ntabs;
     const struct ctl_nib_tab *tabs;

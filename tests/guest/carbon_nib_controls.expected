@@ -17,3 +17,6 @@ tab 2 "Second" enabled 0
 14 rgrp value 2 of 0-3 visible 1 enabled 1
 14 has 3 buttons
 15 rndb size 0 value 0 of 0-1 visible 1 enabled 1
+16 upan value 0 of 0-0 visible 1 enabled 1
+pane 12: features 0, embeds 0, a button in it -30590
+pane 16: features 0, embeds 1, a button in it 0

@@ -54,7 +54,7 @@ struct hiobject *ctl_nib_view(uint32_t window, struct hiobject *container, NSStr
     } else if (kind->code == kControlKindEditText) {
         ctl_text_init_model(v, title ? title : CFSTR(""), 0, 1);
     }
-    if (kind == &ctl_kind_user_pane && has_subviews) cv->features |= F_EMBED;
+    if (kind == &ctl_kind_user_pane) cv->features |= more->features | (has_subviews ? F_EMBED : 0);
     ctl_nib_configure(v, more);
     if (size) {
         int16_t s16 = (int16_t)size;
