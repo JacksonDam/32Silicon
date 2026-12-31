@@ -269,7 +269,7 @@ enum { MGL_CLIP_NONE = 1, MGL_CLIP_VERTEX, MGL_CLIP_POSITION, MGL_CLIP_EYE };
 struct mgl_program {
     uint32_t name;
     char title[48]; /* for the log */
-    struct mgl_shader *shaders[4];
+    struct mgl_shader *shaders[32];
     int nshaders;
     int linked, counted;
     int made[MGL_STAGES], shadows;

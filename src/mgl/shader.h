@@ -78,6 +78,7 @@ char *mgl_arb_translate(int stage, const char *source, size_t size, struct mgl_a
 int mgl_sl_compile_check(int stage, const char *source, char **log);
 int mgl_sl_link(const char *const sources[MGL_STAGES], const struct mgl_sl_binding *attributes, int nattributes,
                 const struct mgl_sl_binding *outputs, int noutputs, struct mgl_sl_program *out);
+char *mgl_sl_join(int stage, const char *const *sources, int count);
 void mgl_sl_free(struct mgl_sl_program *program);
 char *mgl_sl_broadcast(const char *msl, unsigned mask);
 

@@ -339,7 +339,7 @@ void mgl_glAttachShader(GLuint program, GLuint shader)
             mgl_error(ctx, GL_INVALID_OPERATION);
             return;
         }
-    if (p->nshaders == 4) return;
+    if (p->nshaders == (int)(sizeof(p->shaders) / sizeof(p->shaders[0]))) return;
     p->shaders[p->nshaders++] = s;
     ++s->attached;
 }
@@ -726,12 +726,15 @@ void mgl_glLinkProgram(GLuint program)
         mgl_error(ctx, GL_INVALID_OPERATION);
         return;
     }
-    const char *sources[MGL_STAGES] = {NULL, NULL};
+    const char *sources[MGL_STAGES] = {NULL, NULL}, *parts[MGL_STAGES][p->nshaders + 1];
+    char *joined[MGL_STAGES] = {NULL, NULL};
+    int nparts[MGL_STAGES] = {0, 0};
     for (int k = 0; k < p->nshaders; ++k) {
         struct mgl_shader *s = p->shaders[k];
-        if (s->type == GL_VERTEX_SHADER) sources[MGL_VERTEX] = s->source;
-        else if (s->type == GL_FRAGMENT_SHADER) sources[MGL_FRAGMENT] = s->source;
-        else {
+        int stage = s->type == GL_FRAGMENT_SHADER ? MGL_FRAGMENT : MGL_VERTEX;
+        if (s->type == GL_VERTEX_SHADER || s->type == GL_FRAGMENT_SHADER) {
+            if ((sources[stage] = s->source)) parts[stage][nparts[stage]++] = s->source;
+        } else {
             static int warned;
             if (!warned++) mgl_log("program %u has a stage other than vertex and fragment; not supported yet", program);
             clear_link(p);
@@ -740,12 +743,16 @@ void mgl_glLinkProgram(GLuint program)
             return;
         }
     }
+    for (int s = 0; s < MGL_STAGES; ++s)
+        if (nparts[s] == 1) sources[s] = parts[s][0];
+        else if (nparts[s]) sources[s] = joined[s] = mgl_sl_join(s, parts[s], nparts[s]);
     size_t bytes = (sources[MGL_VERTEX] ? strlen(sources[MGL_VERTEX]) : 0) + (sources[MGL_FRAGMENT] ? strlen(sources[MGL_FRAGMENT]) : 0);
     int work = mgl_work_begin("the translation of program %u, %zu bytes", program, bytes);
     int linked = mgl_program_link_sources(ctx, p, sources[MGL_VERTEX], sources[MGL_FRAGMENT]);
     mgl_work_end(work, p->counted ? MGL_WORK_RELINK : MGL_WORK_PROGRAM);
     p->counted = 1;
     if (!linked) mgl_refused(p->log, NULL, "program %u of %zu bytes did not link", program, bytes);
+    for (int s = 0; s < MGL_STAGES; ++s) free(joined[s]);
 }
 
 void mgl_program_release(struct mgl_ctx *ctx, struct mgl_program *p)

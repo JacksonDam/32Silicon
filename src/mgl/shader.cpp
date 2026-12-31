@@ -1,6 +1,7 @@
 #define GL_SILENCE_DEPRECATION
 #include "shader.h"
 #include "glsl_legacy.h"
+#include "shader_parts.h"
 
 #include <OpenGL/gl3.h>
 #include <glslang/Public/ResourceLimits.h>
@@ -1286,6 +1287,22 @@ void add_code(std::string &m, const char *t)
     m.append("\0", 1);
 }
 
+}
+
+extern "C" char *mgl_sl_join(int stage, const char *const *sources, int count)
+{
+    Using glslang_now;
+    std::vector<std::string> parts;
+    for (int k = 0; k < count; ++k) {
+        const char *strings[1] = {sources[k]};
+        std::string text;
+        glslang::TShader shader(language(stage));
+        glslang::TShader::ForbidIncluder includes;
+        shader.setStrings(strings, 1);
+        bool ok = shader.preprocess(GetDefaultResources(), 110, ENoProfile, false, false, EShMsgRelaxedErrors, &text, includes);
+        parts.push_back(ok ? text : sources[k]);
+    }
+    return copy(mgl_glsl::join_parts(parts));
 }
 
 extern "C" int mgl_sl_link(const char *const sources[MGL_STAGES], const struct mgl_sl_binding *attributes,
