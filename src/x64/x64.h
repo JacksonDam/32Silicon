@@ -46,11 +46,19 @@ extern const char x64_return[]; /* the address the program returns to when a cal
 /* call.c: the program has called or jumped to an address that is not its code. The return address is at [rsp]; on return
    it is popped, rip is there and the result is in place. */
 void x64_call_host(struct x64_cpu *c, uint64_t function);
+struct x64_signature;
+void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
 void x64_wanted(struct x64_cpu *c); /* between two instructions, everything written back to c; may change rip and registers */
+
+/* Functions that an Intel program needs in another form than the system's. x64_symbol gives the address of run, and
+   x64_call_host calls it: 0, the result is in place and the return address is popped as usual; 1, rip and rsp are set. */
+struct x64_replacement {
+    const char *name; /* names are always as a file's symbol table has them, with the underscore */
+    int (*run)(struct x64_cpu *c);
+};
 
 /* call.c: the system calls the program. What a function pointer's type says decides where the arguments are; without a
    description every register is passed on as it is. */
-struct x64_signature;
 const struct x64_signature *x64_signature_of(uint64_t host_function);
 const struct x64_signature *x64_signature_objc(const char *types); /* a method's type encoding */
 const struct x64_signature *x64_signature_method(const char *selector, const char *types); /* also for what types leave out */
@@ -61,9 +69,15 @@ uint64_t x64_call(uint64_t guest_function, int count, const uint64_t *arguments)
 /* load.c */
 int x64_main(int argc, char **argv, char **envp); /* argv[0] is the program */
 uint64_t x64_symbol(const char *name, int *weak); /* in the program and its libraries, then in the system */
+uint64_t x64_missing(const char *name); /* an address for a function that is not there: a call of it ends the program with its name */
 
 /* objc.m */
 int x64_objc_image(const void *header, intptr_t slide); /* registers the classes, categories and protocols of a loaded image */
-int x64_objc_send(struct x64_cpu *c, uint64_t function); /* 1: it was objc_msgSend or a relative, and it is done or rip is set */
+void x64_objc_load(const void *header); /* +load, right before the image's initialisers */
+extern const struct x64_replacement x64_objc_functions[]; /* ends with a name of NULL */
+uint64_t x64_objc_symbol(const char *name); /* asked first for _OBJC_IVAR_$_... */
+void x64_block_out(uint64_t block, const struct x64_signature *how); /* the system is about to get this block */
+const struct x64_signature *x64_block_signature(struct x64_cpu *c, uint64_t function); /* when function belongs to the block in rdi */
+int x64_guarded(struct x64_cpu *c, void (*call)(void *), void *context); /* 1: something was thrown, rip and rsp are set */
 
 #endif
