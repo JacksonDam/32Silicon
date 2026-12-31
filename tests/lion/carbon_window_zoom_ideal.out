@@ -1,0 +1,23 @@
+   150,120 size 300 x 200, before 150,120,450,320, standard 0
+no answer: [ideal size] [standard state] [standard state] = 0
+   the whole screen, before 150,120,450,320, standard 1
+again: [ideal size] [standard state] = 0
+   150,120 size 300 x 200, before 150,120,450,320, standard 0
+500 x 400: [ideal size] [standard state] [standard state] = 0
+   150,120 size 500 x 400, before 150,120,450,320, standard 1
+again: [ideal size] [standard state] = 0
+   150,120 size 300 x 200, before 150,120,450,320, standard 0
+100 x 50: [ideal size] [standard state] [standard state] = 0
+   150,120 size 100 x 50, before 150,120,450,320, standard 1
+moved: [ideal size] [standard state] = 0
+   150,120 size 300 x 200, before 150,120,450,320, standard 0
+again: [ideal size] [standard state] [standard state] = 0
+   150,120 size 100 x 50, before 150,120,450,320, standard 1
+16000 x 16000: [ideal size] [standard state] [standard state] = 0
+   the whole screen, before 150,120,250,170, standard 1
+again: [ideal size] [standard state] = 0
+   150,120 size 100 x 50, before 150,120,250,170, standard 0
+a place of the program: [ideal size] [standard state] [standard state] = 0
+   200,210 size 300 x 150, before 150,120,250,170, standard 1
+again: [ideal size] [standard state] = 0
+   150,120 size 100 x 50, before 150,120,250,170, standard 0

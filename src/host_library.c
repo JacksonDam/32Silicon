@@ -92,6 +92,8 @@ static void register_bridges(void)
     bridge_opencl_register();
     bridge_address_book_register();
     bridge_javascript_register();
+    bridge_xpc_register();
+    bridge_compression_register();
     bridge_java_register();
     bridge_draw_sprocket_register();
     bridge_vimage_register();

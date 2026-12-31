@@ -814,6 +814,20 @@ static CFStringRef decimal_separator(const void *locale)
     return value && CFGetTypeID(value) == CFStringGetTypeID() ? value : NULL;
 }
 
+/* From the 10.8 SDK on, a number formatted for a locale has its thousands separators, digits and sign too. */
+static int append_localized(CFMutableStringRef out, const void *locale, const char *spec, int is_double, long long whole, double real)
+{
+    if (!locale || CFGetTypeID(locale) != CFLocaleGetTypeID() || s32_sdk_release() < 8) return 0;
+    CFStringRef format = CFStringCreateWithCString(kCFAllocatorSystemDefault, spec, kCFStringEncodingASCII);
+    CFStringRef text = !format ? NULL : is_double ? CFStringCreateWithFormat(kCFAllocatorSystemDefault, locale, format, real)
+                                                  : CFStringCreateWithFormat(kCFAllocatorSystemDefault, locale, format, whole);
+    if (format) CFRelease(format);
+    if (!text) return 0;
+    CFStringAppend(out, text);
+    CFRelease(text);
+    return 1;
+}
+
 static void append_format(CFMutableStringRef out, CFStringRef format, uint32_t args, const void *locale, int foundation)
 {
     if (!format) return;
@@ -931,6 +945,7 @@ static void append_format(CFMutableStringRef out, CFStringRef format, uint32_t a
             if (s->length == L_HH) v = (signed char)v;
             if (s->length == L_H) v = (short)v;
             snprintf(spec + sn, sizeof(spec) - (size_t)sn, "lld");
+            if (append_localized(out, locale, spec, 0, v, 0)) break;
             snprintf(text, sizeof(text), spec, v);
             append_ascii(out, text);
             break;
@@ -942,6 +957,7 @@ static void append_format(CFMutableStringRef out, CFStringRef format, uint32_t a
             if (s->length == L_H) v &= 0xffff;
             char conv = s->conversion == 'O' ? 'o' : s->conversion == 'U' ? 'u' : (char)s->conversion;
             snprintf(spec + sn, sizeof(spec) - (size_t)sn, "ll%c", conv);
+            if (conv == 'u' && append_localized(out, locale, spec, 0, (long long)v, 0)) break;
             snprintf(text, sizeof(text), spec, v);
             append_ascii(out, text);
             break;
@@ -957,6 +973,7 @@ static void append_format(CFMutableStringRef out, CFStringRef format, uint32_t a
                 memcpy(&v, &bits, 8);
             }
             snprintf(spec + sn, sizeof(spec) - (size_t)sn, "%c", (char)s->conversion);
+            if (append_localized(out, locale, spec, 1, 0, v)) break;
             snprintf(text, sizeof(text), spec, v);
             char *point = separator ? strchr(text, '.') : NULL;
             if (point) *point = 0;
@@ -1135,6 +1152,14 @@ BRIDGE(b_CFCharacterSetIsCharacterMember)
     RBOOL(c, set && CFCharacterSetIsCharacterMember(set, (UniChar)A(c, 1)));
 }
 
+/* CoreFoundation's private question; its numbers are those of the predefined sets */
+BRIDGE(b_CFUniCharIsMemberOf)
+{
+    const uint32_t which = A(c, 1);
+    CFCharacterSetRef set = which >= 1 && which <= 15 ? CFCharacterSetGetPredefined((CFCharacterSetPredefinedSet)which) : NULL;
+    RBOOL(c, set && CFCharacterSetIsLongCharacterMember(set, A(c, 0)));
+}
+
 BRIDGE(b_CFCharacterSetIsLongCharacterMember)
 {
     CFCharacterSetRef set = CFA(c, 0);
@@ -1294,6 +1319,7 @@ static const struct bridge_def defs[] = {
     BFN("_CFCharacterSetCreateMutableCopy", b_CFCharacterSetCreateMutableCopy),
     BFN("_CFCharacterSetCreateInvertedSet", b_CFCharacterSetCreateInvertedSet),
     BFN("_CFCharacterSetIsCharacterMember", b_CFCharacterSetIsCharacterMember),
+    BFN("_CFUniCharIsMemberOf", b_CFUniCharIsMemberOf),
     BFN("_CFCharacterSetIsLongCharacterMember", b_CFCharacterSetIsLongCharacterMember),
     BFN("_CFCharacterSetIsSupersetOfSet", b_CFCharacterSetIsSupersetOfSet),
     BFN("_CFCharacterSetHasMemberInPlane", b_CFCharacterSetHasMemberInPlane),

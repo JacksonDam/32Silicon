@@ -1,0 +1,9 @@
+its path: dlopen nothing, NSAddImage nothing
+dladdr's name: dlopen nothing, NSAddImage nothing
+a relative path: dlopen nothing, NSAddImage nothing
+a link: dlopen nothing, NSAddImage nothing
+a copy that is not loaded: dlopen nothing, NSAddImage nothing
+no such file: dlopen nothing, NSAddImage nothing
+the path of an app's library: dlopen nothing, NSAddImage nothing
+its name: dlopen nothing, NSAddImage nothing
+its name without the file: dlopen nothing, NSAddImage nothing

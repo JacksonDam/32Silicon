@@ -78,15 +78,10 @@ static int mac_bytes(CFStringRef s, CFRange range, UInt8 lossy, uint8_t *out, si
     return converted == range.length;
 }
 
-void s32_mac_name(const char *path, uint8_t out[S32_MAC_NAME_MAX + 1])
+/* A name that is too long, or not of Mac Roman, ends with a number that finds it again. */
+static void short_name(const char *path, size_t most, uint32_t (*number)(const char *path), uint8_t *out)
 {
     out[0] = 0;
-    if (!strcmp(path, "/")) {
-        struct s32_volume v;
-        s32_volume_get(&v);
-        memcpy(out, v.mac_name, (size_t)v.mac_name[0] + 1);
-        return;
-    }
     CFStringRef s = CFStringCreateWithFileSystemRepresentation(NULL, s32_base_name(path));
     if (!s) return;
     CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, s);
@@ -95,14 +90,14 @@ void s32_mac_name(const char *path, uint8_t out[S32_MAC_NAME_MAX + 1])
     CFStringFindAndReplace(m, CFSTR(":"), CFSTR("/"), CFRangeMake(0, CFStringGetLength(m)), 0);
     CFIndex length = CFStringGetLength(m), used = 0;
     uint8_t bytes[S32_MAC_NAME_MAX + 1];
-    if (mac_bytes(m, CFRangeMake(0, length), 0, bytes, sizeof(bytes), &used) && used <= S32_MAC_NAME_MAX) {
+    if (mac_bytes(m, CFRangeMake(0, length), 0, bytes, sizeof(bytes), &used) && used <= (CFIndex)most) {
         out[0] = (uint8_t)used;
         memcpy(out + 1, bytes, (size_t)used);
         CFRelease(m);
         return;
     }
     char suffix[16];
-    snprintf(suffix, sizeof(suffix), "#%X", s32_node_id(path));
+    snprintf(suffix, sizeof(suffix), "#%X", number(path));
     CFRange dot = CFStringFind(m, CFSTR("."), kCFCompareBackwards);
     uint8_t extension[8];
     CFIndex extension_length = 0;
@@ -110,7 +105,7 @@ void s32_mac_name(const char *path, uint8_t out[S32_MAC_NAME_MAX + 1])
         !mac_bytes(m, CFRangeMake(dot.location, length - dot.location), 0, extension, sizeof(extension), &extension_length))
         extension_length = 0;
     CFIndex stem_end = extension_length ? dot.location : length;
-    size_t room = S32_MAC_NAME_MAX - strlen(suffix) - (size_t)extension_length;
+    size_t room = most - strlen(suffix) - (size_t)extension_length;
     uint8_t stem[S32_MAC_NAME_MAX];
     CFIndex stem_used = 0;
     mac_bytes(m, CFRangeMake(0, stem_end), '?', stem, room, &stem_used);
@@ -121,10 +116,22 @@ void s32_mac_name(const char *path, uint8_t out[S32_MAC_NAME_MAX + 1])
     CFRelease(m);
 }
 
-static int volume_matches(const uint8_t *name, size_t length)
+/* the same number each time the program runs, which may have kept the name */
+static uint32_t volume_name_number(const char *root) { return s32_path_hash(root) & 0xffff; }
+
+void s32_volume_name(const char *root, uint8_t out[S32_VOLUME_NAME_MAX + 1]) { short_name(root, S32_VOLUME_NAME_MAX, volume_name_number, out); }
+
+void s32_mac_name(const char *path, uint8_t out[S32_MAC_NAME_MAX + 1])
 {
     struct s32_volume v;
-    s32_volume_get(&v);
+    if (s32_is_volume_root(path) && s32_volume_get(s32_volume_of(path), &v)) memcpy(out, v.mac_name, (size_t)v.mac_name[0] + 1);
+    else short_name(path, S32_MAC_NAME_MAX, s32_node_id, out);
+}
+
+static int volume_matches(int16_t vref, const uint8_t *name, size_t length)
+{
+    struct s32_volume v;
+    if (!s32_volume_get(vref, &v)) return 0;
     CFStringRef a = CFStringCreateWithBytes(NULL, name, (CFIndex)length, kCFStringEncodingMacRoman, false);
     CFStringRef b = CFStringCreateWithBytes(NULL, v.mac_name + 1, v.mac_name[0], kCFStringEncodingMacRoman, false);
     int same = a && b && CFStringCompare(a, b, kCFCompareCaseInsensitive) == kCFCompareEqualTo;
@@ -136,16 +143,24 @@ static int volume_matches(const uint8_t *name, size_t length)
 static int volume_root(const uint8_t *name, size_t length, char *out, size_t size)
 {
     char host[PATH_MAX], path[PATH_MAX];
-    struct statfs fs;
-    if (volume_matches(name, length)) return strlcpy(out, "/", size) != 0;
-    if (!host_component(name, length, host, sizeof(host))) return 0;
-    snprintf(path, sizeof(path), "/Volumes/%s", host);
-    s32_canonical(path, out, size);
-    return statfs(out, &fs) == 0 && !strcmp(fs.f_mntonname, out);
+    if (volume_matches(S32_VOLUME_REFNUM, name, length)) return strlcpy(out, "/", size) != 0;
+    if (host_component(name, length, host, sizeof(host))) {
+        snprintf(path, sizeof(path), "%s%s", s32_volumes_folder(), host);
+        s32_canonical(path, out, size);
+        if (s32_is_volume_root(out)) return 1;
+    }
+    int16_t vref;
+    for (uint32_t k = 1; (vref = s32_other_volume(k, 1)); ++k) {
+        const char *root = volume_matches(vref, name, length) ? s32_volume_path(vref) : NULL;
+        if (root) return strlcpy(out, root, size) != 0;
+    }
+    return 0;
 }
 
 static int demangle(const char *directory, const uint8_t *mac, size_t length, char *out, size_t size)
 {
+    size_t n = strlen(directory);
+    if (!strncmp(s32_volumes_folder(), directory, n) && !strcmp(s32_volumes_folder() + n, "/")) return volume_root(mac, length, out, size);
     const uint8_t *hash = NULL;
     for (size_t k = 0; k < length; ++k) {
         if (mac[k] == '#') hash = mac + k;
@@ -199,9 +214,25 @@ static void default_dir(char *out, size_t size)
     pthread_mutex_unlock(&default_lock);
 }
 
+int16_t s32_default_volume(void)
+{
+    char path[PATH_MAX];
+    default_dir(path, sizeof(path));
+    return s32_volume_of(path);
+}
+
 enum { KIND_MISSING, KIND_FILE, KIND_DIR };
 
 static int volume_or_drive(int16_t vref) { return vref > 0 || s32_volume_ok(vref); }
+
+static int16_t volume_number(int16_t vref)
+{
+    if (vref > 0) {
+        vref = (int16_t)(S32_VOLUME_REFNUM + 1 - vref);
+        if (vref > 0 || !s32_volume_ok(vref)) vref = S32_VOLUME_REFNUM;
+    }
+    return vref ? vref : s32_default_volume();
+}
 
 int16_t s32_resolve(int16_t vref, int32_t dir, const uint8_t *name, char *out, size_t size)
 {
@@ -221,8 +252,10 @@ int16_t s32_resolve(int16_t vref, int32_t dir, const uint8_t *name, char *out, s
         return dirNFErr;
     } else if (dir == 0) {
         default_dir(current, sizeof(current));
+        const char *root = vref < 0 && s32_volume_of(current) != vref ? s32_volume_path(vref) : NULL;
+        if (root) strlcpy(current, root, sizeof(current));
     } else {
-        const char *p = s32_node_path((uint32_t)dir);
+        const char *p = dir == S32_ROOT_ID ? s32_volume_path(volume_number(vref)) : s32_node_path((uint32_t)dir);
         struct stat st;
         if (!p || stat(p, &st) != 0) return fnfErr;
         if (!S_ISDIR(st.st_mode)) return dirNFErr;
@@ -232,7 +265,7 @@ int16_t s32_resolve(int16_t vref, int32_t dir, const uint8_t *name, char *out, s
     size_t i = length && text[0] == ':' ? 1 : 0;
     while (i < length) {
         if (text[i] == ':') {
-            if (kind != KIND_DIR || !strcmp(current, "/")) return dirNFErr;
+            if (kind != KIND_DIR || s32_is_volume_root(current)) return dirNFErr;
             char parent[PATH_MAX];
             s32_parent_path(current, parent, sizeof(parent));
             strlcpy(current, parent, sizeof(current));
@@ -282,8 +315,8 @@ int s32_spec_store(uint32_t spec, const char *path)
     if (!spec || !path[0]) return 0;
     uint8_t name[S32_MAC_NAME_MAX + 1];
     s32_mac_name(path, name);
-    gw16(spec, (uint16_t)S32_VOLUME_REFNUM);
-    gw32(spec + 2, s32_parent_node(path));
+    gw16(spec, (uint16_t)s32_volume_of(path));
+    gw32(spec + 2, s32_parent_dir_id(path));
     memset(g2h(spec + 6), 0, 64);
     memcpy(g2h(spec + 6), name, (size_t)name[0] + 1);
     return 1;
@@ -557,23 +590,33 @@ BRIDGE(b_HGetVol)
 {
     char path[PATH_MAX];
     default_dir(path, sizeof(path));
-    if (A(c, 0)) store_mac_name(A(c, 0), "/");
-    if (A(c, 1)) gw16(A(c, 1), (uint16_t)S32_VOLUME_REFNUM);
-    if (A(c, 2)) gw32(A(c, 2), s32_node_id(path));
+    int16_t vref = s32_volume_of(path);
+    const char *root = s32_volume_path(vref);
+    if (A(c, 0)) store_mac_name(A(c, 0), root ? root : "/");
+    if (A(c, 1)) gw16(A(c, 1), (uint16_t)vref);
+    if (A(c, 2)) gw32(A(c, 2), s32_dir_id(path));
     R32(c, noErr);
 }
 
 BRIDGE(b_GetVol)
 {
-    if (A(c, 0)) store_mac_name(A(c, 0), "/");
-    if (A(c, 1)) gw16(A(c, 1), (uint16_t)S32_VOLUME_REFNUM);
+    char path[PATH_MAX];
+    default_dir(path, sizeof(path));
+    int16_t vref = s32_volume_of(path);
+    const char *root = s32_volume_path(vref);
+    if (A(c, 0)) store_mac_name(A(c, 0), root ? root : "/");
+    if (A(c, 1)) gw16(A(c, 1), (uint16_t)vref);
     R32(c, noErr);
 }
 
-BRIDGE(b_HSetVol)
+static int16_t set_default_directory(int16_t vref, int32_t dir, uint32_t name)
 {
-    char path[PATH_MAX];
-    int16_t err = s32_resolve_guest((int16_t)A(c, 1), (int32_t)A(c, 2), A(c, 0), path, sizeof(path));
+    char path[PATH_MAX], root[PATH_MAX];
+    uint8_t text[256];
+    s32_pascal_from_guest(name, text);
+    int16_t err = s32_resolve(vref, dir, text, path, sizeof(path));
+    if (err == fnfErr && text[0] && !memchr(text + 1, ':', text[0]) && volume_root(text + 1, text[0], root, sizeof(root)))
+        err = s32_resolve(s32_volume_of(root), dir, NULL, path, sizeof(path)); /* the name that HGetVol gave */
     struct stat st;
     if (!err && (stat(path, &st) != 0 || !S_ISDIR(st.st_mode))) err = dirNFErr;
     if (!err) {
@@ -581,8 +624,10 @@ BRIDGE(b_HSetVol)
         strlcpy(default_directory, path, sizeof(default_directory));
         pthread_mutex_unlock(&default_lock);
     }
-    R32(c, (uint32_t)(int32_t)err);
+    return err;
 }
+
+BRIDGE(b_HSetVol) { R32(c, (uint32_t)(int32_t)set_default_directory((int16_t)A(c, 1), (int32_t)A(c, 2), A(c, 0))); }
 
 BRIDGE(b_FindFolder)
 {
@@ -590,8 +635,8 @@ BRIDGE(b_FindFolder)
     int err = s32_folder_path((int16_t)A(c, 0), A(c, 1), (uint8_t)A(c, 2) != 0, path, sizeof(path));
     if (!err) {
         s32_canonical(path, clean, sizeof(clean));
-        if (A(c, 3)) gw16(A(c, 3), (uint16_t)S32_VOLUME_REFNUM);
-        if (A(c, 4)) gw32(A(c, 4), s32_node_id(clean));
+        if (A(c, 3)) gw16(A(c, 3), (uint16_t)s32_volume_of(clean));
+        if (A(c, 4)) gw32(A(c, 4), s32_dir_id(clean));
     }
     R32(c, (uint32_t)err);
 }
@@ -636,12 +681,13 @@ static void fill_cat_info(uint32_t pb, const char *path, const struct stat *st)
     uint8_t finder[32];
     s32_finder_info_read(path, finder);
     int directory = S_ISDIR(st->st_mode);
+    int16_t vref = volume_number((int16_t)gr16(pb + 22));
     memset(g2h(pb + 52), 0, directory ? 52 : 56);
     gw16(pb + 24, 0);
     gw8(pb + 30, file_attributes(path, st));
     gw8(pb + 31, 0);
     s32_swap_fields(g2h(pb + 32), finder, directory ? DINFO : FINFO);
-    gw32(pb + 48, s32_node_id(path));
+    gw32(pb + 48, directory ? s32_dir_id_on(vref, path) : s32_node_id(path));
     if (directory) {
         uint32_t valence = s32_count_entries(path);
         gw16(pb + 52, (uint16_t)(valence > 0xffff ? 0xffff : valence));
@@ -652,7 +698,7 @@ static void fill_cat_info(uint32_t pb, const char *path, const struct stat *st)
     }
     gw32(pb + 80, 0);
     s32_swap_fields(g2h(pb + 84), finder + 16, directory ? DXINFO : FXINFO);
-    gw32(pb + 100, s32_parent_node(path));
+    gw32(pb + 100, s32_parent_dir_id_on(vref, path));
     if (!directory) gw32(pb + 104, 0);
 }
 
@@ -830,25 +876,27 @@ static int16_t pb_get_vinfo(uint32_t pb, int extended)
     int16_t index = (int16_t)gr16(pb + 28), vref = (int16_t)gr16(pb + 22);
     uint32_t name = gr32(pb + 18);
     if (index > 0) {
-        if (index != 1) return nsvErr;
+        vref = s32_volume_at((uint32_t)index);
     } else if (index < 0 && name && gr8(name)) {
         uint8_t text[256];
+        char root[PATH_MAX];
         s32_pascal_from_guest(name, text);
         const uint8_t *colon = memchr(text + 1, ':', text[0]);
-        if (!volume_matches(text + 1, colon ? (size_t)(colon - text - 1) : text[0])) return nsvErr;
-    } else if (!volume_or_drive(vref)) {
-        return nsvErr;
+        if (!volume_root(text + 1, colon ? (size_t)(colon - text - 1) : text[0], root, sizeof(root))) return nsvErr;
+        vref = s32_volume_of(root);
+    } else {
+        vref = volume_number(vref);
     }
     struct s32_volume v;
-    s32_volume_get(&v);
+    if (!vref || !s32_volume_get(vref, &v)) return nsvErr;
     store_pascal(name, v.mac_name);
-    gw16(pb + 22, (uint16_t)S32_VOLUME_REFNUM);
+    gw16(pb + 22, (uint16_t)vref);
     if (!extended) gw32(pb + 24, 0);
     gw32(pb + 30, s32_mac_seconds(v.created));
     gw32(pb + 34, s32_mac_seconds(v.modified));
-    gw16(pb + 38, 0);
+    gw16(pb + 38, v.locked ? 0x8000 : 0);
     uint32_t root_files = 0;
-    DIR *d = opendir("/");
+    DIR *d = vref == S32_VOLUME_REFNUM ? opendir("/") : NULL; /* macOS may ask the user before it lists another disk */
     struct dirent *e;
     while (d && (e = readdir(d))) {
         if (e->d_type != DT_DIR) ++root_files;
@@ -866,7 +914,7 @@ static int16_t pb_get_vinfo(uint32_t pb, int extended)
     gw16(pb + 56, 0);
     gw32(pb + 58, 0);
     gw16(pb + 62, free_blocks);
-    gw16(pb + 64, 0x482B);
+    gw16(pb + 64, v.hfs ? 0x482B : 0);
     gw16(pb + 66, 0);
     gw16(pb + 68, 0);
     gw16(pb + 70, 0);
@@ -913,16 +961,17 @@ static int16_t pb_get_fcb_info(uint32_t pb)
     if (fstat(f.fd, &st) != 0) return fnOpnErr;
     if (path) store_mac_name(gr32(pb + 18), path);
     int locked = path && stat(path, &on_disk) == 0 && s32_is_locked(&on_disk);
-    gw16(pb + 22, (uint16_t)S32_VOLUME_REFNUM);
+    int16_t vref = path ? s32_volume_of(path) : S32_VOLUME_REFNUM;
+    gw16(pb + 22, (uint16_t)vref);
     gw32(pb + 32, f.node);
     gw16(pb + 36, (uint16_t)((f.writable ? 0x0100 : 0) | (f.resource ? 0x0200 : 0) | (locked ? 0x2000 : 0)));
     gw16(pb + 38, 0);
     gw32(pb + 40, pin32((uint64_t)st.st_size));
     gw32(pb + 44, pin32(((uint64_t)st.st_size + 4095) & ~(uint64_t)4095));
     gw32(pb + 48, pin32((uint64_t)lseek(f.fd, 0, SEEK_CUR)));
-    gw16(pb + 52, (uint16_t)S32_VOLUME_REFNUM);
+    gw16(pb + 52, (uint16_t)vref);
     gw32(pb + 54, 0);
-    gw32(pb + 58, path ? s32_parent_node(path) : 0);
+    gw32(pb + 58, path ? s32_parent_dir_id(path) : 0);
     return noErr;
 }
 
@@ -1172,17 +1221,18 @@ PB_PAIR(PBAllocate, pb_allocate)
 
 void s32_fill_cat_info(uint32_t pb, const char *path, const struct stat *st) { fill_cat_info(pb, path, st); }
 
-static int volume_named_ok(uint32_t name, int16_t vref)
+static int16_t volume_named(uint32_t name, int16_t vref)
 {
     if (name && gr8(name)) {
         uint8_t text[256];
         s32_pascal_from_guest(name, text);
         const uint8_t *colon = memchr(text + 1, ':', text[0]);
         size_t n = colon ? (size_t)(colon - text - 1) : text[0];
-        if (n && volume_matches(text + 1, n)) return 1;
+        char root[PATH_MAX];
+        if (n && volume_root(text + 1, n, root, sizeof(root))) return s32_volume_of(root);
         if (n && colon) return 0;
     }
-    return volume_or_drive(vref);
+    return volume_or_drive(vref) ? volume_number(vref) : 0;
 }
 
 BRIDGE(b_GetVRefNum)
@@ -1192,75 +1242,77 @@ BRIDGE(b_GetVRefNum)
         R32(c, (uint32_t)fnOpnErr);
         return;
     }
-    if (A(c, 1)) gw16(A(c, 1), (uint16_t)S32_VOLUME_REFNUM);
+    const char *path = s32_node_path(f.node);
+    if (A(c, 1)) gw16(A(c, 1), (uint16_t)(path ? s32_volume_of(path) : S32_VOLUME_REFNUM));
     R32(c, noErr);
 }
 
 static int16_t flush_volume(uint32_t name, int16_t vref)
 {
-    if (!volume_named_ok(name, vref)) return nsvErr;
+    if (!volume_named(name, vref)) return nsvErr;
     sync();
     return noErr;
 }
 
 BRIDGE(b_FlushVol) { R32(c, (uint32_t)(int32_t)flush_volume(A(c, 0), (int16_t)A(c, 1))); }
-BRIDGE(b_UnmountVol) { R32(c, (uint32_t)(int32_t)(volume_named_ok(A(c, 0), (int16_t)A(c, 1)) ? fBsyErr : nsvErr)); }
+BRIDGE(b_UnmountVol) { R32(c, (uint32_t)(int32_t)(volume_named(A(c, 0), (int16_t)A(c, 1)) ? fBsyErr : nsvErr)); }
 
 static int16_t pb_flush_vol(uint32_t pb) { return flush_volume(gr32(pb + 18), (int16_t)gr16(pb + 22)); }
-static int16_t pb_unmount_vol(uint32_t pb) { return volume_named_ok(gr32(pb + 18), (int16_t)gr16(pb + 22)) ? fBsyErr : nsvErr; }
+static int16_t pb_unmount_vol(uint32_t pb) { return volume_named(gr32(pb + 18), (int16_t)gr16(pb + 22)) ? fBsyErr : nsvErr; }
 
 static int16_t pb_hget_vol(uint32_t pb)
 {
     char path[PATH_MAX];
     default_dir(path, sizeof(path));
-    store_mac_name(gr32(pb + 18), "/");
-    gw16(pb + 22, (uint16_t)S32_VOLUME_REFNUM);
+    int16_t vref = s32_volume_of(path);
+    const char *root = s32_volume_path(vref);
+    store_mac_name(gr32(pb + 18), root ? root : "/");
+    gw16(pb + 22, (uint16_t)vref);
     gw32(pb + 28, 0);
-    gw16(pb + 32, (uint16_t)S32_VOLUME_REFNUM);
-    gw32(pb + 48, s32_node_id(path));
+    gw16(pb + 32, (uint16_t)vref);
+    gw32(pb + 48, s32_dir_id(path));
     return noErr;
-}
-
-static int16_t set_default_directory(int16_t vref, int32_t dir, uint32_t name)
-{
-    char path[PATH_MAX];
-    int16_t err = s32_resolve_guest(vref, dir, name, path, sizeof(path));
-    struct stat st;
-    if (!err && (stat(path, &st) != 0 || !S_ISDIR(st.st_mode))) err = dirNFErr;
-    if (!err) {
-        pthread_mutex_lock(&default_lock);
-        strlcpy(default_directory, path, sizeof(default_directory));
-        pthread_mutex_unlock(&default_lock);
-    }
-    return err;
 }
 
 static int16_t pb_hset_vol(uint32_t pb) { return set_default_directory((int16_t)gr16(pb + 22), (int32_t)gr32(pb + 48), gr32(pb + 18)); }
 
-static uint32_t device_name;
-static pthread_once_t device_once = PTHREAD_ONCE_INIT;
-
-static void device_name_init(void)
+static uint32_t device_name(const char *root)
 {
+    static struct device {
+        uint32_t name;
+        struct device *next;
+    } *devices;
+    static pthread_mutex_t devices_lock = PTHREAD_MUTEX_INITIALIZER;
     struct statfs fs;
     const char *name = "";
-    if (statfs("/", &fs) == 0) {
+    if (statfs(root, &fs) == 0) {
         name = fs.f_mntfromname;
         if (!strncmp(name, "/dev/", 5)) name += 5;
     }
-    device_name = bridge_data_alloc((uint32_t)strlen(name) + 1);
-    memcpy(g2h(device_name), name, strlen(name) + 1);
+    pthread_mutex_lock(&devices_lock);
+    struct device *d = devices;
+    while (d && strcmp(g2h(d->name), name)) d = d->next;
+    if (!d) {
+        d = calloc(1, sizeof(*d));
+        d->name = bridge_data_alloc((uint32_t)strlen(name) + 1);
+        memcpy(g2h(d->name), name, strlen(name) + 1);
+        d->next = devices;
+        devices = d;
+    }
+    pthread_mutex_unlock(&devices_lock);
+    return d->name;
 }
 
 static int16_t pb_get_vol_parms(uint32_t pb)
 {
-    if (!volume_named_ok(gr32(pb + 18), (int16_t)gr16(pb + 22))) return nsvErr;
+    int16_t vref = volume_named(gr32(pb + 18), (int16_t)gr16(pb + 22));
+    const char *root = vref ? s32_volume_path(vref) : NULL;
+    if (!root) return nsvErr;
     uint32_t buffer = gr32(pb + 32);
     int32_t want = (int32_t)gr32(pb + 36);
     if (!buffer) return paramErr;
-    pthread_once(&device_once, device_name_init);
-    uint32_t extended = 0x10ac243eu;
-    if (pathconf("/", _PC_CASE_SENSITIVE) == 1) extended |= 1u << 22;
+    uint32_t extended = 0x10ac243eu, device = device_name(root);
+    if (pathconf(root, _PC_CASE_SENSITIVE) == 1) extended |= 1u << 22;
     uint8_t parms[32];
     memset(parms, 0, sizeof(parms));
     uint16_t version = 5;
@@ -1268,7 +1320,7 @@ static int16_t pb_get_vol_parms(uint32_t pb)
     memcpy(parms, &version, 2);
     memcpy(parms + 2, &attributes, 4);
     memcpy(parms + 20, &extended, 4);
-    memcpy(parms + 24, &device_name, 4);
+    memcpy(parms + 24, &device, 4);
     memcpy(parms + 28, &max_name, 4);
     uint32_t count = want < 0 ? 0 : want > 32 ? 32 : (uint32_t)want;
     memcpy(g2h(buffer), parms, count);
@@ -1276,7 +1328,7 @@ static int16_t pb_get_vol_parms(uint32_t pb)
     return noErr;
 }
 
-static int16_t pb_set_vinfo(uint32_t pb) { return volume_named_ok(gr32(pb + 18), (int16_t)gr16(pb + 22)) ? afpAccessDenied : nsvErr; }
+static int16_t pb_set_vinfo(uint32_t pb) { return volume_named(gr32(pb + 18), (int16_t)gr16(pb + 22)) ? afpAccessDenied : nsvErr; }
 
 BRIDGE(b_AllocContig) { R32(c, (uint32_t)(int32_t)s32_allocate((int16_t)A(c, 0), A(c, 1))); }
 
@@ -1318,14 +1370,15 @@ static int16_t pb_delete_file_id_ref(uint32_t pb)
 
 static int16_t pb_resolve_file_id_ref(uint32_t pb)
 {
-    if (!s32_volume_ok((int16_t)gr16(pb + 22))) return nsvErr;
+    int16_t vref = (int16_t)gr16(pb + 22);
+    if (!s32_volume_ok(vref)) return nsvErr;
     const char *found = s32_node_path(gr32(pb + 54));
     if (!found) return fidNotFound;
     char path[PATH_MAX];
     strlcpy(path, found, sizeof(path));
     struct stat st;
     if (stat(path, &st) != 0 && s32_lstat(path, &st) != 0) return fidNotFound;
-    gw32(pb + 48, s32_parent_node(path));
+    gw32(pb + 48, s32_parent_dir_id_on(volume_number(vref), path));
     store_mac_name(gr32(pb + 18), path);
     return noErr;
 }
@@ -1484,13 +1537,20 @@ static pthread_mutex_t desktop_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct appl_entry *appls;
 static struct icon_entry *icons;
 
-static int16_t desktop_ref(uint32_t pb) { return (int16_t)gr16(pb + 24) == DESKTOP_REFNUM ? noErr : rfNumErr; }
+/* Every volume has its database. */
+static int16_t desktop_volume(uint32_t pb)
+{
+    int16_t refnum = (int16_t)gr16(pb + 24), vref = (int16_t)(S32_VOLUME_REFNUM + DESKTOP_REFNUM - refnum);
+    return refnum >= DESKTOP_REFNUM && s32_volume_ok(vref) ? vref : 0;
+}
+
+static int16_t desktop_ref(uint32_t pb) { return desktop_volume(pb) ? noErr : rfNumErr; }
 
 static int16_t desktop_item(uint32_t pb, char *path, size_t size)
 {
-    int16_t err = desktop_ref(pb);
-    if (err) return err;
-    err = s32_resolve_guest(S32_VOLUME_REFNUM, (int32_t)gr32(pb + 48), gr32(pb + 18), path, size);
+    int16_t volume = desktop_volume(pb);
+    if (!volume) return rfNumErr;
+    int16_t err = s32_resolve_guest(volume, (int32_t)gr32(pb + 48), gr32(pb + 18), path, size);
     struct stat st;
     if (!err && s32_lstat(path, &st) != 0) err = fnfErr;
     return err;
@@ -1498,9 +1558,9 @@ static int16_t desktop_item(uint32_t pb, char *path, size_t size)
 
 static int16_t pb_dt_get_path(uint32_t pb)
 {
-    int ok = volume_named_ok(gr32(pb + 18), (int16_t)gr16(pb + 22));
-    gw16(pb + 24, ok ? DESKTOP_REFNUM : 0);
-    return ok ? noErr : nsvErr;
+    int16_t vref = volume_named(gr32(pb + 18), (int16_t)gr16(pb + 22));
+    gw16(pb + 24, vref ? (uint16_t)(S32_VOLUME_REFNUM + DESKTOP_REFNUM - vref) : 0);
+    return vref ? noErr : nsvErr;
 }
 
 static int16_t pb_dt_open_inform(uint32_t pb)
@@ -1617,8 +1677,8 @@ static int launch_services_application(uint32_t creator, char *out, size_t size)
 
 static int16_t pb_dt_get_appl(uint32_t pb)
 {
-    int16_t err = desktop_ref(pb);
-    if (err) return err;
+    int16_t volume = desktop_volume(pb);
+    if (!volume) return rfNumErr;
     uint32_t creator = gr32(pb + 52);
     int16_t index = (int16_t)gr16(pb + 26);
     char path[PATH_MAX] = "";
@@ -1639,7 +1699,7 @@ static int16_t pb_dt_get_appl(uint32_t pb)
     struct stat st;
     if (!path[0] || stat(path, &st) != 0) return afpItemNotFound;
     store_mac_name(gr32(pb + 18), path);
-    gw32(pb + 100, s32_parent_node(path));
+    gw32(pb + 100, s32_parent_dir_id_on(volume, path));
     gw32(pb + 28, s32_mac_seconds(st.st_birthtimespec.tv_sec));
     return noErr;
 }
@@ -1779,21 +1839,21 @@ static int16_t pb_dt_reset(uint32_t pb)
 
 static int16_t pb_dt_delete(uint32_t pb)
 {
-    if (!volume_named_ok(gr32(pb + 18), (int16_t)gr16(pb + 22))) return nsvErr;
+    if (!volume_named(gr32(pb + 18), (int16_t)gr16(pb + 22))) return nsvErr;
     desktop_clear();
     return noErr;
 }
 
 static int16_t pb_dt_get_info(uint32_t pb)
 {
-    int16_t err = desktop_ref(pb);
-    if (err) return err;
+    int16_t volume = desktop_volume(pb);
+    if (!volume) return rfNumErr;
     uint32_t count = 0;
     pthread_mutex_lock(&desktop_lock);
     for (struct appl_entry *e = appls; e; e = e->next) ++count;
     for (struct icon_entry *e = icons; e; e = e->next) ++count;
     pthread_mutex_unlock(&desktop_lock);
-    gw16(pb + 22, (uint16_t)S32_VOLUME_REFNUM);
+    gw16(pb + 22, (uint16_t)volume);
     gw32(pb + 48, S32_ROOT_ID);
     gw16(pb + 26, (uint16_t)(count > 0x7fff ? 0x7fff : count));
     gw32(pb + 64, 0);

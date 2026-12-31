@@ -1589,7 +1589,7 @@ static const struct bridge_def defs[] = {
     D(fts_children), BFN("_fts_children$INODE64", b_fts_children), D(fts_set), BFN("_fts_set$INODE64", b_fts_set),
     D(fts_close), BFN("_fts_close$INODE64", b_fts_close),
     D(CCCryptorGetOutputLength),
-    D(regcomp), D(regexec), D(regncomp), D(regwcomp), D(regwncomp), D(regnexec), D(regwexec), D(regwnexec), D(regerror), D(regfree),
+    D(regcomp), D(regexec), D(regncomp), D(regwcomp), D(regwncomp), D(regnexec), D(regwexec), D(regwnexec), BFN("_regwnexec_l", b_regwnexec), D(regerror), D(regfree),
     D(backtrace), D(backtrace_symbols), D(backtrace_symbols_fd),
     D(vis), D(strvis), D(strvisx), D(unvis), D(strunvis), D(strunvisx), D(wordexp), D(wordfree), D(strfmon),
     D(catopen), D(catgets), D(catclose),

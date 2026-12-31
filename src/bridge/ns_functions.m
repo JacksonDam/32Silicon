@@ -92,6 +92,9 @@ BRIDGE(b_NSAccessibilityActionDescription)
     R32(c, action ? objc_to_guest(NSAccessibilityActionDescription(action)) : 0);
 }
 
+/* private; ids are given out by NSAccessibility for elements that ask for one */
+BRIDGE(b_NSAccessibilityUnregisterUniqueIdForUIElement) { (void)c; }
+
 BRIDGE(b_NSAccessibilityUnignoredAncestor)
 {
     id element = objc_from_guest(A(c, 0));
@@ -123,7 +126,26 @@ BRIDGE(b_NSAccessibilityPostNotification)
     if (element && name) NSAccessibilityPostNotification(element, name);
 }
 
+BRIDGE(b_NSDictionaryOfVariableBindings)
+{
+    NSMutableDictionary *found = [NSMutableDictionary dictionary];
+    uint32_t at = c->sp + 8;
+    for (NSString *name in [guest_ns_string(A(c, 0)) componentsSeparatedByString:@","]) {
+        id value = objc_from_guest(at == c->sp + 8 ? A(c, 1) : gr32(at));
+        at += 4;
+        name = [name stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (!value) {
+            NSString *why = [NSString stringWithFormat:@"'%@' is nil. NSDictionaryOfVariableBindings takes no nil values.", name];
+            objc_throw_to_guest(c, [NSException exceptionWithName:NSInternalInconsistencyException reason:why userInfo:nil]);
+            return;
+        }
+        [found setObject:value forKey:name];
+    }
+    R32(c, objc_to_guest(found));
+}
+
 static const struct bridge_def defs[] = {
+    BFN("__NSDictionaryOfVariableBindings", b_NSDictionaryOfVariableBindings),
     BFN("_NSHFSTypeCodeFromFileType", b_NSHFSTypeCodeFromFileType),
     BFN("_NSFileTypeForHFSTypeCode", b_NSFileTypeForHFSTypeCode),
     BFN("_NSHFSTypeOfFile", b_NSHFSTypeOfFile),
@@ -137,6 +159,7 @@ static const struct bridge_def defs[] = {
     BFN("_NSAccessibilityRoleDescriptionForUIElement", b_NSAccessibilityRoleDescriptionForUIElement),
     BFN("_NSAccessibilityActionDescription", b_NSAccessibilityActionDescription),
     BFN("_NSAccessibilityUnignoredAncestor", b_NSAccessibilityUnignoredAncestor),
+    BFN("_NSAccessibilityUnregisterUniqueIdForUIElement", b_NSAccessibilityUnregisterUniqueIdForUIElement),
     BFN("_NSAccessibilityUnignoredDescendant", b_NSAccessibilityUnignoredDescendant),
     BFN("_NSAccessibilityUnignoredChildren", b_NSAccessibilityUnignoredChildren),
     BFN("_NSAccessibilityUnignoredChildrenForOnlyChild", b_NSAccessibilityUnignoredChildrenForOnlyChild),

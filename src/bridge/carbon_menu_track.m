@@ -1532,8 +1532,12 @@ static void window_menu_items(struct menu *m)
 {
     int start = item_with_command(m, 1, kHICommandWindowListSeparator);
     if (!start) start = window_list_end(m, kHICommandWindowListSeparator, m->nitems);
-    int end = window_list_end(m, kHICommandWindowListTerminator, start), next = start + 1;
-    for (struct cwindow *w = carbon_windows(); w; w = w->next) {
+    int end = window_list_end(m, kHICommandWindowListTerminator, start), next = start + 1, count = 0;
+    for (struct cwindow *w = carbon_windows(); w; w = w->next) ++count;
+    struct cwindow **made = calloc((size_t)count + 1, sizeof(*made));
+    for (struct cwindow *w = carbon_windows(); w; w = w->next) made[--count] = w;
+    for (int k = 0; made[k]; ++k) {
+        struct cwindow *w = made[k];
         if (w->disposed || !w->visible || !(w->attributes & kWindowInWindowMenuAttribute)) continue;
         CFStringRef title = w->alternate_title ? w->alternate_title : w->title ? w->title : CFSTR("");
         int at = next;
@@ -1550,6 +1554,7 @@ static void window_menu_items(struct menu *m)
         menu_item(m, (uint32_t)next)->mark = w->ref == carbon_active_window() ? 0x12 : 0;
         ++next;
     }
+    free(made);
     while (end > next) menu_delete_item(m, --end);
     struct mitem *separator = menu_item(m, (uint32_t)start);
     uint32_t hidden = next == start + 1 ? kMenuItemAttrHidden : 0;
@@ -1587,12 +1592,26 @@ BRIDGE(b_CreateStandardWindowMenu)
     struct menu *m = menu_new(0, 0);
     menu_set_title(m, CFSTR("Window"));
     m->window_menu = 1;
-    menu_set_key(menu_item(m, (uint32_t)menu_append(m, CFSTR("Minimize"), 0, kHICommandMinimizeWindow)), 'M');
-    menu_append(m, CFSTR("Zoom"), 0, kHICommandZoomWindow);
-    menu_append(m, CFSTR("-"), kMenuItemAttrSeparator, 0);
-    menu_append(m, CFSTR("Bring All to Front"), 0, kHICommandArrangeInFront);
-    if (A(c, 0) & kWindowMenuIncludeRotate)
-        menu_set_key(menu_item(m, (uint32_t)menu_append(m, CFSTR("Cycle Through Windows"), 0, kHICommandRotateWindowsForward)), '`');
+    int rotate = (A(c, 0) & kWindowMenuIncludeRotate) != 0;
+    const struct {
+        CFStringRef text;
+        uint32_t attributes, command;
+        char key;
+        uint8_t modifiers;
+    } items[] = {{CFSTR("Minimize"), kMenuItemAttrDynamic, kHICommandMinimizeWindow, 'M', 0},
+                 {CFSTR("Minimize All"), kMenuItemAttrDynamic, kHICommandMinimizeAll, 'M', kMenuOptionModifier},
+                 {CFSTR("Zoom"), 0, kHICommandZoomWindow, 0, 0},
+                 {CFSTR("Cycle Through Windows"), rotate ? 0 : kMenuItemAttrHidden, kHICommandRotateWindowsForward, rotate ? '`' : 0, 0},
+                 {CFSTR("Cycle Backward"), kMenuItemAttrHidden | (rotate ? kMenuItemAttrIncludeInCmdKeyMatching : 0), kHICommandRotateWindowsBackward,
+                  rotate ? '`' : 0, rotate ? kMenuShiftModifier : 0},
+                 {CFSTR("-"), kMenuItemAttrSeparator, 0, 0, 0},
+                 {CFSTR("Bring All to Front"), kMenuItemAttrDynamic, kHICommandBringAllToFront, 0, 0},
+                 {CFSTR("Arrange in Front"), kMenuItemAttrDynamic, kHICommandArrangeInFront, 0, kMenuOptionModifier}};
+    for (size_t k = 0; k < sizeof(items) / sizeof(items[0]); ++k) {
+        struct mitem *it = menu_item(m, (uint32_t)menu_append(m, items[k].text, items[k].attributes, items[k].command));
+        if (items[k].key) menu_set_key(it, (uint16_t)items[k].key);
+        it->modifiers = items[k].modifiers;
+    }
     window_menu_items(m);
     gw32(A(c, 1), m->ref);
     R32(c, noErr);

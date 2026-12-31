@@ -1,0 +1,7 @@
+a write over 16 bytes: 0 0
+a read of a closed page: 1 1
+a division by zero: 8 8
+an illegal instruction: 4 4
+a breakpoint: 5 5
+a signal: 0 0
+open again: 1

@@ -45,6 +45,8 @@ static inline void level_begin(struct level *l, struct icore *t)
     l->saved.ras_top = t->ras_top;
     l->saved.sp = t->owner->sp;
     l->saved.depth = t->owner->depth;
+    l->saved.held = t->owner->sig_held;
+    t->owner->sig_held = 0;
     l->saved.cur = t->cur;
     l->saved.jit_frame = t->jit_frame;
     l->saved.gen = t->gen;
@@ -59,6 +61,7 @@ static inline void level_end(struct level *l)
     t->ras_top = l->saved.ras_top;
     t->owner->sp = l->saved.sp;
     t->owner->depth = l->saved.depth;
+    t->owner->sig_held = l->saved.held;
     t->cur = t->gen == l->saved.gen ? l->saved.cur : NULL;
     t->jit_frame = l->saved.jit_frame;
     t->cpu.level = l->outer;
@@ -76,6 +79,7 @@ __attribute__((noreturn)) static void level_go(struct icpu *c, struct level *l, 
     t->jit_frame = NULL;
     t->owner->sp = l->saved.sp;
     t->owner->depth = l->saved.depth + 1;
+    t->owner->sig_held = 0;
     interp_arrive(c, why);
     if (frame) interp_leave_frame(c, frame);
     if (!l->placed) s32_fatal("no run loop to go back to");
@@ -128,30 +132,30 @@ __attribute__((noreturn)) void interp_start(struct gthread *g, uint32_t eip, uin
 }
 
 /* Whether the guest has popped its stack past the call that led to l. Stacks of its own making are not judged. */
-static int left(const struct icpu *c, const struct level *l)
+static int left(const struct icpu *c, const struct level *l, uint32_t now)
 {
     const struct gthread *g = c->thread;
-    uint32_t call = l->saved.cpu[R_ESP], now = c->r[R_ESP];
+    uint32_t call = l->saved.cpu[R_ESP];
     return l->saved.depth && call >= g->stack_low && call <= now && now <= g->stack_high;
 }
 
 /* A guest longjmp out of a callback leaves the callback's level, and the host functions below it, on the host stack.
-   This is the level that runs the code at the current esp, once many have been left; otherwise the innermost. */
-static struct level *level_running(struct icpu *c)
+   This is the level that runs the code at esp, once many have been left; otherwise the innermost. */
+static struct level *level_running(struct icpu *c, uint32_t esp)
 {
     struct level *l = c->level;
     unsigned n = 0;
-    while (l->outer && left(c, l)) {
+    while (l->outer && left(c, l, esp)) {
         l = l->outer;
         ++n;
     }
     return n < LEFT_LEVELS ? c->level : l;
 }
 
-int interp_many_left(struct icpu *c) { return c->level && level_running(c) != c->level; }
+int interp_many_left(struct icpu *c, uint32_t esp) { return c->level && level_running(c, esp) != c->level; }
 
 __attribute__((noreturn)) void interp_jump(struct icpu *c, int why)
 {
     if (c->fault_jump) siglongjmp(*c->fault_jump, why);
-    level_go(c, level_running(c), why);
+    level_go(c, level_running(c, c->r[R_ESP]), why);
 }

@@ -7,6 +7,7 @@
 #include "../host.h"
 #include "../log.h"
 #include "../footprint.h"
+#include "../fork_locks.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -1014,6 +1015,11 @@ static void put_flags(struct icpu *c, uint32_t v)
     c->lf_op = LF_NONE;
 }
 
+static void step_check(struct icpu *c, uint32_t flags)
+{
+    if ((mr16(flags) & F_TF) && c->thread && !c->stepping) interp_raise(c, EXC_STEP, 0);
+}
+
 static void exec(struct icpu *c, const struct insn *i)
 {
     unsigned op = i->op;
@@ -1224,6 +1230,7 @@ static void exec(struct icpu *c, const struct insn *i)
         return;
     }
     case 0x9d:
+        step_check(c, c->r[R_ESP]);
         put_flags(c, osz == 2 ? (pop16(c) | (c->eflags & 0xffff0000u)) : pop32(c));
         return;
     case 0x9e: {
@@ -1287,6 +1294,7 @@ static void exec(struct icpu *c, const struct insn *i)
         return;
     case 0xcf:
         if (osz == 2) break;
+        step_check(c, c->r[R_ESP] + 8);
         c->eip = pop32(c);
         c->r[R_ESP] += 4; /* cs */
         put_flags(c, pop32(c));
@@ -1321,8 +1329,14 @@ static void exec(struct icpu *c, const struct insn *i)
         return;
     case 0xcc:
         interp_raise(c, EXC_INT3, 3);
-    case 0xcd:
-        interp_raise(c, EXC_INT, i->imm & 0xff);
+    case 0xcd: {
+        unsigned vector = i->imm & 0xff;
+        uint32_t a = c->r[R_EAX];
+        if ((vector != 0x80 && vector != 0x81) || !c->thread) interp_raise(c, EXC_INT, vector);
+        s32_system_call(c->thread, vector == 0x80 ? a & 0xffff : SYSTEM_CALL_MACH | ((a >> 31 ? 0 - a : a) & 0xffff), i->next,
+                        &c->r[R_ESP], &c->eip);
+        return;
+    }
     case 0xd4: {
         uint8_t base = (uint8_t)i->imm;
         if (!base) interp_raise(c, EXC_DE, 0);
@@ -1492,8 +1506,14 @@ static void exec_two(struct icpu *c, const struct insn *i)
         return;
     case 0x10b:
         interp_raise(c, EXC_UD, op);
+    case 0x134: {
+        uint32_t a = c->r[R_EAX];
+        if (!c->thread) interp_raise(c, EXC_INT, 0x8000 | op);
+        c->r[R_ESP] = c->r[R_ECX];
+        s32_system_call(c->thread, a >> 31 ? SYSTEM_CALL_MACH | ((0 - a) & 0xffff) : a & 0xffff, c->r[R_EDX], &c->r[R_ESP], &c->eip);
+        return;
+    }
     case 0x105:
-    case 0x134:
         interp_raise(c, EXC_INT, 0x8000 | op);
     case 0x119: case 0x11a: case 0x11b: case 0x11c: case 0x11d: case 0x11e: case 0x11f:
         return;
@@ -1711,8 +1731,9 @@ static void reset_cpu(struct icpu *c)
     c->eflags = 0x202;
     c->lf_op = LF_NONE;
     c->mxcsr = 0x1f80;
-    c->seg_sel[S_CS] = 0x1b;
-    c->seg_sel[S_DS] = c->seg_sel[S_ES] = c->seg_sel[S_SS] = 0x23;
+    c->seg_sel[S_CS] = s32_guest_cs;
+    c->seg_sel[S_DS] = c->seg_sel[S_ES] = c->seg_sel[S_SS] = s32_guest_ds;
+    c->seg_sel[S_GS] = THREAD_GS;
     x87_reset(&c->fpu);
 }
 
@@ -3902,6 +3923,21 @@ static struct block *block_plain(struct ithread *t, uint32_t eip)
 }
 #endif
 
+static void state_get(struct icpu *c, struct cpu_state *s);
+static void state_set(struct icpu *c, const struct cpu_state *s);
+
+/* a waiting signal, before the program goes on at c->eip */
+static __attribute__((noinline)) int signal_before(struct ithread *t)
+{
+    struct cpu_state s;
+    state_get(&t->cpu, &s);
+    s.eip = t->cpu.eip;
+    if (!s32_signal_inject(t->owner, &s)) return 0;
+    state_set(&t->cpu, &s);
+    t->cpu.insn_eip = s.eip;
+    return 1;
+}
+
 static inline __attribute__((always_inline)) void import_call(struct ithread *t, uint32_t id)
 {
     struct icpu *c = &t->cpu;
@@ -3922,8 +3958,8 @@ static inline __attribute__((always_inline)) void import_call(struct ithread *t,
     if (call.fp) x87_push(c, call.fpv);
     c->r[R_ESP] = esp + 4 + call.pop;
     c->eip = call.ret;
-    if (__builtin_expect(__atomic_load_n(&g->sig_pending, __ATOMIC_RELAXED) != 0, 0))
-        s32_signal_inject(g, c->r, &c->eip, interp_flags(c));
+    if (__builtin_expect(cpu_others_wrote(), 0)) s32_forget_written_code();
+    if (__builtin_expect(__atomic_load_n(&g->sig_pending, __ATOMIC_RELAXED) != 0, 0)) signal_before(t);
 }
 
 static const char *exception_name(int exc)
@@ -3950,7 +3986,7 @@ static void report_exception(struct ithread *t)
         snprintf(what, sizeof(what), "%s (bytes %02x %02x %02x %02x %02x %02x)",
                  exception_name(c->exc), code[0], code[1], code[2], code[3], code[4], code[5]);
     } else if (c->exc == EXC_INT) {
-        snprintf(what, sizeof(what), "%s 0x%x (raw system calls are not supported)",
+        snprintf(what, sizeof(what), "%s 0x%x",
                  exception_name(c->exc), c->exc_info);
     } else {
         snprintf(what, sizeof(what), "%s%s", exception_name(c->exc),
@@ -4015,10 +4051,15 @@ static __attribute__((noinline)) void run_blocks(struct ithread *t)
         }
 #if S32_JIT
         if (t->jit_on && jit_fast_dispatch(t, eip)) continue;
+        if (__builtin_expect(__atomic_load_n(&t->owner->sig_pending, __ATOMIC_RELAXED) != 0, 0) && signal_before(t)) {
+            jit_unlink(t);
+            continue;
+        }
         uint64_t gen = t->gen;
         struct block *b = block_find(t, eip);
         if (t->jit_on && jit_dispatch(t, b, gen)) continue;
 #else
+        if (__builtin_expect(__atomic_load_n(&t->owner->sig_pending, __ATOMIC_RELAXED) != 0, 0) && signal_before(t)) continue;
         struct block *b = block_find(t, eip);
 #endif
         b->uops[0].fn(c, b->uops, m);
@@ -4110,9 +4151,8 @@ static void state_set(struct icpu *c, const struct cpu_state *s)
     c->eflags = (c->eflags & ~(F_ARITH | F_DF | F_ID)) | (s->eflags & (F_ARITH | F_DF | F_ID));
     c->lf_op = LF_NONE;
     sse_fxrstor_image(c, s->fx);
-    uint16_t gs = s->gs == THREAD_GS ? 0 : s->gs;
     if (s->fs != c->seg_sel[S_FS]) set_segment(c, S_FS, s->fs);
-    if (gs != c->seg_sel[S_GS]) set_segment(c, S_GS, gs);
+    if (s->gs != c->seg_sel[S_GS]) set_segment(c, S_GS, s->gs);
 }
 
 /* cli, sti, hlt, in, out and the 0f forms that only the system may use */
@@ -4181,16 +4221,70 @@ static void finish_stack_run(struct icpu *c)
     }
 }
 
+static void exec_at(struct icpu *c, uint32_t eip)
+{
+    struct insn in;
+    c->insn_eip = eip;
+    int length = interp_decode(eip, &in);
+    if (length <= 0) interp_raise(c, EXC_UD, length == -2 ? 0x67 : 0);
+    c->eip = in.next;
+    exec(c, &in);
+}
+
+/* The instruction at c->eip runs with the trap flag, which stops the program after it. */
+static void step(struct ithread *t)
+{
+    struct icpu *c = &t->cpu;
+    if (c->eip >= STUB_BASE) return;
+    struct insn in;
+    uint32_t flag = F_TF;
+    c->insn_eip = c->eip;
+    if (interp_decode(c->eip, &in) <= 0) in.op = 0;
+    if (in.op == 0x9d) flag = mr16(c->r[R_ESP]) & F_TF;
+    if (in.op == 0xcf) flag = mr16(c->r[R_ESP] + (in.pfx & PFX_66 ? 4 : 8)) & F_TF;
+    exec_at(c, c->eip);
+    if (in.op == 0x9c) mw16(c->r[R_ESP], mr16(c->r[R_ESP]) | F_TF);
+    if (c->eip >= STUB_BASE) return;
+    struct cpu_fault f = {SIGTRAP, 1, c->eip, 1, 0, 0};
+    struct cpu_state s;
+    c->insn_eip = c->eip;
+    state_get(c, &s);
+    s.eflags |= flag;
+    if (s32_fault_handlers && s32_signal_fault(t->owner, &f, &s)) state_set(c, &s);
+}
+
+/* Translated code read STEP_ADDRESS, as popf took a trap flag from the stack, and not the program itself. */
+static int stepped(const struct ithread *t)
+{
+    const struct icpu *c = &t->cpu;
+    uint32_t eip = t->cur ? t->cur->eip : c->insn_eip, esp = c->r[R_ESP];
+    return c->exc == EXC_PF && c->exc_addr == STEP_ADDRESS && !(c->exc_info & (PF_WRITE | PF_FETCH)) && gmem_is_mapped(eip, 1) &&
+           *g2code(eip) == 0x9d && gmem_is_mapped(esp, 4) && (mr16(esp) & F_TF);
+}
+
 void interp_arrive(struct icpu *c, int why)
 {
     struct ithread *t = TH(c);
+    c->stepping = 0;
 #if S32_JIT
     if (t->jit_base) jit_arrive(t);
 #endif
     split_leave();
     t->jit_frame = NULL;
-    if (why == LEVEL_FAULT) {
-        if (s32_fault_handlers) undo_apply(t);
+    if (why == LEVEL_FAULT && s32_fault_handlers) undo_apply(t);
+    if (why == LEVEL_FAULT && (c->exc == EXC_STEP || stepped(t))) {
+        if (t->cur) c->insn_eip = t->cur->eip;
+        t->cur = NULL;
+        c->stepping = 1;
+        exec_at(c, c->insn_eip);
+        step(t);
+        c->stepping = 0;
+    } else if (why == LEVEL_STEP) {
+        t->cur = NULL;
+        c->stepping = 1;
+        step(t);
+        c->stepping = 0;
+    } else if (why == LEVEL_FAULT) {
         if (s32_fault_handlers && !t->cur && c->exc == EXC_PF && !(c->exc_info & PF_FETCH)) finish_stack_run(c);
         struct cpu_fault f;
         struct cpu_state s;
@@ -4224,7 +4318,13 @@ __attribute__((noreturn)) static void interp_resume(struct gthread *g, const str
     struct ithread *t = ithread_for(g);
     if (!t || !t->cpu.level) s32_fatal("no guest code to resume");
     state_set(&t->cpu, s);
-    interp_jump(&t->cpu, LEVEL_RESUME);
+    interp_jump(&t->cpu, s->eflags & F_TF ? LEVEL_STEP : LEVEL_RESUME);
+}
+
+static int interp_left(struct gthread *g, uint32_t esp)
+{
+    struct ithread *t = ithread_for(g);
+    return t && interp_many_left(&t->cpu, esp);
 }
 
 static uint32_t interp_leaf_work(struct gthread *g, uint32_t (*work)(void *), void *opaque)
@@ -4266,6 +4366,16 @@ static int host_access_writes(void *context)
 #endif
 }
 
+static uintptr_t context_pc(void *context)
+{
+    const ucontext_t *uc = context;
+#if defined(__aarch64__)
+    return (uintptr_t)arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
+#else
+    return (uintptr_t)uc->uc_mcontext->__ss.__rip;
+#endif
+}
+
 /* The guest called a host function, which is still running. */
 static int in_host_function(const struct ithread *t)
 {
@@ -4281,7 +4391,7 @@ static int fault_in_host_function(struct ithread *t, uint32_t address, uint32_t 
     c->exc = EXC_PF;
     c->exc_addr = address;
     c->exc_info = access;
-    if (interp_many_left(c)) interp_jump(c, LEVEL_FAULT);
+    if (interp_many_left(c, c->r[R_ESP])) interp_jump(c, LEVEL_FAULT);
     fault_signal(c, &f);
     uint32_t stub = c->insn_eip;
     uint64_t gen = t->gen;
@@ -4291,6 +4401,55 @@ static int fault_in_host_function(struct ithread *t, uint32_t address, uint32_t 
     int r = s32_signal_fault_nested(t->owner, &f, &s);
     if (!r) return 0;
     if (r == 2 || (leaf && t->gen != gen)) interp_resume(t->owner, &s);
+    sse_fxrstor_image(c, before.fx);
+    c->insn_eip = stub;
+    return 1;
+}
+
+#if !S32_JIT
+/* a block that leads to run_blocks once, which looks for signals */
+HANDLER(op_to_run_blocks)
+{
+    (void)m;
+    struct block *b = (struct block *)(void *)((uint8_t *)u - offsetof(struct block, uops));
+    u->fn = b->first;
+    c->eip = b->start;
+    return 0;
+}
+
+static void leave_blocks(struct ithread *t)
+{
+    for (size_t k = 0; k < (size_t)1 << t->hash_bits; ++k)
+        for (struct block *b = t->hash[k]; b; b = b->hnext) b->uops[0].fn = op_to_run_blocks;
+}
+#endif
+
+/* A signal stopped the thread. In the program's code, that is left at its next block and the handler runs then; in a
+   system call of a host function the program called, it runs here. */
+static int interp_signal_here(struct gthread *g, void *context, int system_call)
+{
+    struct ithread *t = ithread_for(g);
+    if (!t || !t->cpu.level) return 0;
+#if S32_JIT
+    if (jit_owns(t, context)) return jit_leave_blocks(t, context);
+#else
+    (void)context;
+    if (t->cur || t->cpu.insn_eip < STUB_BASE) {
+        leave_blocks(t);
+        return 1;
+    }
+#endif
+    if (!system_call || !in_host_function(t)) return 0;
+    s32_host_fpcr();
+    struct icpu *c = &t->cpu;
+    struct cpu_state s;
+    uint32_t stub = c->insn_eip;
+    uint64_t gen = t->gen;
+    int leaf = g->sp != c->r[R_ESP];
+    state_get(c, &s);
+    struct cpu_state before = s;
+    int r = s32_signal_deliver_nested(g, &s);
+    if (r == 2 || (leaf && t->gen != gen)) interp_resume(g, &s);
     sse_fxrstor_image(c, before.fx);
     c->insn_eip = stub;
     return 1;
@@ -4324,6 +4483,7 @@ static void host_stack(void)
 static void fault_handler(int signal_number, siginfo_t *info, void *context)
 {
     if (s32_fault_came_back(info)) return;
+    if (s32_signal_entry && context && context_pc(context) == s32_signal_entry) return;
     struct ithread *t = current;
     uint8_t *address = info->si_addr;
     uintptr_t offset = (uintptr_t)address - (uintptr_t)gmem_base;
@@ -4384,7 +4544,9 @@ static int interp_init(void)
     trace_enabled = getenv("S32_TRACE") != NULL;
     const char *abi = getenv("S32_FLAGS_ABI");
     flags_abi = !abi ? 3 : !strcmp(abi, "0") ? 0 : !strcmp(abi, "call") ? 1 : !strcmp(abi, "ret") ? 2 : 3;
+    s32_fork_lock(&split_lock, 0);
 #if S32_JIT
+    s32_fork_lock(&jit_solo_lock, 0);
     jit_init();
 #endif
     memset(g2h(STUB_END), 0xcc, RUNTIME_DATA - STUB_END);
@@ -4393,6 +4555,7 @@ static int interp_init(void)
     action.sa_sigaction = fault_handler;
     action.sa_flags = SA_SIGINFO | SA_NODEFER;
     sigemptyset(&action.sa_mask);
+    s32_find_signal_entry();
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);
     action.sa_sigaction = trap_handler;
@@ -4575,7 +4738,7 @@ static void *sampler_main(void *opaque)
     for (int k = 0; k < s->count; ++k) {
         if (k) sleep(1);
         pthread_mutex_lock(&sampled_lock);
-        for (int n = 0; n < sampled_count; ++n) pthread_kill(sampled_threads[n], SIGUSR2);
+        for (int n = 0; n < sampled_count; ++n) pthread_kill(sampled_threads[n], SIGINFO);
         pthread_mutex_unlock(&sampled_lock);
         usleep(200000);
     }
@@ -4590,7 +4753,7 @@ static void *trigger_main(void *opaque)
         usleep(250000);
         if (unlink(path) != 0) continue;
         pthread_mutex_lock(&sampled_lock);
-        for (int n = 0; n < sampled_count; ++n) pthread_kill(sampled_threads[n], SIGUSR2);
+        for (int n = 0; n < sampled_count; ++n) pthread_kill(sampled_threads[n], SIGINFO);
         pthread_mutex_unlock(&sampled_lock);
     }
     return NULL;
@@ -4603,7 +4766,7 @@ static void install_sample_handler(void)
     action.sa_sigaction = sample_handler;
     action.sa_flags = SA_SIGINFO;
     sigemptyset(&action.sa_mask);
-    sigaction(SIGUSR2, &action, NULL);
+    sigaction(SIGINFO, &action, NULL);
 }
 
 static void start_sampler(void)
@@ -4698,11 +4861,11 @@ static int interp_thread_state(struct gthread *g, uint32_t regs[16], uint8_t fx[
 #endif
     for (int k = 0; k < 8; ++k) regs[k] = r[order[k]];
     struct uop *cur = t->cur;
-    regs[8] = 0x1f;
+    regs[8] = s32_guest_ds;
     regs[9] = c->eflags;
     regs[10] = cur ? cur->eip : c->insn_eip;
-    regs[11] = 0x17;
-    regs[12] = regs[13] = 0x1f;
+    regs[11] = s32_guest_cs;
+    regs[12] = regs[13] = s32_guest_ds;
     regs[14] = c->seg_sel[S_FS];
     regs[15] = c->seg_sel[S_GS] ? c->seg_sel[S_GS] : THREAD_GS;
     if (fx) sse_fxsave_image(held ? held : c, fx);
@@ -4740,7 +4903,9 @@ const struct cpu_backend interp_backend = {
     .report_current = interp_report_current,
     .fpu = interp_fpu,
     .thread_state = interp_thread_state,
+    .signal_here = interp_signal_here,
     .resume = interp_resume,
+    .many_left = interp_left,
     .leaf_work = interp_leaf_work,
     .new_code = interp_new_code,
 };

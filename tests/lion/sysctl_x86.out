@@ -4,6 +4,9 @@ hw.optional.supplementalsse3: 0 1 size 4
 hw.optional.sse4_1: 0 1 size 4
 hw.optional.x86_64: 0 1 size 4
 machdep.cpu.family: 0 6 size 4
+machdep.cpu.cache.linesize: 0 64 size 4
+machdep.cpu.cache.L2_associativity: 0 16 size 4
+machdep.cpu.cache.size: 0 4096 size 4
 machdep.cpu.vendor: 0 "GenuineIntel" size 13
 machdep.cpu.features: 0 "FPU DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH MMX FXSR SSE SSE2 HTT SSE3 PCLMULQDQ SSSE3 CX16 SSE4.1 SSE4.2 POPCNT AES VMM PCID" size 156
 vendor size query: 0 13

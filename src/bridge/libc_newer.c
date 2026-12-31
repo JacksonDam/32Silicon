@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <vis.h>
 #include <wchar.h>
+#include <xattr_flags.h>
 
 static void result(struct gcall *c, int r)
 {
@@ -228,6 +229,20 @@ BRIDGE(b_getifmaddrs)
 }
 BRIDGE(b_freeifmaddrs) { if (A(c, 0)) gfree(A(c, 0)); }
 
+static void given_text(struct gcall *c, char *text)
+{
+    R32(c, text ? gstrdup(text) : 0);
+    free(text);
+}
+BRIDGE(b_xattr_name_with_flags) { given_text(c, xattr_name_with_flags(AS(c, 0), (xattr_flags_t)AQ(c, 1))); }
+BRIDGE(b_xattr_name_without_flags) { given_text(c, xattr_name_without_flags(AS(c, 0))); }
+
+BRIDGE(b_activity_get_active)
+{
+    if (A(c, 1)) gw32(A(c, 1), 0);
+    R32(c, 0);
+}
+
 static const struct bridge_def defs[] = {
 #define D(name) BFN("_" #name, b_##name)
     D(os_unfair_lock_lock), D(os_unfair_lock_trylock), D(os_unfair_lock_unlock), D(os_unfair_lock_assert_owner), D(os_unfair_lock_assert_not_owner),
@@ -240,7 +255,11 @@ static const struct bridge_def defs[] = {
     BFN("_os_activity_scope_leave", b_nothing), BFN("__os_activity_label_useraction", b_nothing), BFN("__os_activity_set_breadcrumb", b_nothing),
     D(fmemopen), D(open_memstream), D(fgetwln), D(wcpncpy), D(stravis), D(getentropy), D(clonefile), D(fclonefileat), D(mkdtempat_np), D(clock_settime),
     BFN("_sysdir_start_search_path_enumeration", b_sysdir_start), BFN("_sysdir_get_next_search_path_enumeration", b_sysdir_next),
-    D(getifmaddrs), D(freeifmaddrs),
+    D(getifmaddrs), D(freeifmaddrs), D(xattr_name_with_flags), D(xattr_name_without_flags),
+    BFN("_os_activity_get_active", b_activity_get_active), BFN("_os_trace_type_enabled", b_no), BFN("__os_trace_with_buffer", b_nothing),
+    BFN("__os_log_internal", b_nothing), BFN("__os_log_sensitive_deprecated", b_nothing), BFN("__pthread_mutex_enable_legacy_mode", b_nothing),
+    BFN("_malloc_zone_enable_discharge_checking", b_no), BFN("_malloc_zone_disable_discharge_checking", b_nothing),
+    BFN("_malloc_zone_discharge", b_nothing), BFN("_malloc_zone_enumerate_discharged_pointers", b_nothing),
 };
 
 void bridge_libc_newer_register(void) { bridge_register(defs, sizeof(defs) / sizeof(defs[0])); }

@@ -7,6 +7,7 @@
 #include "bridge.h"
 #include "cfm.h"
 #include "cgdisplay.h"
+#include "cocoa_display.h"
 #include "glcontext.h"
 #include "handles.h"
 #include "surface_texture.h"
@@ -138,9 +139,11 @@ static void default_resolution(NSView *view)
 static void attach_headless(NSOpenGLContext *context, NSView *view)
 {
     if (pthread_main_np()) default_resolution(view);
-    NSSize size = view ? [view bounds].size : NSMakeSize(640, 480);
+    NSSize size = view ? s32_shown_part(view).size : NSMakeSize(640, 480);
     if (wants_best(view) && !s32_display_mode_switched())
         size = [view convertSizeToBacking:size];
+    else if (view)
+        size = s32_view_points(view, size);
     if (size.width < 1 || size.height < 1) size = NSMakeSize(640, 480);
     s32_gl_attach_offscreen([context CGLContextObj], (int)size.width, (int)size.height);
 #ifdef S32_MGL
@@ -176,12 +179,34 @@ static char frame_observer;
 static char reshaped_size;
 #endif
 
+/* A window may be shown larger than the mode the program switched to. The AppKit of macOS 27 takes the size of a surface from the
+   bounds of its view, which stay the mode's; others may not, so the size is given. */
 static void note_view_size(NSOpenGLContext *context, NSView *view)
 {
-    NSSize size = view ? [view convertSizeToBacking:[view bounds].size] : NSZeroSize;
-    s32_gl_view_attached([context CGLContextObj], (int)lround(size.width), (int)lround(size.height));
+    NSSize size = view ? [view convertSizeToBacking:[view bounds].size] : NSZeroSize, mode = NSZeroSize;
+    NSWindow *window = [view window];
+    if (window && s32_mode_scaled(window)) mode = [view convertRect:[view bounds] toView:[window contentView]].size;
+    s32_gl_view_attached([context CGLContextObj], (int)lround(size.width), (int)lround(size.height), (int)lround(mode.width), (int)lround(mode.height));
 }
 
+
+/* Today's AppKit moves the finished picture of a scrolled view, and there is none of an OpenGL surface. */
+static void display_exposed(NSView *view, NSRect before, NSRect now)
+{
+    const NSRect kept = NSIntersectionRect(before, now);
+    if (NSIsEmptyRect(kept)) {
+        [view setNeedsDisplayInRect:now];
+        return;
+    }
+    const NSRect parts[] = {
+        NSMakeRect(NSMinX(now), NSMinY(now), NSWidth(now), NSMinY(kept) - NSMinY(now)),
+        NSMakeRect(NSMinX(now), NSMaxY(kept), NSWidth(now), NSMaxY(now) - NSMaxY(kept)),
+        NSMakeRect(NSMinX(now), NSMinY(kept), NSMinX(kept) - NSMinX(now), NSHeight(kept)),
+        NSMakeRect(NSMaxX(kept), NSMinY(kept), NSMaxX(now) - NSMaxX(kept), NSHeight(kept)),
+    };
+    for (int k = 0; k < 4; ++k)
+        if (!NSIsEmptyRect(parts[k])) [view setNeedsDisplayInRect:parts[k]];
+}
 
 static void watch_view(NSOpenGLContext *context, NSView *view)
 {
@@ -212,9 +237,18 @@ static void watch_view(NSOpenGLContext *context, NSView *view)
         else note_view_size(context, view);
     };
     id frame = [center addObserverForName:NSViewFrameDidChangeNotification object:view queue:nil usingBlock:changed];
+    __block NSRect shown = s32_shown_part(view);
+    id scrolled = [center addObserverForName:NSViewBoundsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        NSView *clip = [note object];
+        if (![clip isKindOfClass:[NSClipView class]] || ![view isDescendantOf:clip]) return;
+        changed(note);
+        const NSRect before = shown;
+        shown = s32_shown_part(view);
+        display_exposed(view, before, shown);
+    }];
     if (!s32_headless() && !is_metal(context)) {
         id global = [center addObserverForName:NSViewGlobalFrameDidChangeNotification object:view queue:nil usingBlock:changed];
-        objc_setAssociatedObject(context, &frame_observer, @[ frame, global ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(context, &frame_observer, @[ frame, scrolled, global ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     /* AppKit says this only of views it draws OpenGL in itself. */
@@ -226,7 +260,7 @@ static void watch_view(NSOpenGLContext *context, NSView *view)
         place = now;
         [[NSNotificationCenter defaultCenter] postNotificationName:NSViewGlobalFrameDidChangeNotification object:view];
     }];
-    objc_setAssociatedObject(context, &frame_observer, @[ frame, parents ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(context, &frame_observer, @[ frame, scrolled, parents ], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 /* What AppKit does inside setView: when a context reaches an OpenGL view: the view's prepareOpenGL, once for each context,
@@ -315,6 +349,18 @@ int s32_nsopengl_draws_in(NSView *view)
     for (NSOpenGLContext *c in (NSHashTable *)objc_getAssociatedObject(view, &contexts_in_view))
         if (original_view(c, @selector(view)) == view) return 1;
     return 0;
+}
+
+static void note_sizes(NSView *view)
+{
+    for (NSOpenGLContext *c in (NSHashTable *)objc_getAssociatedObject(view, &contexts_in_view))
+        if (!is_metal(c) && original_view(c, @selector(view)) == view) note_view_size(c, view);
+    for (NSView *inside in [view subviews]) note_sizes(inside);
+}
+
+void s32_nsopengl_window_scaled(NSWindow *window)
+{
+    if (!s32_headless()) note_sizes([window contentView]);
 }
 
 static void note_context(NSOpenGLContext *context, NSView *view)
@@ -464,6 +510,7 @@ static void replacement_make_current(id self, SEL _cmd)
     s32_cgl_entering([(NSOpenGLContext *)self CGLContextObj]);
     original_make_current(self, _cmd);
     s32_cgl_entered();
+    if (!s32_headless()) s32_gl_view_entered([(NSOpenGLContext *)self CGLContextObj]);
     if (!s32_gl_vdf_current() && s32_headless()) {
         attach_headless(self, objc_getAssociatedObject(self, &headless_view));
     }
@@ -657,11 +704,24 @@ static void replacement_set_values(id self, SEL _cmd, const GLint *values, NSOpe
     if (param == NSOpenGLContextParameterSwapInterval && values && is_metal(self))
         s32_cgl_set_swap_interval([(NSOpenGLContext *)self CGLContextObj], values[0]);
 #endif
+    if (param == NSOpenGLContextParameterSurfaceBackingSize && values && !is_metal(self) && record_of(self)) {
+        s32_cgl_set_parameter(record_of(self), kCGLCPSurfaceBackingSize, values);
+        return;
+    }
     original_set_values(self, _cmd, values, param);
 #ifdef S32_MGL
     if (param == NSOpenGLContextParameterSurfaceBackingSize && values && is_metal(self))
         s32_cgl_set_backing_size([(NSOpenGLContext *)self CGLContextObj], values[0], values[1]);
 #endif
+}
+
+static void (*original_get_values)(id, SEL, GLint *, NSOpenGLContextParameter);
+
+static void replacement_get_values(id self, SEL _cmd, GLint *values, NSOpenGLContextParameter param)
+{
+    if (param == NSOpenGLContextParameterSurfaceBackingSize && values && !is_metal(self) && record_of(self))
+        s32_cgl_get_parameter(record_of(self), kCGLCPSurfaceBackingSize, values);
+    else original_get_values(self, _cmd, values, param);
 }
 
 static id (*original_view_context)(id, SEL);
@@ -893,6 +953,7 @@ __attribute__((constructor)) static void install_nsopengl_hooks(void)
     swap_method(cls, @selector(view), (IMP)replacement_view, &original_view);
     swap_method(cls, @selector(update), (IMP)replacement_update, &original_update);
     swap_method(cls, @selector(setValues:forParameter:), (IMP)replacement_set_values, &original_set_values);
+    swap_method(cls, @selector(getValues:forParameter:), (IMP)replacement_get_values, &original_get_values);
     swap_method(cls, @selector(copyAttributesFromContext:withMask:), (IMP)replacement_copy, &original_copy);
     static const struct {
         const char *name;

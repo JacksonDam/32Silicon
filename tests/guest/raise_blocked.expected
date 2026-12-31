@@ -1,0 +1,13 @@
+signal 30: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 8: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 4: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 5: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 6: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 11: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 10: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 7: 0, 0 while blocked, pending 1, then 1, ignored 0
+signal 12: 0, 0 while blocked, pending 1, then 1, ignored 0
+in a handler that blocks them 0, after it 2
+all others as at the start: 10 arrived
+signal 7 ends a program: 1
+all others ignored: 10 arrived

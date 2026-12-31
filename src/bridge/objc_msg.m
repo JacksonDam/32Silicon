@@ -5,10 +5,12 @@
 #include "cocoa_display.h"
 #include "objc_internal.h"
 #include "method_types.h"
+#include "printing.h"
 #include "glcontext.h"
 #include "../log.h"
 #include "../record.h"
 #include "thread_alert.h"
+#include "ui_threads.h"
 
 #import <AppKit/AppKit.h>
 
@@ -21,7 +23,7 @@
 @end
 
 enum { R_VOID, R_INT, R_FLOAT, R_STRUCT_REGS, R_STRUCT_MEM };
-enum { K_VALUE, K_POINTER, K_POINTER_CONVERT, K_BLOCK, K_OPAQUE, K_CGL_CONTEXT, K_CGL_FORMAT, K_TEXT_ALIGNMENT };
+enum { K_VALUE, K_POINTER, K_POINTER_CONVERT, K_BLOCK, K_OPAQUE, K_CGL_CONTEXT, K_CGL_FORMAT, K_TEXT_ALIGNMENT, K_PRINT };
 enum {
     SP_NONE,
     SP_FORMAT,
@@ -60,9 +62,16 @@ enum {
     SP_MODE,
     SP_PLACE,
     SP_PLACE_ORDER,
+    SP_GEOMETRY,
     SP_WRITES,
     SP_KEPT,
     SP_APPLICATION,
+    SP_LOCK,
+    SP_UNLOCK,
+    SP_SLEEP,
+    SP_CONDITION,
+    SP_SIGNAL,
+    SP_OPERATIONS,
 };
 
 struct parg {
@@ -105,9 +114,10 @@ struct plan {
     char ret_hleaf;
     char ret_gleaf;
     char ret_float;
-    int ret_cgl;
+    int ret_shared;
     int ret_cf;
-    int changes_windows, changes_menus, changes_object;
+    int changes_object;
+    int ui; /* see ui_threads.h */
     void (*fresh)(id);
     id (*adopt)(id);
     IMP original;
@@ -296,22 +306,34 @@ static const struct special specials[] = {
     {"convertSize:toView:", SP_MODE, 0, -1, "s32_modeConvertSize:toView:"},
     {"convertRect:fromView:", SP_MODE, 0, -1, "s32_modeConvertRect:fromView:"},
     {"convertRect:toView:", SP_MODE, 0, -1, "s32_modeConvertRect:toView:"},
-    {"convertPointToBase:", SP_MODE, 0, -1, "s32_modeConvertPointToBase:"},
-    {"convertPointFromBase:", SP_MODE, 0, -1, "s32_modeConvertPointFromBase:"},
+    {"convertPointToBase:", SP_REPLACE, 0, -1, "s32_guestConvertPointToBase:"},
+    {"convertPointFromBase:", SP_REPLACE, 0, -1, "s32_guestConvertPointFromBase:"},
     {"convertPointToBacking:", SP_MODE, 0, -1, "s32_modeConvertPointToBacking:"},
     {"convertPointFromBacking:", SP_MODE, 0, -1, "s32_modeConvertPointFromBacking:"},
-    {"convertSizeToBase:", SP_MODE, 0, -1, "s32_modeConvertSizeToBase:"},
-    {"convertSizeFromBase:", SP_MODE, 0, -1, "s32_modeConvertSizeFromBase:"},
+    {"convertSizeToBase:", SP_REPLACE, 0, -1, "s32_guestConvertSizeToBase:"},
+    {"convertSizeFromBase:", SP_REPLACE, 0, -1, "s32_guestConvertSizeFromBase:"},
     {"convertSizeToBacking:", SP_MODE, 0, -1, "s32_modeConvertSizeToBacking:"},
     {"convertSizeFromBacking:", SP_MODE, 0, -1, "s32_modeConvertSizeFromBacking:"},
-    {"convertRectToBase:", SP_MODE, 0, -1, "s32_modeConvertRectToBase:"},
-    {"convertRectFromBase:", SP_MODE, 0, -1, "s32_modeConvertRectFromBase:"},
+    {"convertRectToBase:", SP_REPLACE, 0, -1, "s32_guestConvertRectToBase:"},
+    {"convertRectFromBase:", SP_REPLACE, 0, -1, "s32_guestConvertRectFromBase:"},
     {"convertRectToBacking:", SP_MODE, 0, -1, "s32_modeConvertRectToBacking:"},
     {"convertRectFromBacking:", SP_MODE, 0, -1, "s32_modeConvertRectFromBacking:"},
     {"setFrame:display:", SP_PLACE, 0, -1, NULL},
     {"setFrame:display:animate:", SP_PLACE, 0, -1, NULL},
     {"setFrameOrigin:", SP_PLACE, 0, -1, NULL},
     {"setFrameTopLeftPoint:", SP_PLACE, 0, -1, NULL},
+    {"initWithColorSyncProfile:", SP_REPLACE, 0, -1, "s32_guestInitWithColorSyncProfile:"},
+    {"colorSyncProfile", SP_REPLACE, 0, -1, "s32_guestColorSyncProfile"},
+    {"PMPrintSession", SP_REPLACE, 0, -1, "s32_guestPrintSession"},
+    {"PMPageFormat", SP_REPLACE, 0, -1, "s32_guestPageFormat"},
+    {"PMPrintSettings", SP_REPLACE, 0, -1, "s32_guestPrintSettings"},
+    {"kernelsWithString:", SP_REPLACE, 0, -1, "s32_guestKernelsWithString:"},
+    {"setFrame:", SP_GEOMETRY, 4, -1, NULL},
+    {"setFrameSize:", SP_GEOMETRY, 2, -1, NULL},
+    {"initWithFrame:", SP_GEOMETRY, 4, -1, NULL},
+    {"setBounds:", SP_GEOMETRY, 4, -1, NULL},
+    {"setBoundsOrigin:", SP_GEOMETRY, 2, -1, NULL},
+    {"setBoundsSize:", SP_GEOMETRY, 2, -1, NULL},
     {"setContentSize:", SP_PLACE, 0, -1, NULL},
     {"setStyleMask:", SP_PLACE, 0, -1, NULL},
     {"center", SP_PLACE, 0, -1, NULL},
@@ -429,6 +451,17 @@ static const struct special specials[] = {
     {"addTrackingRect:owner:userData:assumeInside:", SP_REPLACE, 0, -1,
      "s32_guestAddTrackingRect:owner:userData:assumeInside:"},
     {"removeTrackingRect:", SP_REPLACE, 0, -1, "s32_guestRemoveTrackingRect:"},
+    {"invalidateCursorRectsForView:", SP_REPLACE, 0, -1, "s32_guestInvalidateCursorRectsForView:"},
+    {"setLayer:", SP_REPLACE, 0, -1, "s32_guestSetLayer:"},
+    {"_recursiveDisplayRectIfNeededIgnoringOpacity:isVisibleRect:rectIsVisibleRectForView:topView:", SP_REPLACE, 0, -1,
+     "s32_displayIfNeeded:isVisibleRect:rectIsVisibleRectForView:topView:"},
+    {"_recursiveDisplayAllDirtyWithLockFocus:visRect:", SP_REPLACE, 0, -1, "s32_displayAllDirty:visRect:"},
+    {"_drawRect:clip:", SP_REPLACE, 0, -1, "s32_drawRect:clip:"},
+    {"needsDisplay", SP_REPLACE, 0, -1, "s32_guestNeedsDisplay"},
+    {"_dirtyRect", SP_REPLACE, 0, -1, "s32_guestDirtyRect"},
+    {"setGeometryFlipped:", SP_REPLACE, 0, -1, "s32_guestSetGeometryFlipped:"},
+    {"isGeometryFlipped", SP_REPLACE, 0, -1, "s32_guestIsGeometryFlipped"},
+    {"contentsAreFlipped", SP_REPLACE, 0, -1, "s32_guestContentsAreFlipped"},
     {"addToolTipRect:owner:userData:", SP_REPLACE, 0, -1, "s32_guestAddToolTipRect:owner:userData:"},
     {"removeToolTip:", SP_REPLACE, 0, -1, "s32_guestRemoveToolTip:"},
     {"nextEventMatchingMask:untilDate:inMode:dequeue:", SP_NEXT_EVENT, 1, -1, NULL},
@@ -480,6 +513,13 @@ static const struct special specials[] = {
     {"initWithLong:", SP_REPLACE, 0, -1, "initWithInt:"},
     {"initWithInteger:", SP_REPLACE, 0, -1, "initWithInt:"},
     {"numberWithUnsignedLong:", SP_REPLACE, 0, -1, "numberWithUnsignedInt:"},
+    {"getObjectValue:forString:errorDescription:", SP_REPLACE, 0, -1, "s32_guestGetObjectValue:forString:errorDescription:"},
+    {"numberFromString:", SP_REPLACE, 0, -1, "s32_guestNumberFromString:"},
+    {"dateFromString:", SP_REPLACE, 0, -1, "s32_guestDateFromString:"},
+    {"getBytes:range:", SP_REPLACE, 0, -1, "s32_guestGetBytes:range:"},
+    {"rangeOfString:options:range:", SP_REPLACE, 0, -1, "s32_guestRangeOfString:options:range:"},
+    {"setPropertyList:forType:", SP_REPLACE, 0, -1, "s32_guestSetPropertyList:forType:"},
+    {"descriptionWithLocale:", SP_REPLACE, 0, -1, "s32_guestDescriptionWithLocale:"},
     {"attributes", SP_REPLACE, 0, -1, "s32_guestAttributes"},
     {"imagePosition", SP_REPLACE, 0, -1, "s32_guestImagePosition"},
     {"formatterBehavior", SP_REPLACE, 0, -1, "s32_guestFormatterBehavior"},
@@ -523,6 +563,18 @@ static const struct special specials[] = {
     {"supportedWindowDepths", SP_REPLACE, 0, -1, "s32_guestWindowDepths"},
     {"matrix", SP_REPLACE, 0, -1, "s32_guestMatrix"},
     {"components", SP_REPLACE, 0, -1, "s32_guestComponents"},
+    {"lock", SP_LOCK, 0, -1, "tryLock"},
+    {"lockWhenCondition:", SP_LOCK, 0, -1, "tryLockWhenCondition:"},
+    {"unlock", SP_UNLOCK, 0, -1, NULL},
+    {"unlockWithCondition:", SP_UNLOCK, 0, -1, NULL},
+    {"sleepUntilDate:", SP_SLEEP, 0, -1, NULL},
+    {"sleepForTimeInterval:", SP_SLEEP, 0, -1, NULL},
+    {"wait", SP_CONDITION, 0, -1, NULL},
+    {"waitUntilDate:", SP_CONDITION, 0, -1, NULL},
+    {"signal", SP_SIGNAL, 0, -1, NULL},
+    {"broadcast", SP_SIGNAL, 0, -1, NULL},
+    {"waitUntilAllOperationsAreFinished", SP_OPERATIONS, 0, -1, NULL},
+    {"waitUntilFinished", SP_OPERATIONS, 0, -1, NULL},
     {"encodeValuesOfObjCTypes:", SP_CODE_VALUES, 0, -1, NULL},
     {"decodeValuesOfObjCTypes:", SP_CODE_VALUES, 1, -1, NULL},
 };
@@ -868,11 +920,15 @@ static char *synth_type(const char *host, int wide, int dbl)
     return strdup(buffer);
 }
 
-static int cgl_type(const char *type)
+static int shared_type(const char *type)
 {
     const char *t = otype_skip_qualifiers(type);
     if (!strncmp(t, "^{_CGLContextObject", 19)) return K_CGL_CONTEXT;
     if (!strncmp(t, "^{_CGLPixelFormatObject", 23)) return K_CGL_FORMAT;
+    if (!strncmp(t, "^{OpaquePMPrintSession=", 23)) return K_PRINT + S32_PRINT_SESSION;
+    if (!strncmp(t, "^{OpaquePMPageFormat=", 21)) return K_PRINT + S32_PRINT_FORMAT;
+    if (!strncmp(t, "^{OpaquePMPrintSettings=", 24)) return K_PRINT + S32_PRINT_SETTINGS;
+    if (!strncmp(t, "^{OpaquePMPrinter=", 18)) return K_PRINT + S32_PRINT_PRINTER;
     return 0;
 }
 
@@ -1018,25 +1074,6 @@ static void own_type(const char *const *parts, int n, int index, const char *hty
     *gtype = dup_type(parts[index]);
 }
 
-static int changes_windows(SEL sel)
-{
-    static const char *const names[] = {"close", "center", "zoom:", "performClose:", "performMiniaturize:", "performZoom:", "miniaturize:",
-                                        "deminiaturize:", "toggleFullScreen:", "addChildWindow:ordered:", "removeChildWindow:",
-                                        "cascadeTopLeftFromPoint:"};
-    const char *name = sel_getName(sel);
-    int changes = !strncmp(name, "init", 4) || !strncmp(name, "set", 3) || !strncmp(name, "makeKey", 7) || !strncmp(name, "makeMain", 8) ||
-                  (!strncmp(name, "order", 5) && strncmp(name, "ordered", 7));
-    for (size_t k = 0; !changes && k < sizeof(names) / sizeof(names[0]); ++k) changes = !strcmp(name, names[k]);
-    return changes;
-}
-
-static int changes_menus(SEL sel)
-{
-    const char *name = sel_getName(sel);
-    return !strncmp(name, "addItem", 7) || !strncmp(name, "insertItem", 10) || !strncmp(name, "removeItem", 10) || !strcmp(name, "removeAllItems") ||
-           !strcmp(name, "setItemArray:") || !strcmp(name, "setSubmenu:") || !strcmp(name, "setSubmenu:forItem:") || !strcmp(name, "setMainMenu:");
-}
-
 static int descends_from(Class cls, Class ancestor)
 {
     while (cls && cls != ancestor) cls = class_getSuperclass(cls);
@@ -1100,7 +1137,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
                 a->kind = K_POINTER;
             }
         }
-        if (cgl_type(a->htype)) a->kind = cgl_type(a->htype);
+        if (shared_type(a->htype)) a->kind = shared_type(a->htype);
         if (alignment_value(cls, name, i, a->htype)) a->kind = K_TEXT_ALIGNMENT;
         if (!otype_integer_class(a->htype)) fast = 0;
         uint32_t leaf_size;
@@ -1123,7 +1160,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
     p->ret_kind = return_kind(p->ret.gtype, p->ret.gsize);
     p->ret_alignment = !strchr(name, ':') && alignment_value(cls, name, 0, p->ret.htype);
     p->ret_float = *otype_skip_qualifiers(p->ret.htype);
-    p->ret_cgl = cgl_type(p->ret.htype);
+    p->ret_shared = shared_type(p->ret.htype);
     p->ret_cf = cf_pointer_type(p->ret.htype);
     uint32_t ret_leaf_size;
     if (!otype_single_leaf(p->ret.htype, 0, &p->ret_hleaf, &ret_leaf_size) || ret_leaf_size != p->ret.hsize ||
@@ -1131,16 +1168,15 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
         p->ret_hleaf = p->ret_gleaf = 0;
     if (p->ret_kind != R_VOID && p->ret_kind != R_INT) fast = 0;
     p->fast = fast;
-    int simple = fast && (p->ret_kind == R_VOID || (p->ret_hleaf && !p->ret_alignment && !p->ret_cgl && !p->ret_cf));
+    int simple = fast && (p->ret_kind == R_VOID || (p->ret_hleaf && !p->ret_alignment && !p->ret_shared && !p->ret_cf));
     for (int i = 0; simple && i < p->nargs; ++i)
         simple = p->args[i].hleaf && (p->args[i].kind == K_VALUE || p->args[i].kind == K_POINTER);
     p->fresh = p->ret.htype[0] == '@' ? objc_defaults_for(cls, name) : NULL;
     p->adopt = p->ret.htype[0] == '@' ? objc_memory_for(cls, name) : NULL;
     p->simple = simple && !p->fresh && !p->adopt;
     p->guest_bytes = offset;
-    p->changes_windows = changes_windows(sel);
-    p->changes_menus = changes_menus(sel);
     p->changes_object = objc_has_variables(cls) && (p->ret_kind == R_VOID || !strncmp(name, "init", 4) || !strncmp(name, "make", 4));
+    p->ui = s32_ui_rule(cls, sel);
     uint64_t v;
     if (umap_get(&special_by_sel, (uintptr_t)(void *)sel, &v)) {
         const struct special *s = &specials[v - 1];
@@ -1338,10 +1374,11 @@ static void return_to_guest(struct gcall *c, const struct plan *p, const void *h
             memcpy(&host, hret, p->ret.hsize < sizeof(host) ? p->ret.hsize : sizeof(host));
             int32_t v = (int32_t)alignment_to_guest(host);
             memcpy(gbuf, &v, 4);
-        } else if (p->ret_cgl) {
+        } else if (p->ret_shared) {
             void *host;
             memcpy(&host, hret, sizeof(host));
-            uint32_t v = p->ret_cgl == K_CGL_CONTEXT ? s32_cgl_guest_context(host) : s32_cgl_pf_guest(host);
+            uint32_t v = p->ret_shared > K_PRINT ? s32_print_object(p->ret_shared - K_PRINT, host)
+                         : p->ret_shared == K_CGL_CONTEXT ? s32_cgl_guest_context(host) : s32_cgl_pf_guest(host);
             memcpy(gbuf, &v, 4);
         } else if (p->ret_cf) {
             id object;
@@ -1909,6 +1946,11 @@ static int marshal_args(const struct plan *p, uint32_t args, uint8_t *arena, siz
             memcpy(h, &v, a->hsize < sizeof(v) ? a->hsize : sizeof(v));
             continue;
         }
+        if (a->kind > K_PRINT) {
+            void *host = s32_print_host_object(gr32(args + a->goff));
+            memcpy(h, &host, sizeof(host));
+            continue;
+        }
         if (a->kind == K_CGL_CONTEXT || a->kind == K_CGL_FORMAT) {
             uint32_t g = gr32(args + a->goff);
             void *host = a->kind == K_CGL_CONTEXT ? (void *)s32_cgl_host_context(g)
@@ -2275,32 +2317,47 @@ static int is_window(id target)
     return !object_isClass(target) && [target isKindOfClass:window_class];
 }
 
-/* AppKit takes changes of the items in the menu bar's menus from the main thread only. */
-static int is_in_menu_bar(id target)
-{
-    if (object_isClass(target)) return 0;
-    if (target == NSApp) return 1;
-    NSMenu *bar = [NSApp mainMenu], *menu = nil;
-    if ([target isKindOfClass:[NSMenu class]]) menu = target;
-    else if ([target isKindOfClass:[NSMenuItem class]]) menu = [(NSMenuItem *)target menu];
-    for (int depth = 0; menu && depth < 32; ++depth, menu = [menu supermenu])
-        if (menu == bar) return 1;
-    return 0;
-}
-
-static int belongs_on_main(const struct plan *p, id target)
-{
-    if (pthread_main_np()) return 0;
-    return (p->changes_windows && is_window(target)) || (p->changes_menus && is_in_menu_bar(target));
-}
-
 /* The main thread may itself be waiting for this one, so a call without a result stays with it after a while, and sooner
    each time that happens. */
 static _Atomic int left_to_main, patience = 1000;
+static __thread int left_here;
+
+/* A main thread that is only busy does not take more than a quarter of this one's time with calls that need no answer. */
+static __thread int64_t credit = NSEC_PER_SEC;
+static __thread uint64_t counted;
+
+static uint64_t may_wait(void)
+{
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (counted) credit += (int64_t)(now - counted) / 4;
+    if (credit > (int64_t)NSEC_PER_SEC) credit = NSEC_PER_SEC;
+    counted = now;
+    return credit > (int64_t)NSEC_PER_MSEC ? (uint64_t)credit : NSEC_PER_MSEC;
+}
+
+static void has_waited(void)
+{
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    credit -= (int64_t)(now - counted);
+    if (credit < 0) credit = 0;
+    counted = now;
+}
+
+/* An answer is worth a second, and half as long after each one that did not come. */
+static int asks_main(void (^question)(void))
+{
+    static __thread uint64_t limit = NSEC_PER_SEC;
+    int answered = s32_main_try(question, limit);
+    if (answered) limit = NSEC_PER_SEC;
+    else if (limit > NSEC_PER_MSEC) limit /= 2;
+    return answered;
+}
 
 /* setLevel: with the level that the window has, and the like: some games do that for every picture */
 static int is_set_already(const struct plan *p, id target, SEL sel, uint32_t args)
 {
+    Class kind = [target isKindOfClass:[NSMenuItem class]] ? [NSMenuItem class] : [NSWindow class];
+    if (![target isKindOfClass:kind]) return 0;
     const char *name = sel_getName(sel);
     size_t length = strlen(name);
     char getter[64];
@@ -2309,7 +2366,7 @@ static int is_set_already(const struct plan *p, id target, SEL sel, uint32_t arg
     if (a->kind != K_VALUE || !a->hleaf || !strchr("cCBsSiIlLqQ", a->hleaf)) return 0;
     for (int is = 0; is < 2; ++is) {
         snprintf(getter, sizeof(getter), "%s%c%.*s", is ? "is" : "", is ? name[3] : tolower(name[3]), (int)length - 5, name + 4);
-        Method m = class_getInstanceMethod([NSWindow class], sel_registerName(getter));
+        Method m = class_getInstanceMethod(kind, sel_registerName(getter));
         if (!m || method_getNumberOfArguments(m) != 2) continue;
         char type[8] = "";
         method_getReturnType(m, type, sizeof(type));
@@ -2327,6 +2384,7 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
                          uint32_t hidden, int stret)
 {
     int orders = p->special == SP_PLACE_ORDER, content = sel == @selector(setContentView:);
+    if (p->special == SP_REDRAW || p->special == SP_DISPLAY) s32_redraw_wanted(target);
     if ((!orders && p->special != SP_PLACE && !content) || !s32_display_mode_switched() || !pthread_main_np() || !is_window(target)) {
         call_host(c, p, target, start, sel, args, hidden, stret, nil);
         if (orders) s32_display_check_cover();
@@ -2341,13 +2399,88 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
     if (orders) s32_display_check_cover();
 }
 
+/* The objects it answers with are to outlast the main thread's autorelease pool. */
+static void call_there(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
+                       uint32_t hidden, int stret, NSMutableArray *answers)
+{
+    const uint32_t ret = c->ret;
+    call_in_mode(c, p, target, start, sel, args, hidden, stret);
+    if (c->ret != ret) return;
+    id answer = *otype_skip_qualifiers(p->ret.htype) == '@' && c->eax ? objc_from_guest(c->eax) : nil;
+    if (answer) [answers addObject:answer];
+    for (int i = 0; i < p->nargs; ++i) {
+        const struct parg *a = &p->args[i];
+        uint32_t g = a->kind == K_POINTER_CONVERT && !a->readonly && *otype_skip_qualifiers(a->hpointee) == '@' ? gr32(args + a->goff) : 0;
+        answer = g && !handle_is(g) && gr32(g) ? objc_from_guest(gr32(g)) : nil;
+        if (answer) [answers addObject:answer];
+    }
+}
+
+/* Nothing may keep an object that is in its dealloc, or name it later. */
+static int is_going(id object)
+{
+    return object && !object_isClass(object) && class_respondsToSelector(object_getClass(object), @selector(allowsWeakReference)) &&
+           ![object allowsWeakReference];
+}
+
+static id object_argument(const struct plan *p, int i, uint32_t args)
+{
+    return *otype_skip_qualifiers(p->args[i].htype) == '@' ? objc_from_guest(gr32(args + p->args[i].goff)) : nil;
+}
+
+static NSArray *items_one_by_one(NSMenu *menu)
+{
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSInteger k = 0; k < [menu numberOfItems]; ++k) [items addObject:[menu itemAtIndex:k]];
+    return items;
+}
+
+/* The main thread is busy with something else, or waits for this one. A menu's answer does not depend on it. */
+static void call_without_main(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
+                              uint32_t hidden, int stret)
+{
+    if ([target isKindOfClass:[NSMenu class]] && !is_going(target)) {
+        const int adds = sel == @selector(addItemWithTitle:action:keyEquivalent:);
+        if (sel == @selector(itemArray)) {
+            R32(c, objc_to_guest(items_one_by_one(target)));
+            return;
+        }
+        NSString *title = p->nargs >= 3 ? objc_from_guest(gr32(args)) : nil, *key = title ? objc_from_guest(gr32(args + 8)) : nil;
+        if (key && (adds || sel == @selector(insertItemWithTitle:action:keyEquivalent:atIndex:))) {
+            NSInteger at = adds ? -1 : (NSInteger)(int32_t)gr32(args + 12);
+            NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:title action:sel_host(gr32(args + 4)) keyEquivalent:key] autorelease];
+            ++left_to_main;
+            left_here = 1;
+            s32_main_later(^{
+                @try {
+                    if (at < 0) [(NSMenu *)target addItem:item];
+                    else [(NSMenu *)target insertItem:item atIndex:at];
+                } @catch (id exception) {
+                    s32_warn("menu item \"%s\": %s", [[item title] UTF8String], [[exception description] UTF8String]);
+                }
+                --left_to_main;
+            });
+            R32(c, objc_to_guest(item));
+            return;
+        }
+    }
+    call_host(c, p, target, start, sel, args, hidden, stret, nil);
+}
+
 static void call_on_main(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
                          uint32_t hidden, int stret)
 {
-    int waits = p->ret_kind != R_VOID;
-    for (int i = 0; i < p->nargs; ++i) waits |= p->args[i].kind == K_BLOCK || p->args[i].kind == K_POINTER_CONVERT;
-    if (waits) {
-        s32_main_now(^{ call_in_mode(c, p, target, start, sel, args, hidden, stret); });
+    int waits = p->ret_kind != R_VOID || (p->ui & UI_STAYS), going = is_going(target);
+    for (int i = 0; i < p->nargs; ++i) {
+        waits |= p->args[i].kind == K_BLOCK || p->args[i].kind == K_POINTER_CONVERT || p->args[i].kind == K_POINTER;
+        going |= is_going(object_argument(p, i, args));
+    }
+    if (waits || going) {
+        NSMutableArray *answers = [[[NSMutableArray alloc] init] autorelease];
+        void *it = target;
+        void (^call)(void) = ^{ call_there(c, p, it, start, sel, args, hidden, stret, answers); };
+        if ((p->ui & UI_ONLY_THERE) && !going) s32_main_now(call);
+        else if (!asks_main(call)) call_without_main(c, p, target, start, sel, args, hidden, stret);
         return;
     }
     if (!left_to_main && is_set_already(p, target, sel, args)) return;
@@ -2357,19 +2490,22 @@ static void call_on_main(struct gcall *c, const struct plan *p, id target, Class
     ((struct gcall *)[state mutableBytes])->sp = frame;
     NSMutableArray *held = [NSMutableArray array];
     for (int i = 0; i < p->nargs; ++i) {
-        id value = *otype_skip_qualifiers(p->args[i].htype) == '@' ? objc_from_guest(gr32(args + p->args[i].goff)) : nil;
+        id value = object_argument(p, i, args);
         if (value) [held addObject:value];
     }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     int busy = left_to_main++;
-    s32_main_later(^{
+    s32_main_later_done(^{
         call_in_mode([state mutableBytes], p, target, start, sel, frame + before, hidden, stret);
         [held self];
         gfree(frame);
         --left_to_main;
-        dispatch_semaphore_signal(done);
-    });
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (busy ? 1 : patience) * NSEC_PER_MSEC))) {
+    }, done);
+    uint64_t limit = (uint64_t)(busy ? 1 : patience) * NSEC_PER_MSEC, most = may_wait();
+    int did = s32_main_did(done, limit < most ? limit : most);
+    has_waited();
+    if (!did) {
+        left_here = 1;
         if (!busy && patience > 1) patience /= 2;
     } else {
         const struct gcall *after = [state bytes];
@@ -2382,6 +2518,67 @@ static void call_on_main(struct gcall *c, const struct plan *p, id target, Class
     }
     dispatch_release(done);
     [state release];
+}
+
+/* The main thread could draw between beginEditing and endEditing, so for a text in use both are left out and each change stands
+   alone. A text that this thread began with before stays with it until the end, as it holds the text's lock. */
+static __thread struct {
+    id storage;
+    int depth, left_out;
+} edited[8];
+
+static int edited_at(id storage)
+{
+    int k = 0;
+    while (k < 8 && edited[k].storage != storage) ++k;
+    return k;
+}
+
+static int leaves_editing_out(const struct plan *p, id storage)
+{
+    int k = edited_at(storage);
+    if (k == 8) {
+        if (p->special_arg < 0 || (k = edited_at(nil)) == 8) return 0;
+        edited[k].left_out = s32_ui_in_use(p->ui, storage);
+        edited[k].storage = storage;
+    }
+    if (!(edited[k].depth += p->special_arg)) edited[k].storage = nil;
+    return edited[k].left_out;
+}
+
+static int is_edited_here(id target)
+{
+    id storage = [target isKindOfClass:[NSTextView class]] ? [target textStorage] : target;
+    int k = [storage isKindOfClass:[NSTextStorage class]] ? edited_at(storage) : 8;
+    return k < 8 && !edited[k].left_out;
+}
+
+static int loads_window(struct gcall *c, id target)
+{
+    id raised = nil;
+    @try {
+        s32_ui_load_window(target);
+    } @catch (id exception) {
+        raised = [[exception retain] autorelease];
+    }
+    if (raised) objc_throw_to_guest(c, raised);
+    return !raised;
+}
+
+/* Whether the main thread has made the call. One that only asks waits for the changes that this thread left there. */
+static int called_on_main(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
+                          uint32_t hidden, int stret)
+{
+    if (!p->ui || pthread_main_np()) return 0;
+    if (!left_to_main) left_here = 0;
+    if (p->ui & UI_CHANGES) {
+        if ((p->ui & UI_LOADS) && !loads_window(c, target)) return 1;
+        if ((!left_here && !s32_ui_in_use(p->ui, target)) || is_edited_here(target)) return 0;
+        call_on_main(c, p, target, start, sel, args, hidden, stret);
+        return 1;
+    }
+    if (left_here) asks_main(^{});
+    return 0;
 }
 
 static void surface_redraw(id target, const NSRect *rect)
@@ -2453,7 +2650,7 @@ static int perform_by_host(struct gcall *c, const struct plan *p, const struct p
     like.ret_hleaf = other->ret_hleaf;
     like.ret_gleaf = other->ret_gleaf;
     like.ret_alignment = other->ret_alignment;
-    like.ret_cgl = other->ret_cgl;
+    like.ret_shared = other->ret_shared;
     like.ret_cf = other->ret_cf;
     like.simple = p->simple && (like.ret_kind == R_VOID || other->simple);
     like.fresh = NULL;
@@ -2491,6 +2688,44 @@ static IMP answer_begins(id self, SEL sel, struct answer *outer)
 }
 
 static void answer_ends(const struct answer *outer) { answering = *outer; }
+
+/* AppKit up to 10.7 took any number for a view's place and size; today it stops the program at one that is not finite */
+static void finite_geometry(id target, uint32_t args, int count)
+{
+    float values[4];
+    memcpy(values, g2h(args), (size_t)count * 4);
+    for (int k = 0; k < count; ++k) {
+        if (isfinite(values[k]) || ![target isKindOfClass:[NSView class]]) continue;
+        gw32(args + 4 * (uint32_t)k, 0);
+    }
+}
+
+struct wanted_lock {
+    id lock;
+    SEL try;
+    NSInteger condition;
+};
+
+static int lock_taken(void *context)
+{
+    const struct wanted_lock *w = context;
+    return ((BOOL (*)(id, SEL, NSInteger))objc_msgSend)(w->lock, w->try, w->condition);
+}
+
+static void lock_condition(void *condition) { [(NSCondition *)condition lock]; }
+static void unlock_condition(void *condition) { [(NSCondition *)condition unlock]; }
+static int wait_for_condition(void *condition, uint64_t limit)
+{
+    @autoreleasepool {
+        return [(NSCondition *)condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:(double)limit / NSEC_PER_SEC]];
+    }
+}
+
+static int is_plain_lock(id target)
+{
+    return [target isKindOfClass:[NSLock class]] || [target isKindOfClass:[NSRecursiveLock class]] ||
+           [target isKindOfClass:[NSConditionLock class]];
+}
 
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
@@ -2610,7 +2845,9 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         return 1;
     }
     case SP_TEXT_EDITING:
-        if ([target isKindOfClass:[NSTextStorage class]]) note_text_editing(target, p->special_arg);
+        if (![target isKindOfClass:[NSTextStorage class]]) return 0;
+        if (!pthread_main_np() && leaves_editing_out(p, target)) return 1;
+        note_text_editing(target, p->special_arg);
         return 0;
     case SP_WEB_ADDRESS:
         if (p->special_arg < p->nargs && *otype_skip_qualifiers(p->args[p->special_arg].htype) == '@')
@@ -2754,6 +2991,11 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
                 files[k] = nil;
             }
         }
+        /* no file to copy, move or link: an exception since the 10.6 SDK */
+        if (slots[1] >= 0 && !asked[0] && asked[1] && s32_sdk_release() < 6) {
+            R32(c, 0);
+            return 1;
+        }
         int moves = sel == @selector(changeCurrentDirectoryPath:);
         if (!files[0] && !files[1] && !moves && p->special != SP_WRITES) return 0;
         if (files[0] || files[1]) call_host_general(c, p, target, start, sel, args, hidden, stret, files[0], files[1]);
@@ -2785,11 +3027,9 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             return perform_by_host(c, p, other, target, start, sel, args);
         for (int i = 0; i < other->nargs; ++i)
             if (other->args[i].gsize != 4) return perform_by_host(c, p, other, target, start, sel, args);
-        if (belongs_on_main(other, target)) {
-            call_on_main(c, other, target, Nil, inner, args + 4, hidden, 0);
-        } else {
+        uint32_t unused = 0; /* the program's method runs on the thread that asks for it, as with a plain message */
+        if (guest_method_for(target, inner, &unused) || !called_on_main(c, other, target, Nil, inner, args + 4, hidden, 0))
             call_in_mode(c, other, target, Nil, inner, args + 4, hidden, 0);
-        }
         return 1;
     }
     case SP_CODE_VALUES: {
@@ -2816,6 +3056,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         if (sel == @selector(setNeedsDisplayInRect:) || sel == @selector(setNeedsDisplay:)) return 0;
         /* fall through */
     case SP_DISPLAY:
+        if (p->ui && !pthread_main_np() && (left_here || s32_ui_in_use(p->ui, target))) return 0;
         s32_redraw_wanted(target);
         if (!pthread_main_np()) return 0;
         {
@@ -2831,8 +3072,15 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
                                  ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
         }
         return 1;
+    case SP_GEOMETRY:
+        finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4);
+        return s32_mode_placed && (sel == @selector(setFrame:) || sel == @selector(setFrameSize:)) && [target isKindOfClass:[NSView class]] &&
+               s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
     case SP_PLACE:
     case SP_PLACE_ORDER:
+        if (sel == @selector(setFrameOrigin:)) finite_geometry(target, args, 2);
+        if (sel == @selector(setFrameOrigin:) && s32_mode_placed && [target isKindOfClass:[NSView class]] &&
+            s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); })) return 1;
         if (!(p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) || !pthread_main_np() || !is_window(target)) return 0;
         call_in_mode(c, p, target, start, sel, args, hidden, stret);
         return 1;
@@ -2845,6 +3093,47 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         else if ([target isKindOfClass:[NSView class]] && (sel != @selector(setHidden:) || (uint8_t)gr32(args)))
             s32_window_surface_uncover(target, NULL);
         return 0;
+    case SP_LOCK: {
+        if (start || stret || !pthread_main_np() || !(sel == @selector(lock) ? is_plain_lock(target) : [target isKindOfClass:[NSConditionLock class]]))
+            return 0;
+        struct wanted_lock wanted = {target, p->replacement, p->nargs ? (NSInteger)(int32_t)gr32(args) : 0};
+        if (lock_taken(&wanted)) return 1;
+        if (s32_main_locks_plainly()) return 0;
+        s32_main_until(target, 1, lock_taken, &wanted);
+        return 1;
+    }
+    case SP_UNLOCK:
+        call_host(c, p, target, start, sel, args, hidden, stret, nil);
+        if (__atomic_load_n(&s32_main_wants, __ATOMIC_SEQ_CST) == target) s32_main_unlocked();
+        return 1;
+    case SP_SLEEP:
+        if (target == (id)[NSThread class]) s32_main_works();
+        return 0;
+    case SP_CONDITION: {
+        if (start || stret || !pthread_main_np() || ![target isKindOfClass:[NSCondition class]]) return 0;
+        uint64_t limit = UINT64_MAX;
+        if (p->nargs) {
+            double left = [(NSDate *)object_argument(p, 0, args) timeIntervalSinceNow];
+            limit = left <= 0 ? 0 : left < 1e9 ? (uint64_t)(left * NSEC_PER_SEC) : UINT64_MAX;
+        }
+        const struct s32_condition condition = {target, lock_condition, unlock_condition, wait_for_condition};
+        R32(c, (uint32_t)s32_main_condition(&condition, limit));
+        return 1;
+    }
+    case SP_SIGNAL:
+        if ([target isKindOfClass:[NSCondition class]]) s32_main_cond_signal(target);
+        return 0;
+    case SP_OPERATIONS: {
+        if (start || !pthread_main_np()) return 0;
+        const int all = [target isKindOfClass:[NSOperationQueue class]];
+        if (all ? ![(NSOperationQueue *)target operationCount] : ![target isKindOfClass:[NSOperation class]] || [(NSOperation *)target isFinished]) return 0;
+        if (s32_main_locks_plainly()) return 0;
+        s32_main_while(^{
+            if (all) [(NSOperationQueue *)target waitUntilAllOperationsAreFinished];
+            else [(NSOperation *)target waitUntilFinished];
+        });
+        return 0;
+    }
     case SP_FOCUS:
         if (s32_drawing_focus(target, sel)) {
             c->eax = 1;
@@ -2889,7 +3178,9 @@ static void report_unknown(uint32_t self, uint32_t gsel)
     static int reported;
     if (reported++ < 16) {
         const char *name = gsel && gmem_is_mapped(gsel, 1) ? (const char *)g2h(gsel) : "?";
-        s32_warn("objc: message %s sent to 0x%08x, which is not an object this runtime knows", name, self);
+        const char *cls = NULL, *missing = objc_missing_superclass(self, &cls);
+        if (missing) s32_warn("objc: message %s sent to the class %s, whose superclass %s is missing", name, cls, missing);
+        else s32_warn("objc: message %s sent to 0x%08x, which is not an object this runtime knows", name, self);
     }
 }
 
@@ -2996,10 +3287,7 @@ static void forward(struct gcall *c, int stret, int super)
     }
     uint32_t args = c->sp + 4 + 4 * (base + 2);
     if (p->special && handle_special(c, p, target, start, sel, self, args, hidden, stret)) return;
-    if (belongs_on_main(p, target)) {
-        call_on_main(c, p, target, start, sel, args, hidden, stret);
-        return;
-    }
+    if (called_on_main(c, p, target, start, sel, args, hidden, stret)) return;
     call_host(c, p, target, start, sel, args, hidden, stret, nil);
     if (goes) goes->gone = 1;
     else if (p->changes_object) twin_refresh(self);
@@ -3110,10 +3398,7 @@ static void call_original(struct gcall *c, int stret)
     int kind = p->special;
     if ((variadic(p) || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP || kind == SP_REPLACE) &&
         handle_special(c, p, target, Nil, o->sel, self, args, hidden, stret)) return;
-    if (belongs_on_main(p, target)) {
-        call_on_main(c, p, target, Nil, o->sel, args, hidden, stret);
-        return;
-    }
+    if (called_on_main(c, p, target, Nil, o->sel, args, hidden, stret)) return;
     call_host(c, p, target, Nil, o->sel, args, hidden, stret, nil);
 }
 
@@ -3443,7 +3728,13 @@ struct hplan {
     char ret_gleaf;
     char gret_code;
     char hret_code;
+    char narrow; /* takes a whole number that is shorter in the program */
 };
+
+static int narrows(const struct hplan *p, int k)
+{
+    return (p->hleaf[k] == 'q' || p->hleaf[k] == 'Q') && p->gleaf[k] && strchr("iIlL", p->gleaf[k]) && !p->pointer[k] && !p->alignment[k];
+}
 
 /* a buffer a host caller hands to a program's method */
 enum { TO_GUEST = 1, FROM_GUEST = 2 };
@@ -3564,6 +3855,7 @@ static struct hplan *hplan_for(struct gmethod *m)
         if (!otype_single_leaf(p->htypes[i], 0, &p->hleaf[i], &p->hsize[i]) ||
             !otype_single_leaf(p->gtypes[i], 1, &p->gleaf[i], &p->gsize[i]))
             p->hleaf[i] = p->gleaf[i] = 0;
+        if (narrows(p, i)) p->narrow = 1;
     }
     p->gbytes = offset;
     p->hret = dup_type(hn ? hparts[0] : "v");
@@ -3695,6 +3987,7 @@ static void call_guest_method(struct hplan *p, struct gmethod *m, uint32_t gself
         uint64_t r = cpu_call(m->imp, f->words, f->count);
         memcpy(gret, &r, 8);
     }
+    objc_take_variables(gself);
     finish_guest_frame(p, f);
     if (hret && p->ret_kind != R_VOID) {
         if (p->ret_kind == R_STRUCT_MEM) {
@@ -3862,22 +4155,35 @@ static int kvo_routes_to_host(uint32_t block, struct gclass *g, uint32_t gsel)
     return class_getMethodImplementation(cls, sel) != class_getMethodImplementation(g->shadow, sel);
 }
 
-static void shadow_set_observation_info(id self, SEL _cmd, void *info)
+static void note_observed(uint32_t block, int observed)
 {
-    IMP imp = objc_native_imp(self, _cmd);
-    if (imp) ((void (*)(id, SEL, void *))imp)(self, _cmd, info);
-    uint32_t block = twin_guest(self);
     if (!block) return;
     s32_rlock_lock(&objc_lock);
     int had = umap_get(&kvo_blocks, block, NULL);
-    if (info && !had) {
+    if (observed && !had) {
         umap_put(&kvo_blocks, block, 1);
         __atomic_add_fetch(&kvo_observed, 1, __ATOMIC_RELEASE);
-    } else if (!info && had) {
+    } else if (!observed && had) {
         umap_del(&kvo_blocks, block);
         __atomic_sub_fetch(&kvo_observed, 1, __ATOMIC_RELEASE);
     }
     s32_rlock_unlock(&objc_lock);
+}
+
+/* Foundation calls these two on each object of a key path. A class that has setObservationInfo: would get an exception
+   when one of its objects goes away with an observer left. */
+static void shadow_add_observer(id self, SEL _cmd, id observer, id property, NSUInteger options, void *context)
+{
+    IMP imp = objc_native_imp(self, _cmd);
+    if (imp) ((void (*)(id, SEL, id, id, NSUInteger, void *))imp)(self, _cmd, observer, property, options, context);
+    note_observed(twin_guest(self), [self observationInfo] != NULL);
+}
+
+static void shadow_remove_observer(id self, SEL _cmd, id observer, id property)
+{
+    IMP imp = objc_native_imp(self, _cmd);
+    if (imp) ((void (*)(id, SEL, id, id))imp)(self, _cmd, observer, property);
+    note_observed(twin_guest(self), [self observationInfo] != NULL);
 }
 
 static int repeated_activation(SEL sel, uintptr_t note)
@@ -3899,6 +4205,28 @@ static int repeated_activation(SEL sel, uintptr_t note)
         delivered = (uintptr_t)[(id)note retain];
     }
     return 0;
+}
+
+/* a whole number from the system that the program's 32 bits can't hold */
+static int too_large(const struct hplan *p, void **args)
+{
+    for (int k = 0; k < p->nargs; ++k) {
+        if (!narrows(p, k)) continue;
+        uint32_t guest;
+        int64_t host;
+        otype_leaf_h2g(p->hleaf[k], args[k], p->gleaf[k], &guest, 4);
+        otype_leaf_g2h(p->gleaf[k], &guest, p->hleaf[k], &host, 8);
+        if (memcmp(&host, args[k], 8)) return 1;
+    }
+    return 0;
+}
+
+/* the system's code for a method that a category of the program has replaced */
+static IMP before_category(id self, SEL sel)
+{
+    Class cls = object_getClass(self);
+    while (cls && !own_imp(cls, sel)) cls = class_getSuperclass(cls);
+    return cls && !gclass_for_host_class(cls) ? original_for(cls, sel) : NULL;
 }
 
 static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
@@ -3933,6 +4261,11 @@ static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, u
     uintptr_t in[6] = {a0, a1, a2, a3, a4, a5};
     void *args[6];
     for (int i = 0; i < 6; ++i) args[i] = &in[i];
+    IMP before = p->narrow && too_large(p, args) ? before_category(self, _cmd) : NULL;
+    if (before) {
+        return ((uintptr_t(*)(id, SEL, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t))before)(
+            self, _cmd, a0, a1, a2, a3, a4, a5);
+    }
     uint64_t out = 0;
     call_guest_method(p, m, gself, args, &out);
     uintptr_t result = (uintptr_t)host_code_word(p->hret_code, &out);
@@ -3971,43 +4304,134 @@ static NSUInteger shadow_enumerate(id self, SEL _cmd, NSFastEnumerationState *st
     return n;
 }
 
-static void call_drawing(struct hplan *p, struct gmethod *m, uint32_t gself, id self, SEL sel, void **args, void *hret)
+@interface NSView (S32DisplaySteps)
+- (void)_recursiveDisplayRectIfNeededIgnoringOpacity:(NSRect)rect isVisibleRect:(BOOL)visible rectIsVisibleRectForView:(NSView *)view topView:(BOOL)top;
+- (void)_recursiveDisplayAllDirtyWithLockFocus:(BOOL)lock visRect:(NSRect)rect;
+- (void)_drawRect:(NSRect)rect clip:(BOOL)clip;
+- (NSRect)_dirtyRect;
+@end
+
+/* the steps AppKit of 10.6 took to a view's drawRect:, which programs override though they are private */
+enum { STEP_IF_NEEDED, STEP_ALL_DIRTY, STEP_LOCK, STEP_DRAW };
+
+struct displaying {
+    NSView *view;
+    int next;
+    NSRect rect, visible;
+    struct hplan *p;
+    struct gmethod *m;
+    uint32_t gself;
+    void **args, *hret;
+};
+
+static __thread struct displaying *displaying;
+
+static int overrides(id view, SEL sel)
 {
-    if (sel != @selector(drawRect:) || ![self isKindOfClass:[NSView class]]) {
-        call_guest_method(p, m, gself, args, hret);
-        return;
-    }
     uint32_t unused = 0;
-    struct s32_drawing draws = {0};
-    if (p->nargs == 1) {
-        s32_window_surface_view_draws(self, *(NSRect *)args[0]);
-        s32_drawing_begin(&draws, self);
-    }
-    int bracket = focus_bracket != self && guest_method_for(self, @selector(lockFocus), &unused);
+    return guest_method_for(view, sel, &unused) != NULL;
+}
+
+static void draw_locked(struct displaying *d)
+{
+    NSView *view = d->view;
+    int bracket = focus_bracket != view && overrides(view, @selector(lockFocus));
     id outer = focus_bracket;
     if (bracket) {
         static Class logged;
-        if (logged != object_getClass(self)) {
-            logged = object_getClass(self);
+        if (logged != object_getClass(view)) {
+            logged = object_getClass(view);
             s32_debug("appkit: %s overrides lockFocus; it gets lockFocus and unlockFocus around drawRect:, as on 10.6",
-                      object_getClassName(self));
+                      object_getClassName(view));
         }
-        focus_bracket = self;
-        ((void (*)(id, SEL))objc_msgSend)(self, @selector(lockFocus));
+        focus_bracket = view;
+        ((void (*)(id, SEL))objc_msgSend)(view, @selector(lockFocus));
     }
-    if (draws.view) {
-        @try {
-            call_guest_method(p, m, gself, args, hret);
-        } @finally {
-            s32_drawing_end(&draws);
-        }
-    } else {
-        call_guest_method(p, m, gself, args, hret);
-    }
+    d->next = STEP_DRAW;
+    if (overrides(view, @selector(_drawRect:clip:))) [view _drawRect:d->rect clip:!NSContainsRect(d->rect, d->visible)];
+    else call_guest_method(d->p, d->m, d->gself, d->args, d->hret);
     if (bracket) {
-        if (guest_method_for(self, @selector(unlockFocus), &unused))
-            ((void (*)(id, SEL))objc_msgSend)(self, @selector(unlockFocus));
+        if (overrides(view, @selector(unlockFocus))) ((void (*)(id, SEL))objc_msgSend)(view, @selector(unlockFocus));
         focus_bracket = outer;
+    }
+}
+
+static void display_step(struct displaying *d)
+{
+    NSView *view = d->view;
+    switch (d->next) {
+    case STEP_IF_NEEDED:
+        d->next = STEP_ALL_DIRTY;
+        if (overrides(view, @selector(_recursiveDisplayRectIfNeededIgnoringOpacity:isVisibleRect:rectIsVisibleRectForView:topView:))) {
+            [view _recursiveDisplayRectIfNeededIgnoringOpacity:d->visible isVisibleRect:YES
+                                      rectIsVisibleRectForView:view.window.contentView.superview topView:NO];
+            return;
+        }
+        /* fall through */
+    case STEP_ALL_DIRTY:
+        d->next = STEP_LOCK;
+        if (NSContainsRect(d->rect, d->visible) && overrides(view, @selector(_recursiveDisplayAllDirtyWithLockFocus:visRect:))) {
+            [view _recursiveDisplayAllDirtyWithLockFocus:YES visRect:d->visible];
+            return;
+        }
+        /* fall through */
+    case STEP_LOCK:
+        draw_locked(d);
+        return;
+    default:
+        call_guest_method(d->p, d->m, d->gself, d->args, d->hret);
+    }
+}
+
+/* the program's method called super */
+static int display_continues(NSView *view, int next)
+{
+    struct displaying *d = displaying;
+    if (!d || d->view != view || d->next != next) return 0;
+    display_step(d);
+    return 1;
+}
+
+@implementation NSView (S32DisplayStepsOfSuper)
+- (void)s32_displayIfNeeded:(NSRect)rect isVisibleRect:(BOOL)visible rectIsVisibleRectForView:(NSView *)view topView:(BOOL)top
+{
+    if (!display_continues(self, STEP_ALL_DIRTY))
+        [self _recursiveDisplayRectIfNeededIgnoringOpacity:rect isVisibleRect:visible rectIsVisibleRectForView:view topView:top];
+}
+
+- (void)s32_displayAllDirty:(BOOL)lock visRect:(NSRect)rect
+{
+    if (!display_continues(self, STEP_LOCK)) [self _recursiveDisplayAllDirtyWithLockFocus:lock visRect:rect];
+}
+
+- (void)s32_drawRect:(NSRect)rect clip:(BOOL)clip
+{
+    if (!display_continues(self, STEP_DRAW)) [self _drawRect:rect clip:clip];
+}
+
+/* a view counted as drawn once all steps were done */
+- (BOOL)s32_guestNeedsDisplay { return displaying && displaying->view == self ? YES : [self needsDisplay]; }
+- (NSRect)s32_guestDirtyRect { return displaying && displaying->view == self ? displaying->rect : [self _dirtyRect]; }
+@end
+
+static void call_drawing(struct hplan *p, struct gmethod *m, uint32_t gself, id self, SEL sel, void **args, void *hret)
+{
+    if (sel != @selector(drawRect:) || p->nargs != 1 || ![self isKindOfClass:[NSView class]] ||
+        (displaying && displaying->view == self)) {
+        call_guest_method(p, m, gself, args, hret);
+        return;
+    }
+    struct s32_drawing draws = {0};
+    const NSRect rect = *(NSRect *)args[0];
+    s32_window_surface_view_draws(self, rect);
+    s32_drawing_begin(&draws, self);
+    struct displaying now = {self, STEP_IF_NEEDED, rect, [self visibleRect], p, m, gself, args, hret}, *outer = displaying;
+    displaying = &now;
+    @try {
+        display_step(&now);
+    } @finally {
+        displaying = outer;
+        if (draws.view) s32_drawing_end(&draws);
     }
 }
 
@@ -4095,6 +4519,7 @@ static void shadow_dealloc(id self, SEL _cmd)
         let_go(l.moment);
     }
     if (!l.detached) l.block = twin_detach(self);
+    if (__atomic_load_n(&kvo_observed, __ATOMIC_ACQUIRE)) note_observed(l.block, 0);
     if (l.block) twin_free(l.block);
 }
 
@@ -4477,6 +4902,7 @@ static void replaced_call(ffi_cif *cif, void *ret, void **args, void *data)
         code = original_for(r->cls, r->sel);
         if (!code) code = class_getMethodImplementation(class_getSuperclass(r->cls), r->sel);
     }
+    if (!code && p->narrow && too_large(p, args + 2)) code = original_for(r->cls, r->sel);
     if (code) {
         ffi_call(cif, FFI_FN(code), ret, args);
         return;
@@ -4730,7 +5156,7 @@ void objc_install_method(Class target, struct gmethod *m, Class parent, int repl
 static int our_imp(IMP imp)
 {
     return imp == (IMP)shadow_int_imp || imp == (IMP)shadow_enumerate || imp == (IMP)shadow_forward_invocation || imp == (IMP)shadow_dealloc ||
-           imp == (IMP)shadow_set_observation_info ||
+           imp == (IMP)shadow_add_observer || imp == (IMP)shadow_remove_observer ||
            imp == (IMP)shadow_set_undefined || imp == (IMP)shadow_get_undefined || imp == (IMP)shadow_initialize ||
            imp == (IMP)shadow_outlet_setter || is_setter_imp(imp) || imp == (IMP)represented_url_imp || imp == forwarding_imp("v") ||
 #if defined(__x86_64__)
@@ -4770,7 +5196,8 @@ void objc_shadow_install(struct gclass *rec)
     class_addMethod(meta, @selector(initialize), (IMP)shadow_initialize, "v@:");
     class_addMethod(cls, @selector(setValue:forUndefinedKey:), (IMP)shadow_set_undefined, "v@:@@");
     class_addMethod(cls, @selector(valueForUndefinedKey:), (IMP)shadow_get_undefined, "@@:@");
-    class_addMethod(cls, @selector(setObservationInfo:), (IMP)shadow_set_observation_info, "v@:^v");
+    class_addMethod(cls, sel_registerName("_addObserver:forProperty:options:context:"), (IMP)shadow_add_observer, "v@:@@Q^v");
+    class_addMethod(cls, sel_registerName("_removeObserver:forProperty:"), (IMP)shadow_remove_observer, "v@:@@");
     for (struct gclass *g = rec; g; g = g->super) objc_adopt_on_host(cls, g->protocols);
     add_outlet_setters(cls, rec, parent);
     objc_register_shadow(rec, cls);

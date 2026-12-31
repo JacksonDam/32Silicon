@@ -1,0 +1,6 @@
+full screen, then a mode: 0,0 1024x768, view 1024x768, screen 1024x768, drawn 1 1
+another mode: 0,0 800x600, view 800x600, screen 800x600, drawn 1 1
+the old frame 1
+a mode, then full screen: 0,0 1024x768, view 1024x768, screen 1024x768, drawn 1 1
+the old frame 1
+its frame set: 0,0 1024x768, view 1024x768, screen 1024x768, drawn 1 1

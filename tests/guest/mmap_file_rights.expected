@@ -1,0 +1,14 @@
+private, closed, mprotect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+shared, closed, mprotect: 0, first 7, read 4096 0, now 9 0 7, in the file 9 0
+private, closed, mprotect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+private, only to read, mprotect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+shared, only to read, mprotect: 0, first 7, read 4096 0, now 9 0 7, in the file 9 0
+private, only to read, mprotect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+private, closed, vm_protect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+shared, closed, vm_protect: 0, first 7, read 4096 0, now 9 0 7, in the file 9 0
+private, closed, vm_protect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+private, only to read, vm_protect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+shared, only to read, vm_protect: 0, first 7, read 4096 0, now 9 0 7, in the file 9 0
+private, only to read, vm_protect: 0, first 7, read 4096 0, now 9 0 7, in the file 7 7
+shared, only to read, mprotect: -1 Permission denied, first 7
+closed, then to read: 0, 7

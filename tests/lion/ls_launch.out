@@ -4,6 +4,7 @@ LSOpenCFURLRef 0: cwd / value none args -psn
 same url 1
 LSOpenApplication 0: cwd / value set args one two words
 serial number 1
+LSOpenApplication, plain containers 0: cwd / value set args one two words
 LSOpenApplication of the program 0: cwd / value none args -psn
 LSOpenFromRefSpec 0: cwd / value none args -psn
 LSOpenFromRefSpec item 0: cwd / value none args -psn

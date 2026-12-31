@@ -1,0 +1,43 @@
+items taken out, shown later, ModalDialog
+  items drawn before the update: no
+  visible in the update 0 0 229 433
+  1 updates, items drawn: no
+  copied red  painted blue  between light
+two items, shown later, ModalDialog
+  items drawn before the update: no
+  visible in the update 0 0 229 433
+  1 updates, items drawn: yes
+  copied red  painted blue  between light
+made visible, ModalDialog
+  items drawn before the update: no
+  visible in the update 0 0 200 300
+  1 updates, items drawn: yes
+  copied red  painted blue  between light
+two items, shown later, WaitNextEvent
+  items drawn before the update: no
+  visible in the update 0 0 229 433
+  1 updates, items drawn: yes
+  copied red  painted blue  between light
+made visible, WaitNextEvent
+  items drawn before the update: no
+  visible in the update 0 0 200 300
+  1 updates, items drawn: yes
+  copied red  painted blue  between light
+window
+  asked to draw: 0 before it was shown, 0 after; update events 1
+window that draws its content
+  asked to draw: 1 before it was shown, 0 after; update events 0
+window that looks on
+  asked to draw: 1 before it was shown, 0 after; update events 1
+standard window
+  asked to draw: 0 before it was shown, 0 after; update events 0
+standard window that draws its content
+  asked to draw: 1 before it was shown, 0 after; update events 0
+standard window that looks on
+  asked to draw: 1 before it was shown, 0 after; update events 0
+dialog in RunApplicationEventLoop
+  item drawn before no, after no
+the same with a handler that looks on
+  item drawn before no, after no, asked for an update 1, to draw 1
+the same with the standard handler
+  item drawn before no, after no

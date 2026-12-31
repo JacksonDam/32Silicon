@@ -163,7 +163,9 @@ static void classic(void)
     file("\3one");
     h.ioParam.ioMisc = (Ptr)&spec;
     SYNC(PBMakeFSSpecSync, h);
-    printf("  volume %d parent %d name %.*s\n", spec.vRefNum, spec.parID == folder, spec.name[0], (char *)spec.name + 1);
+    FSCatalogInfo at; /* the disk of these files is shown as the startup disk, wherever the temporary folder is */
+    FSGetCatalogInfo(&parent, kFSCatInfoVolume, &at, NULL, NULL, NULL);
+    printf("  volume %d parent %d name %.*s\n", spec.vRefNum == at.volume ? -100 : spec.vRefNum, spec.parID == folder, spec.name[0], (char *)spec.name + 1);
     file("\7missing");
     h.ioParam.ioMisc = (Ptr)&spec;
     ASYNC(PBMakeFSSpecAsync, h);

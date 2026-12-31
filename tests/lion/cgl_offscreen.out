@@ -21,6 +21,7 @@ create other 0
 still current 1, through dispatch abababab
 retain 1 count 2 after release 1
 query renderers 0 count>0 1 accelerated 1 video memory 2147483647
+depth 16 0 24 1
 version >= 1 1
 error string "invalid pixel format attribute"
 bogus attribute 1 1

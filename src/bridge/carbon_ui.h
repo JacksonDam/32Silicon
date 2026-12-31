@@ -436,6 +436,8 @@ int carbon_queue_cancel(int remove);
 void carbon_pump(double wait);
 int carbon_took_key(NSEvent *event);
 void carbon_wake_main(void);
+void carbon_watch_sleep(void);
+void carbon_cocoa_event(id event, void (^send)(void));
 void carbon_modal_window_gone(uint32_t window);
 int carbon_windows_need_present(void);
 int s32_cooperative_thread(void);

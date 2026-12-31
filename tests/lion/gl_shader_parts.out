@@ -1,0 +1,15 @@
+one of each                shaders 2, linked 1, uniforms 0, colour 255 102 0, error 0
+a function                 shaders 3, linked 1, uniforms 0, colour 255 102 0, error 0
+the function first         shaders 3, linked 1, uniforms 0, colour 255 102 0, error 0
+a uniform in both          shaders 3, linked 1, uniforms 1, colour 255 102 51, error 0
+uniforms in a row          shaders 3, linked 1, uniforms 2, colour 255 102 51, error 0
+a varying in both          shaders 3, linked 1, uniforms 0, colour 255 102 102, error 0
+macros of each             shaders 3, linked 1, uniforms 0, colour 102 255 51, error 0
+built-in varyings          shaders 4, linked 1, uniforms 1, colour 255 102 51, error 0
+structures and constants   shaders 3, linked 1, uniforms 0, colour 255 102 0, error 0
+versions and extensions    shaders 3, linked 1, uniforms 1, colour 255 102 0, error 0
+overloaded                 shaders 4, linked 1, uniforms 0, colour 255 102 0, error 0
+six                        shaders 6, linked 1, uniforms 0, colour 255 102 51, error 0
+twice the same function    shaders 3, linked 0, uniforms 0, colour 51 51 51, error 0
+two types of one name      shaders 3, linked 0, uniforms 0, colour 51 51 51, error 0
+no main                    shaders 3, linked 0, uniforms 0, colour 51 51 51, error 0

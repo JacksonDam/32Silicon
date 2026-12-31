@@ -390,6 +390,51 @@ BRIDGE(b_SecKeychainItemImport)
     R32(c, (uint32_t)s);
 }
 
+/* the parameters of these name the uses of a key with an array instead of a mask */
+static int item_params_in(uint32_t g, SecItemImportExportKeyParameters *p)
+{
+    SecKeyImportExportParameters old;
+    memset(p, 0, sizeof(*p));
+    if (!params_in(g, &old)) return 0;
+    p->version = old.version;
+    p->flags = old.flags;
+    p->passphrase = old.passphrase;
+    p->alertTitle = old.alertTitle;
+    p->alertPrompt = old.alertPrompt;
+    p->accessRef = old.accessRef;
+    p->keyUsage = (CFArrayRef)s32_cf_from_guest(old.keyUsage);
+    p->keyAttributes = (CFArrayRef)s32_cf_from_guest(old.keyAttributes);
+    return 1;
+}
+
+BRIDGE(b_SecItemExport)
+{
+    SecItemImportExportKeyParameters params;
+    const int have = item_params_in(A(c, 3), &params);
+    CFDataRef exported = NULL;
+    OSStatus s = errSecInteractionNotAllowed;
+    if (!have || !(params.flags & kSecKeySecurePassphrase) || interaction_allowed())
+        s = SecItemExport(CFA(c, 0), A(c, 1), A(c, 2), have ? &params : NULL, A(c, 4) ? &exported : NULL);
+    if (s == errSecSuccess && A(c, 4)) gw32(A(c, 4), cf_give(exported));
+    else if (exported) CFRelease(exported);
+    R32(c, (uint32_t)s);
+}
+
+BRIDGE(b_SecItemImport)
+{
+    SecItemImportExportKeyParameters params;
+    const int have = item_params_in(A(c, 5), &params);
+    CFArrayRef items = NULL;
+    OSStatus s = errSecInteractionNotAllowed;
+    if (!have || !(params.flags & kSecKeySecurePassphrase) || interaction_allowed()) {
+        headless_quiet();
+        s = SecItemImport(CFA(c, 0), CFA(c, 1), AP(c, 2), AP(c, 3), A(c, 4), have ? &params : NULL, (SecKeychainRef)CFA(c, 6), A(c, 7) ? &items : NULL);
+    }
+    if (s == errSecSuccess && A(c, 7)) gw32(A(c, 7), cf_give(items));
+    else if (items) CFRelease(items);
+    R32(c, (uint32_t)s);
+}
+
 BRIDGE(b_SecKeychainSetDomainDefault)
 {
     if ((SecPreferencesDomain)A(c, 0) != kSecPreferencesDomainUser) {
@@ -504,6 +549,8 @@ static const struct bridge_def defs[] = {
     BFN("_SecKeychainGetUserInteractionAllowed", b_SecKeychainGetUserInteractionAllowed),
     BFN("_SecKeychainItemExport", b_SecKeychainItemExport),
     BFN("_SecKeychainItemImport", b_SecKeychainItemImport),
+    BFN("_SecItemExport", b_SecItemExport),
+    BFN("_SecItemImport", b_SecItemImport),
     BFN("_SecKeychainSetDomainDefault", b_SecKeychainSetDomainDefault),
     BFN("_SecKeychainSetDomainSearchList", b_SecKeychainSetDomainSearchList),
     BFN("_SecKeychainAddCallback", b_SecKeychainAddCallback),

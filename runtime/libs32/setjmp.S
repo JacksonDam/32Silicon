@@ -57,12 +57,11 @@ __longjmp:
 .p2align 4
 _longjmp:
     movl 4(%esp), %ecx
+    movl 8(%esp), %eax
     subl $28, %esp
-    leal 4(%ecx), %eax
+    movl %ecx, (%esp)
     movl %eax, 4(%esp)
-    movl $0, 8(%esp)
-    movl $3, (%esp)
-    call _sigprocmask
+    call _s32_long_jump
     addl $28, %esp
     jmp __longjmp
 

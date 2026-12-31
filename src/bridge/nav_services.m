@@ -254,8 +254,8 @@ static struct ae_record *fss_record(const char *path)
     if (is_dir(path)) {
         char canonical[PATH_MAX];
         s32_canonical(path, canonical, sizeof(canonical));
-        gw16(temp, (uint16_t)S32_VOLUME_REFNUM);
-        gw32(temp + 2, strcmp(canonical, "/") ? s32_node_id(canonical) : S32_ROOT_ID);
+        gw16(temp, (uint16_t)s32_volume_of(canonical));
+        gw32(temp + 2, s32_dir_id(canonical));
     } else {
         s32_spec_store(temp, path);
     }
@@ -603,10 +603,9 @@ static int enabled(struct nav *d, const char *path, int call_filter)
         if (as_file) return 0;
         break;
     case K_CHOOSEVOLUME: {
-        char canonical[PATH_MAX], parent[PATH_MAX];
+        char canonical[PATH_MAX];
         s32_canonical(path, canonical, sizeof(canonical));
-        s32_parent_path(canonical, parent, sizeof(parent));
-        if (strcmp(canonical, "/") && strcmp(parent, "/Volumes")) return 0;
+        if (!s32_is_volume_root(canonical)) return 0;
         break;
     }
     case K_CHOOSEOBJECT: break;

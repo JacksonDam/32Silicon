@@ -1,0 +1,20 @@
+not a number
+ setFrameSize width: frame 10 20 nan 30, bounds 0 0 nan 30
+ setFrameSize height: frame 10 20 40 nan, bounds 0 0 40 nan
+ setFrameSize both: frame 10 20 nan nan, bounds 0 0 nan nan
+ setFrameOrigin: frame nan 30 100 50, bounds 0 0 100 50
+ setFrame: frame nan 1 nan 30, bounds 0 0 nan 30
+ setBoundsOrigin: frame 10 20 100 50, bounds nan 30 100 50
+ setBoundsSize: frame 10 20 100 50, bounds nan nan nan nan
+ setBounds: frame 10 20 100 50, bounds nan nan nan nan
+NSInternalInconsistencyException
+infinite
+ setFrameSize width: frame 10 20 inf 30, bounds 0 0 inf 30
+ setFrameSize height: frame 10 20 40 inf, bounds 0 0 40 inf
+ setFrameSize both: frame 10 20 inf inf, bounds 0 0 inf inf
+ setFrameOrigin: frame inf 30 100 50, bounds 0 0 100 50
+ setFrame: frame inf 1 inf 30, bounds 0 0 inf 30
+ setBoundsOrigin: frame 10 20 100 50, bounds inf 30 100 50
+ setBoundsSize: frame 10 20 100 50, bounds nan nan nan nan
+ setBounds: frame 10 20 100 50, bounds nan nan nan nan
+NSInternalInconsistencyException

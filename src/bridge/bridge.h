@@ -4,6 +4,7 @@
 #include "../cpu/cpu.h"
 #include "../gmem.h"
 
+#include <dispatch/dispatch.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <mach/mach_types.h>
@@ -210,6 +211,7 @@ void bridge_signals_register(void);
 void bridge_exceptions_register(void);
 void bridge_process_register(void);
 void bridge_mach_more_register(void);
+void bridge_system_calls_register(void);
 void bridge_files_more_register(void);
 void bridge_attrlist_register(void);
 void bridge_net_more_register(void);
@@ -221,18 +223,29 @@ uintptr_t s32_signals_host_thread(uint32_t guest);
 int s32_signals_with_thread(uint32_t guest, void (*use)(struct gthread *t, void *context), void *context);
 uint32_t s32_signals_guest_for_port(uint32_t port);
 int s32_signals_thread_state(uint32_t port, uint32_t regs[16], uint8_t fx[288]);
-int s32_signals_debug_state(uint32_t port, uint32_t values[8], int set);
+/* another process that runs in this runtime, by its task port */
+void s32_show_memory(void);
+int s32_other_task(uint32_t task);
+int s32_other_read(uint32_t task, uint32_t address, uint32_t size, void *to);
+int s32_other_write(uint32_t task, uint32_t address, const void *from, uint32_t size);
+int s32_other_region(uint32_t task, uint32_t *address, uint32_t *size, int *prot);
+int s32_other_protect(uint32_t task, uint32_t address, uint32_t size, int prot);
+void s32_other_thread(uint32_t thread, uint32_t task);
+int s32_thread_debug_state(uint32_t thread, uint32_t values[8], int set);
 int s32_signals_with_port(uint32_t port, void (*use)(struct gthread *t, void *context), void *context);
 void s32_signals_expect_faults(int memory);
 void s32_signals_in_fault(struct gthread *t, const struct cpu_fault *f, struct cpu_state *s);
 int s32_exception_raise(struct gthread *t, struct cpu_fault *f, struct cpu_state *s);
 void s32_exceptions_forget(struct gthread *t);
 void s32_exceptions_after_fork(struct gthread *self);
+int s32_claim(uint32_t address, uint32_t size, int prot, int replace);
 int s32_thread_state_of_fault(struct gthread *t, uint32_t flavor, uint32_t *words, uint32_t *count);
 int s32_set_state_of_fault(struct gthread *t, uint32_t flavor, const uint32_t *words, uint32_t count);
 uint32_t s32_signals_thread_ports(uint32_t *ports, uint32_t capacity);
 const char *s32_home(void);
 void s32_os_version(int *minor, int *bugfix);
+int s32_os_release(void); /* N of the Mac OS X 10.N the program is told it runs on */
+int s32_sdk_release(void); /* N of the 10.N SDK it was linked with, which decides where macOS kept old behaviour for old programs */
 const char *s32_os_build(void);
 void s32_framework_versions(double *corefoundation, double *foundation, double *appkit);
 /* the version of a library ("System" is libSystem.B.dylib) the image was linked against, or UINT32_MAX */
@@ -260,12 +273,28 @@ static inline void s32_time_field_to_host(void *base, size_t offset)
 int s32_try_on_main(void (^block)(void));
 void s32_main_run_loop(void (*work)(void)); /* the main thread's next run loop does it */
 void s32_main_later(void (^block)(void));
+void s32_main_later_done(void (^block)(void), dispatch_semaphore_t done); /* signals done when it is over and the block is gone */
 void s32_main_now(void (^block)(void)); /* waits for it */
+int s32_main_try(void (^block)(void), uint64_t limit); /* waits that long for it to begin; 0 if it did not */
+int s32_main_did(dispatch_semaphore_t done, uint64_t limit);
 void s32_main_turn(void (^block)(void)); /* dispatch_async for the main queue, also when the program's main loop runs in there */
 void s32_main_turn_after(double seconds, void (^block)(void));
 int s32_main_queue_enter(void); /* around the program's work from the main queue */
 void s32_main_queue_leave(int entered);
+void s32_main_until(const void *what, int milliseconds, int (*over)(void *context), void *context);
+int s32_main_locks_plainly(void);
 int s32_main_lock(pthread_mutex_t *mutex);
+int s32_main_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex, int (*wait)(void *context), void *context);
+void s32_main_cond_signal(void *cond);
+int s32_main_slices(int (*wait)(void *context, uint64_t nanoseconds), void *context, uint64_t limit);
+struct s32_condition {
+    void *object;
+    void (*lock)(void *object), (*unlock)(void *object);
+    int (*wait)(void *object, uint64_t nanoseconds);
+};
+int s32_main_condition(const struct s32_condition *condition, uint64_t limit);
+void s32_main_while(void (^wait)(void));
+int s32_main_works(void); /* does what waits for the main thread, before that sleeps */
 void s32_main_unlocked(void);
 void s32_main_waits(pthread_mutex_t *mutex, pthread_cond_t *cond);
 int s32_main_has_work(void);
@@ -273,7 +302,7 @@ int s32_main_work(void);
 kern_return_t s32_semaphore_wait(semaphore_t semaphore, const semaphore_t *signal, const mach_timespec_t *limit);
 kern_return_t s32_semaphore_signal_all(semaphore_t semaphore);
 kern_return_t s32_semaphore_signal_thread(semaphore_t semaphore, thread_t thread);
-extern pthread_mutex_t *s32_main_wants;
+extern const void *s32_main_wants;
 void s32_bridge_on_main(struct gcall *c, bridge_fn fn);
 /* name_main runs the bridge name on the main thread, whichever thread calls it */
 #define ON_MAIN(name) static void name##_main(struct gcall *c) { s32_bridge_on_main(c, name); }
@@ -334,6 +363,8 @@ void bridge_video_decode_register(void);
 void bridge_opencl_register(void);
 void bridge_address_book_register(void);
 void bridge_javascript_register(void);
+void bridge_xpc_register(void);
+void bridge_compression_register(void);
 void bridge_java_register(void);
 void bridge_draw_sprocket_register(void);
 void bridge_vimage_register(void);

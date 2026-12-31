@@ -12,6 +12,7 @@ enum {
     S32_ROOT_ID = 2,
     S32_FIRST_NODE_ID = 16,
     S32_MAC_NAME_MAX = 63,
+    S32_VOLUME_NAME_MAX = 27,
 };
 
 enum {
@@ -41,6 +42,7 @@ const char *s32_base_name(const char *path);
 void s32_join(char *out, size_t size, const char *directory, const char *name);
 int16_t s32_errno_oserr(int e);
 
+uint32_t s32_path_hash(const char *path);
 uint32_t s32_node_id(const char *canonical_path);
 uint32_t s32_path_node(const char *path);
 const char *s32_node_path(uint32_t id);
@@ -105,9 +107,26 @@ struct s32_volume {
     uint32_t block_size;
     time_t created, modified;
     uint64_t files, folders;
+    int locked, hfs;
 };
 
-void s32_volume_get(struct s32_volume *v);
+/* The mounted volumes: the startup disk and what is mounted in /Volumes. The root folder of each is directory 2 and its parent 1.
+   vref 0 is the volume of the default directory. */
+int s32_volume_get(int16_t vref, struct s32_volume *v);
+int16_t s32_volume_at(uint32_t index); /* from 1; 0 for none */
+int16_t s32_other_volume(uint32_t index, int hidden); /* the same without the startup disk */
+int16_t s32_default_volume(void);
+void s32_volume_name(const char *root, uint8_t out[S32_VOLUME_NAME_MAX + 1]);
+int16_t s32_volume_of(const char *canonical_path);
+const char *s32_volume_path(int16_t vref);
+const char *s32_volumes_folder(void); /* with the slash at its end */
+uint32_t s32_dir_id(const char *canonical_path);
+uint32_t s32_parent_dir_id(const char *canonical_path);
+/* For a caller who named the volume and is told only a directory. In a search of the startup disk the root of another one, in /Volumes,
+   is not directory 2: that would be the startup disk's root again. */
+uint32_t s32_dir_id_on(int16_t vref, const char *canonical_path);
+uint32_t s32_parent_dir_id_on(int16_t vref, const char *canonical_path);
+int s32_is_volume_root(const char *canonical_path);
 int s32_volume_ok(int16_t vref);
 int16_t s32_allocate(int16_t refnum, uint32_t count_at);
 void s32_unicode_name_store(uint32_t out, const char *path);

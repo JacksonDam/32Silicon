@@ -2336,8 +2336,56 @@ def check_installer(shop):
     print('installers passed')
 
 
+def check_packages(shop):
+    """a package's private frameworks go where 32Silicon finds them, the settings its scripts write count, and the scripts don't run"""
+    framework = '/System/Library/PrivateFrameworks/S32Naming.framework/Versions/A/S32Naming'
+    library = shop.build('S32Naming', 'const char *name(void) { return "from the private framework"; }\n', install_name=framework)
+    program = shop.build('S32Sketch', '#include <stdio.h>\nconst char *name(void);\nint main(void) { puts(name()); return 0; }\n', library=library)
+    files = shop.root / 'package files'
+    for source, target in ((library, framework[1:]), (program, 'Applications/S32Sketch.app/Contents/MacOS/S32Sketch'),
+                           (program, 'System/Library/S32Closed/tool'), (program, 'usr/bin/s32closed')):
+        (files / target).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, files / target)
+    contents = shop.root / 'S32Sketch.pkg/Contents'
+    plist(contents / 'Info.plist', CFBundleName='S32Sketch', IFPkgFlagDefaultLocation='/')
+    plist(files / 'Library/Preferences/example.s32.Sketch.plist', Mode='', Kept='yes')
+    shop.run('/usr/bin/ditto', '-c', '-z', files, contents / 'Archive.pax.gz')
+    ran = shop.root / 'ran'
+    scripts = {'postflight': f"""#!/bin/sh
+touch '{ran}'
+# defaults write /Library/Preferences/example.s32.Sketch Comment -bool yes
+defaults write "$3/Library/Preferences/example.s32.Sketch" Shown -bool YES
+defaults write "$3/Library/Preferences/example.s32.Sketch" Worked "$out"
+defaults write example.s32.Sketch Home 1
+""", 'postflight_actions/mode': """#!/usr/bin/perl
+system("/usr/bin/defaults", "write", "$DSTVOLUME/Library/Preferences/example.s32.Sketch.plist", "Mode", "Trial");
+system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", "-int", "12");
+"""}
+    for name, text in scripts.items():
+        (contents / 'Resources' / name).parent.mkdir(parents=True, exist_ok=True)
+        (contents / 'Resources' / name).write_text(text)
+    root = shop.root / 'package root'
+    root.mkdir()
+    said = shop.run(TOOL, '--install-package', shop.root / 'S32Sketch.pkg', root)
+    named = {line for line in said.splitlines() if 's32' in line.lower() and line.split()[0] in ('adds', 'replaces', 'leaves')}
+    placed = '/Library/Application Support/32Silicon/System/Library/PrivateFrameworks/S32Naming.framework'
+    expected = {'adds /Applications/S32Sketch.app', 'adds ' + placed, 'adds /Library/Preferences/example.s32.Sketch.plist',
+                'leaves out /System/Library/S32Closed/tool', 'leaves out /usr/bin/s32closed'}
+    if named != expected:
+        raise SystemExit(f'package lists {sorted(named)}')
+    if ran.exists() or (root / 'System').exists() or (root / 'usr').exists():
+        raise SystemExit('package: a script ran, or closed folders were filled')
+    settings = plistlib.loads((root / 'Library/Preferences/example.s32.Sketch.plist').read_bytes())
+    if settings != {'Mode': 'Trial', 'Kept': 'yes', 'Shown': True, 'Count': 12}:
+        raise SystemExit(f'package settings {settings}')
+    answer = shop.run('/usr/bin/env', f'S32_INSTALL_ROOT={root}', RUNTIME, root / 'Applications/S32Sketch.app/Contents/MacOS/S32Sketch')
+    if answer != 'from the private framework\n':
+        raise SystemExit(f'package program says {answer}')
+    print('packages passed')
+
+
 def main():
-    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "format.h"
 #include "../log.h"
+#include "../fork_locks.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -87,10 +88,10 @@ FILE *bridge_host_file(uint32_t guest)
             if (host) return host;
         }
     }
-    pthread_mutex_lock(&files_lock);
+    s32_lock(&files_lock);
     int k = slot_locked(guest);
     FILE *host = k >= 0 ? files[k].host : NULL;
-    pthread_mutex_unlock(&files_lock);
+    s32_unlock(&files_lock);
     return host;
 }
 
@@ -100,11 +101,11 @@ uint32_t bridge_guest_file(FILE *host)
     if (host == stdin) return std_file(0);
     if (host == stdout) return std_file(1);
     if (host == stderr) return std_file(2);
-    pthread_mutex_lock(&files_lock);
+    s32_lock(&files_lock);
     for (unsigned k = 0; k < files_end; ++k) {
         if (files[k].host == host) {
             uint32_t g = files[k].guest;
-            pthread_mutex_unlock(&files_lock);
+            s32_unlock(&files_lock);
             return g;
         }
     }
@@ -121,20 +122,20 @@ uint32_t bridge_guest_file(FILE *host)
             }
         }
     }
-    pthread_mutex_unlock(&files_lock);
+    s32_unlock(&files_lock);
     return guest;
 }
 
 /* Before the host file is closed: another thread may be given the same FILE at once. */
 static void forget_file(uint32_t guest)
 {
-    pthread_mutex_lock(&files_lock);
+    s32_lock(&files_lock);
     int k = slot_locked(guest);
     if (k >= 0) {
         __atomic_store_n(&files[k].guest, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&files[k].host, NULL, __ATOMIC_RELAXED);
     }
-    pthread_mutex_unlock(&files_lock);
+    s32_unlock(&files_lock);
     gfree(guest);
 }
 
@@ -225,7 +226,7 @@ BRIDGE(b_fgetc) { FILE *f = FP(c, 0); R32(c, f ? (uint32_t)fgetc(f) : (uint32_t)
 BRIDGE(b_ungetc) { FILE *f = FP(c, 1); R32(c, f ? (uint32_t)ungetc((int)A(c, 0), f) : (uint32_t)EOF); }
 BRIDGE(b_putchar) { R32(c, (uint32_t)putchar((int)A(c, 0))); }
 BRIDGE(b_getchar) { R32(c, (uint32_t)getchar()); }
-BRIDGE(b_puts) { R32(c, (uint32_t)puts(AS(c, 0))); }
+BRIDGE(b_puts) { R32(c, (uint32_t)puts(A(c, 0) ? AS(c, 0) : "(null)")); }
 BRIDGE(b_fflush)
 {
     FILE *f = A(c, 0) ? FP(c, 0) : NULL;
@@ -985,5 +986,6 @@ static const struct bridge_def defs[] = {
 
 void bridge_stdio_register(void)
 {
+    s32_fork_lock(&files_lock, 0);
     bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
 }

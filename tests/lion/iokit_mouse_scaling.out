@@ -1,0 +1,9 @@
+[crashes in printf]
+size 84, steps 0
+[not in Lion: NXSetMouseScaling]
+[not in Lion: NXGetMouseScaling]
+flat 0 0 0
+[not in Lion: NXSetMouseScaling]
+[not in Lion: NXGetMouseScaling]
+put back 0
+power from a known source 1

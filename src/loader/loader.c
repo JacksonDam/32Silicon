@@ -6,6 +6,7 @@
 #include "../log.h"
 #include "../footprint.h"
 #include "../record.h"
+#include "../fork_locks.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
@@ -60,8 +61,8 @@ struct term_func {
 };
 static struct term_func *terminators;
 
-void loader_lock(void) { pthread_mutex_lock(&images_lock); }
-void loader_unlock(void) { pthread_mutex_unlock(&images_lock); }
+void loader_lock(void) { s32_lock_for_program(&images_lock); }
+void loader_unlock(void) { s32_unlock(&images_lock); }
 
 static int fail(const char *path, const char *message)
 {
@@ -1433,6 +1434,21 @@ static char *resolve_dependency(struct gimage *requester, const char *name)
     return path ? path : resolve_own(requester, name);
 }
 
+static char *installed_library(const char *name)
+{
+    static const char private_frameworks[] = "/System/Library/PrivateFrameworks/";
+    const char *root = getenv("S32_INSTALL_ROOT"), *folder = "";
+    if (!strncmp(name, private_frameworks, sizeof(private_frameworks) - 1)) folder = "/Library/Application Support/32Silicon";
+    else if (is_system_path(name)) return NULL;
+    char path[PATH_MAX];
+    if (root && name[0] == '/' && snprintf(path, sizeof(path), "%s%s%s", root, folder, name) < (int)sizeof(path)) {
+        char *found = existing_i386(strdup(path));
+        if (found) return found;
+    }
+    snprintf(path, sizeof(path), "%s%s", folder, name);
+    return existing_i386(strdup(path));
+}
+
 static char *resolve_own(struct gimage *requester, const char *name)
 {
     char *override = search_library_path("DYLD_LIBRARY_PATH", name);
@@ -1473,8 +1489,7 @@ static char *resolve_own(struct gimage *requester, const char *name)
         }
         return NULL;
     }
-    if (is_system_path(name)) return NULL;
-    return existing_i386(strdup(name));
+    return installed_library(name);
 }
 
 static struct gimage *find_loaded(const char *path)
@@ -2124,6 +2139,7 @@ void loader_add_argument(const char *text)
 
 int loader_setup_process(int argc, char **argv, char **envp)
 {
+    s32_fork_lock(&images_lock, 1);
     uint32_t count = 0;
     char *all[argc + added_count + 1];
     /* Doom 3 takes none of its arguments if the first is the Finder's process serial number */

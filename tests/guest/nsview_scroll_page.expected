@@ -1,0 +1,38 @@
+plain
+before: visible 0 0 200 150, clip 0 0 200 150
+page scroll 10 10, line scroll 10 10
+in the page 0 10
+scrolled 1
+to a rectangle: visible 0 160 200 150, clip 0 160 200 150
+to a point: visible 0 40 200 150, clip 0 40 200 150
+past the end: visible 0 250 200 150, clip 0 250 200 150
+a page up: visible 0 250 200 150, clip 0 250 200 150
+scaled
+before: visible 0 0 160 120, clip 0 0 200 150
+page scroll 10 10, line scroll 10 10
+in the page 0 8
+scrolled 1
+to a rectangle: visible 0 189.6 160 120, clip 0 237 200 150
+to a point: visible 0 40 160 120, clip 0 50 200 150
+past the end: visible 0 200 160 120, clip 0 250 200 150
+a page up: visible 0 200 160 120, clip 0 250 200 150
+pinned
+before: visible 0 0 200 150, clip 0 0 200 150
+page scroll 10 10, line scroll 10 10
+in the page 0 10
+scrolled 1
+to a rectangle: visible 0 160 200 150, clip 0 160 200 150
+to a point: visible 0 40 200 150, clip 0 40 200 150
+past the end: visible 0 250 200 150, clip 0 250 200 150
+a page up: visible 0 250 200 150, clip 0 250 200 150
+asked yes, pinned to {{0, 0}, {200, 400}}
+pinned to a larger rectangle
+before: visible 0 0 200 150, clip 0 0 200 150
+page scroll 10 10, line scroll 10 10
+in the page 0 10
+scrolled 1
+to a rectangle: visible 0 160 200 150, clip 0 160 200 150
+to a point: visible 0 40 200 150, clip 0 40 200 150
+past the end: visible 0 350 200 50, clip 0 350 200 150
+a page up: visible 0 350 200 50, clip 0 350 200 150
+asked yes, pinned to {{0, 0}, {200, 500}}

@@ -21,5 +21,6 @@ CFStringRef s32_objc_create_string_with_format(uint32_t format, struct gva *va, 
 
 CFStringRef s32_prefs_current_application(void);
 CFDictionaryRef s32_argument_domain(void);
+CFDictionaryRef s32_language_settings(void);
 
 #endif

@@ -669,7 +669,7 @@ BRIDGE(b_gzclearerr)
 {
     if (GZ(c, 0)) gzclearerr(GZ(c, 0));
 }
-BRIDGE(b_gzprintf)
+static void print_to(struct gcall *c, struct gva va)
 {
     gzFile f = GZ(c, 0);
     if (!f) {
@@ -678,12 +678,13 @@ BRIDGE(b_gzprintf)
     }
     struct s32_buffer text;
     s32_buffer_init(&text);
-    struct gva va = {c->sp + 12};
     s32_format(&text, AS(c, 1), &va);
     int n = text.length ? gzwrite(f, text.data, (unsigned)text.length) : 0;
     s32_buffer_free(&text);
     R32(c, (uint32_t)n);
 }
+BRIDGE(b_gzprintf) { print_to(c, (struct gva){c->sp + 12}); }
+BRIDGE(b_gzvprintf) { print_to(c, (struct gva){A(c, 2)}); }
 
 static const struct bridge_def defs[] = {
     BFN("_deflateCopy", b_deflateCopy),
@@ -722,6 +723,7 @@ static const struct bridge_def defs[] = {
     BFN("_gzerror", b_gzerror),
     BFN("_gzclearerr", b_gzclearerr),
     BFN("_gzprintf", b_gzprintf),
+    BFN("_gzvprintf", b_gzvprintf),
     BFN("_inflateInit_", b_inflateInit_),
     BFN("_inflateInit2_", b_inflateInit2_),
     BFN("_inflate", b_inflate),

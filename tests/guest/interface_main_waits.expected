@@ -1,0 +1,20 @@
+NSCondition: 3 items, 2 b, text 2, hidden shown title, at once
+NSCondition with a limit: 3 items, 2 b, text 2, hidden shown title, at once
+dispatch semaphore: 3 items, 2 b, text 2, hidden shown title, at once
+dispatch semaphore with a limit: 3 items, 2 b, text 2, hidden shown title, at once
+dispatch group: 3 items, 2 b, text 2, hidden shown title, at once
+operation queue: 3 items, 2 b, text 2, hidden shown title, at once
+operation: 3 items, 2 b, text 2, hidden shown title, at once
+after the launch
+NSCondition: 3 items, 2 b, text 2, hidden shown title, at once
+NSCondition with a limit: 3 items, 2 b, text 2, hidden shown title, at once
+dispatch semaphore: 3 items, 2 b, text 2, hidden shown title, at once
+dispatch semaphore with a limit: 3 items, 2 b, text 2, hidden shown title, at once
+dispatch group: 3 items, 2 b, text 2, hidden shown title, at once
+operation queue: 3 items, 2 b, text 2, hidden shown title, at once
+operation: 3 items, 2 b, text 2, hidden shown title, at once
+NSCondition: told 0, on time
+semaphore: late 1, on time
+semaphore now: late 1, a past date: told 0
+wall clock: late 0
+signalled during the change: 1

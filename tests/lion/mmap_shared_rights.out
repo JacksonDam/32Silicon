@@ -1,0 +1,5 @@
+private, closed: 0, read 4096 0, from a pipe 5 hello, written 2, by a child 2
+private, only to read: 0, read 4096 0, from a pipe 5 hello, written 2, by a child 2
+shared, closed: 0, read 4096 0, from a pipe 5 hello, written 2, by a child 9
+shared, only to read: 0, read 4096 0, from a pipe 5 hello, written 2, by a child 9
+one page of three 0, 0 7 0

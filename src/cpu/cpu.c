@@ -6,13 +6,16 @@
 #include "../loader/loader.h"
 #include "../log.h"
 
+#include <dlfcn.h>
 #include <mach/mach.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static const struct cpu_backend *backend;
+uint16_t s32_guest_cs = 0x1b, s32_guest_ds = 0x23;
 static enum cpu_kind current_kind;
 static _Thread_local struct gthread *self;
 static pthread_key_t thread_key;
@@ -149,6 +152,40 @@ struct gthread *gthread_signal_current(void)
     return thread_key_ready ? pthread_getspecific(thread_key) : NULL;
 }
 
+uintptr_t s32_signal_entry;
+
+static void called_from(int sig)
+{
+    (void)sig;
+    Dl_info info;
+    if (dladdr(__builtin_return_address(0), &info)) s32_signal_entry = (uintptr_t)info.dli_saddr;
+}
+
+void s32_find_signal_entry(void)
+{
+    struct sigaction action = {.sa_handler = called_from}, before;
+    sigset_t one, mask;
+    sigemptyset(&one);
+    sigaddset(&one, SIGEMT);
+    if (sigaction(SIGEMT, &action, &before)) return;
+    pthread_sigmask(SIG_UNBLOCK, &one, &mask);
+    raise(SIGEMT);
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
+    sigaction(SIGEMT, &before, NULL);
+}
+
+void gthread_hold_signals(void)
+{
+    struct gthread *t = gthread_signal_current();
+    if (t) ++t->sig_held;
+}
+
+void gthread_let_signals(void)
+{
+    struct gthread *t = gthread_signal_current();
+    if (t && t->sig_held > 0) --t->sig_held;
+}
+
 void gthread_detach(void)
 {
     struct gthread *t = self;
@@ -212,6 +249,14 @@ void cpu_resume(const struct cpu_state *s)
     struct gthread *t = gthread_attach();
     if (!backend->resume) s32_fatal("the %s backend cannot resume a guest state", backend->name);
     backend->resume(t, s);
+}
+
+int cpu_many_left(uint32_t esp) { return backend->many_left(gthread_attach(), esp); }
+
+int cpu_signal_here(void *context, int system_call)
+{
+    struct gthread *t = gthread_signal_current();
+    return t && backend->signal_here ? backend->signal_here(t, context, system_call) : 0;
 }
 
 uint32_t cpu_leaf_work(uint32_t (*work)(void *), void *opaque)

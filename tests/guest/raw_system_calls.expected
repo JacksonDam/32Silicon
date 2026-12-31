@@ -1,0 +1,14 @@
+getpid: 1, indirect: 1, by sysenter: 1
+ebx kept: 1234
+written
+write: 8
+close: -1, error Bad file descriptor
+open: -1, error No such file or directory
+kill: 0, arrived 1, on this thread 1
+kill of nothing: -1, error No such process
+task: 1, thread: 1
+child: 1, exit 9
+suspended with one blocked: -1, error Interrupted system call, handlers 2, still blocked 1
+suspended with none blocked: -1, error Interrupted system call, handlers 1, still blocked 1
+seek: -1 0, failed 0, 1 12, failed 0, -1, error Invalid argument
+behind a call: a read 1, a write 1, ud2 1, ud2 1, ud2 1, int3 1

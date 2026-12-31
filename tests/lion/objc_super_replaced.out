@@ -1,0 +1,30 @@
+bundlePath: right, asked
+resourcePath: right, asked
+executablePath: right, asked
+bundleIdentifier: right, asked
+bundleURL: right, asked
+pathForResource:ofType:: right, asked
+pathsForResourcesOfType:inDirectory:: right, asked
+URLForResource:withExtension:: right, asked
++pathForResource:ofType:inDirectory:: right, asked
+currentDirectoryPath: right, asked
+contentsOfDirectoryAtPath:: right, asked
+attributesOfItemAtPath:: right, asked
+fullPathForApplication:: right, asked
+launchedApplications: right, asked
+absolutePathForAppBundleWithIdentifier:: right, asked
+path: right, asked
+lastPathComponent: right, asked
+URLByAppendingPathComponent:: right, asked
+filePathURL: right, asked
+stringByStandardizingPath: right, asked
+addTrackingRect:: right, asked
+removeTrackingRect:: right, asked
+subviews: right, asked
+a category: right, asked
+the system's code: right, asked
+two classes: right, asked
+exchanged: right, asked
+exchanged, by a subclass: right, asked
+posing, resourcePath: right, asked
+posing, pathForResource:ofType:: right, asked

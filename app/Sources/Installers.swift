@@ -8,13 +8,15 @@ struct InstallerComponent {
     let flat: Bool
     let location: String
     let mappings: [String: String]
+    let scripts: URL
 }
 
 struct InstalledItem: Identifiable {
     let relativePath: String
+    let target: String
     let replaces: Bool
     var id: String { relativePath }
-    var destination: String { "/" + relativePath }
+    var destination: String { "/" + target }
     var name: String {
         let name = (relativePath as NSString).lastPathComponent
         return name.hasSuffix(".localized") ? String(name.dropLast(10)) : name
@@ -29,6 +31,7 @@ final class InstallerPackage {
     private var cleanups: [() -> Void]
     var staging: URL?
     var items: [InstalledItem] = []
+    var leftOut: [String] = []
 
     init(source: URL, title: String, version: String?, components: [InstallerComponent], cleanups: [() -> Void]) {
         self.source = source
@@ -163,7 +166,7 @@ enum InstallerReader {
                                                  version: info["CFBundleShortVersionString"] as? String,
                                                  payload: payload, flat: false,
                                                  location: (info["IFPkgFlagDefaultLocation"] as? String) ?? "/",
-                                                 mappings: mappings))
+                                                 mappings: mappings, scripts: contents.appendingPathComponent("Resources")))
             break
         }
         var children: [URL] = []
@@ -206,7 +209,8 @@ enum InstallerReader {
             let info = (try? String(contentsOf: folder.appendingPathComponent("PackageInfo"), encoding: .utf8)) ?? ""
             let name = folder == expanded ? "Package" : folder.deletingPathExtension().lastPathComponent
             return InstallerComponent(name: name, version: attribute("version", in: info), payload: payload, flat: true,
-                                      location: attribute("install-location", in: info) ?? "/", mappings: [:])
+                                      location: attribute("install-location", in: info) ?? "/", mappings: [:],
+                                      scripts: folder.appendingPathComponent("Scripts"))
         }
     }
 
@@ -217,6 +221,65 @@ enum InstallerReader {
         guard let match = pattern.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)),
               let found = Range(match.range(at: 1), in: tag) else { return nil }
         return String(tag[found])
+    }
+}
+
+/// A setting for all users that a package's script writes with `defaults` once its files are in place. Scripts themselves never run.
+struct InstallerSettings {
+    let name: String
+    let key: String
+    let value: Any
+
+    static func written(by scripts: URL) -> [InstallerSettings] {
+        let fileManager = FileManager.default
+        var files: [URL] = []
+        for stage in ["postinstall", "postflight"] {
+            files.append(scripts.appendingPathComponent(stage))
+            let actions = scripts.appendingPathComponent(stage + "_actions")
+            files += ((try? fileManager.contentsOfDirectory(atPath: actions.path)) ?? []).sorted().map { actions.appendingPathComponent($0) }
+        }
+        return files.flatMap { file -> [InstallerSettings] in
+            guard let size = (try? fileManager.attributesOfItem(atPath: file.path))?[.size] as? Int, size < 1 << 20,
+                  let data = try? Data(contentsOf: file), let text = String(data: data, encoding: .utf8) else { return [] }
+            return text.components(separatedBy: .newlines).compactMap(setting)
+        }
+    }
+
+    /// `defaults write "$3/Library/Preferences/com.example.App" Key -bool YES` in a shell or a Perl script, with nothing left to work out
+    private static func setting(in line: String) -> InstallerSettings? {
+        guard !line.drop(while: { $0 == " " || $0 == "\t" }).hasPrefix("#"), line.contains("defaults"), line.contains("write"),
+              let pattern = try? NSRegularExpression(pattern: #""([^"]*)"|'([^']*)'|([^\s,();"']+)"#) else { return nil }
+        let words = pattern.matches(in: line, range: NSRange(line.startIndex..., in: line)).map { match in
+            (1...3).compactMap { Range(match.range(at: $0), in: line).map { String(line[$0]) } }.joined()
+        }
+        guard let start = words.indices.first(where: { words[$0] == "defaults" || words[$0].hasSuffix("/defaults") }),
+              words.count >= start + 5, words[start + 1] == "write",
+              let folder = words[start + 2].range(of: "/Library/Preferences/"),
+              ["", "$3", "${3}", "$DSTVOLUME", "${DSTVOLUME}"].contains(String(words[start + 2][..<folder.lowerBound])) else { return nil }
+        var name = String(words[start + 2][folder.upperBound...])
+        if name.hasSuffix(".plist") { name.removeLast(6) }
+        var rest = Array(words[(start + 4)...])
+        let type = rest[0].hasPrefix("-") && rest.count > 1 ? rest.removeFirst() : "-string"
+        guard rest.count == 1, !name.isEmpty, !name.contains("/"), ![name, words[start + 3], rest[0]].contains(where: { $0.contains("$") || $0.contains("`") })
+        else { return nil }
+        let value: Any?
+        switch type {
+        case "-string": value = rest[0]
+        case "-bool", "-boolean": value = ["yes", "true", "1"].contains(rest[0].lowercased())
+        case "-int", "-integer": value = Int(rest[0])
+        case "-float": value = Double(rest[0])
+        default: value = nil
+        }
+        return value.map { InstallerSettings(name: name, key: words[start + 3], value: $0) }
+    }
+
+    func store(under root: URL) {
+        let file = root.appendingPathComponent("Library/Preferences/\(name).plist")
+        let settings = NSMutableDictionary(contentsOf: file) ??
+            NSMutableDictionary(contentsOfFile: "/Library/Preferences/\(name).plist") ?? NSMutableDictionary()
+        settings[key] = value
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        settings.write(to: file, atomically: true)
     }
 }
 
@@ -253,16 +316,26 @@ enum PackageInstaller {
             guard merged.succeeded else { throw ToolError("\(component.name) couldn't be staged: \(merged.output)") }
             try? fileManager.removeItem(at: unpacked)
         }
-        package.items = newItems(under: root, target: "/")
+        for component in package.components {
+            for setting in InstallerSettings.written(by: component.scripts) { setting.store(under: root) }
+        }
+        package.items = newItems(under: root, leftOut: &package.leftOut)
+        if package.items.isEmpty { throw ToolError("\(package.title) only has files for folders that macOS doesn't let anyone change.") }
     }
 
-    private static func newItems(under staged: URL, target: String, relative: String = "") -> [InstalledItem] {
+    private static func place(_ path: String) -> String? {
+        if path.hasPrefix("System/Library/PrivateFrameworks/") { return "Library/Application Support/32Silicon/" + path }
+        let closed = ["System/", "usr/", "bin/", "sbin/"].contains { path.hasPrefix($0) }
+        return closed && !path.hasPrefix("usr/local/") ? nil : path
+    }
+
+    private static func newItems(under staged: URL, relative: String = "", leftOut: inout [String]) -> [InstalledItem] {
         let fileManager = FileManager.default
         let names = ((try? fileManager.contentsOfDirectory(atPath: staged.path)) ?? []).filter { $0 != ".DS_Store" }.sorted()
         var items: [InstalledItem] = []
         for name in names {
             let path = relative.isEmpty ? name : relative + "/" + name
-            let destination = (target as NSString).appendingPathComponent(path)
+            let destination = "/" + path
             var directory: ObjCBool = false
             let exists = fileManager.fileExists(atPath: destination, isDirectory: &directory)
             let stagedItem = staged.appendingPathComponent(name)
@@ -270,9 +343,12 @@ enum PackageInstaller {
             let children = plainFolder ? ((try? fileManager.contentsOfDirectory(atPath: stagedItem.path)) ?? [])
                 .filter { $0 != ".DS_Store" } : []
             if plainFolder && ((exists && directory.boolValue) || (!exists && children.count == 1)) {
-                items += newItems(under: stagedItem, target: target, relative: path)
+                items += newItems(under: stagedItem, relative: path, leftOut: &leftOut)
+            } else if let target = place(path) {
+                items.append(InstalledItem(relativePath: path, target: target,
+                                           replaces: target == path ? exists : fileManager.fileExists(atPath: "/" + target)))
             } else {
-                items.append(InstalledItem(relativePath: path, replaces: exists))
+                leftOut.append("/" + path)
             }
         }
         return items
@@ -303,7 +379,7 @@ enum PackageInstaller {
                         progress: (String) -> Void) throws {
         guard let root = package.staging else { throw ToolError("Nothing has been unpacked yet.") }
         let pairs = items.map { (root.appendingPathComponent($0.relativePath).path,
-                                 (target as NSString).appendingPathComponent($0.relativePath)) }
+                                 (target as NSString).appendingPathComponent($0.target)) }
         progress("Copying files…")
         if target != "/" || !needsAdministrator(items) {
             for (source, destination) in pairs {

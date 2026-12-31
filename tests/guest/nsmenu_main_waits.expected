@@ -1,0 +1,15 @@
+mutex: at once, and then the wait ended
+recursive mutex: at once, and then the wait ended
+NSLock: at once, and then the wait ended
+NSRecursiveLock: at once, and then the wait ended
+NSConditionLock: at once, and then the wait ended
+@synchronized: at once, and then the wait ended
+condition: at once, and then the wait ended
+condition with a limit: at once, and then the wait ended
+semaphore: at once, and then the wait ended
+MP semaphore: at once, and then the wait ended
+join: at once, and then the wait ended
+usleep: at once, and then the wait ended
+NSThread sleep: at once, and then the wait ended
+others woken without a reason: 0
+signalled during the change: 1

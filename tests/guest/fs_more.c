@@ -166,8 +166,10 @@ int main(void)
     FSRef forkref;
     FSIORefNum actual = 0;
     printf("fork info %d", (int)FSGetForkCBInfo(refnum, 0, NULL, &actual, &forkinfo, &forkref, &fork_name));
+    FSCatalogInfo at; /* the disk of these files is shown as the startup disk, wherever the temporary folder is */
+    FSGetCatalogInfo(&dir, kFSCatInfoVolume, &at, NULL, NULL, NULL);
     printf(" same %d eof %d position %d volume %d name %s\n", actual == refnum, (int)forkinfo.logicalEOF,
-           (int)forkinfo.currentPosition, forkinfo.volume, base(&forkref));
+           (int)forkinfo.currentPosition, forkinfo.volume == at.volume ? -100 : forkinfo.volume, base(&forkref));
     short index = 0;
     int listed = 0;
     while (FSGetForkCBInfo(0, 0, &index, &actual, NULL, NULL, NULL) == noErr && listed < 100) listed += actual == refnum;

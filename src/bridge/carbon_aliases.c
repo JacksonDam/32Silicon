@@ -104,6 +104,12 @@ static void relative_path(const char *from, const char *target, char *out, size_
         used += (size_t)snprintf(out + used, size - used, "%s%s", b[k], k + 1 < nb ? "/" : "");
 }
 
+static const char *volume_root(const char *path)
+{
+    const char *root = s32_volume_path(s32_volume_of(path));
+    return root ? root : "/";
+}
+
 static uint8_t *build(const char *path, int is_directory, const char *from, uint32_t user_type, uint32_t *size_out)
 {
     pthread_once(&session_once, session_init);
@@ -126,7 +132,7 @@ static uint8_t *build(const char *path, int is_directory, const char *from, uint
     put16(r + 12, (uint16_t)((directory ? FLAG_DIRECTORY : 0) | (exists ? FLAG_EXISTED : 0)));
     put32(r + 14, session);
     put32(r + 18, exists ? s32_node_id(clean) : 0);
-    put32(r + 22, s32_parent_node(clean));
+    put32(r + 22, s32_parent_dir_id(clean));
     if (exists && !directory) {
         uint8_t finder[32];
         s32_finder_info_read(clean, finder);
@@ -135,14 +141,15 @@ static uint8_t *build(const char *path, int is_directory, const char *from, uint
     struct timespec zero = {0, 0};
     put_date(r + 34, exists ? st.st_birthtimespec : zero);
     struct stat root;
-    put_date(r + 42, stat("/", &root) == 0 ? root.st_birthtimespec : zero);
+    const char *volume = volume_root(clean);
+    put_date(r + 42, stat(volume, &root) == 0 ? root.st_birthtimespec : zero);
     if (have_fs) {
         put32(r + 50, (uint32_t)fs.f_fsid.val[0]);
         put32(r + 54, (uint32_t)fs.f_fsid.val[1]);
     }
     put64(r + 58, exists ? (uint64_t)st.st_ino : 0);
     uint8_t name[S32_MAC_NAME_MAX + 1];
-    s32_mac_name("/", name);
+    s32_mac_name(volume, name);
     memcpy(r + 66, name, (size_t)(name[0] > 27 ? 27 : name[0]) + 1);
     r[66] = name[0] > 27 ? 27 : name[0];
     s32_mac_name(clean, name);
@@ -507,7 +514,10 @@ BRIDGE(b_FSCopyAliasInfo)
         return;
     }
     s32_unicode_name_store(A(c, 1), r.path);
-    s32_unicode_name_store(A(c, 2), "/");
+    char clean[PATH_MAX];
+    s32_canonical(r.path, clean, sizeof(clean));
+    const char *volume = volume_root(clean);
+    s32_unicode_name_store(A(c, 2), volume);
     if (A(c, 3)) {
         CFStringRef path = CFStringCreateWithFileSystemRepresentation(NULL, r.path);
         gw32(A(c, 3), path ? s32_cf_to_guest(path) : 0);
@@ -523,15 +533,13 @@ BRIDGE(b_FSCopyAliasInfo)
         memcpy(p + 16, &r.type, 4);
         memcpy(p + 20, &r.creator, 4);
         pthread_once(&session_once, session_init);
-        char clean[PATH_MAX];
-        s32_canonical(r.path, clean, sizeof(clean));
-        uint32_t parent = r.session == session ? r.parent : s32_parent_node(clean);
+        uint32_t parent = r.session == session ? r.parent : s32_parent_dir_id(clean);
         uint32_t node = r.session == session && r.node ? r.node : existed ? s32_node_id(clean) : 0;
         memcpy(p + 24, &parent, 4);
         memcpy(p + 28, &node, 4);
         uint16_t signature = 0x482B;
         memcpy(p + 34, &signature, 2);
-        p[36] = 1;
+        p[36] = !strcmp(volume, "/");
         p[40] = (r.flags & FLAG_DIRECTORY) != 0;
     }
     R32(c, noErr);
@@ -548,15 +556,15 @@ BRIDGE(b_GetAliasInfo)
     }
     uint8_t name[S32_MAC_NAME_MAX + 1] = {0};
     if (index == -1) {
-        s32_mac_name("/", name);
+        s32_mac_name(volume_root(r.path), name);
     } else if (index >= 0) {
         char path[PATH_MAX], parent[PATH_MAX];
         strlcpy(path, r.path, sizeof(path));
-        for (int k = 0; k < index && strcmp(path, "/"); ++k) {
+        for (int k = 0; k < index && !s32_is_volume_root(path); ++k) {
             s32_parent_path(path, parent, sizeof(parent));
             strlcpy(path, parent, sizeof(path));
         }
-        if (strcmp(path, "/") || index == 0) s32_mac_name(path, name);
+        if (!s32_is_volume_root(path) || index == 0) s32_mac_name(path, name);
     }
     memcpy(g2h(out), name, (size_t)name[0] + 1);
     R32(c, noErr);
@@ -711,12 +719,12 @@ static int filter_rejects(uint32_t filter, uint32_t data, const char *path, int 
         args[0] = ref;
     } else {
         struct stat st;
+        gw16(pb + 22, (uint16_t)s32_volume_of(path));
         if (stat(path, &st) == 0 || s32_lstat(path, &st) == 0) s32_fill_cat_info(pb, path, &st);
         uint8_t mac[S32_MAC_NAME_MAX + 1];
         s32_mac_name(path, mac);
         memcpy(g2h(name), mac, (size_t)mac[0] + 1);
         gw32(pb + 18, name);
-        gw16(pb + 22, (uint16_t)S32_VOLUME_REFNUM);
     }
     int rejected = (uint8_t)cpu_call(filter, args, 3) != 0;
     gfree(scratch);

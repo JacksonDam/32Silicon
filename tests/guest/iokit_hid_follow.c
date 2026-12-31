@@ -57,10 +57,14 @@ static IOHIDDeviceRef device_having(CFSetRef devices, CFDictionaryRef want, IOHI
     return NULL;
 }
 
+IOReturn IOHIDDeviceGetValueWithOptions(IOHIDDeviceRef device, IOHIDElementRef element, IOHIDValueRef *value, uint32_t options);
 static int value_of(IOHIDDeviceRef d, IOHIDElementRef e)
 {
     IOHIDValueRef v = NULL;
     IOReturn r = IOHIDDeviceGetValue(d, e, &v);
+    static int asked;
+    IOHIDValueRef last = NULL;
+    if (!r && ++asked < 20 && (IOHIDDeviceGetValueWithOptions(d, e, &last, 0x00040000) || IOHIDValueGetIntegerValue(last) != IOHIDValueGetIntegerValue(v))) return -1;
     return r ? (int)r : (int)IOHIDValueGetIntegerValue(v);
 }
 

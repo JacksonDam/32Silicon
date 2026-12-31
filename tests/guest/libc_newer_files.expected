@@ -1,0 +1,23 @@
+getattrlistat 0 1 type 1 size 7
+missing -1 2
+whole path 0 size 3
+setattrlistat 0 1000000000
+the end 0
+in bulk 23 named 23 several calls 1 aligned 1 first -1 second 3 last 119
+without returned attributes -1 22
+fsgetpath 1 1
+com.example.kept#PS 9 com.example.kept
+kept in copies 0 1 safe saves 0
+clock 1 0 22
+dirname /one/two .
+random 0 1
+masks 0 0 12 1 0
+spawn at 0 0x9 22
+mounted 1 1
+thread 0 1
+regular 0 2 5
+gzprintf 10
+discharge 0
+activities 0
+signposts 0 0 0
+removed 0

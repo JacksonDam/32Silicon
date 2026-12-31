@@ -48,10 +48,10 @@ static int jit_shared;
 static void jit_share(void)
 {
     if (__atomic_load_n(&jit_shared, __ATOMIC_ACQUIRE)) return;
-    pthread_mutex_lock(&jit_solo_lock);
+    s32_lock(&jit_solo_lock);
     struct ithread *t = jit_solo;
     if (t) {
-        pthread_mutex_lock(&jwp_lock);
+        s32_lock(&jwp_lock);
         thread_act_t thread = pthread_equal(t->jit_host, pthread_self()) ? MACH_PORT_NULL : pthread_mach_thread_np(t->jit_host);
         if (thread != MACH_PORT_NULL && thread_suspend(thread) == KERN_SUCCESS) {
             /* it has stopped once its state can be read */
@@ -77,17 +77,17 @@ static void jit_share(void)
         jit_wx(0);
         jit_share_retranslate(t);
         if (thread != MACH_PORT_NULL) thread_resume(thread);
-        pthread_mutex_unlock(&jwp_lock);
+        s32_unlock(&jwp_lock);
     }
     __atomic_store_n(&jit_shared, 1, __ATOMIC_RELEASE);
-    pthread_mutex_unlock(&jit_solo_lock);
+    s32_unlock(&jit_solo_lock);
 }
 
 static void jit_solo_begin(struct ithread *t)
 {
     t->jit_host = pthread_self();
     if (!jit_order || jit_order_always) return;
-    pthread_mutex_lock(&jit_solo_lock);
+    s32_lock(&jit_solo_lock);
     if (!jit_shared && !jit_solo_map) {
         void *map = mmap(NULL, JIT_SOLO_WORDS * 4 + 64, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, S32_VM(S32_VM_TRANSLATOR_TABLES), 0);
         if (map != MAP_FAILED) {
@@ -95,12 +95,12 @@ static void jit_solo_begin(struct ithread *t)
             __atomic_store_n(&jit_solo, t, __ATOMIC_SEQ_CST);
         }
     }
-    pthread_mutex_unlock(&jit_solo_lock);
+    s32_unlock(&jit_solo_lock);
 }
 
 static void jit_solo_end(struct ithread *t)
 {
-    pthread_mutex_lock(&jit_solo_lock);
+    s32_lock(&jit_solo_lock);
     if (jit_solo == t) __atomic_store_n(&jit_solo, NULL, __ATOMIC_SEQ_CST);
-    pthread_mutex_unlock(&jit_solo_lock);
+    s32_unlock(&jit_solo_lock);
 }

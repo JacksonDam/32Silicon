@@ -819,7 +819,7 @@ static IOReturn get_pad_value(struct gcall *c)
     return value ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 
-BRIDGE(b_IOHIDDeviceGetValue)
+static void get_value(struct gcall *c, uint32_t options)
 {
     if (PAD(0)) {
         R32(c, (uint32_t)get_pad_value(c));
@@ -832,10 +832,12 @@ BRIDGE(b_IOHIDDeviceGetValue)
         R32(c, (uint32_t)kIOReturnBadArgument);
         return;
     }
-    IOReturn r = IOHIDDeviceGetValue(d, e, &value);
+    IOReturn r = options ? IOHIDDeviceGetValueWithOptions(d, e, &value, options) : IOHIDDeviceGetValue(d, e, &value);
     if (r == kIOReturnSuccess) gw32(A(c, 2), cf_out(value));
     R32(c, (uint32_t)r);
 }
+BRIDGE(b_IOHIDDeviceGetValue) { get_value(c, 0); }
+BRIDGE(b_IOHIDDeviceGetValueWithOptions) { get_value(c, A(c, 3)); }
 
 BRIDGE(b_IOHIDDeviceGetValueWithCallback)
 {
@@ -1537,6 +1539,7 @@ static const struct bridge_def defs[] = {
     BFN("_IOHIDDeviceSetValueWithCallback", b_IOHIDDeviceSetValueWithCallback),
     BFN("_IOHIDDeviceSetValueMultipleWithCallback", b_IOHIDDeviceSetValueMultipleWithCallback),
     BFN("_IOHIDDeviceGetValue", b_IOHIDDeviceGetValue),
+    BFN("_IOHIDDeviceGetValueWithOptions", b_IOHIDDeviceGetValueWithOptions),
     BFN("_IOHIDDeviceGetValueWithCallback", b_IOHIDDeviceGetValueWithCallback),
     BFN("_IOHIDDeviceCopyValueMultiple", b_IOHIDDeviceCopyValueMultiple),
     BFN("_IOHIDDeviceCopyValueMultipleWithCallback", b_IOHIDDeviceCopyValueMultipleWithCallback),

@@ -1,0 +1,4 @@
+shared page: clear 1, child read 1, parent sees "child", unmapped 0
+shared pages: clear 1, child read 1, parent sees "child", unmapped 0
+shared with a tag: clear 1, child read 1, parent sees "child", unmapped 0
+private pages: clear 1, child read 1, parent sees "", unmapped 0

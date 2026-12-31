@@ -9,6 +9,8 @@ type 4: 000010 to 1 nan
 type 5: 000001 to 1 nan
 equal 1 strict 0 1
 made undefined null true -0.125
+array 1 0 date 1 0
+global context 1, no name 1, then 1
 syntax 0 1 line 3 and 1
 evaluate 0 1 SyntaxError
 [thrown] 

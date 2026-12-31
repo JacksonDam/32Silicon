@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "handles.h"
 #include "../interp/interp.h"
+#include "../fork_locks.h"
 
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -98,13 +99,13 @@ static int ldt_allowed(uint64_t entry)
     return !(access & 0x80) || ((access & 0x10) && (access & 0x60) == 0x60);
 }
 
-/* the entry the compat32 backend runs the program's code through */
-static uint32_t ldt_own(void)
+/* the entries of %gs, which leads to the thread's data, and of the program's code in the compat32 backend */
+static int ldt_taken(uint32_t entry)
 {
 #if defined(__x86_64__)
-    if (cpu_current_kind() == CPU_COMPAT32) return s32_c32_cs32 >> 3;
+    if (cpu_current_kind() == CPU_COMPAT32 && entry == s32_c32_cs32 >> 3) return 1;
 #endif
-    return 0;
+    return entry == THREAD_GS >> 3;
 }
 
 static int ldt_on_host(uint32_t start, uint32_t entries, uint32_t count)
@@ -133,20 +134,20 @@ BRIDGE(b_i386_set_ldt)
             ldt_error(c, EACCES);
             return;
         }
-    pthread_mutex_lock(&ldt_lock);
-    uint32_t own = ldt_own();
+    s32_lock(&ldt_lock);
     if (start == 0xffffffffu) {
         uint32_t run = 0;
-        for (start = LDT_FIRST; start < LDT_ENTRIES && run < count; ++start) run = interp_ldt[start] || start == own ? 0 : run + 1;
+        for (start = LDT_FIRST; start < LDT_ENTRIES && run < count; ++start) run = interp_ldt[start] || ldt_taken(start) ? 0 : run + 1;
         start = run == count ? start - count : 0;
-    } else if (own >= start && own - start < count) {
-        start = 0;
+    } else {
+        for (uint32_t k = start; start && k < start + count; ++k)
+            if (ldt_taken(k)) start = 0;
     }
     int error = start ? ldt_on_host(start, entries, count) : ENOMEM;
     if (error) start = 0;
     for (uint32_t k = 0; start && k < count; ++k) interp_ldt[start + k] = entries ? gr64(entries + 8 * k) : 0;
     if (start && start + count > interp_ldt_count) interp_ldt_count = start + count;
-    pthread_mutex_unlock(&ldt_lock);
+    s32_unlock(&ldt_lock);
     if (start) R32(c, start);
     else ldt_error(c, error);
 }
@@ -228,4 +229,8 @@ static const struct bridge_def defs[] = {
     BFN("_watchevent", b_no_such_call), BFN("_waitevent", b_no_such_call),
 };
 
-void bridge_system_rest_register(void) { bridge_register(defs, sizeof(defs) / sizeof(defs[0])); }
+void bridge_system_rest_register(void)
+{
+    s32_fork_lock(&ldt_lock, 0);
+    bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
+}

@@ -1,0 +1,5 @@
+NSCountedSet: 1 members, 3 and 3 times, then 2, enumerates 1, holds the strings yes
+PointerSet: 2 members, 2 and 1 times, then 1, enumerates 2, holds the strings no
+PatientSet: 2 members, 2 and 1 times, then 1, enumerates 2, holds the strings no
+DictionarySet: 2 members, 2 and 1 times, then 1, enumerates 2, holds the strings yes
+done

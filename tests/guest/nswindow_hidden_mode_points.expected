@@ -1,0 +1,4 @@
+top left: pointer 20,550, in the window 20,550, back 20,550
+  rectangle 20,550 10x5, back 20,550 10x5
+bottom right: pointer 780,10, in the window 780,10, back 780,10
+  rectangle 780,10 10x5, back 780,10 10x5

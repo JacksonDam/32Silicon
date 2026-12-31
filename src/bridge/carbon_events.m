@@ -317,6 +317,25 @@ void carbon_wake_main(void)
     [NSApp postEvent:wake atStart:NO];
 }
 
+static int cocoa_waits(void);
+
+static void wake_if_waiting(CFRunLoopTimerRef timer, void *info)
+{
+    if (cocoa_waits() && (main_events.count || carbon_update_waits())) carbon_wake_main();
+}
+
+/* AppKit does not run the run loop while it has an event, and every wakeup is one. A Cocoa program whose handlers ask for the next
+   update or post the next event would never get to its timers, so the wakeup comes with the timers of the run loop's next pass. */
+static void wake_with_timers(void)
+{
+    static CFRunLoopTimerRef timer;
+    if (!timer) {
+        timer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + 1e9, 1e9, 0, 0, wake_if_waiting, NULL);
+        CFRunLoopAddTimer(CFRunLoopGetMain(), timer, kCFRunLoopCommonModes);
+    }
+    CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent());
+}
+
 static int is_coalescable(struct cevent *e)
 {
     return e->cls == kEventClassMouse && (e->kind == kEventMouseMoved || e->kind == kEventMouseDragged);
@@ -511,7 +530,8 @@ static int post_to(struct evloop *l, uint32_t event, int priority)
         queue_insert(l, event);
     }
     pthread_mutex_unlock(&events_lock);
-    if (free_to_post) evloop_wake(l);
+    if (free_to_post && l == &main_events && pthread_main_np() && cocoa_waits()) wake_with_timers();
+    else if (free_to_post) evloop_wake(l);
     return free_to_post;
 }
 
@@ -1425,6 +1445,8 @@ static int command_of(struct cevent *e, uint32_t command[4])
 
 int32_t carbon_click_modality(uint32_t event);
 int32_t carbon_select_window_command(uint32_t window);
+int32_t carbon_window_menu_command(uint32_t command);
+void carbon_menu_bar_group(void);
 uint32_t carbon_menu_item_window(uint32_t menu, uint16_t index);
 int carbon_menu_bar_hit(double h, double v);
 void carbon_menu_select_at(double h, double v);
@@ -1494,7 +1516,7 @@ static int32_t application_builtin(uint32_t target, uint32_t event, void *data)
             if (!s32_headless()) [NSApp unhideAllApplications:nil];
             return noErr;
         default:
-            return eventNotHandledErr;
+            return carbon_window_menu_command(command[1]);
         }
     }
     if (app_standard && e->cls == kEventClassApplication && e->kind == kEventAppQuit) {
@@ -1687,6 +1709,7 @@ static int told_active, told_open;
 void carbon_app_activated(void)
 {
     told_active = 1;
+    carbon_menu_bar_group();
     carbon_post_application_event(kEventAppActivated);
 }
 
@@ -1968,6 +1991,13 @@ static NSEvent *next_event_within(double wait)
 static struct sleep {
     int waits, for_updates, level;
 } sleeping;
+static int cocoa_turns = 1; /* counts what carbon_cocoa_event took */
+
+/* AppKit waits for the events of a Cocoa program, and no Carbon loop of the program does */
+static int cocoa_waits(void)
+{
+    return (s32_cocoa_loop || [NSApp isRunning]) && !main_events.app_loops && !main_events.event_wait;
+}
 static int loop_level;
 static double pumped_at;
 
@@ -1980,19 +2010,67 @@ static void before_sleep(CFRunLoopObserverRef observer, CFRunLoopActivity activi
         loop_level += activity == kCFRunLoopEntry ? 1 : -1;
         return;
     }
-    if (!sleeping.waits || showing) return;
+    if (showing) return;
+    if (!sleeping.waits) {
+        static int asked;
+        if (!cocoa_waits()) return;
+        int waits = main_events.count || carbon_update_waits();
+        if (waits && asked != cocoa_turns) {
+            asked = cocoa_turns;
+            wake_with_timers();
+        }
+        return;
+    }
     showing = 1;
     if (sleeping.for_updates && loop_level == sleeping.level + 1 && carbon_update_waits()) carbon_wake_main();
     if (carbon_windows_need_present()) carbon_present_dirty();
     showing = 0;
 }
 
-static void watch_sleep(void)
+void carbon_watch_sleep(void)
 {
     static CFRunLoopObserverRef observer;
     if (observer) return;
     observer = CFRunLoopObserverCreate(NULL, kCFRunLoopEntry | kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 0, before_sleep, NULL);
     CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+}
+
+static void dispatch_and_release(uint32_t event);
+
+static void dispatch_waiting(void)
+{
+    carbon_pending_update();
+    pthread_mutex_lock(&events_lock);
+    int count = main_events.count;
+    uint32_t *waiting = malloc((size_t)count * sizeof(*waiting) + 1);
+    for (int k = 0; k < count; ++k) {
+        struct cevent *e = event_for(waiting[k] = main_events.events[k]);
+        if (e) event_retain(e);
+    }
+    pthread_mutex_unlock(&events_lock);
+    for (int k = 0; k < count; ++k) {
+        if (queue_take(&main_events, waiting[k])) {
+            carbon_input_note_event(waiting[k]);
+            dispatch_and_release(waiting[k]);
+        }
+        carbon_event_release(waiting[k]);
+    }
+    free(waiting);
+}
+
+/* In a Cocoa program AppKit takes the events of Carbon from the main queue too and gives them to the dispatcher. What is posted or
+   asked for in the meantime waits until the run loop has had its turn. */
+void carbon_cocoa_event(id event, void (^send)(void))
+{
+    if (!pthread_main_np() || event == translated || !cocoa_waits() || (!main_events.count && !carbon_windows())) {
+        send();
+        return;
+    }
+    if (carbon_window_for_ns([(NSEvent *)event window])) translate_native(event);
+    send();
+    ++cocoa_turns;
+    dispatch_waiting();
+    ++cocoa_turns;
 }
 
 static int pump_event(double wait, int for_updates)
@@ -2009,7 +2087,7 @@ static int pump_event(double wait, int for_updates)
     carbon_ui_ensure_app();
     if (wait == 0 && s32_event_poll_empty(kCFRunLoopDefaultMode)) return 0;
     @autoreleasepool {
-        if (wait != 0) watch_sleep();
+        if (wait != 0) carbon_watch_sleep();
         struct sleep before = sleeping;
         if (wait != 0) sleeping = (struct sleep){1, for_updates, loop_level};
         NSEvent *ns = wait > 0 ? next_event_within(wait)
@@ -2161,7 +2239,8 @@ static int32_t wait_for_event(uint32_t count, uint32_t list, double timeout, int
     if (l != &main_events) return receive_here(l, count, list, timeout, pull, out, quit);
     double deadline = timeout < 0 ? INFINITY : now_seconds() + timeout;
     tell_active();
-    if (l->count && now_seconds() - pumped_at > 0.01) { /* a program that posts itself the next event with each one never waits */
+    /* a program that posts itself the next event with each one never waits, nor does one that asks for the next update in each */
+    if (now_seconds() - pumped_at > 0.01 && (l->count || carbon_update_waits())) {
         pump_all(0);
         carbon_present_dirty();
         if (carbon_update_waits()) carbon_pending_update();

@@ -1,0 +1,33 @@
+10.5
+  bytes past the end: bc.....
+  bytes outside: NSRangeException
+  search past the end: 2
+  12abc: 1 12, 12
+  abc: 0 nil, nil
+  12: 12
+  a date and more: 2009-03-04 00:00:00 +0000
+  copy no file: 0
+  move no file: 0
+  no property list: 1
+10.6
+  bytes past the end: NSRangeException
+  bytes outside: NSRangeException
+  search past the end: NSRangeException
+  12abc: 0 nil, nil
+  abc: 0 nil, nil
+  12: 12
+  a date and more: nil
+  copy no file: NSInvalidArgumentException
+  move no file: NSInvalidArgumentException
+  no property list: 1
+10.7
+  bytes past the end: NSRangeException
+  bytes outside: NSRangeException
+  search past the end: NSRangeException
+  12abc: 0 nil, nil
+  abc: 0 nil, nil
+  12: 12
+  a date and more: nil
+  copy no file: NSInvalidArgumentException
+  move no file: NSInvalidArgumentException
+  no property list: NSInvalidArgumentException

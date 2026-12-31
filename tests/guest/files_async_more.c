@@ -387,17 +387,20 @@ int main(void)
     FSSpec spec;
     FSPathMakeRef((UInt8 *)sub, &spec_dir, NULL);
     long sub_id = dirid(sub);
+    FSCatalogInfo at;
+    FSGetCatalogInfo(&spec_dir, kFSCatInfoVolume, &at, NULL, NULL, NULL);
+    short disk = at.volume;
     HCreateResFile(-100, sub_id, "\011resources");
     printf("made %d\n", ResError());
-    printf("set volume %d\n", HSetVol(NULL, -100, sub_id));
+    printf("set volume %d\n", HSetVol(NULL, disk, sub_id));
     short file = OpenRFPerm("\011resources", 0, fsRdPerm);
     printf("read only %d error %d attributes %x\n", file > 0, ResError(), GetResFileAttrs(file));
     CloseResFile(file);
-    file = OpenRFPerm("\011resources", -100, fsRdWrPerm);
+    file = OpenRFPerm("\011resources", disk, fsRdWrPerm);
     printf("volume and no folder %d error %d\n", file > 0, ResError());
     if (file > 0) CloseResFile(file);
-    file = HOpenResFile(-100, 0, "\011resources", fsRdPerm);
-    printf("hopen the same way %d error %d, spec %d\n", file > 0, ResError(), FSMakeFSSpec(-100, 0, "\011resources", &spec));
+    file = HOpenResFile(disk, 0, "\011resources", fsRdPerm);
+    printf("hopen the same way %d error %d, spec %d\n", file > 0, ResError(), FSMakeFSSpec(disk, 0, "\011resources", &spec));
     if (file > 0) CloseResFile(file);
     file = OpenRFPerm("\011resources", -7, fsRdPerm);
     printf("another volume %d error %d\n", file > 0, ResError());
@@ -412,20 +415,23 @@ int main(void)
     printf("count %d\n", Count1Resources('TEST'));
     CloseResFile(file);
     static const short drives[] = {0, 1, 2, 8, -101};
+    int two_disks = !FSGetVolumeInfo(-101, 0, NULL, kFSVolInfoNone, NULL, NULL, NULL);
+    HSetVol(NULL, -100, 2);
     for (int i = 0; i < 5; ++i) {
+        short drive = !two_disks || drives[i] == 1 ? drives[i] : drives[i] * 40; /* 2 and -101 stand for a disk that is not there */
         FSSpec spec;
         Str255 name = "";
         short now = 0;
         long directory = 0;
         HParamBlockRec h;
         memset(&h, 0, sizeof(h));
-        h.volumeParam.ioVRefNum = drives[i];
+        h.volumeParam.ioVRefNum = drive;
         h.volumeParam.ioNamePtr = name;
-        e = FSMakeFSSpec(drives[i], 2, (ConstStr255Param)"\007Library", &spec);
+        e = FSMakeFSSpec(drive, 2, (ConstStr255Param)"\007Library", &spec);
         printf("drive %d: spec %d %d", drives[i], (int)e, e ? 0 : spec.vRefNum);
         e = PBHGetVInfoSync(&h);
         printf(" info %d", (int)e);
-        e = HSetVol(NULL, drives[i], 2);
+        e = HSetVol(NULL, drive, 2);
         HGetVol(NULL, &now, &directory);
         printf(" set %d now %d %d\n", (int)e, now, (int)directory);
     }

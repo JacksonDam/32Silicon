@@ -11,6 +11,7 @@
 #include "../host.h"
 #include "../loader/loader.h"
 #include "../log.h"
+#include "../fork_locks.h"
 
 #include <dirent.h>
 #include <dlfcn.h>
@@ -82,14 +83,14 @@ static void end_program(const char *how, int status, uint32_t from)
 {
     bridge_note_exit(how, status, from);
     s32_tlv_exit();
-    pthread_mutex_lock(&exit_lock);
+    s32_lock_for_program(&exit_lock);
     while (exit_handler_count > 0) {
         struct exit_handler h = exit_handlers[--exit_handler_count];
         if (h.with_argument) cpu_call(h.function, &h.argument, 1);
         else cpu_call(h.function, NULL, 0);
     }
     loader_run_terminators();
-    pthread_mutex_unlock(&exit_lock);
+    s32_unlock(&exit_lock);
     bridge_report_unused();
 }
 
@@ -160,18 +161,18 @@ BRIDGE(b_assert_rtn)
 
 static void add_exit_handler(uint32_t function, uint32_t argument, int with_argument, uint32_t library)
 {
-    pthread_mutex_lock(&exit_lock);
+    s32_lock_for_program(&exit_lock);
     if (exit_handler_count == exit_handler_room) {
         exit_handler_room = exit_handler_room ? exit_handler_room * 2 : 256;
         exit_handlers = realloc(exit_handlers, (size_t)exit_handler_room * sizeof(*exit_handlers));
     }
     exit_handlers[exit_handler_count++] = (struct exit_handler){function, argument, with_argument, library};
-    pthread_mutex_unlock(&exit_lock);
+    s32_unlock(&exit_lock);
 }
 
 static void run_exit_handlers(uint32_t low, uint32_t high)
 {
-    pthread_mutex_lock(&exit_lock);
+    s32_lock_for_program(&exit_lock);
     for (int k = exit_handler_count - 1; k >= 0; --k) {
         struct exit_handler h = exit_handlers[k];
         if (h.library < low || h.library >= high) continue;
@@ -179,7 +180,7 @@ static void run_exit_handlers(uint32_t low, uint32_t high)
         cpu_call(h.function, &h.argument, h.with_argument);
         k = exit_handler_count;
     }
-    pthread_mutex_unlock(&exit_lock);
+    s32_unlock(&exit_lock);
 }
 
 void s32_add_exit_handler(uint32_t function, uint32_t argument, int with_argument)
@@ -1262,6 +1263,7 @@ BRIDGE(b_usleep)
 }
 BRIDGE(b_sleep)
 {
+    s32_main_works();
     int point = bridge_cancel_point_begin();
     unsigned r = sleep(A(c, 0));
     bridge_cancel_point_end(point);
@@ -1586,6 +1588,36 @@ static const struct os_release *reported_release(void)
     chosen = &os_releases[minor - 6];
     return chosen;
 }
+
+/* As Apple's dyld found it: programs from before the SDK stood in the file are told apart by the libSystem they were linked with. */
+static int linked_with(void)
+{
+    static const struct { uint32_t libsystem; int minor; } known[] = {
+        {1197 << 16, 9}, {169 << 16 | 3 << 8, 8}, {159 << 16, 7}, {123 << 16, 6}, {111 << 16, 5}, {88 << 16, 4},
+    };
+    uint32_t sdk, linked = s32_linked_version(loader_main, "System");
+    main_version_min(&sdk);
+    if (sdk >> 16 == 10) return (int)(sdk >> 8 & 0xff);
+    for (size_t k = 0; linked != UINT32_MAX && k < sizeof(known) / sizeof(known[0]); ++k)
+        if (linked >= known[k].libsystem) return known[k].minor;
+    return 6;
+}
+
+int s32_sdk_release(void)
+{
+    static int chosen;
+    int minor = __atomic_load_n(&chosen, __ATOMIC_RELAXED);
+    if (minor) return minor;
+    if (!loader_main) return 6;
+    const char *text = getenv("S32_SDK_VERSION");
+    minor = text && !strncmp(text, "10.", 3) ? atoi(text + 3) : linked_with();
+    if (minor < 4) minor = 4;
+    if (minor > 14) minor = 14;
+    __atomic_store_n(&chosen, minor, __ATOMIC_RELAXED);
+    return minor;
+}
+
+int s32_os_release(void) { return reported_release()->minor; }
 
 /* 32-bit programs that read thread values without a call expect them 0x48 bytes into the thread before 10.7, and at its start since. */
 uint32_t s32_tsd_offset(void) { return reported_release()->minor < 7 ? 0x48 : 0; }
@@ -2154,6 +2186,16 @@ BRIDGE(b_getmntinfo64)
     R32(c, (uint32_t)count);
 }
 
+BRIDGE(b_getmntinfo_r_np64)
+{
+    struct statfs *list = NULL;
+    const int count = getmntinfo_r_np(&list, (int)A(c, 1));
+    if (count > 0) gw32(A(c, 0), gmemdup(list, (size_t)count * sizeof(*list)));
+    else guest_set_errno(errno);
+    free(list);
+    R32(c, (uint32_t)count);
+}
+
 BRIDGE(b_profil)
 {
     guest_set_errno(EINVAL);
@@ -2207,7 +2249,7 @@ static struct guest_dir *dir_for(uint32_t guest)
 uint32_t s32_dir_adopt(void *opaque)
 {
     struct s32_dir *host = opaque;
-    pthread_mutex_lock(&dir_lock);
+    s32_lock(&dir_lock);
     for (unsigned k = 0; k < 512; ++k) {
         if (!dirs[k].guest) {
             /* room for the wide entry: one stream can be read both ways */
@@ -2216,11 +2258,11 @@ uint32_t s32_dir_adopt(void *opaque)
             dirs[k].entry = dirs[k].guest + 64;
             gw32(dirs[k].guest, (uint32_t)s32_dirfd(host));
             uint32_t guest = dirs[k].guest;
-            pthread_mutex_unlock(&dir_lock);
+            s32_unlock(&dir_lock);
             return guest;
         }
     }
-    pthread_mutex_unlock(&dir_lock);
+    s32_unlock(&dir_lock);
     s32_closedir(host);
     errno = EMFILE;
     return 0;
@@ -2228,10 +2270,10 @@ uint32_t s32_dir_adopt(void *opaque)
 
 void *s32_dir_host(uint32_t guest)
 {
-    pthread_mutex_lock(&dir_lock);
+    s32_lock(&dir_lock);
     struct guest_dir *d = dir_for(guest);
     struct s32_dir *host = d ? d->host : NULL;
-    pthread_mutex_unlock(&dir_lock);
+    s32_unlock(&dir_lock);
     return host;
 }
 
@@ -2251,9 +2293,9 @@ BRIDGE(b_fdopendir) { give_directory(c, s32_fdopendir((int)A(c, 0))); }
 
 static void read_dir(struct gcall *c, int wide)
 {
-    pthread_mutex_lock(&dir_lock);
+    s32_lock(&dir_lock);
     struct guest_dir *d = dir_for(A(c, 0));
-    pthread_mutex_unlock(&dir_lock);
+    s32_unlock(&dir_lock);
     if (!d) {
         guest_set_errno(EBADF);
         R32(c, 0);
@@ -2272,17 +2314,17 @@ BRIDGE(b_readdir) { read_dir(c, 0); }
 BRIDGE(b_readdir64) { read_dir(c, 1); }
 BRIDGE(b_closedir)
 {
-    pthread_mutex_lock(&dir_lock);
+    s32_lock(&dir_lock);
     struct guest_dir *d = dir_for(A(c, 0));
     if (!d) {
-        pthread_mutex_unlock(&dir_lock);
+        s32_unlock(&dir_lock);
         R32(c, (uint32_t)-1);
         return;
     }
     s32_closedir(d->host);
     gfree(d->guest);
     memset(d, 0, sizeof(*d));
-    pthread_mutex_unlock(&dir_lock);
+    s32_unlock(&dir_lock);
     R32(c, 0);
 }
 BRIDGE(b_rewinddir)
@@ -3144,6 +3186,7 @@ static const struct bridge_def defs[] = {
     BFN("_fstatx64_np", b_fstatx64_np),
     BFN("_getmntinfo64", b_getmntinfo64),
     BFN("_getmntinfo$INODE64", b_getmntinfo64),
+    BFN("_getmntinfo_r_np$INODE64", b_getmntinfo_r_np64),
     BFN("_statx_np$INODE64", b_statx64_np),
     BFN("_lstatx_np$INODE64", b_lstatx64_np),
     BFN("_fstatx_np$INODE64", b_fstatx64_np),
@@ -3220,6 +3263,9 @@ static const struct bridge_def defs[] = {
 
 void bridge_system_register(void)
 {
+    s32_fork_lock(&exit_lock, 1);
+    s32_fork_lock(&dir_lock, 0);
+    s32_fork_lock(&keymgr_lock, 1);
     loader_closing_hook = image_closing;
     bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
 }

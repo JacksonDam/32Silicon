@@ -21,6 +21,12 @@ carbon_windows_tracking: better ^zoomed back to the user state
 carbon_mode_switch_frame: machine ^(switch|content)
 app_carbon_ui_resources: better ^(content colour from wctb|registered WDEF)
 carbon_dialogs: better ^(dialog is its window|SetDialogFont applies)
+layer_in_flipped_view: open ^(flipped view, AppKit's layer|  counts down)
+nsview_display_order: hidden ^  (if needed|all dirty)
+nsview_not_a_number: better .
+cf_prefs_installed: hook .
+objc_defaults_language: version ^defaults NSNegativeCurrencyFormatString
+carbon_dialog_drawn_by_program: open ^  item drawn before yes, after no$
 carbon_alerts: better the strings|string is retained
 app_carbon_dialog_resources: better ^(ictb|icon item 6)
 carbon_hiview: better ^(centred in NULL|scaled to half the width of NULL|next focus wired)
@@ -62,8 +68,8 @@ mach_more: open ^thread_(set_state other|create):
 mach_more: version ^task_set_ras_pc
 longtail_system: version ^zone info
 sysctl_identity: version ^(sysname|release|version names|kern\.os(release|version)|hw\.machine)
-sysctl_clock: machine 1000000000
-sysctl_x86: cpu ^(hw\.optional|machdep\.cpu\.features)
+sysctl_clock: machine ^(hw\.(cpu|bus|tb)frequency|same (highest|time stamps))
+sysctl_x86: cpu ^(hw\.optional|machdep\.cpu\.(features|cache))
 os_version_default: version .*
 nswindow_represented: removed ^(document window|no file)
 signals_process: better ^waitid
@@ -87,7 +93,7 @@ ct_frames: machine ^display link
 ct_frames: open ^gl buffer
 gl_ct_more: opengl ^(gl extensions|teximage)
 nsopengl_fullscreen: machine ^mode
-cgl_offscreen: opengl ^(set offscreen|bad offscreen|viewport|left|after flush|read back|flush drawable|error|get offscreen|still current|query renderers)
+cgl_offscreen: opengl ^(depth|set offscreen|bad offscreen|viewport|left|after flush|read back|flush drawable|error|get offscreen|still current|query renderers)
 agl_offscreen: opengl ^(offscreen|viewport|swapped|dispatch|renderers)
 agl_offscreen: argument ^bad context
 gl_tess_control_points: opengl .*
@@ -238,7 +244,7 @@ carbon_core_files: open ^(attributes: file ids|cat search)
 carbon_core_folders: better ^not enclosed 0 0
 carbon_core_folders: removed ^(descriptor 0|unknown descriptor|notification register|unregister 0)
 carbon_core_folders: better ^(open orphan|after UseResFile found|close orphan)
-find_folder_domains: better ^system disk application support
+find_folder_domains: better ^(system disk|appropriate disk|any) application support
 find_folder_domains: machine ^local temporary items
 carbon_files: machine ^user (Movies|Music|Pictures|Downloads) folder
 core_leftovers: removed ^thread count
@@ -343,10 +349,11 @@ vimage_filters: better ^(Scale_PlanarF|with it)
 app_draw_sprocket: machine ^(reserve 0$|(active|back|front|swap|current|global|colors|set one color|the program is left|and used again|inactive|release):? )
 security_asn1: better ^(implicit left out|leading zeros, signed|empty string)
 javascript_core: open ^finalized as more are made
+javascript_core: version (^array |^global context 1|, then)
 toolbox_versions: version ^toolbox 463
 
 # faults given to signal handlers
-fault_instructions: cpu ^(fstpt|popal|lock; xaddl|xchgl %ecx,|  ends differently)
+fault_instructions: cpu ^(cld; repn?e; |fstpt|popal|lock; xaddl|xchgl %ecx,|  ends differently)
 fault_instructions: after ^0 wrong$
 format_order: argument ^%(\.1-6s|llhx|l ld)\|%d +cf
 
@@ -443,3 +450,29 @@ sound_converter_wave: better ^(2 stereo block 512|17 stereo block 2048)
 carbon_window_leftovers: person ^proxy drag
 carbon_window_leftovers: better ^a text file
 core_volumes_and_identities: version ^register nothing
+
+# new in 0.5.0
+agl_offscreen_freed: opengl .
+agl_offscreen_memory: opengl .
+alert_sheet_from_thread: better .
+carbon_menus_windows: better ^(no window|one window|own items|two windows|renamed|standard|window item|none left)
+carbon_shown_at_once: hidden .
+carbon_timer_references: better .
+carbon_update_asks_again: input .
+carbon_updates_left_off: hidden .
+carbon_volume_names: machine .
+carbon_window_groups_menu_bar: hidden .
+context_selectors: cpu .
+dl_loaded_by_link: machine .
+iokit_mouse_scaling: machine .
+main_menu_threads: version ^done
+nsapp_carbon_events: input .
+nsapp_update_asks_again: input .
+nslayout_from_thread: version .
+nsopengl_context_let_go: opengl .
+qd_application_palette: argument .
+raise_blocked: better ^in a handler
+shell_disk_images: better .
+signal_alternate: argument ^(raised|changed)
+signal_beside_fault: better .
+thread_end_faults: version .

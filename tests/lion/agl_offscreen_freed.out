@@ -1,0 +1,18 @@
+flushed 00000000
+destroyed 00000000
+freed, then no drawable: 0 bytes touched
+freed, then another memory: 0 bytes touched
+freed, then CGLClearDrawable: 0 bytes touched
+freed, then full screen: 0 bytes touched
+freed, then a flush: 0 bytes touched
+freed, then destroyed: 0 bytes touched
+a part of a block: 0
+no drawable a0000000, freed and drawn on: 0
+moved by realloc: 0
+its zone destroyed: 0
+DisposePtr: 0
+DisposeGWorld: 0
+mapped again: 00000000
+the same place: 00000000, no drawable 00000000, elsewhere and destroyed 00000000
+a large block freed
+munmap

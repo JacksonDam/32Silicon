@@ -243,9 +243,11 @@ static void parameters(void)
     FSRef top;
     memset(&volume, 0, sizeof(volume));
     int err = FSGetVolumeInfo(spec.vRefNum, 0, &actual, kFSVolInfoGettableInfo, &volume, &name, &top);
-    printf("volume %d same %d blocks %d sizes %d signature %x root %s%d\n", err, actual == spec.vRefNum,
+    FSCatalogInfo root;
+    FSGetCatalogInfo(&top, kFSCatInfoNodeID, &root, NULL, NULL, NULL);
+    printf("volume %d same %d blocks %d sizes %d signature %x root %d\n", err, actual == spec.vRefNum,
            volume.totalBlocks > 0, volume.freeBytes > 0 && volume.totalBytes > volume.freeBytes, volume.signature,
-           leaf(&top), name.length > 0);
+           root.nodeID == fsRtDirID && name.length > 0);
     actual = 0;
     err = FSGetVolumeInfo(kFSInvalidVolumeRefNum, 1, &actual, kFSVolInfoNone, NULL, NULL, NULL);
     printf("first volume %d %d, volume 9999 %d, not mounted %d\n", err, actual != 0,

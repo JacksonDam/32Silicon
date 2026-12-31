@@ -2,6 +2,7 @@
 #include "handles.h"
 #include "cf.h"
 #include "panels.h"
+#include "ui_threads.h"
 #include "window.h"
 #include "cgdisplay.h"
 #include "cocoa_display.h"
@@ -359,12 +360,14 @@ void objc_note_web_address(id address)
     if ([address isKindOfClass:[NSURLRequest class]]) address = [address URL];
     if ([address isKindOfClass:[NSURL class]]) address = [address absoluteString];
     if (![address isKindOfClass:[NSString class]] || ![[address lowercaseString] hasPrefix:@"file:"]) return;
-    __atomic_store_n(&web_names_host, [[address lowercaseString] hasPrefix:@"file://localhost/"], __ATOMIC_RELEASE);
+    int names = s32_os_release() < 12 && [[address lowercaseString] hasPrefix:@"file://localhost/"];
+    __atomic_store_n(&web_names_host, names, __ATOMIC_RELEASE);
 }
 
 static NSURL *web_url(NSURL *url)
 {
-    return __atomic_load_n(&web_names_host, __ATOMIC_ACQUIRE) ? path_url(url) : url;
+    if (!url || !__atomic_load_n(&web_names_host, __ATOMIC_ACQUIRE)) return url;
+    return [(NSURL *)cf_url_with_host((CFURLRef)[path_url(url) retain]) autorelease];
 }
 
 static NSString *web_text(NSString *address)
@@ -598,6 +601,7 @@ static void set_registration(NSDictionary *values)
     if (!key) return nil;
     id value = [argument_domain() objectForKey:key];
     if (!value) value = [(id)s32_prefs_copy_app_value((CFStringRef)key, (CFStringRef)domain) autorelease];
+    if (!value && [key hasPrefix:@"NS"]) value = [(NSDictionary *)s32_language_settings() objectForKey:key];
     return value ?: [registration() objectForKey:key];
 }
 
@@ -778,6 +782,7 @@ static void set_registration(NSDictionary *values)
 - (NSDictionary *)dictionaryRepresentation
 {
     NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:registration()];
+    [result addEntriesFromDictionary:(NSDictionary *)s32_language_settings()];
     [result addEntriesFromDictionary:[(NSDictionary *)s32_prefs_copy_search_list((CFStringRef)domain) autorelease]];
     [result addEntriesFromDictionary:argument_domain()];
     return result;
@@ -1033,12 +1038,26 @@ static void init_app_cell(uint32_t address)
     gw32(address, objc_to_guest(NSApp));
 }
 
+/* Up to the 10.7 SDK a number described for a locale got its decimal point and nothing else from it. */
+static NSString *number_for_locale(NSNumber *number, id locale)
+{
+    if (!locale || s32_sdk_release() >= 8 || [number isKindOfClass:[NSDecimalNumber class]]) return [number descriptionWithLocale:locale];
+    NSString *point = [locale respondsToSelector:@selector(objectForKey:)] ? [locale objectForKey:[locale isKindOfClass:[NSLocale class]] ? NSLocaleDecimalSeparator : @"NSDecimalSeparator"] : nil;
+    NSString *text = [number description];
+    return point ? [text stringByReplacingOccurrencesOfString:@"." withString:point] : text;
+}
+
+@implementation NSNumber (S32Description)
+- (NSString *)s32_guestDescriptionWithLocale:(id)locale { return number_for_locale(self, locale); }
+@end
+
 static CFStringRef describe(uint32_t value, int localized, id locale)
 {
     id object = objc_from_guest(value);
     if (!object) return NULL;
     @try {
         NSString *description = [object isKindOfClass:[NSString class]] ? object
+            : localized && [object isKindOfClass:[NSNumber class]] ? number_for_locale(object, locale)
             : localized && [object respondsToSelector:@selector(descriptionWithLocale:)] ? [object descriptionWithLocale:locale]
             : [object description];
         return (CFStringRef)(description ? [description copy] : @"(null)");
@@ -1696,6 +1715,14 @@ BRIDGE(b_NSReleaseAlertPanel)
     [panel release];
 }
 
+ON_MAIN(b_NSBeginAlertSheet)
+ON_MAIN(b_NSBeginCriticalAlertSheet)
+ON_MAIN(b_NSBeginInformationalAlertSheet)
+ON_MAIN(b_NSGetAlertPanel)
+ON_MAIN(b_NSGetCriticalAlertPanel)
+ON_MAIN(b_NSGetInformationalAlertPanel)
+ON_MAIN(b_NSReleaseAlertPanel)
+
 BRIDGE(b_CPSGetCurrentProcess)
 {
     if (A(c, 0)) {
@@ -2018,13 +2045,13 @@ static const struct bridge_def objc_foundation_bridges[] = {
     BFN("_NSRunAlertPanelRelativeToWindow", b_NSRunAlertPanelRelativeToWindow),
     BFN("_NSRunCriticalAlertPanelRelativeToWindow", b_NSRunCriticalAlertPanelRelativeToWindow),
     BFN("_NSRunInformationalAlertPanelRelativeToWindow", b_NSRunInformationalAlertPanelRelativeToWindow),
-    BFN("_NSBeginAlertSheet", b_NSBeginAlertSheet),
-    BFN("_NSBeginCriticalAlertSheet", b_NSBeginCriticalAlertSheet),
-    BFN("_NSBeginInformationalAlertSheet", b_NSBeginInformationalAlertSheet),
-    BFN("_NSGetAlertPanel", b_NSGetAlertPanel),
-    BFN("_NSGetCriticalAlertPanel", b_NSGetCriticalAlertPanel),
-    BFN("_NSGetInformationalAlertPanel", b_NSGetInformationalAlertPanel),
-    BFN("_NSReleaseAlertPanel", b_NSReleaseAlertPanel),
+    BFN("_NSBeginAlertSheet", b_NSBeginAlertSheet_main),
+    BFN("_NSBeginCriticalAlertSheet", b_NSBeginCriticalAlertSheet_main),
+    BFN("_NSBeginInformationalAlertSheet", b_NSBeginInformationalAlertSheet_main),
+    BFN("_NSGetAlertPanel", b_NSGetAlertPanel_main),
+    BFN("_NSGetCriticalAlertPanel", b_NSGetCriticalAlertPanel_main),
+    BFN("_NSGetInformationalAlertPanel", b_NSGetInformationalAlertPanel_main),
+    BFN("_NSReleaseAlertPanel", b_NSReleaseAlertPanel_main),
     BFN("_CPSGetCurrentProcess", b_CPSGetCurrentProcess),
     BFN("_CPSEnableForegroundOperation", b_CPSEnableForegroundOperation),
     BFN("_CPSSetFrontProcess", b_CPSSetFrontProcess),
@@ -2269,8 +2296,10 @@ static void app_send_event(id self, SEL _cmd, NSEvent *event)
 {
     NSEventType type = [event type];
     int plain = type == NSEventTypeKeyUp || (type == NSEventTypeKeyDown && !([event modifierFlags] & NSEventModifierFlagCommand));
-    if (plain && headless_key) [headless_key sendEvent:event];
-    else ((void (*)(id, SEL, id))original_app_send_event)(self, _cmd, event);
+    carbon_cocoa_event(event, ^{
+        if (plain && headless_key) [headless_key sendEvent:event];
+        else ((void (*)(id, SEL, id))original_app_send_event)(self, _cmd, event);
+    });
 }
 
 static const char guest_alpha_key = 0, guest_ignores_key = 0;
@@ -2649,7 +2678,7 @@ static void send_event(id self, SEL _cmd, NSEvent *event)
             return;
         }
     }
-    ((void (*)(id, SEL, NSEvent *))original_send_event)(self, _cmd, event);
+    carbon_cocoa_event(event, ^{ ((void (*)(id, SEL, NSEvent *))original_send_event)(self, _cmd, event); });
 }
 
 static void quiet_no_responder(id self, SEL _cmd, SEL event)
@@ -2830,6 +2859,7 @@ static void install_on_screen(void)
 
 static void finish_launching(id self, SEL _cmd)
 {
+    s32_ui_launched();
     if (launch == NOT_LAUNCHING) {
         launch = LAUNCHING;
         s32_main_turn_after(2, ^{ [NSApp s32_launched:@0]; });
@@ -2991,6 +3021,20 @@ static void fit_full_screen(NSView *view)
     [view setFrame:[[view superview] convertRect:[window convertRectFromScreen:area] fromView:nil]];
 }
 
+/* With the camera's place in use, the view covers that too: AppKit's window ends below it, with a black one above. */
+static void cover_camera_place(NSView *view)
+{
+    NSWindow *window = [view window];
+    NSScreen *screen = [window screen] ?: [[NSScreen screens] firstObject];
+    NSRect all = [screen frame];
+    if (!window || !NSEqualRects(s32_screen_area(screen), all) || NSEqualRects([window frame], all)) return;
+    s32_debug("appkit: the full screen window of %.0fx%.0f gets %.0fx%.0f", [window frame].size.width, [window frame].size.height,
+              all.size.width, all.size.height);
+    [window setFrame:all display:YES];
+    [view setFrame:[[view superview] convertRect:[window convertRectFromScreen:all] fromView:nil]];
+    [window orderFront:nil];
+}
+
 static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictionary *options)
 {
     NSWindow *window = [self window];
@@ -3003,7 +3047,10 @@ static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictio
     if (hides) s32_mode_hide(0);
     if (!entered && !already) restore_full_screen_mode(self);
     else if (hides && [self window] != window) s32_mode_window_fill([self window], self);
-    else if (entered && !already && !s32_headless()) fit_full_screen(self);
+    else if (entered && !already && !s32_headless()) {
+        fit_full_screen(self);
+        cover_camera_place(self);
+    }
     if (entered) {
         objc_setAssociatedObject(self, &full_screen_state, @1, OBJC_ASSOCIATION_RETAIN);
         if (content) objc_setAssociatedObject(window, &full_screen_content, self, OBJC_ASSOCIATION_RETAIN);
@@ -3079,15 +3126,15 @@ id objc_lost_content_view(id window)
     return objc_getAssociatedObject(window, &lost_content);
 }
 
-/* A title bar was drawn by the frame view, below its subviews, so a content view as large as the window hid all but the buttons.
-   Now it is a view of its own above the content. */
+/* Up to 10.9 a title bar was drawn by the frame view, below its subviews, so a content view as large as the window hid all but the
+   buttons. Now it is a separate view above the content. */
 static char covered_title;
 
 static void title_bar_follows(NSWindow *window)
 {
     NSView *content = [window contentView] ?: objc_lost_content_view(window), *frame = [content superview];
     NSUInteger style = [window styleMask];
-    if (!(style & NSWindowStyleMaskTitled) || (style & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen))) return;
+    if (s32_os_release() >= 10 || !(style & NSWindowStyleMaskTitled) || (style & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen))) return;
     NSRect all = [frame bounds], own = [content frame];
     int covers = frame && ![frame superview] && [frame window] == window && NSMaxY(own) >= NSMaxY(all) - 0.5 &&
                  NSMinX(own) <= 0.5 && NSMaxX(own) >= NSMaxX(all) - 0.5 && all.size.height > 0;
@@ -3211,6 +3258,13 @@ static void install_window_frames(void)
     original_set_content = replace(objc_getClass("NSWindow"), @selector(setContentView:), (IMP)set_content);
     [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResizeNotification object:nil queue:nil
                                                   usingBlock:^(NSNotification *note) { resize_lost_content(note); }];
+    /* up to 10.7 a clip view that doesn't copy had everything in it drawn again */
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSViewBoundsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        NSClipView *clip = [note object];
+        if (![clip isKindOfClass:[NSClipView class]] || [clip copiesOnScroll]) return;
+        NSView *page = [clip documentView];
+        [page setNeedsDisplayInRect:[page visibleRect]];
+    }];
     for (NSNotificationName name in @[ NSWindowWillEnterFullScreenNotification, NSWindowDidEnterFullScreenNotification, NSWindowDidExitFullScreenNotification ])
         [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             full_screen_title_bar([note object], name != NSWindowDidExitFullScreenNotification);
@@ -3256,6 +3310,7 @@ static id hidden_board_with_name(id self, SEL _cmd, NSString *name)
 
 static void finish_launching_hidden(id self, SEL _cmd)
 {
+    s32_ui_launched();
     ((void (*)(id, SEL))original_finish_launching)(self, _cmd);
     s32_nsopengl_launched();
 }
@@ -3380,6 +3435,15 @@ static void keep_users_locale(void)
     CFDictionaryRemoveValue(info, key);
 }
 
+/* App Transport Security refuses addresses with http: to programs built with the 10.11 SDK or later. */
+static void allow_plain_http(void)
+{
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    CFMutableDictionaryRef info = bundle ? (CFMutableDictionaryRef)CFBundleGetInfoDictionary(bundle) : NULL;
+    if (!info || !CFDictionaryGetCount(info) || s32_sdk_release() >= 11) return;
+    CFDictionarySetValue(info, CFSTR("NSAppTransportSecurity"), @{@"NSAllowsArbitraryLoads" : @YES});
+}
+
 static void observe_main(struct gimage *image)
 {
     static int done;
@@ -3393,6 +3457,7 @@ static void observe_main(struct gimage *image)
         setprogname(base);
     }
     keep_users_locale();
+    allow_plain_http();
 }
 
 static int picture_at(const unsigned char *p, NSUInteger length, NSUInteger offset)
@@ -3541,6 +3606,7 @@ void objc_foundation_register(void)
     objc_memory_install();
     objc_bundles_install();
     if (s32_network_disabled()) [NSURLProtocol registerClass:[S32ClosedNetwork class]];
+    s32_ui_threads_install();
     if (s32_headless()) install_headless();
     else if (getenv("S32_PANEL_ANSWERS")) answer_panels();
     else install_on_screen();

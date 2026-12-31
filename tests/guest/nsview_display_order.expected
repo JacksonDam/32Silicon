@@ -1,0 +1,26 @@
+all marked
+  if needed 0 0 100 100, 1; needs 0 0 100 100
+  all dirty 0 0 100 100, 1; needs 0 0 100 100
+  lockFocus; needs 0 0 100 100
+  draw 0 0 100 100, 0; needs 0 0 100 100
+  drawRect: 0 0 100 100, 0; needs 0 0 100 100
+  draw ends; needs 0 0 100 100
+  unlockFocus; needs 0 0 100 100
+  all dirty ends; needs 0 0 100 100
+  if needed ends; needs 0 0 100 100
+a part marked
+  if needed 0 0 100 100, 1; needs 5 5 10 10
+  lockFocus; needs 5 5 10 10
+  draw 5 5 10 10, 1; needs 5 5 10 10
+  drawRect: 5 5 10 10, 0; needs 5 5 10 10
+  draw ends; needs 5 5 10 10
+  unlockFocus; needs 5 5 10 10
+  if needed ends; needs 5 5 10 10
+a view that gives up a step
+  if needed 0 0 50 50, 1; needs 0 0 50 50
+  all dirty 0 0 50 50, 1; needs 0 0 50 50
+  lockFocus; needs 0 0 50 50
+  nothing drawn; needs 0 0 50 50
+  unlockFocus; needs 0 0 50 50
+  all dirty ends; needs 0 0 50 50
+  if needed ends; needs 0 0 50 50

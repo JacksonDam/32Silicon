@@ -9,7 +9,7 @@
 #include <stdlib.h>
 
 enum { REF_DATA, REF_HOST, REF_COMPOSITE, REF_DESKTOP };
-enum { EMULATED_VOLUME = -100, ON_SYSTEM_DISK = -32768 };
+enum { ON_SYSTEM_DISK = -32768 };
 
 struct iref {
     uint32_t handle;
@@ -1277,7 +1277,7 @@ BRIDGE(b_IconRefToHIShape)
     DONE(shape ? s32_cf_to_guest(shape) : 0);
 }
 
-static int known_volume(int16_t vref) { return vref == EMULATED_VOLUME || vref == ON_SYSTEM_DISK || vref == 0; }
+static int known_volume(int16_t vref) { return vref == ON_SYSTEM_DISK || s32_volume_ok(vref); }
 
 BRIDGE(b_GetCustomIconsEnabled)
 {

@@ -1,0 +1,20 @@
+a nib without a window
+  awake on the thread, partner 1
+  loaded 1
+a nib with a window
+  loaded 1, awake 1, "from the nib"
+NSNib
+  loaded 1, 1 window, 1 waker
+a controller's nib
+  will load on the thread
+  loads with the lock on the thread
+  did load on the thread, window 1
+  "Panel" "from the nib"
+  visible 1
+  visible 0
+a controller that makes its window
+  makes it on the thread
+  visible 1
+a document
+  "Paper", visible 1, edited 1
+  visible 0

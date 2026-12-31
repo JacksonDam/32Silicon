@@ -447,6 +447,19 @@ BRIDGE(b_AEFlattenDesc)
     R32(c, (uint32_t)err);
 }
 
+BRIDGE(b_AECompareDesc)
+{
+    AEDesc one = {typeNull, NULL}, two = {typeNull, NULL};
+    Boolean same = false;
+    OSStatus err = A(c, 0) && A(c, 1) && A(c, 2) ? guest_to_host(A(c, 0), &one, 0) : paramErr;
+    if (!err) err = guest_to_host(A(c, 1), &two, 0);
+    if (!err) err = AECompareDesc(&one, &two, &same);
+    AEDisposeDesc(&one);
+    AEDisposeDesc(&two);
+    if (A(c, 2)) gw8(A(c, 2), same);
+    R32(c, (uint32_t)err);
+}
+
 BRIDGE(b_AEUnflattenDesc)
 {
     uint32_t out = A(c, 1);
@@ -1054,6 +1067,7 @@ static const struct bridge_def defs[] = {
     BFN("_AEPrintDescToHandle", b_AEPrintDescToHandle),
     BFN("_AESizeOfFlattenedDesc", b_AESizeOfFlattenedDesc),
     BFN("_AEFlattenDesc", b_AEFlattenDesc),
+    BFN("_AECompareDesc", b_AECompareDesc),
     BFN("_AEUnflattenDesc", b_AEUnflattenDesc),
     BFN("_AEBuildDesc", b_AEBuildDesc),
     BFN("_vAEBuildDesc", b_vAEBuildDesc),

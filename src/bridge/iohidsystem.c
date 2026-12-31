@@ -243,6 +243,26 @@ BRIDGE(b_NXGetClickSpace)
     if (A(c, 1) && live(A(c, 0))) memcpy(AP(c, 1), click_space[0] > 0 ? click_space : usual, sizeof(usual));
 }
 
+/* Steps of speed for the mouse: a program saves them, sets one step so that nothing is sped up, and puts them back. */
+enum { MOST_STEPS = 20 };
+static struct {
+    int32_t count;
+    int16_t thresholds[MOST_STEPS], factors[MOST_STEPS];
+} mouse_steps = {1, {1}, {1}};
+
+BRIDGE(b_NXSetMouseScaling)
+{
+    if (!A(c, 1) || !live(A(c, 0))) return;
+    memcpy(&mouse_steps, AP(c, 1), sizeof(mouse_steps));
+    if (mouse_steps.count < 0) mouse_steps.count = 0;
+    if (mouse_steps.count > MOST_STEPS) mouse_steps.count = MOST_STEPS;
+}
+
+BRIDGE(b_NXGetMouseScaling)
+{
+    if (A(c, 1) && live(A(c, 0))) memcpy(AP(c, 1), &mouse_steps, sizeof(mouse_steps));
+}
+
 /* The host lists no devices any more: one keyboard and one mouse are always there. */
 BRIDGE(b_NXEventSystemInfo)
 {
@@ -306,6 +326,8 @@ static const struct bridge_def defs[] = {
     BFN("_NXResetKeyboard", b_NXResetKeyboard),
     BFN("_NXResetMouse", b_NXResetMouse),
     BFN("_NXSetClickSpace", b_NXSetClickSpace),
+    BFN("_NXSetMouseScaling", b_NXSetMouseScaling),
+    BFN("_NXGetMouseScaling", b_NXGetMouseScaling),
     BFN("_NXGetClickSpace", b_NXGetClickSpace),
     BFN("_NXEventSystemInfo", b_NXEventSystemInfo),
     BFN("_IOHIDGetButtonEventNum", b_IOHIDGetButtonEventNum),

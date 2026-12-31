@@ -1,0 +1,12 @@
+before: button 20 80, box 85
+constant: button 40 80, box 85
+view layout: button 40 90, box 95
+removed: button 40 120, box 125
+size: button 40 120, box 125
+fits the same 1
+fitting: button 40 120, box 125
+subview: button 40 120, box 125
+display: button 40 120, box 125
+drawn: button 40 130, box 135
+drawn again 1
+finished 1

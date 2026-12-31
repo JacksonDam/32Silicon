@@ -113,6 +113,7 @@ NSString *objc_shown_path(NSString *path);
 #endif
 
 struct gclass *gclass_at(uint32_t address);
+const char *objc_missing_superclass(uint32_t address, const char **name);
 struct gclass *gclass_named(const char *name);
 struct gclass *gclass_for_host_class(Class cls);
 struct gmethod *gclass_find(struct gclass *cls, uint32_t gsel);
@@ -147,6 +148,7 @@ void twin_free(uint32_t block);
 void twin_refresh(uint32_t block);
 int objc_has_variables(Class cls);
 void objc_fill_variables(id object, uint32_t block, struct gclass *g, SEL called);
+void objc_take_variables(uint32_t block);
 void objc_fill_plain(id object, uint32_t handle);
 void objc_forget_variables(struct gclass *g, uint32_t block);
 uint32_t objc_isa_and_size(const void *host, uint32_t *size);
@@ -244,5 +246,7 @@ void objc_code_values(id coder, uint32_t args, int decode);
 void objc_layouts_register(void);
 void cocoa_functions_register(void);
 void otype_old_struct_names(const char *from, char *out, size_t size);
+
+void carbon_cocoa_event(id event, void (^send)(void));
 
 #endif

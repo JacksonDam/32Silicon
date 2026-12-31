@@ -53,6 +53,7 @@ enum CommandLineTool {
                 for item in package.items {
                     print("\(item.replaces ? "replaces" : "adds") \(item.destination)")
                 }
+                for path in package.leftOut { print("leaves out \(path)") }
                 if command == "--install-package" {
                     let skip = Set(rest.dropFirst(2))
                     try PackageInstaller.install(package, items: package.items.filter { !skip.contains($0.destination) },

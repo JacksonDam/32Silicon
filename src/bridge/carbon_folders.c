@@ -243,6 +243,7 @@ static int builtin_path(int16_t domain, const struct folder_type *f, char *out, 
 {
     int volume = s32_volume_ok(domain) && !any_domain(domain);
     if (f->type == 'asup' && (volume || any_domain(domain))) s32_library_any_domain();
+    const char *root = volume ? s32_volume_path(domain) : NULL;
     if (domain == kUserDomain || ((volume || any_domain(domain)) && personal(f->type))) domain = kUserDomain;
     else if (volume) domain = kLocalDomain;
     else if (domain == kNetworkDomain && f->type != 'cusr' && (f->placement != FIXED || f->type == 'temp')) return 0;
@@ -261,7 +262,7 @@ static int builtin_path(int16_t domain, const struct folder_type *f, char *out, 
     case 'root':
     case 'rotf':
     case 'dtop':
-        snprintf(out, size, "%s", user ? home() : volume ? "/" : domain == kLocalDomain ? "/Library" : "/System");
+        snprintf(out, size, "%s", user ? home() : root ? root : domain == kLocalDomain ? "/Library" : "/System");
         return 1;
     case 'dlib':
         snprintf(out, size, "%s%s", user ? home() : domain == kSystemDomain ? "/System" : "", "/Library");
@@ -553,8 +554,8 @@ BRIDGE(b_FindFolderExtended)
     int err = s32_folder_path((int16_t)A(c, 0), A(c, 1), (uint8_t)A(c, 2) != 0, path, sizeof(path));
     if (!err) {
         s32_canonical(path, clean, sizeof(clean));
-        if (A(c, 5)) gw16(A(c, 5), (uint16_t)S32_VOLUME_REFNUM);
-        if (A(c, 6)) gw32(A(c, 6), s32_node_id(clean));
+        if (A(c, 5)) gw16(A(c, 5), (uint16_t)s32_volume_of(clean));
+        if (A(c, 6)) gw32(A(c, 6), s32_dir_id(clean));
     }
     R32(c, (uint32_t)err);
 }

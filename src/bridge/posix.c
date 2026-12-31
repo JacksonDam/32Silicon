@@ -7,6 +7,7 @@
 #include "../fixes/fixes.h"
 #include "../footprint.h"
 #include "../log.h"
+#include "../fork_locks.h"
 
 #include <syslog.h>
 #include <aio.h>
@@ -50,6 +51,7 @@ struct gmapping {
     int fd;
     int writable;
     int64_t offset;
+    uint64_t file_end; /* writes before it reach the file */
 };
 
 static struct gmapping *mappings;
@@ -131,7 +133,7 @@ static void release_range(uint32_t start, uint32_t size, int again)
 {
     uint64_t end = (uint64_t)start + size;
     uint64_t hp = gmem_host_page();
-    pthread_mutex_lock(&mappings_lock);
+    s32_lock(&mappings_lock);
     for (int k = 0; k < mapping_count;) {
         struct gmapping m = mappings[k];
         uint64_t ms = m.start, me = ms + m.size;
@@ -205,7 +207,44 @@ static void release_range(uint32_t start, uint32_t size, int again)
             cursor = next;
         }
     }
-    pthread_mutex_unlock(&mappings_lock);
+    s32_unlock(&mappings_lock);
+}
+
+/* Whether the unused rest of a host page there still belongs to a file, which writes would change. */
+static int beside_a_file(uint64_t start, uint64_t end)
+{
+    int found = 0;
+    s32_lock(&mappings_lock);
+    for (int k = 0; k < mapping_count && !found; ++k) {
+        const struct gmapping *m = &mappings[k];
+        found = m->kind == MAP_KIND_HOST && m->start < end && (uint64_t)m->start + m->size > start && m->file_end > start;
+    }
+    s32_unlock(&mappings_lock);
+    return found;
+}
+
+/* memory at a fixed place, which macOS gives only where nothing is unless the program says that it may be replaced */
+kern_return_t s32_claim(uint32_t address, uint32_t size, int prot, int replace)
+{
+    uint64_t end = round_up((uint64_t)address + size, GMEM_PAGE);
+    if (end > GMEM_PROGRAM_END) return KERN_INVALID_ADDRESS;
+    size = (uint32_t)(end - address);
+    if (replace) {
+        release_range(address, size, 1);
+        return gmem_map_failed(gmem_map(address, size, prot, 1), address, 1) ? KERN_INVALID_ADDRESS : KERN_SUCCESS;
+    }
+    int taken = gmem_claim(address, size, prot, !beside_a_file(address, end));
+    return taken < 0 && address ? KERN_INVALID_ADDRESS : taken ? KERN_NO_SPACE : KERN_SUCCESS;
+}
+
+static int open_to_write(int fd) { return (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDWR; }
+
+static uint32_t map_anonymous(uint32_t address, uint32_t length, int prot, int fixed, int *error)
+{
+    uint32_t result = gmem_map(address, length, prot & GPROT_RWX, fixed);
+    if (!gmem_map_failed(result, address, fixed)) return result;
+    *error = ENOMEM;
+    return G_MAP_FAILED;
 }
 
 static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flags, int fd, int64_t offset, int *error)
@@ -219,6 +258,13 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
         *error = EINVAL;
         return G_MAP_FAILED;
     }
+    if ((uint64_t)address + length > GMEM_PROGRAM_END) {
+        if (fixed) {
+            *error = ENOMEM;
+            return G_MAP_FAILED;
+        }
+        address = 0;
+    }
     struct stat st;
     if (!(flags & G_MAP_ANON)) {
         if (offset & (GMEM_PAGE - 1)) {
@@ -231,15 +277,12 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
         }
     }
     if (fixed) release_range(address, (uint32_t)round_up(length, GMEM_PAGE), 1);
-    if (flags & G_MAP_ANON) {
-        uint32_t result = gmem_map(address, length, prot & GPROT_RWX, fixed);
-        if (gmem_map_failed(result, address, fixed)) {
-            *error = ENOMEM;
-            return G_MAP_FAILED;
-        }
-        return result;
+    int shared = (flags & G_MAP_SHARED) != 0, anonymous = (flags & G_MAP_ANON) != 0;
+    if (anonymous && !shared) return map_anonymous(address, length, prot, fixed, error);
+    if (anonymous) {
+        fd = -1; /* it may be a tag */
+        offset = 0;
     }
-    int shared = (flags & G_MAP_SHARED) != 0;
     if (shared && gmem_share_hook) gmem_share_hook();
     uint64_t hp = gmem_host_page(), span = round_up(length, hp);
     uint32_t used = (uint32_t)round_up(length, GMEM_PAGE);
@@ -249,14 +292,23 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
         uint32_t result = gmem_reserve(address, length, (uint32_t)hp, prot & GPROT_RWX, fixed);
         if (result) {
             void *target = g2h(result);
-            void *mapped = mmap(target, (size_t)span, host_prot(prot),
-                                MAP_FIXED | (shared ? MAP_SHARED : MAP_PRIVATE), fd, (off_t)offset);
+            int want = gmem_identity() ? host_prot(prot) : anonymous ? PROT_READ | PROT_WRITE : host_prot(prot) | PROT_READ;
+            int kind = MAP_FIXED | (shared ? MAP_SHARED : MAP_PRIVATE) | (anonymous ? MAP_ANON : 0);
+            void *mapped = mmap(target, (size_t)span, want, kind, fd, (off_t)offset);
+            if (mapped == MAP_FAILED && errno == EPERM && (want & PROT_EXEC)) {
+                /* macOS maps an unsigned file as code only in two steps */
+                mapped = mmap(target, (size_t)span, want & ~PROT_EXEC, kind, fd, (off_t)offset);
+                if (mapped == target && mprotect(target, (size_t)span, want)) mapped = MAP_FAILED;
+            }
             if (mapped == target) {
                 gmem_note(result, (uint32_t)span, GKIND_FILE);
-                pthread_mutex_lock(&mappings_lock);
-                add_mapping((struct gmapping){result, (uint32_t)span, MAP_KIND_HOST, -1, 0, offset});
+                s32_lock(&mappings_lock);
+                uint64_t file_end = 0;
+                if (shared && !anonymous) file_end = open_to_write(fd) ? result + round_up(st.st_size > offset ? (uint64_t)(st.st_size - offset) : 0, GMEM_PAGE) : UINT64_MAX;
+                add_mapping((struct gmapping){result, (uint32_t)span, MAP_KIND_HOST, -1, 0, offset, file_end});
                 if (span > used) gmem_spare(result + used, (uint32_t)span - used);
-                pthread_mutex_unlock(&mappings_lock);
+                s32_unlock(&mappings_lock);
+                if (gmem_enforced && (anonymous || !(prot & PROT_READ))) gmem_protect(result, used, prot & GPROT_RWX);
                 return result;
             }
             *error = errno;
@@ -268,6 +320,7 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
             return G_MAP_FAILED;
         }
     }
+    if (anonymous) return map_anonymous(address, length, prot, fixed, error);
     uint32_t result = gmem_map(address, length, GPROT_RW, fixed);
     if (gmem_map_failed(result, address, fixed)) {
         *error = ENOMEM;
@@ -281,10 +334,10 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
     }
     gmem_protect(result, length, prot & GPROT_RWX);
     if (shared) {
-        pthread_mutex_lock(&mappings_lock);
+        s32_lock(&mappings_lock);
         add_mapping((struct gmapping){result, (uint32_t)round_up(length, GMEM_PAGE), MAP_KIND_COPY, dup(fd),
-                                      (prot & PROT_WRITE) != 0, offset});
-        pthread_mutex_unlock(&mappings_lock);
+                                      (prot & PROT_WRITE) != 0, offset, 0});
+        s32_unlock(&mappings_lock);
     }
     return result;
 }
@@ -365,6 +418,14 @@ BRIDGE(b_map_fd)
     R32(c, KERN_SUCCESS);
 }
 
+static void release_known(uint64_t start, uint64_t end)
+{
+    start = round_down(start, GMEM_PAGE);
+    end = round_up(end, GMEM_PAGE);
+    if (end > GMEM_PROGRAM_END) end = GMEM_PROGRAM_END;
+    if (start < end) release_range((uint32_t)start, (uint32_t)(end - start), 0);
+}
+
 BRIDGE(b_munmap)
 {
     uint32_t address = A(c, 0), length = A(c, 1);
@@ -373,8 +434,26 @@ BRIDGE(b_munmap)
         R32(c, (uint32_t)-1);
         return;
     }
-    release_range(address, (uint32_t)round_up(length, GMEM_PAGE), 0);
+    release_known(address, (uint64_t)address + length);
     R32(c, 0);
+}
+
+/* a file mapped only to read may be written to from now on, unless it was opened only to read and is shared */
+static int open_files(uint32_t address, uint32_t size, int prot)
+{
+    int failed = 0;
+    if (gmem_identity() || !(prot & GPROT_W)) return 0;
+    uint64_t end = (uint64_t)address + size, hp = gmem_host_page();
+    s32_lock(&mappings_lock);
+    for (int k = 0; k < mapping_count && !failed; ++k) {
+        const struct gmapping *m = &mappings[k];
+        uint64_t os = address > m->start ? address : m->start, oe = end < (uint64_t)m->start + m->size ? end : (uint64_t)m->start + m->size;
+        if (m->kind != MAP_KIND_HOST || os >= oe) continue;
+        os = round_down(os, hp);
+        failed = mprotect(g2h((uint32_t)os), (size_t)(round_up(oe, hp) - os), PROT_READ | PROT_WRITE);
+    }
+    s32_unlock(&mappings_lock);
+    return failed;
 }
 
 BRIDGE(b_mprotect)
@@ -385,7 +464,8 @@ BRIDGE(b_mprotect)
         R32(c, (uint32_t)-1);
         return;
     }
-    int prot = (int)A(c, 2) & GPROT_RWX, result = gmem_protect(address, A(c, 1), prot);
+    int prot = (int)A(c, 2) & GPROT_RWX, result = open_files(address, A(c, 1), prot);
+    if (!result) result = gmem_protect(address, A(c, 1), prot);
     if (!result && prot & GPROT_X) fixes_executable(address, A(c, 1));
     fail(c, result);
 }
@@ -394,7 +474,7 @@ BRIDGE(b_msync)
 {
     uint64_t start = A(c, 0), end = start + A(c, 1);
     uint64_t hp = gmem_host_page();
-    pthread_mutex_lock(&mappings_lock);
+    s32_lock(&mappings_lock);
     for (int k = 0; k < mapping_count; ++k) {
         struct gmapping *m = &mappings[k];
         uint64_t os = start > m->start ? start : m->start;
@@ -407,7 +487,7 @@ BRIDGE(b_msync)
             write_back(m, os, oe);
         }
     }
-    pthread_mutex_unlock(&mappings_lock);
+    s32_unlock(&mappings_lock);
     R32(c, 0);
 }
 
@@ -455,26 +535,26 @@ BRIDGE(b_shmat)
         R32(c, G_MAP_FAILED);
         return;
     }
-    pthread_mutex_lock(&mappings_lock);
-    add_mapping((struct gmapping){result, (uint32_t)span, MAP_KIND_SYSV, -1, 0, 0});
-    pthread_mutex_unlock(&mappings_lock);
+    s32_lock(&mappings_lock);
+    add_mapping((struct gmapping){result, (uint32_t)span, MAP_KIND_SYSV, -1, 0, 0, 0});
+    s32_unlock(&mappings_lock);
     R32(c, result);
 }
 
 BRIDGE(b_shmdt)
 {
     uint32_t address = A(c, 0);
-    pthread_mutex_lock(&mappings_lock);
+    s32_lock(&mappings_lock);
     for (int k = 0; k < mapping_count; ++k) {
         if (mappings[k].kind == MAP_KIND_SYSV && mappings[k].start == address) {
             uint32_t size = mappings[k].size;
-            pthread_mutex_unlock(&mappings_lock);
+            s32_unlock(&mappings_lock);
             release_range(address, size, 0);
             R32(c, 0);
             return;
         }
     }
-    pthread_mutex_unlock(&mappings_lock);
+    s32_unlock(&mappings_lock);
     guest_set_errno(EINVAL);
     R32(c, (uint32_t)-1);
 }
@@ -1560,24 +1640,37 @@ BRIDGE(b_thread_policy_get)
 BRIDGE(b_vm_allocate)
 {
     uint32_t out = A(c, 1), size = A(c, 2), flags = A(c, 3);
-    uint32_t hint = out && !(flags & VM_FLAGS_ANYWHERE) ? gr32(out) : 0;
-    uint32_t host_page = (uint32_t)gmem_host_page();
+    if (s32_other_task(A(c, 0))) {
+        R32(c, KERN_FAILURE);
+        return;
+    }
+    if (!out || !size) {
+        if (out) gw32(out, 0);
+        R32(c, out ? KERN_SUCCESS : KERN_INVALID_ARGUMENT);
+        return;
+    }
+    if (!(flags & VM_FLAGS_ANYWHERE)) {
+        uint32_t address = gr32(out) & ~(uint32_t)(GMEM_PAGE - 1);
+        kern_return_t r = s32_claim(address, size, GPROT_RW, flags & VM_FLAGS_OVERWRITE);
+        if (r == KERN_SUCCESS) gw32(out, address);
+        R32(c, (uint32_t)r);
+        return;
+    }
+    uint32_t host_page = (uint32_t)gmem_host_page(), hint = 0;
     /* only from the start of a host page can another program map it too */
     uint32_t span = (size + host_page - 1) & ~(host_page - 1);
-    if ((flags & VM_FLAGS_ANYWHERE) && span >= size && span) {
+    if (span >= size) {
         hint = gmem_reserve(0, span, host_page, GPROT_NONE, 0);
         if (hint) gmem_forget(hint, span);
-    } else {
-        span = 0;
     }
-    uint32_t result = gmem_map(hint, size, GPROT_RW, !(flags & VM_FLAGS_ANYWHERE));
+    uint32_t result = gmem_map(hint, size, GPROT_RW, 0);
     uint32_t used = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
-    if (span && result && result == hint && host_page > GMEM_PAGE) {
+    if (hint && result == hint && host_page > GMEM_PAGE) {
         /* one fresh piece: a memory entry ends at the first seam */
         mmap(g2h(result), span, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, S32_VM(S32_VM_GUEST), 0);
         if (span > used) gmem_spare(result + used, span - used);
     }
-    if (gmem_map_failed(result, hint, !(flags & VM_FLAGS_ANYWHERE))) {
+    if (!result) {
         R32(c, KERN_NO_SPACE);
         return;
     }
@@ -1587,8 +1680,16 @@ BRIDGE(b_vm_allocate)
 
 static void protect_range(struct gcall *c, uint32_t address, uint32_t size, uint32_t prot)
 {
+    if (s32_other_task(A(c, 0))) {
+        R32(c, (uint32_t)s32_other_protect(A(c, 0), address, size, (int)prot));
+        return;
+    }
     if (!size) {
         R32(c, KERN_SUCCESS);
+        return;
+    }
+    if (open_files(address, size, (int)prot)) {
+        R32(c, KERN_PROTECTION_FAILURE);
         return;
     }
     R32(c, gmem_protect(address, size, (int)prot & GPROT_RWX) == 0 ? KERN_SUCCESS : KERN_INVALID_ADDRESS);
@@ -1604,6 +1705,8 @@ static kern_return_t guest_region(uint32_t *address, uint32_t *size, int *prot)
     if (page >= GMEM_RUNTIME_END) return KERN_INVALID_ADDRESS;
     *prot = gmem_page_prot((uint32_t)page);
     uint64_t end = page + GMEM_PAGE;
+    if (page == (*address & ~(uint32_t)(GMEM_PAGE - 1)))
+        while (page && gmem_page_prot((uint32_t)page - GMEM_PAGE) == *prot) page -= GMEM_PAGE;
     while (end < GMEM_RUNTIME_END && gmem_page_prot((uint32_t)end) == *prot) end += GMEM_PAGE;
     *address = (uint32_t)page;
     *size = (uint32_t)(end - page);
@@ -1629,7 +1732,7 @@ static void region(struct gcall *c, int wide, uint32_t address_in, uint32_t size
 {
     uint32_t address = gr32(address_in), size = 0;
     int prot = 0;
-    kern_return_t r = guest_region(&address, &size, &prot);
+    kern_return_t r = s32_other_task(A(c, 0)) ? s32_other_region(A(c, 0), &address, &size, &prot) : guest_region(&address, &size, &prot);
     if (r == KERN_SUCCESS) r = region_info(flavor, info, count_out, prot);
     if (r == KERN_SUCCESS) {
         if (wide) {
@@ -1649,7 +1752,16 @@ BRIDGE(b_mach_vm_region) { region(c, 1, A(c, 1), A(c, 2), A(c, 3), A(c, 4), A(c,
 
 BRIDGE(b_vm_deallocate)
 {
-    if (A(c, 2)) release_range(A(c, 1) & ~(uint32_t)(GMEM_PAGE - 1), (uint32_t)round_up(A(c, 2), GMEM_PAGE), 0);
+    uint64_t start = A(c, 1), end = start + A(c, 2);
+    if (s32_other_task(A(c, 0))) {
+        R32(c, KERN_FAILURE);
+        return;
+    }
+    if (end > UINT64_C(0x100000000)) {
+        R32(c, KERN_INVALID_ARGUMENT);
+        return;
+    }
+    if (end > start) release_known(start, end);
     R32(c, KERN_SUCCESS);
 }
 
@@ -1850,5 +1962,6 @@ static const struct bridge_def defs[] = {
 
 void bridge_posix_register(void)
 {
+    s32_fork_lock(&mappings_lock, 1);
     bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
 }

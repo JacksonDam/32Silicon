@@ -29,6 +29,8 @@ struct c32_level {
     struct gthread *thread;
     uint32_t saved_sp;
     int saved_depth;
+    int saved_held;
+    uint32_t esp; /* of the code that the level interrupted */
 };
 
 struct host_fault;
@@ -36,6 +38,7 @@ struct host_fault;
 struct c32_thread {
     struct c32_level *level;
     uint32_t stub;
+    uint32_t called; /* where the last system call by an instruction ended */
     int unhandled;
     const struct cpu_state *resume;
     const struct host_fault *back;
@@ -105,7 +108,8 @@ static int allocate_cs32(void)
         s32_log_errno("i386_set_ldt");
         return -1;
     }
-    s32_c32_cs32 = (uint16_t)((index << 3) | 7);
+    s32_c32_cs32 = s32_guest_cs = (uint16_t)((index << 3) | 7);
+    __asm__ volatile("movw %%ss, %0" : "=m"(s32_guest_ds));
     return 0;
 }
 
@@ -216,7 +220,7 @@ static void write_stub_code(uint32_t address, uint32_t id)
 
 enum { LEFT_LEVELS = 16, FRAME_GAP = 128, SIGNAL_STACK = 0x20000, RED_ZONE = 128 };
 enum { PF_PRESENT = 1, PF_WRITE = 2, PF_USER = 4, PF_FETCH = 16 };
-enum { FLAGS_USER = 0x200cd5, FLAG_DF = 0x400 };
+enum { FLAGS_USER = 0x200cd5, FLAG_DF = 0x400, FLAG_TF = 0x100 };
 
 static struct c32_thread *thread_of(struct gthread *g) { return g ? g->backend : NULL; }
 
@@ -265,7 +269,8 @@ static void state_to_context(ucontext_t *uc, const struct cpu_state *s, struct g
     ss->__rsi = s->regs[6];
     ss->__rdi = s->regs[7];
     ss->__rip = s->eip;
-    ss->__rflags = (ss->__rflags & ~(uint64_t)(FLAGS_USER | FLAG_DF)) | (s->eflags & (FLAGS_USER | FLAG_DF));
+    const uint32_t flags = FLAGS_USER | FLAG_DF | FLAG_TF;
+    ss->__rflags = (ss->__rflags & ~(uint64_t)flags) | (s->eflags & flags);
     ss->__r14 = l->host_sp;
     ss->__cs = s32_c32_cs32;
     ss->__fs = s->fs;
@@ -273,6 +278,7 @@ static void state_to_context(ucontext_t *uc, const struct cpu_state *s, struct g
     thread_of(g)->level = l;
     g->sp = l->saved_sp;
     g->depth = l->saved_depth + 1;
+    g->sig_held = 0;
 }
 
 /* What the guest had when it called the host function that is running. */
@@ -288,8 +294,14 @@ static void state_at_call(struct gthread *g, struct cpu_state *s)
     s->regs[4] = g->sp;
     s->eip = t->stub;
     s->eflags = 0x202;
-    __asm__ volatile("movw %%fs, %0" : "=m"(s->fs));
-    s->gs = THREAD_GS;
+    __asm__ volatile("movw %%fs, %0; movw %%gs, %1" : "=m"(s->fs), "=m"(s->gs));
+}
+
+static void fx_now(struct cpu_state *s)
+{
+    uint8_t now[512] __attribute__((aligned(16)));
+    __asm__ volatile("fxsave %0" : "=m"(now));
+    memcpy(s->fx, now, sizeof(s->fx));
 }
 
 static int returned_to(uint32_t esp, uint32_t slot) { return esp - slot - 4 < FRAME_GAP - 4; }
@@ -300,7 +312,7 @@ static struct c32_level *level_running(const struct gthread *g, uint32_t esp)
 {
     struct c32_level *innermost = thread_of((struct gthread *)g)->level, *l = innermost;
     unsigned n = 0;
-    while (l->outer && l->saved_depth && l->saved_sp >= g->stack_low && l->saved_sp <= esp && esp <= g->stack_high) {
+    while (l->outer && l->saved_depth && l->esp >= g->stack_low && l->esp <= esp && esp <= g->stack_high) {
         l = l->outer;
         ++n;
     }
@@ -322,7 +334,7 @@ static void describe_fault(int sig, const siginfo_t *info, const ucontext_t *uc,
     }
     switch (es->__trapno) {
     case 0: *f = (struct cpu_fault){SIGFPE, FPE_INTDIV, eip, 0, 0, 0}; break;
-    case 3: *f = (struct cpu_fault){SIGTRAP, TRAP_BRKPT, eip, 3, 0, 0}; break;
+    case 1: case 3: *f = (struct cpu_fault){SIGTRAP, TRAP_BRKPT, eip, es->__trapno, 0, 0}; break;
     case 6: *f = (struct cpu_fault){SIGILL, ILL_ILLOPC, eip, 6, 0, 0}; break;
     case 13: *f = (struct cpu_fault){SIGSEGV, 0, 0, 13, es->__err, 0}; break;
     default: *f = (struct cpu_fault){sig, info->si_code, (uint32_t)(uintptr_t)info->si_addr, es->__trapno, es->__err, 0}; break;
@@ -389,16 +401,47 @@ static void set_context_mask(ucontext_t *uc)
     uc->uc_sigmask = now;
 }
 
+/* int $0x80, int $0x81 and sysenter, which the kernel refuses to a 64-bit process. Rosetta reports the first two as
+   illegal instructions with the address of the end, just as an ud2 behind one. */
+static int system_call_at(ucontext_t *uc, struct gthread *g)
+{
+    _STRUCT_X86_THREAD_STATE64 *ss = &uc->uc_mcontext->__ss;
+    uint32_t eip = (uint32_t)ss->__rip, a = (uint32_t)ss->__rax, next = eip + 2;
+    if (eip < 2 || !gmem_is_mapped(eip - 2, 4)) return 0;
+    const uint8_t *p = g2h(eip);
+    int enter = p[0] == 0x0f && p[1] == 0x34;
+    if (!enter && !(p[0] == 0xcd && (p[1] | 1) == 0x81)) {
+        struct c32_thread *t = thread_of(g);
+        int same = t->called == eip && p[0] == 0x0f && p[1] == 0x0b;
+        p -= 2;
+        next = eip;
+        t->called = 0;
+        if (uc->uc_mcontext->__es.__trapno != 6 || same || p[0] != 0xcd || (p[1] | 1) != 0x81) return 0;
+        t->called = eip;
+    }
+    int trap = enter ? (int)(a >> 31) : p[1] == 0x81;
+    struct cpu_state s;
+    state_from_context(uc, &s);
+    if (enter) {
+        s.regs[4] = s.regs[1];
+        next = s.regs[2];
+    }
+    s32_system_call(g, trap ? SYSTEM_CALL_MACH | ((a >> 31 ? 0 - a : a) & 0xffff) : a & 0xffff, next, &s.regs[4], &s.eip);
+    state_to_context(uc, &s, g, level_running(g, s.regs[4]));
+    return 1;
+}
+
 static void compat32_fault(int signal_number, siginfo_t *info, void *opaque)
 {
     if (s32_fault_came_back(info)) return;
     ucontext_t *context = opaque;
     _STRUCT_X86_THREAD_STATE64 *ss = &context->uc_mcontext->__ss;
+    if (s32_signal_entry && ss->__rip == s32_signal_entry && signal_number != SIGTRAP) return;
     struct gthread *g = gthread_signal_current();
     struct c32_thread *t = thread_of(g);
     if (t && ss->__rip == (uintptr_t)s32_c32_switch) {
         if (t->resume) {
-            state_to_context(context, t->resume, g, t->level);
+            state_to_context(context, t->resume, g, level_running(g, t->resume->regs[4]));
             t->resume = NULL;
             return;
         }
@@ -409,6 +452,11 @@ static void compat32_fault(int signal_number, siginfo_t *info, void *opaque)
         }
     }
     int guest = (ss->__cs & 0xffff) == s32_c32_cs32;
+    if (signal_number == SIGTRAP && context->uc_mcontext->__es.__trapno == 1 && (!guest || (uint32_t)ss->__rip >= STUB_BASE)) {
+        ss->__rflags &= ~(uint64_t)FLAG_TF;
+        return;
+    }
+    if (guest && t && t->level && system_call_at(context, g)) return;
     if (guest && t && t->level && s32_fault_handlers) {
         struct cpu_fault f;
         struct cpu_state s;
@@ -477,6 +525,7 @@ static int compat32_init(void)
     action.sa_sigaction = compat32_fault;
     action.sa_flags = SA_SIGINFO | SA_ONSTACK;
     sigemptyset(&action.sa_mask);
+    s32_find_signal_entry();
     sigaction(SIGSEGV, &action, NULL);
     sigaction(SIGBUS, &action, NULL);
     sigaction(SIGILL, &action, NULL);
@@ -520,6 +569,43 @@ static void compat32_thread_free(struct gthread *g)
     free(t);
 }
 
+/* the signals waiting when a host function returns */
+static __attribute__((noinline)) void signals_after(struct gthread *g, struct gcall *call)
+{
+    struct cpu_state s;
+    state_at_call(g, &s);
+    fx_now(&s);
+    s.regs[0] = call->eax;
+    s.regs[2] = call->edx;
+    s.regs[4] = call->sp + 4 + call->pop;
+    s.eip = call->ret;
+    if (s32_signal_deliver_nested(g, &s) == 2) cpu_resume(&s);
+}
+
+static int compat32_signal_here(struct gthread *g, void *context, int system_call)
+{
+    struct c32_thread *t = thread_of(g);
+    ucontext_t *uc = context;
+    if (!t || !t->level || !g->depth || t->unhandled) return 0;
+    struct cpu_state s;
+    if ((uc->uc_mcontext->__ss.__cs & 0xffff) == s32_c32_cs32) {
+        if (uc->uc_mcontext->__ss.__rip >= STUB_BASE) return 0;
+        state_from_context(uc, &s);
+        if (s32_signal_inject(g, &s)) {
+            state_to_context(uc, &s, g, level_running(g, s.regs[4]));
+            set_context_mask(uc);
+        }
+        return 1;
+    }
+    if (!system_call || !g->sp) return 0;
+    state_at_call(g, &s);
+    copy_fx(s.fx, context_fx(uc), 0);
+    uint32_t stub = t->stub;
+    if (s32_signal_deliver_nested(g, &s) == 2) cpu_resume(&s);
+    t->stub = stub;
+    return 1;
+}
+
 uint64_t s32_c32_dispatch(uint32_t id, uint32_t *args, uint32_t ret)
 {
     struct gthread *g = active ? active : gthread_attach();
@@ -535,7 +621,8 @@ uint64_t s32_c32_dispatch(uint32_t id, uint32_t *args, uint32_t ret)
     g->sp = call.sp;
     t->stub = STUB_BASE + id * STUB_SIZE;
     bridge_dispatch(id, &call);
-    if (__builtin_expect(__atomic_load_n(&g->sig_pending, __ATOMIC_RELAXED) != 0, 0)) s32_signal_deliver_nested(g);
+    if (__builtin_expect(cpu_others_wrote(), 0)) s32_forget_written_code();
+    if (__builtin_expect(__atomic_load_n(&g->sig_pending, __ATOMIC_RELAXED) != 0, 0)) signals_after(g, &call);
     g->sp = saved;
     t->stub = stub;
     pending_pop = call.pop;
@@ -563,8 +650,10 @@ static void level_begin(struct gthread *g, struct c32_level *l, uint32_t slot)
 {
     struct c32_thread *t = g->backend;
     active = g;
-    *l = (struct c32_level){.slot = slot, .outer = t->level, .thread = g, .saved_sp = g->sp, .saved_depth = g->depth};
+    *l = (struct c32_level){.slot = slot, .outer = t->level, .thread = g, .saved_sp = g->sp, .saved_depth = g->depth, .saved_held = g->sig_held, .esp = g->sig_sp ? g->sig_sp : g->sp};
     t->level = l;
+    g->sig_sp = 0;
+    g->sig_held = 0;
     ++g->depth;
 }
 
@@ -573,6 +662,7 @@ static void level_end(struct c32_level *l)
     thread_of(l->thread)->level = l->outer;
     l->thread->sp = l->saved_sp;
     l->thread->depth = l->saved_depth;
+    l->thread->sig_held = l->saved_held;
 }
 
 static uint64_t compat32_call(struct gthread *g, uint32_t function, const uint32_t *args,
@@ -643,6 +733,12 @@ __attribute__((noreturn)) static void compat32_resume(struct gthread *g, const s
     s32_c32_switch();
 }
 
+static int compat32_many_left(struct gthread *g, uint32_t esp)
+{
+    struct c32_thread *t = thread_of(g);
+    return t && t->level && level_running(g, esp) != t->level;
+}
+
 static int compat32_thread_state(struct gthread *g, uint32_t regs[16], uint8_t fx[288])
 {
     struct c32_thread *t = thread_of(g);
@@ -650,9 +746,7 @@ static int compat32_thread_state(struct gthread *g, uint32_t regs[16], uint8_t f
     struct cpu_state s;
     state_at_call(g, &s);
     if (pthread_equal((pthread_t)g->host_thread, pthread_self())) {
-        uint8_t now[512] __attribute__((aligned(16)));
-        __asm__ volatile("fxsave %0" : "=m"(now));
-        memcpy(s.fx, now, sizeof(s.fx));
+        fx_now(&s);
     } else {
         mach_port_t port = pthread_mach_thread_np((pthread_t)g->host_thread);
         x86_thread_state64_t ts;
@@ -672,11 +766,11 @@ static int compat32_thread_state(struct gthread *g, uint32_t regs[16], uint8_t f
     }
     static const int order[8] = {0, 3, 1, 2, 7, 6, 5, 4};
     for (int k = 0; k < 8; ++k) regs[k] = s.regs[order[k]];
-    regs[8] = 0x1f;
+    regs[8] = s32_guest_ds;
     regs[9] = s.eflags;
     regs[10] = s.eip;
-    regs[11] = 0x17;
-    regs[12] = regs[13] = 0x1f;
+    regs[11] = s32_guest_cs;
+    regs[12] = regs[13] = s32_guest_ds;
     regs[14] = s.fs;
     regs[15] = THREAD_GS;
     if (fx) memcpy(fx, s.fx, sizeof(s.fx));
@@ -709,7 +803,9 @@ const struct cpu_backend compat32_backend = {
     .flush = compat32_flush,
     .fpu = compat32_fpu,
     .thread_state = compat32_thread_state,
+    .signal_here = compat32_signal_here,
     .resume = compat32_resume,
+    .many_left = compat32_many_left,
 };
 
 #endif

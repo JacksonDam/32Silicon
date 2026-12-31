@@ -7,5 +7,7 @@ local documents: -43
 network application support: -43
 user application support: 0, under HOME 1
 system disk application support: 0, under HOME 0
+appropriate disk application support: 0, under HOME 0
+any application support: 0, under HOME 0
 system disk preferences: 0, under HOME 1
-local temporary items: 0, under TMPDIR 0
+local temporary items: -43, under TMPDIR 0

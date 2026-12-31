@@ -793,6 +793,9 @@ void objc_longtail_init(void)
     add_method(objc_lookUpClass("NSApplication"), sel_registerName("application:printFiles:"), (IMP)app_print_files, "v@:@@");
     add_class_method(objc_lookUpClass("NSWindow"), sel_registerName("menuChanged:"), (IMP)does_nothing, "v@:@");
     add_method(objc_lookUpClass("NSSavePanel"), @selector(selectText:), (IMP)does_nothing, "v@:@");
+    /* iWork '09 draws the tiles of a page in bitmap contexts; the current context decides where drawing goes */
+    add_method(objc_lookUpClass("NSWindow"), sel_registerName("_setWindowContextForCurrentThread:"), (IMP)does_nothing, "v@:@");
+    add_class_method(objc_lookUpClass("NSScreen"), sel_registerName("_resetScreens"), (IMP)does_nothing, "v@:");
     add_method(objc_lookUpClass("NSMenu"), sel_registerName("submenuAction:"), (IMP)does_nothing, "v@:@");
     Class service = objc_lookUpClass("NSNetService"), cookies = objc_lookUpClass("NSHTTPCookieStorage");
     add_method(service, sel_registerName("protocolSpecificInformation"), (IMP)net_service_information, "@@:");

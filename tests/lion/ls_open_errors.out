@@ -9,6 +9,8 @@ open ref zero -35
 spec empty -50 5
 spec missing app -43 5
 spec missing item -43 5
+spec missing item in a plain array -43 5
+spec unknown scheme in a plain array -10814 5
 refspec empty -50
 refspec zero -35
 refspec plain file as app -10810

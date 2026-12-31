@@ -7,6 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if !__LP64__
+bool JSValueIsArray(JSContextRef js, JSValueRef value), JSValueIsDate(JSContextRef js, JSValueRef value);
+JSGlobalContextRef JSContextGetGlobalContext(JSContextRef js);
+JSStringRef JSGlobalContextCopyName(JSGlobalContextRef js);
+void JSGlobalContextSetName(JSGlobalContextRef js, JSStringRef name);
+#endif
+
 static JSGlobalContextRef js;
 static int finalized;
 
@@ -160,6 +167,15 @@ int main(void)
     JSValueRef one = JSValueMakeNumber(js, 1), one_text = JSValueMakeString(js, text("1"));
     printf("equal %d strict %d %d\n", JSValueIsEqual(js, one, one_text, NULL), JSValueIsStrictEqual(js, one, one_text), JSValueIsStrictEqual(js, one, JSValueMakeNumber(js, 1)));
     printf("made %s %s %s %s\n", show(JSValueMakeUndefined(js)), show(JSValueMakeNull(js)), show(JSValueMakeBoolean(js, true)), show(JSValueMakeNumber(js, -0.125)));
+
+    printf("array %d %d date %d %d\n", JSValueIsArray(js, run("[1]")), JSValueIsArray(js, run("({})")), JSValueIsDate(js, run("new Date(0)")), JSValueIsDate(js, one));
+    printf("global context %d, no name %d", JSContextGetGlobalContext(js) == js, JSGlobalContextCopyName(js) == NULL);
+    JSStringRef called = text("called this");
+    JSGlobalContextSetName(js, called);
+    JSStringRef back = JSGlobalContextCopyName(js);
+    printf(", then %d\n", JSStringIsEqual(back, called));
+    JSStringRelease(called);
+    JSStringRelease(back);
 
     JSValueRef exception = NULL;
     JSStringRef bad = text("var = 5"), url = text("http://example.com/a.js"), good = text("this.name + 1"), name = text("add");

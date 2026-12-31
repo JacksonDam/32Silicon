@@ -172,7 +172,7 @@ static void more_mach(void)
     mach_port_t object;
     vm_address_t at = room;
     r = vm_region_64(me, &at, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &n, &object);
-    printf("message destroyed: memory gone %d\n", r || at != room);
+    printf("message destroyed: memory gone %d\n", r || at > room);
 }
 
 static void type_names(void)

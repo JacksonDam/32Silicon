@@ -10,3 +10,4 @@ defined 1 undefined 0
 missing symbol 0
 integer constant 1
 string constant 1
+dyld present 1

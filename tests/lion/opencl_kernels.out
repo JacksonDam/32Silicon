@@ -27,6 +27,7 @@ buffer 1 0 1 0 size 256 flags 36
 empty buffer 0 -61
 arguments 0 0 0 0 0 out of range -49
 run 0 read 0 wait 0 result 7 9 133
+event callback 0 called 1 status 0
 kernel: status 0 type 11f0 queue 1 4 times 0 0 1 release 0
 read: status 0 type 11f3 queue 1 4 times 0 0 1 release 0
 map 1 0 values 15 29

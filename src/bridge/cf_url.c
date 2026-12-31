@@ -36,15 +36,21 @@ static CFURLRef shown_url(CFURLRef url)
     return made ? made : url;
 }
 
-/* Until 10.9 a file URL made from a path named the host: file://localhost/tmp. */
+/* A file URL made from a path names the host in programs built with the 10.9 SDK or an older one: file://localhost/tmp. */
 CFURLRef cf_path_url(CFURLRef url)
 {
     if (!url) return NULL;
     url = shown_url(url);
+    return s32_sdk_release() < 10 ? cf_url_with_host(url) : url;
+}
+
+CFURLRef cf_url_with_host(CFURLRef url)
+{
+    if (!url) return NULL;
     CFStringRef text = CFURLGetString(url);
     CFURLRef base = CFURLGetBaseURL(url), local = NULL;
     if (base) {
-        CFURLRef local_base = cf_path_url(CFRetain(base));
+        CFURLRef local_base = cf_url_with_host(CFRetain(base));
         if (local_base != base) local = CFURLCreateWithString(CFGetAllocator(url), text, local_base);
         CFRelease(local_base);
     } else if (CFStringHasPrefix(text, CFSTR("file:///"))) {

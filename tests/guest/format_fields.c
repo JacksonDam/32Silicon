@@ -41,6 +41,8 @@ int main(void)
             }
     printf("%*d|%-*d|%.*d|%*.*x|\n", 6, 42, 6, 42, 4, 42, -9, 3, 0xab);
     printf("%s %d%% %c%c %5s|%-5s|%.2s|\n", "text", 50, 'o', 'k', "ab", "cd", "xyz");
+    const char *volatile none = NULL;
+    puts(none);
     char small[4];
     int length = snprintf(small, sizeof(small), "k%u", 98765u);
     printf("%d %s\n", length, small);

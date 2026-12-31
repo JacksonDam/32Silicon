@@ -249,6 +249,12 @@ BRIDGE(b_IOPSNotificationCreateRunLoopSource)
     R32(c, t ? guest(IOPSNotificationCreateRunLoopSource(power_changed, t)) : 0);
 }
 
+BRIDGE(b_IOPSCreateLimitedPowerNotification)
+{
+    struct iokit_target *t = iokit_target(A(c, 0), A(c, 1));
+    R32(c, t ? guest(IOPSCreateLimitedPowerNotification(power_changed, t)) : 0);
+}
+
 BRIDGE(b_KextManagerCreateURLForBundleIdentifier)
 {
     CFStringRef name = object(c, 1);
@@ -293,7 +299,7 @@ static const struct bridge_def defs[] = {
     D(IODataQueueAllocateNotificationPort), D(IODataQueueSetNotificationPort),
     D(IONetworkOpen), D(IONetworkClose), D(IONetworkWriteData), D(IONetworkReadData), D(IONetworkResetData), D(IONetworkGetDataCapacity),
     D(IONetworkGetDataHandle), D(IONetworkSetPacketFiltersMask), D(IONetworkGetPacketFiltersMask),
-    D(IOPSGetBatteryWarningLevel), D(IOPSCopyExternalPowerAdapterDetails), D(IOPSNotificationCreateRunLoopSource),
+    D(IOPSGetBatteryWarningLevel), D(IOPSCopyExternalPowerAdapterDetails), D(IOPSNotificationCreateRunLoopSource), D(IOPSCreateLimitedPowerNotification),
     D(KextManagerCreateURLForBundleIdentifier), D(KextManagerLoadKextWithIdentifier), D(KextManagerLoadKextWithURL),
     BFN("_OSKextLog", b_nothing), BFN("_OSKextVLog", b_nothing),
 };

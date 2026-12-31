@@ -311,7 +311,7 @@ BRIDGE(b_FSGetForkCBInfo)
         for (int k = 0; k < 48; ++k) gw8(o + (uint32_t)k, 0);
         gw8(o, (uint8_t)((f.writable ? kioFCBWriteMask : 0) | (f.resource ? kioFCBResourceMask : 0)));
         gw8(o + 1, (uint8_t)f.permission);
-        gw16(o + 2, (uint16_t)S32_VOLUME_REFNUM);
+        gw16(o + 2, (uint16_t)(path ? s32_volume_of(path) : S32_VOLUME_REFNUM));
         gw32(o + 8, f.node);
         gw32(o + 12, f.resource);
         put64(o + 16, (uint64_t)lseek(f.fd, 0, SEEK_CUR));
@@ -366,7 +366,7 @@ BRIDGE(b_FSResolveNodeID)
 {
     if (!s32_volume_ok((int16_t)A(c, 0))) FAIL(c, nsvErr);
     if (!A(c, 2)) FAIL(c, paramErr);
-    const char *path = A(c, 1) == S32_ROOT_ID ? "/" : s32_node_path(A(c, 1));
+    const char *path = A(c, 1) == S32_ROOT_ID ? s32_volume_path((int16_t)A(c, 0)) : s32_node_path(A(c, 1));
     struct stat st;
     if (!path || s32_lstat(path, &st) != 0) FAIL(c, fnfErr);
     s32_fsref_store(A(c, 2), path);
@@ -666,14 +666,16 @@ BRIDGE(b_FSCopyURLForVolume)
 {
     if (!A(c, 1)) FAIL(c, paramErr);
     if (!s32_volume_ok(vref(A(c, 0)))) FAIL(c, nsvErr);
-    gw32(A(c, 1), cf_give(CFURLCreateWithFileSystemPath(NULL, CFSTR("/"), kCFURLPOSIXPathStyle, true)));
+    const char *root = s32_volume_path(vref(A(c, 0)));
+    gw32(A(c, 1), cf_give(CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)root, (CFIndex)strlen(root), true)));
     R32(c, noErr);
 }
 
-static int root_disk(char *out, size_t size)
+static int volume_disk(int16_t volume, char *out, size_t size)
 {
     struct statfs fs;
-    if (statfs("/", &fs) != 0) return 0;
+    const char *root = s32_volume_path(volume);
+    if (!root || statfs(root, &fs) != 0) return 0;
     const char *name = fs.f_mntfromname;
     if (!strncmp(name, "/dev/", 5)) name += 5;
     return strlcpy(out, name, size) < size;
@@ -684,7 +686,7 @@ BRIDGE(b_FSCopyDiskIDForVolume)
     char disk[MNAMELEN];
     if (!A(c, 1)) FAIL(c, paramErr);
     if (!s32_volume_ok(vref(A(c, 0)))) FAIL(c, nsvErr);
-    if (!root_disk(disk, sizeof(disk))) FAIL(c, ioErr);
+    if (!volume_disk(vref(A(c, 0)), disk, sizeof(disk))) FAIL(c, ioErr);
     gw32(A(c, 1), cf_give(CFStringCreateWithCString(NULL, disk, kCFStringEncodingUTF8)));
     R32(c, noErr);
 }
@@ -694,7 +696,7 @@ BRIDGE(b_FSCopyDADiskForVolume)
     char disk[MNAMELEN];
     if (!A(c, 1)) FAIL(c, paramErr);
     if (!s32_volume_ok(vref(A(c, 0)))) FAIL(c, nsvErr);
-    if (!root_disk(disk, sizeof(disk))) FAIL(c, ioErr);
+    if (!volume_disk(vref(A(c, 0)), disk, sizeof(disk))) FAIL(c, ioErr);
     DASessionRef session = DASessionCreate(NULL);
     DADiskRef d = session ? DADiskCreateFromBSDName(NULL, session, disk) : NULL;
     if (session) CFRelease(session);
@@ -703,18 +705,23 @@ BRIDGE(b_FSCopyDADiskForVolume)
     R32(c, noErr);
 }
 
-static int is_root_disk(const char *name)
+static int16_t volume_on_disk(const char *name)
 {
     char disk[MNAMELEN];
-    return name && root_disk(disk, sizeof(disk)) && !strcmp(name, disk);
+    int16_t volume;
+    for (uint32_t k = 1; name && (volume = s32_volume_at(k)); ++k) {
+        if (volume_disk(volume, disk, sizeof(disk)) && !strcmp(name, disk)) return volume;
+    }
+    return 0;
 }
 
 BRIDGE(b_FSGetVolumeForDADisk)
 {
     DADiskRef d = (DADiskRef)s32_cf_from_guest(A(c, 0));
     if (!d || !A(c, 1)) FAIL(c, paramErr);
-    if (!is_root_disk(DADiskGetBSDName(d))) FAIL(c, nsvErr);
-    gw16(A(c, 1), (uint16_t)S32_VOLUME_REFNUM);
+    int16_t volume = volume_on_disk(DADiskGetBSDName(d));
+    if (!volume) FAIL(c, nsvErr);
+    gw16(A(c, 1), (uint16_t)volume);
     R32(c, noErr);
 }
 
@@ -723,8 +730,9 @@ BRIDGE(b_FSGetVolumeForDiskID)
     CFStringRef s = (CFStringRef)s32_cf_from_guest(A(c, 0));
     char name[MNAMELEN];
     if (!s || !A(c, 1) || !CFStringGetCString(s, name, sizeof(name), kCFStringEncodingUTF8)) FAIL(c, paramErr);
-    if (!is_root_disk(name)) FAIL(c, nsvErr);
-    gw16(A(c, 1), (uint16_t)S32_VOLUME_REFNUM);
+    int16_t volume = volume_on_disk(name);
+    if (!volume) FAIL(c, nsvErr);
+    gw16(A(c, 1), (uint16_t)volume);
     R32(c, noErr);
 }
 

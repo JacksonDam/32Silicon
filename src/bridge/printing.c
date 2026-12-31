@@ -185,6 +185,19 @@ static void *host_of(const struct gcall *c, unsigned i, int kind)
     return r ? r->host : NULL;
 }
 
+/* for the methods of AppKit that share these objects */
+uint32_t s32_print_object(int kind, const void *host)
+{
+    struct pr *r = adopt(kind, host, 0);
+    return r ? r->guest : 0;
+}
+
+void *s32_print_host_object(uint32_t guest)
+{
+    struct pr *r = rec_of(guest, 0);
+    return r ? r->host : NULL;
+}
+
 #define SESSION(i) ((PMPrintSession)host_of(c, i, K_SESSION))
 #define FORMAT(i) ((PMPageFormat)host_of(c, i, K_FORMAT))
 #define SETTINGS(i) ((PMPrintSettings)host_of(c, i, K_SETTINGS))

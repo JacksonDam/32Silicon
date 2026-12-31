@@ -99,6 +99,42 @@ static void new_region(struct gcall *c, uint32_t rects, uint32_t count, uint32_t
 BRIDGE(b_CGSNewRegionWithRect) { new_region(c, A(c, 0), 1, A(c, 1)); }
 BRIDGE(b_CGSNewRegionWithRectList) { new_region(c, A(c, 0), A(c, 1), A(c, 2)); }
 
+BRIDGE(b_CGColorSpaceCreateDisplayRGB) { R32(c, created(CGDisplayCopyColorSpace(CGMainDisplayID()))); }
+
+BRIDGE(b_CGContextGetFont)
+{
+    static CGFontRef (*font)(CGContextRef);
+    if (!font) font = (CGFontRef(*)(CGContextRef))dlsym(RTLD_DEFAULT, "CGContextGetFont");
+    CGContextRef context = (CGContextRef)obj(c, 0);
+    R32(c, font && context ? s32_cf_to_guest(font(context)) : 0);
+}
+
+/* The window server's functions get this process's connection, whatever the program passes. */
+BRIDGE(b_CGSMainConnectionID) { R32(c, 1); }
+
+static void *server_function(const char *name, int *connection)
+{
+    int (*main_connection)(void) = (int (*)(void))dlsym(RTLD_DEFAULT, "CGSMainConnectionID");
+    if (s32_headless() || !main_connection) return NULL;
+    *connection = main_connection();
+    return dlsym(RTLD_DEFAULT, name);
+}
+
+BRIDGE(b_CGSSetWindowAlpha)
+{
+    int connection;
+    int (*set)(int, uint32_t, float) = (int (*)(int, uint32_t, float))server_function("CGSSetWindowAlpha", &connection);
+    R32(c, set ? set(connection, A(c, 1), gf(c->sp + 12)) : 0);
+}
+
+/* a mesh of points, each with its place in the window and on the screen */
+BRIDGE(b_CGSSetWindowWarp)
+{
+    int connection;
+    int (*warp)(int, uint32_t, int, int, const float *) = (int (*)(int, uint32_t, int, int, const float *))server_function("CGSSetWindowWarp", &connection);
+    R32(c, warp ? warp(connection, A(c, 1), (int)A(c, 2), (int)A(c, 3), A(c, 4) ? g2h(A(c, 4)) : NULL) : 0);
+}
+
 BRIDGE(b_CUIDraw)
 {
     typedef void (*draw_fn)(CFTypeRef, CGRect, CGContextRef, CFDictionaryRef, CFDictionaryRef *);
@@ -1468,6 +1504,11 @@ static const struct bridge_def defs[] = {
     BFN("_CGPDFScannerPopName", b_CGPDFScannerPopName),
     BFN("_CGSNewRegionWithRect", b_CGSNewRegionWithRect),
     BFN("_CGSNewRegionWithRectList", b_CGSNewRegionWithRectList),
+    BFN("_CGColorSpaceCreateDisplayRGB", b_CGColorSpaceCreateDisplayRGB),
+    BFN("_CGContextGetFont", b_CGContextGetFont),
+    BFN("_CGSMainConnectionID", b_CGSMainConnectionID),
+    BFN("_CGSSetWindowAlpha", b_CGSSetWindowAlpha),
+    BFN("_CGSSetWindowWarp", b_CGSSetWindowWarp),
     BFN("_CUIDraw", b_CUIDraw),
     BFN("_CGPDFStringGetBytePtr", b_CGPDFStringGetBytePtr),
     BFN("_CGPDFObjectGetValue", b_CGPDFObjectGetValue),
