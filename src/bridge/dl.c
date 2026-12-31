@@ -22,6 +22,7 @@ enum { HANDLE_HOST = 0x40000000u, G_NEXT = 0xffffffffu, G_DEFAULT = 0xfffffffeu,
 
 uint32_t s32_host_scalar_constant(const char *name);
 uint32_t s32_guest_image_name(struct gimage *image);
+struct gimage *s32_loaded_image(const char *path);
 
 static _Thread_local char problem[1024];
 static _Thread_local uint32_t problem_guest;
@@ -150,12 +151,8 @@ static int attempt(struct search *s, const char *path)
 {
     int created = 0;
     struct gimage *image = NULL;
-    if (s->flags & RTLD_NOLOAD) {
-        for (struct gimage *k = loader_images; k && !image; k = k->next)
-            if ((k->path && !strcmp(k->path, path)) || (k->install_name && !strcmp(k->install_name, path))) image = k;
-    } else {
-        image = loader_dlopen(path, s->requester, &created);
-    }
+    if (s->flags & RTLD_NOLOAD) image = s32_loaded_image(path);
+    else image = loader_dlopen(path, s->requester, &created);
     if (image) {
         ++image->opened;
         if (s->flags & RTLD_NODELETE) image->permanent = 1;

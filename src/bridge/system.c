@@ -366,6 +366,20 @@ uint32_t s32_guest_image_name(struct gimage *image)
     return image->guest_path;
 }
 
+/* dyld takes a name for one of a loaded library when it leads to the same file, by a link too. */
+struct gimage *s32_loaded_image(const char *path)
+{
+    struct stat st;
+    for (struct gimage *k = loader_images; k; k = k->next)
+        if ((k->path && !strcmp(k->path, path)) || (k->install_name && !strcmp(k->install_name, path)) ||
+            (k->guest_path && !strcmp(gp(k->guest_path), path)))
+            return k;
+    if (stat(path, &st)) return NULL;
+    for (struct gimage *k = loader_images; k; k = k->next)
+        if (k->inode && k->inode == st.st_ino && k->device == st.st_dev) return k;
+    return NULL;
+}
+
 BRIDGE(b_dyld_get_image_name) { R32(c, s32_guest_image_name(loader_image_index(A(c, 0)))); }
 
 static uint32_t add_image_callbacks[64];
@@ -872,13 +886,7 @@ static int is_host_image(uint32_t header)
 
 static uint32_t add_image(struct gcall *c, const char *path, uint32_t options, struct gimage **found)
 {
-    struct gimage *image = NULL;
-    for (struct gimage *candidate = loader_images; candidate && !image; candidate = candidate->next) {
-        if ((candidate->path && !strcmp(candidate->path, path)) ||
-            (candidate->install_name && !strcmp(candidate->install_name, path))) {
-            image = candidate;
-        }
-    }
+    struct gimage *image = s32_loaded_image(path);
     if (!image && !(options & NSADDIMAGE_OPTION_RETURN_ONLY_IF_LOADED)) {
         struct gimage *requester = loader_image_at(c->ret);
         int created = 0;
