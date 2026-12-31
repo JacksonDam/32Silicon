@@ -1,12 +1,12 @@
 open 0
 nothing: |
 left down: | 9/1=1
-a drag: | 1/30=5 1/31=-3
-left up, right down and up: | 9/1=0 1/30=0 1/31=0 9/2=1 9/2=0
-a move: | 1/30=-40 1/31=300
-the fourth button: | 9/4=1 1/30=0 1/31=0 9/4=0
+a drag: | 1/31=-3 1/30=5
+left up, right down and up: | 1/31=0 1/30=0 9/1=0 9/2=1 9/2=0
+a move: | 1/31=300 1/30=-40
+the fourth button: | 1/31=0 1/30=0 9/4=1 9/4=0
 the wheel: | 1/38=2
 A down, twice: | 7/4=1
 shift down, A up, shift up: | 7/e1=1 7/4=0 7/e1=0
-left down: | 9/1=1 1/38=0
+left down: | 1/38=0 9/1=1
 left up, but the program throws the event away: 9/1=0 |

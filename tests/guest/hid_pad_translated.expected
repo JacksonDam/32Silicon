@@ -35,75 +35,75 @@ found: device 1, sender 1, 045e:028e, version -1, usage 1:5
 25: type 1, 1:32, 0 to 255, 8 bits, parent 2, children 0
 26: type 1, 1:35, 0 to 255, 8 bits, parent 2, children 0
 sticks near the middle, Start
-  pad 0 9:9 = 1
-  pad 0 1:30 = -277
-  pad 0 1:31 = 95
-  pad 0 1:33 = -21
   pad 0 1:34 = 133
+  pad 0 1:33 = -21
+  pad 0 1:31 = 95
+  pad 0 1:30 = -277
+  pad 0 9:9 = 1
 Back
-  pad 0 9:9 = 0
   pad 0 9:a = 1
+  pad 0 9:9 = 0
 Share, which the old pad does not have
   pad 0 9:a = 0
 A, X, right shoulder, up and right on the cross
-  pad 0 9:c = 1
-  pad 0 9:f = 1
-  pad 0 9:6 = 1
-  pad 0 9:1 = 1
   pad 0 9:3 = 1
+  pad 0 9:1 = 1
+  pad 0 9:6 = 1
+  pad 0 9:f = 1
+  pad 0 9:c = 1
 left stick up and left, right stick down, both triggers
-  pad 0 9:c = 0
-  pad 0 9:f = 0
-  pad 0 9:6 = 0
-  pad 0 9:1 = 0
-  pad 0 9:3 = 0
-  pad 0 1:32 = 255
-  pad 0 1:35 = 128
-  pad 0 1:30 = -32768
-  pad 0 1:31 = -32768
-  pad 0 1:33 = -1
   pad 0 1:34 = 32767
+  pad 0 1:33 = -1
+  pad 0 1:31 = -32768
+  pad 0 1:30 = -32768
+  pad 0 1:35 = 128
+  pad 0 1:32 = 255
+  pad 0 9:3 = 0
+  pad 0 9:1 = 0
+  pad 0 9:6 = 0
+  pad 0 9:f = 0
+  pad 0 9:c = 0
 the same again
 let go
-  pad 0 1:32 = 0
-  pad 0 1:35 = 0
-  pad 0 1:30 = 0
-  pad 0 1:31 = 0
-  pad 0 1:33 = 0
   pad 0 1:34 = 0
+  pad 0 1:33 = 0
+  pad 0 1:31 = 0
+  pad 0 1:30 = 0
+  pad 0 1:35 = 0
+  pad 0 1:32 = 0
 DualSense: Cross, L1, left on the cross
-  pad 1 9:e = 1
-  pad 1 9:5 = 1
-  pad 1 9:1 = 1
-  pad 1 1:30 = 128
-  pad 1 1:31 = 128
+  pad 1 1:34 = 128
   pad 1 1:33 = 128
-  pad 1 1:34 = 128
+  pad 1 1:31 = 128
+  pad 1 1:30 = 128
+  pad 1 9:1 = 1
+  pad 1 9:5 = 1
+  pad 1 9:e = 1
 DualSense: PS, Options, half pulled L2, right stick up
-  pad 1 9:e = 0
-  pad 1 9:9 = 1
-  pad 1 9:5 = 0
-  pad 1 9:b = 1
-  pad 1 9:1 = 0
-  pad 1 1:32 = 128
   pad 1 1:34 = -32768
+  pad 1 1:32 = 128
+  pad 1 9:1 = 0
+  pad 1 9:b = 1
+  pad 1 9:5 = 0
+  pad 1 9:9 = 1
+  pad 1 9:e = 0
 DualSense in full reports: Triangle, R3, down
-  pad 1 9:d = 1
-  pad 1 9:9 = 0
-  pad 1 9:8 = 1
-  pad 1 9:b = 0
-  pad 1 9:4 = 1
-  pad 1 1:32 = 0
-  pad 1 1:35 = 255
   pad 1 1:34 = 128
+  pad 1 1:35 = 255
+  pad 1 1:32 = 0
+  pad 1 9:4 = 1
+  pad 1 9:b = 0
+  pad 1 9:8 = 1
+  pad 1 9:9 = 0
+  pad 1 9:d = 1
 let go
-  pad 1 9:d = 0
-  pad 1 9:8 = 0
-  pad 1 9:4 = 0
   pad 1 1:35 = 0
+  pad 1 9:4 = 0
+  pad 1 9:8 = 0
+  pad 1 9:d = 0
 held A, stick right
-  pad 0 9:1 = 1
   pad 0 1:30 = 32767
+  pad 0 9:1 = 1
 asked: 0, A 1, 0, X 32767, length 2, value 1
 scaled 32767, calibrated 100
 polled: value 32767, same time 1

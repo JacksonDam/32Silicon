@@ -863,7 +863,8 @@ static void report_came(struct pad *p, const uint8_t *report, CFIndex length)
         [c->reports addObject:r];
         signal_client(c);
     }
-    for (int k = 0; k < p->layout.count; ++k) {
+    /* IOHIDFamily goes through the elements of a report from the last to the first. */
+    for (int k = p->layout.count - 1; k >= 0; --k) {
         struct pad_element *e = &p->layout.elements[k];
         if (!in_report(&p->layout, e, report, length) || e->size * e->count > 32) continue;
         int32_t v = field_value(&p->layout, e, report);
