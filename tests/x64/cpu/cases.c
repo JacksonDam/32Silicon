@@ -73,6 +73,7 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
     fprintf(stderr, "the program left its code: %#llx\n", function);
     abort();
 }
+uint64_t x64_tagged_class(uint64_t object) { return 0; }
 void x64_wanted(struct x64_cpu *c) { c->wanted = 0; }
 uint64_t x64_function_start(uint64_t address) { return 0; }
 int x64_direct(uint64_t function) { return X64_BY_DISPATCHER; }
