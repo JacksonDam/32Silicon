@@ -1,0 +1,10 @@
+private, vm_deallocate: 0 1 1 0 1 1 0 1 1 0 1 1
+private, munmap: 0 1 1 0 1 1 0 1 1 0 1 1
+shared, vm_deallocate: 0 1 1 0 1 1 0 1 1 0 1 1
+shared, munmap: 0 1 1 0 1 1 0 1 1 0 1 1
+a file, vm_deallocate: 0 1 1 0 1 1 0 1 1 0 1 1
+a file, munmap: 0 1 1 0 1 1 0 1 1 0 1 1
+a file only to read, vm_deallocate: 0 1 1 0 1 1 0 1 1 0 1 1
+a file only to read, munmap: 0 1 1 0 1 1 0 1 1 0 1 1
+the file is the same 1
+behind a shared file 0, file 1

@@ -1,0 +1,8 @@
+before: No device
+  4 items, 3 at 3, tag 5 at 0, 2 more, last "Forerunner" 1
+while it runs: Edge 305(off) Foretrex(more) - Forerunner(on)
+  4 items, 3 at 3, tag 5 at 0, 2 more, last "Forerunner" 1
+in a modal session: Edge 305(off) Foretrex(more) - Forerunner(on)
+  4 items, 3 at 3, tag 5 at 0, 2 more, last "Forerunner" 1
+while the main thread joins it: Edge 305(off) Foretrex(more) - Forerunner(on)
+other bar: 1, 1 item

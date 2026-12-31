@@ -1,0 +1,30 @@
+made:
+   float 210,210 three 180,180 two 150,150 one 120,120, active three
+the next window: [the program sees it] = 0
+   float 210,210 two 150,150 three 180,180 one 120,120, active two
+the next window: = 0
+   float 210,210 one 120,120 two 150,150 three 180,180, active one
+the one before: = 0
+   float 210,210 two 150,150 one 120,120 three 180,180, active two
+zoom: [zoom one] [bounds one] [zoomed one] = 0
+   float 210,210 one 0,44 two 150,150 three 180,180, active one
+zoom: [zoom one] [bounds one] [zoomed one] = 0
+   float 210,210 one 120,120 two 150,150 three 180,180, active one
+minimize: [collapse one] [collapsed one] = 0
+   float 210,210 two 150,150 one (small) 120,120 three 180,180, active two
+the next window: = 0
+   float 210,210 three 180,180 two 150,150 one (small) 120,120, active three
+zoom without a box: [the program sees it] = -9874
+   float 210,210 three 180,180 two 150,150 one (small) 120,120, active three
+minimize without a box: [the program sees it] = -9874
+   float 210,210 three 180,180 two 150,150 one (small) 120,120, active three
+minimize all: [the program sees it] [collapsed two] = 0
+   float 210,210 three 180,180 two (small) 150,150 one (small) 120,120, active three
+bring all to the front: [the program sees it] = 0
+   float 210,210 three 180,180 two (small) 150,150 one (small) 120,120, active three
+arrange: [the program sees it] [bounds one] [bounds two] [bounds three] = 0
+   float 210,210 three 20,108 two (small) 10,76 one (small) 0,44, active three
+arrange: [the program sees it] = 0
+   float 210,210 three 20,108 two (small) 10,76 one (small) 0,44, active three
+maximize: [the program sees it] = -9874
+   float 210,210 three 20,108 two (small) 10,76 one (small) 0,44, active three

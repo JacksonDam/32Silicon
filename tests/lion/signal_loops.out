@@ -1,0 +1,4 @@
+integers 200001 600002 1000003 1400004, doubles 200000
+in the program: integers 0 singles 0 doubles 0 stack 0 mmx 0 blocks 0 calls 0 carry 0
+in memory it may write: integers 0 singles 0 doubles 0 stack 0 mmx 0 blocks 0 calls 0 carry 0
+handled 1, on another thread 0

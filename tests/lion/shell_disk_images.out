@@ -1,0 +1,30 @@
+[hdiutil attach -noverify -noautoopen "/a folder/Data.dmg"]
+<attach> <-noverify> <-noautoopen> </a folder/Data.dmg> 
+  read: <attach> <-noverify> <-noautoopen> </a folder/Data.dmg> 
+[cd / && hdiutil mount it\'s.dmg | cat; echo attach]
+<mount> <it's.dmg> 
+attach
+  read: <mount> <it's.dmg> 
+  read: attach
+[NAME=x hdiutil attach a.dmg -autoopen; hdiutil attach b.dmg]
+<attach> <a.dmg> <-autoopen> 
+<attach> <b.dmg> 
+  read: <attach> <a.dmg> <-autoopen> 
+  read: <attach> <b.dmg> 
+[hdiutil attach -nobrowse a.dmg]
+<attach> <-nobrowse> <a.dmg> 
+  read: <attach> <-nobrowse> <a.dmg> 
+[hdiutil attach -autoopenro a.dmg && hdiutil 'attach' b.dmg 2>/dev/null]
+<attach> <-autoopenro> <a.dmg> 
+<attach> <b.dmg> 
+  read: <attach> <-autoopenro> <a.dmg> 
+  read: <attach> <b.dmg> 
+[hdiutil detach /Volumes/attach]
+<detach> </Volumes/attach> 
+  read: <detach> </Volumes/attach> 
+[hdiutil info attach]
+<info> <attach> 
+  read: <info> <attach> 
+[echo hdiutil attach a.dmg]
+hdiutil attach a.dmg
+  read: hdiutil attach a.dmg

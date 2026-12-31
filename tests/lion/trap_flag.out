@@ -1,0 +1,4 @@
+one step: 1, after the nop 1, code 1, trap 1, flag 1, in the handler 0, goes on 5
+three steps: 3, first 1, last 1, value 15
+1000 times: 1000, value 1015
+pushed with the flag 1, steps 5: 11 12 15 22 23 without the flag

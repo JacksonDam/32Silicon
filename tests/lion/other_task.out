@@ -1,0 +1,20 @@
+register: 0
+receive: 0
+suspend: 0
+read: 0, 4096 bytes, "from the child"
+read of nothing: 2
+number: 0, 7 of 4 bytes
+write: 0
+region: 0, from its start 1, 4000 bytes, protection 1
+write there: 1, protect: 0, write there: 0
+protect a page: 0
+new code: 0, 0, 0, 0, 0
+thread: 0, 17
+set debug registers: 0
+get: 0, 1000 401
+resume: 0
+last write: 0
+child: number 99, text "from the parent", signals 3, on their thread 3
+code: 15 then 6, 7, 8
+exit 3
+read of the dead: 1

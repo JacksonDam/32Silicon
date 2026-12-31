@@ -1,0 +1,11 @@
+menu bar 0
+no window: 0 Front (--) ()
+one window: 0 Front -- Table ()
+key 0
+terminator 0 same menu 1
+own items: 0 Front Before -- Table/T () After
+two windows: 0 Front Before -- Table Other () After
+renamed: 0 Front Before -- Renamed () After
+standard: 0 Minimize/M Minimize All/M Zoom (Cycle Through Windows) (Cycle Backward) -- Bring All to Front Arrange in Front (--) (--)
+window item -5622, after the separator 0
+none left: 0 Front Before (--) () After

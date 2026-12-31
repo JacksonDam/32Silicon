@@ -1,0 +1,19 @@
+anywhere 0
+taken 3, kept 77
+over the end 3
+mapped over 3, kept 77
+with permission 0, now 0
+free again 0, zero 1
+inside a page 0, at its start 1
+mapped where it is free 0, at its start 1
+nothing 0, at 0; nothing mapped 4
+mmap over 1, now 0
+closed pages stay taken 3
+free 0, and again 0
+all of it 0
+at 0 3, past the end 1 1
+the stack 3, the program 3
+entry 0, at its place 0 42, at its place 0 43, at its place 0 44, where it is 3 45
+mmap past the end 1
+reserved much 1 in pieces 1, still here
+the rest works 1

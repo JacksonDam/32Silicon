@@ -1,0 +1,18 @@
+values: "Copying" "Stop" 0 42 "by its cell"
+places: 8 views, 10 10 30 30, hidden 1, 7 views, in a window 0
+text: 154 characters, ends in "e 19!", selected 1 2
+edits: ab, 2 glyphs, abcd, 4 glyphs
+begun before: ab 2, ab 2, ab 2, ab 2, in time
+lists: 5 rows, row 3, width 44, tab 1 First, C of 2
+images: view 1, item 1 Info, toolbar 1 3 1
+makes: one 1 3 1 1
+then: "by its cell" "Stop" 42, 5 rows
+values: "Copying" "Stop" 0 42 "by its cell"
+places: 8 views, 10 10 30 30, hidden 1, 7 views, in a window 0
+text: 154 characters, ends in "e 19!", selected 1 2
+edits: ab, 2 glyphs, abcd, 4 glyphs
+begun before: ab 2, ab 2, ab 2, ab 2, in time
+lists: 5 rows, row 3, width 44, tab 1 First, C of 2
+images: view 1, item 1 Info, toolbar 1 3 1
+makes: one 1 3 1 1
+the same while the main thread waits

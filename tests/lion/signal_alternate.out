@@ -1,0 +1,11 @@
+in read: 5 arrived, 5 with its data, 5 with its stack pointer, then read 65
+in pthread_cond_wait: 5 arrived, 5 with its data, 5 with its stack pointer, then 5
+at work: 5 arrived, 5 with its data, 5 with its stack pointer, then 1
+in a loop: 5 arrived, 5 with its data, 5 with its stack pointer, then 3
+[crashes in kill]
+raised: 0, ebx 0, %gs as it is 0
+[crashes in kill]
+changed: ebx bffffa74, esi 0, eax 4294960630
+moved out of read: 17
+moved from its work: 17
+moved from a loop: 17

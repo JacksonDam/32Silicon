@@ -1,0 +1,10 @@
+removed 0, again refused 1
+another timer has another reference 0, the old one is refused 0 1
+the other timer runs 0, the old one 0
+the old one is refused 1, events damaged 0
+removed -50
+inside the callback: itself 0, the other 0
+calls after that 0, both refused 1
+idle timer runs 1, removed 0, after that 0
+2000 timers: ran 2000, refused to the other thread 0, calls after that 0, refused now 2000
+a new timer runs 1, removed 0

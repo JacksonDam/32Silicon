@@ -1,0 +1,4 @@
+active, red: 0, red
+inactive, blue: 0, blue
+inactive, black: 0, black
+greyed, red: 0, half red

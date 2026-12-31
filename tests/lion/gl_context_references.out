@@ -1,0 +1,13 @@
+retained: current 1, works 1
+destroyed 0
+destroyed once: current 1, works 1
+references 1
+set again 0
+set again: current 1, works 1
+released, current 0
+destroyed 0
+with an object: current 1, works 1
+the object is current 1, its context 1
+current again: current 1, works 1
+current 0
+done

@@ -1,0 +1,8 @@
+mfence: 0 missed
+lock or, stack: 0 missed
+lock add, below the stack: 0 missed
+xchg: 0 missed
+lock xadd: 0 missed
+lock add: 0 missed
+lock cmpxchg: 0 missed
+lock cmpxchg that fails: 0 missed

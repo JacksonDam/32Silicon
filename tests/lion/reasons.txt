@@ -450,3 +450,29 @@ sound_converter_wave: better ^(2 stereo block 512|17 stereo block 2048)
 carbon_window_leftovers: person ^proxy drag
 carbon_window_leftovers: better ^a text file
 core_volumes_and_identities: version ^register nothing
+
+# new in 0.5.0
+agl_offscreen_freed: opengl .
+agl_offscreen_memory: opengl .
+alert_sheet_from_thread: better .
+carbon_menus_windows: better ^(no window|one window|own items|two windows|renamed|standard|window item|none left)
+carbon_shown_at_once: hidden .
+carbon_timer_references: better .
+carbon_update_asks_again: input .
+carbon_updates_left_off: hidden .
+carbon_volume_names: machine .
+carbon_window_groups_menu_bar: hidden .
+context_selectors: cpu .
+dl_loaded_by_link: machine .
+iokit_mouse_scaling: machine .
+main_menu_threads: version ^done
+nsapp_carbon_events: input .
+nsapp_update_asks_again: input .
+nslayout_from_thread: version .
+nsopengl_context_let_go: opengl .
+qd_application_palette: argument .
+raise_blocked: better ^in a handler
+shell_disk_images: better .
+signal_alternate: argument ^(raised|changed)
+signal_beside_fault: better .
+thread_end_faults: version .

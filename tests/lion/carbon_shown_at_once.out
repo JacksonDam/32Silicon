@@ -1,0 +1,9 @@
+window 0
+QDFlushPortBuffer: none, waits
+HIWindowFlush: none, waits
+screen updates off: none, waits
+flushed often, then a delay: none, waits
+flushed often, then a loop on the clock: none, waits
+inserted 0
+first frame: none, waits
+second frame: none, waits

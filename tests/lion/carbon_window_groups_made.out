@@ -1,0 +1,17 @@
+first: first
+second: second first
+a simple window: simple second first
+document: simple second first
+toolbar: toolbar simple second first
+modal: modal toolbar simple second first
+alert: modal toolbar simple second first
+floating: modal floating toolbar simple second first
+help: help modal floating toolbar simple second first
+utility: help utility modal floating toolbar simple second first
+overlay: overlay help utility modal floating toolbar simple second first
+plain: overlay help utility modal floating toolbar simple second first
+last: last overlay help utility modal floating toolbar simple second first
+its level 0
+behind the documents: overlay help utility modal floating toolbar simple last second first
+from a group in front: the second one comes first
+into the one behind: the first one comes first
