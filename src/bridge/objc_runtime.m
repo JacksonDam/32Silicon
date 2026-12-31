@@ -1965,9 +1965,23 @@ BRIDGE(b_objc_flush_caches)
     gclass_flush_cache();
 }
 
+static BOOL (*try_enter)(id object); /* from libobjc, macOS 10.15 */
+
+__attribute__((constructor)) static void find_try_enter(void) { try_enter = (BOOL (*)(id))dlsym(RTLD_DEFAULT, "objc_sync_try_enter"); }
+
+static int entered(void *object) { return try_enter(object); }
+
 BRIDGE(b_objc_sync_enter)
 {
     id object = objc_from_guest(A(c, 0));
+    if (object && try_enter && pthread_main_np()) {
+        if (!try_enter(object)) {
+            if (s32_main_locks_plainly()) objc_sync_enter(object);
+            else s32_main_until(object, 1, entered, object);
+        }
+        R32(c, OBJC_SYNC_SUCCESS);
+        return;
+    }
     R32(c, object ? (uint32_t)objc_sync_enter(object) : 0);
 }
 
@@ -1975,6 +1989,7 @@ BRIDGE(b_objc_sync_exit)
 {
     id object = objc_from_guest(A(c, 0));
     R32(c, object ? (uint32_t)objc_sync_exit(object) : 0);
+    if (object && __atomic_load_n(&s32_main_wants, __ATOMIC_SEQ_CST) == object) s32_main_unlocked();
 }
 
 /* the calls that made @synchronized a monitor: a waiter gives the object's lock up however often it holds it */

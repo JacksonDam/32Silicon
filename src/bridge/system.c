@@ -1262,6 +1262,7 @@ BRIDGE(b_usleep)
 }
 BRIDGE(b_sleep)
 {
+    s32_main_works();
     int point = bridge_cancel_point_begin();
     unsigned r = sleep(A(c, 0));
     bridge_cancel_point_end(point);

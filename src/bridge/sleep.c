@@ -39,6 +39,7 @@ int s32_sleep(uint64_t ns, uint64_t *left)
 {
     s32_picture_due(ns);
     uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), until = now + ns;
+    if (s32_main_works()) now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (left) *left = 0;
     do {
         uint64_t rest = until > now ? until - now : 0;

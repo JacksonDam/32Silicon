@@ -4,6 +4,7 @@
 #include "../cpu/cpu.h"
 #include "../gmem.h"
 
+#include <dispatch/dispatch.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <mach/mach_types.h>
@@ -260,12 +261,28 @@ static inline void s32_time_field_to_host(void *base, size_t offset)
 int s32_try_on_main(void (^block)(void));
 void s32_main_run_loop(void (*work)(void)); /* the main thread's next run loop does it */
 void s32_main_later(void (^block)(void));
+void s32_main_later_done(void (^block)(void), dispatch_semaphore_t done); /* signals done when it is over and the block is gone */
 void s32_main_now(void (^block)(void)); /* waits for it */
+int s32_main_try(void (^block)(void), uint64_t limit); /* waits that long for it to begin; 0 if it did not */
+int s32_main_did(dispatch_semaphore_t done, uint64_t limit);
 void s32_main_turn(void (^block)(void)); /* dispatch_async for the main queue, also when the program's main loop runs in there */
 void s32_main_turn_after(double seconds, void (^block)(void));
 int s32_main_queue_enter(void); /* around the program's work from the main queue */
 void s32_main_queue_leave(int entered);
+void s32_main_until(const void *what, int milliseconds, int (*over)(void *context), void *context);
+int s32_main_locks_plainly(void);
 int s32_main_lock(pthread_mutex_t *mutex);
+int s32_main_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex, int (*wait)(void *context), void *context);
+void s32_main_cond_signal(void *cond);
+int s32_main_slices(int (*wait)(void *context, uint64_t nanoseconds), void *context, uint64_t limit);
+struct s32_condition {
+    void *object;
+    void (*lock)(void *object), (*unlock)(void *object);
+    int (*wait)(void *object, uint64_t nanoseconds);
+};
+int s32_main_condition(const struct s32_condition *condition, uint64_t limit);
+void s32_main_while(void (^wait)(void));
+int s32_main_works(void); /* does what waits for the main thread, before that sleeps */
 void s32_main_unlocked(void);
 void s32_main_waits(pthread_mutex_t *mutex, pthread_cond_t *cond);
 int s32_main_has_work(void);
@@ -273,7 +290,7 @@ int s32_main_work(void);
 kern_return_t s32_semaphore_wait(semaphore_t semaphore, const semaphore_t *signal, const mach_timespec_t *limit);
 kern_return_t s32_semaphore_signal_all(semaphore_t semaphore);
 kern_return_t s32_semaphore_signal_thread(semaphore_t semaphore, thread_t thread);
-extern pthread_mutex_t *s32_main_wants;
+extern const void *s32_main_wants;
 void s32_bridge_on_main(struct gcall *c, bridge_fn fn);
 /* name_main runs the bridge name on the main thread, whichever thread calls it */
 #define ON_MAIN(name) static void name##_main(struct gcall *c) { s32_bridge_on_main(c, name); }

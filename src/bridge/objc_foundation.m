@@ -2,6 +2,7 @@
 #include "handles.h"
 #include "cf.h"
 #include "panels.h"
+#include "ui_threads.h"
 #include "window.h"
 #include "cgdisplay.h"
 #include "cocoa_display.h"
@@ -1698,6 +1699,14 @@ BRIDGE(b_NSReleaseAlertPanel)
     [panel release];
 }
 
+ON_MAIN(b_NSBeginAlertSheet)
+ON_MAIN(b_NSBeginCriticalAlertSheet)
+ON_MAIN(b_NSBeginInformationalAlertSheet)
+ON_MAIN(b_NSGetAlertPanel)
+ON_MAIN(b_NSGetCriticalAlertPanel)
+ON_MAIN(b_NSGetInformationalAlertPanel)
+ON_MAIN(b_NSReleaseAlertPanel)
+
 BRIDGE(b_CPSGetCurrentProcess)
 {
     if (A(c, 0)) {
@@ -2020,13 +2029,13 @@ static const struct bridge_def objc_foundation_bridges[] = {
     BFN("_NSRunAlertPanelRelativeToWindow", b_NSRunAlertPanelRelativeToWindow),
     BFN("_NSRunCriticalAlertPanelRelativeToWindow", b_NSRunCriticalAlertPanelRelativeToWindow),
     BFN("_NSRunInformationalAlertPanelRelativeToWindow", b_NSRunInformationalAlertPanelRelativeToWindow),
-    BFN("_NSBeginAlertSheet", b_NSBeginAlertSheet),
-    BFN("_NSBeginCriticalAlertSheet", b_NSBeginCriticalAlertSheet),
-    BFN("_NSBeginInformationalAlertSheet", b_NSBeginInformationalAlertSheet),
-    BFN("_NSGetAlertPanel", b_NSGetAlertPanel),
-    BFN("_NSGetCriticalAlertPanel", b_NSGetCriticalAlertPanel),
-    BFN("_NSGetInformationalAlertPanel", b_NSGetInformationalAlertPanel),
-    BFN("_NSReleaseAlertPanel", b_NSReleaseAlertPanel),
+    BFN("_NSBeginAlertSheet", b_NSBeginAlertSheet_main),
+    BFN("_NSBeginCriticalAlertSheet", b_NSBeginCriticalAlertSheet_main),
+    BFN("_NSBeginInformationalAlertSheet", b_NSBeginInformationalAlertSheet_main),
+    BFN("_NSGetAlertPanel", b_NSGetAlertPanel_main),
+    BFN("_NSGetCriticalAlertPanel", b_NSGetCriticalAlertPanel_main),
+    BFN("_NSGetInformationalAlertPanel", b_NSGetInformationalAlertPanel_main),
+    BFN("_NSReleaseAlertPanel", b_NSReleaseAlertPanel_main),
     BFN("_CPSGetCurrentProcess", b_CPSGetCurrentProcess),
     BFN("_CPSEnableForegroundOperation", b_CPSEnableForegroundOperation),
     BFN("_CPSSetFrontProcess", b_CPSSetFrontProcess),
@@ -2832,6 +2841,7 @@ static void install_on_screen(void)
 
 static void finish_launching(id self, SEL _cmd)
 {
+    s32_ui_launched();
     if (launch == NOT_LAUNCHING) {
         launch = LAUNCHING;
         s32_main_turn_after(2, ^{ [NSApp s32_launched:@0]; });
@@ -3265,6 +3275,7 @@ static id hidden_board_with_name(id self, SEL _cmd, NSString *name)
 
 static void finish_launching_hidden(id self, SEL _cmd)
 {
+    s32_ui_launched();
     ((void (*)(id, SEL))original_finish_launching)(self, _cmd);
     s32_nsopengl_launched();
 }
@@ -3550,6 +3561,7 @@ void objc_foundation_register(void)
     objc_memory_install();
     objc_bundles_install();
     if (s32_network_disabled()) [NSURLProtocol registerClass:[S32ClosedNetwork class]];
+    s32_ui_threads_install();
     if (s32_headless()) install_headless();
     else if (getenv("S32_PANEL_ANSWERS")) answer_panels();
     else install_on_screen();

@@ -9,6 +9,7 @@
 
 #include <Block.h>
 #include <dispatch/dispatch.h>
+#include <mach/mach_time.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -595,9 +596,34 @@ BRIDGE(b_dispatch_debugv) { debug_text(c, A(c, 2)); }
 BRIDGE(b_dispatch_group_create) { R32(c, adopt(dispatch_group_create())); }
 BRIDGE(b_dispatch_group_enter) { dispatch_group_enter(from_guest(A(c, 0))); }
 BRIDGE(b_dispatch_group_leave) { dispatch_group_leave(from_guest(A(c, 0))); }
+
+/* How many nanoseconds are left until then; 0 for a time that has come, and for one of the wall clock */
+static uint64_t time_left(dispatch_time_t when)
+{
+    static mach_timebase_info_data_t base;
+    if (when == DISPATCH_TIME_FOREVER) return UINT64_MAX;
+    dispatch_time_t now = dispatch_time(DISPATCH_TIME_NOW, 0);
+    if (when >> 62 || when <= now) return 0;
+    if (!base.denom) mach_timebase_info(&base);
+    return (uint64_t)((double)(when - now) * base.numer / base.denom);
+}
+
+static int wait_for_group(void *group, uint64_t limit)
+{
+    return !dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, (int64_t)limit));
+}
+static int wait_for_semaphore(void *semaphore, uint64_t limit)
+{
+    return !dispatch_semaphore_wait(semaphore, dispatch_time(DISPATCH_TIME_NOW, (int64_t)limit));
+}
+
 BRIDGE(b_dispatch_group_wait)
 {
-    R32(c, (uint32_t)dispatch_group_wait(from_guest(A(c, 0)), (dispatch_time_t)AQ(c, 1)));
+    dispatch_group_t group = from_guest(A(c, 0));
+    dispatch_time_t when = (dispatch_time_t)AQ(c, 1);
+    uint64_t left = pthread_main_np() ? time_left(when) : 0;
+    long late = left ? !s32_main_slices(wait_for_group, group, left) : dispatch_group_wait(group, when);
+    R32(c, (uint32_t)late);
 }
 BRIDGE(b_dispatch_group_async)
 {
@@ -644,7 +670,11 @@ BRIDGE(b_os_retain)
 
 BRIDGE(b_dispatch_semaphore_wait)
 {
-    R32(c, (uint32_t)dispatch_semaphore_wait(from_guest(A(c, 0)), (dispatch_time_t)AQ(c, 1)));
+    dispatch_semaphore_t semaphore = from_guest(A(c, 0));
+    dispatch_time_t when = (dispatch_time_t)AQ(c, 1);
+    uint64_t left = pthread_main_np() ? time_left(when) : 0;
+    long late = left ? !s32_main_slices(wait_for_semaphore, semaphore, left) : dispatch_semaphore_wait(semaphore, when);
+    R32(c, (uint32_t)late);
 }
 BRIDGE(b_dispatch_semaphore_signal) { R32(c, (uint32_t)dispatch_semaphore_signal(from_guest(A(c, 0)))); }
 

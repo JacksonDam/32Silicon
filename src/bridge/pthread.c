@@ -275,11 +275,13 @@ BRIDGE(b_cond_destroy) { R32(c, (uint32_t)destroy_object(A(c, 0), KIND_COND)); }
 BRIDGE(b_cond_signal)
 {
     pthread_cond_t *cond = guest_cond(A(c, 0));
+    if (cond) s32_main_cond_signal(cond);
     R32(c, cond ? (uint32_t)pthread_cond_signal(cond) : EINVAL);
 }
 BRIDGE(b_cond_broadcast)
 {
     pthread_cond_t *cond = guest_cond(A(c, 0));
+    if (cond) s32_main_cond_signal(cond);
     R32(c, cond ? (uint32_t)pthread_cond_broadcast(cond) : EINVAL);
 }
 static __thread int guest_created;
@@ -298,6 +300,32 @@ void bridge_cancel_point_end(int enabled)
     if (enabled) pthread_setcancelstate(PTHREAD_CANCEL_DISABLE, NULL);
 }
 
+/* One wait for a condition: until a signal, an absolute time, or for so long */
+struct cond_wait {
+    pthread_cond_t *cond;
+    pthread_mutex_t *mutex;
+    enum { NO_LIMIT, A_TIME, SO_LONG } limit;
+    struct timespec time;
+    uint64_t until;
+};
+
+static int timed_wait(pthread_cond_t *cond, pthread_mutex_t *mutex, uint64_t left);
+
+static int wait_once(void *opaque)
+{
+    struct cond_wait *w = opaque;
+    if (w->limit == NO_LIMIT) return pthread_cond_wait(w->cond, w->mutex);
+    if (w->limit == A_TIME) return pthread_cond_timedwait(w->cond, w->mutex, &w->time);
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return timed_wait(w->cond, w->mutex, w->until > now ? w->until - now : 0);
+}
+
+static int cond_wait(struct cond_wait w, uint64_t left)
+{
+    if (w.limit == SO_LONG) w.until = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + left;
+    return pthread_main_np() ? s32_main_cond_wait(w.cond, w.mutex, wait_once, &w) : wait_once(&w);
+}
+
 BRIDGE(b_cond_wait)
 {
     pthread_cond_t *cond = guest_cond(A(c, 0));
@@ -307,7 +335,7 @@ BRIDGE(b_cond_wait)
         return;
     }
     int point = bridge_cancel_point_begin();
-    int r = pthread_cond_wait(cond, mutex);
+    int r = cond_wait((struct cond_wait){.cond = cond, .mutex = mutex}, 0);
     bridge_cancel_point_end(point);
     R32(c, (uint32_t)r);
 }
@@ -356,7 +384,8 @@ BRIDGE(b_cond_timedwait)
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
     int64_t left = t.tv_sec < 0 ? 0 : ((int64_t)t.tv_sec - now.tv_sec) * 1000000000 + t.tv_nsec - now.tv_nsec;
-    int r = left > 0 && left < 10000000000 ? timed_wait(cond, mutex, (uint64_t)left) : pthread_cond_timedwait(cond, mutex, &t);
+    int r = left > 0 && left < 10000000000 ? cond_wait((struct cond_wait){cond, mutex, SO_LONG, t, 0}, (uint64_t)left)
+                                           : cond_wait((struct cond_wait){cond, mutex, A_TIME, t, 0}, 0);
     bridge_cancel_point_end(point);
     R32(c, (uint32_t)r);
 }
@@ -373,7 +402,7 @@ BRIDGE(b_cond_timedwait_relative)
     }
     int point = bridge_cancel_point_begin();
     int exact = t.tv_sec >= 0 && t.tv_sec < 10 && t.tv_nsec >= 0 && t.tv_nsec < 1000000000 && (t.tv_sec || t.tv_nsec);
-    int r = exact ? timed_wait(cond, mutex, (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec)
+    int r = exact ? cond_wait((struct cond_wait){cond, mutex, SO_LONG, t, 0}, (uint64_t)t.tv_sec * 1000000000 + (uint64_t)t.tv_nsec)
                   : pthread_cond_timedwait_relative_np(cond, mutex, &t);
     bridge_cancel_point_end(point);
     R32(c, (uint32_t)r);
@@ -662,7 +691,8 @@ static int thread_finished(uint32_t guest)
         if (threads[k].detached) {
             threads[k].used = 0;
         } else {
-            threads[k].finished = 1;
+            __atomic_store_n(&threads[k].finished, 1, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&s32_main_wants, __ATOMIC_SEQ_CST) == &threads[k]) s32_main_unlocked();
             keep = 1;
         }
         break;
@@ -938,6 +968,12 @@ static int host_thread(uint32_t guest, pthread_t *out, int forget)
     return r != NULL;
 }
 
+static int has_ended(void *opaque)
+{
+    struct thread_record *r = opaque;
+    return __atomic_load_n(&r->finished, __ATOMIC_SEQ_CST) || pthread_kill(r->host, 0) == ESRCH;
+}
+
 BRIDGE(b_join)
 {
     uint32_t guest = A(c, 0);
@@ -960,6 +996,7 @@ BRIDGE(b_join)
     }
     void *value = NULL;
     int point = bridge_cancel_point_begin();
+    if (pthread_main_np()) s32_main_until(record, 10, has_ended, record);
     int r = pthread_join(host, &value);
     bridge_cancel_point_end(point);
     pthread_mutex_lock(&threads_lock);
@@ -1474,6 +1511,7 @@ BRIDGE(b_cond_signal_thread_np)
         return;
     }
     pthread_cond_t *cond = guest_cond(A(c, 0));
+    if (cond) s32_main_cond_signal(cond);
     R32(c, cond ? (uint32_t)pthread_cond_signal_thread_np(cond, host) : EINVAL);
 }
 

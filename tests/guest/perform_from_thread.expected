@@ -1,0 +1,10 @@
+addPlayer: on the main thread 0
+player
+setupLevel on the main thread 0
+ready 1
+setToolTip: on the main thread 0
+tip
+setupEverything on the main thread 0
+ready 1
+setScore: 7 on the main thread 0
+by a thread

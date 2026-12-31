@@ -10,6 +10,7 @@
 #include "../log.h"
 #include "../record.h"
 #include "thread_alert.h"
+#include "ui_threads.h"
 
 #import <AppKit/AppKit.h>
 
@@ -65,6 +66,12 @@ enum {
     SP_WRITES,
     SP_KEPT,
     SP_APPLICATION,
+    SP_LOCK,
+    SP_UNLOCK,
+    SP_SLEEP,
+    SP_CONDITION,
+    SP_SIGNAL,
+    SP_OPERATIONS,
 };
 
 struct parg {
@@ -109,7 +116,8 @@ struct plan {
     char ret_float;
     int ret_shared;
     int ret_cf;
-    int changes_windows, changes_menus, changes_object;
+    int changes_object;
+    int ui; /* see ui_threads.h */
     void (*fresh)(id);
     id (*adopt)(id);
     IMP original;
@@ -548,6 +556,18 @@ static const struct special specials[] = {
     {"supportedWindowDepths", SP_REPLACE, 0, -1, "s32_guestWindowDepths"},
     {"matrix", SP_REPLACE, 0, -1, "s32_guestMatrix"},
     {"components", SP_REPLACE, 0, -1, "s32_guestComponents"},
+    {"lock", SP_LOCK, 0, -1, "tryLock"},
+    {"lockWhenCondition:", SP_LOCK, 0, -1, "tryLockWhenCondition:"},
+    {"unlock", SP_UNLOCK, 0, -1, NULL},
+    {"unlockWithCondition:", SP_UNLOCK, 0, -1, NULL},
+    {"sleepUntilDate:", SP_SLEEP, 0, -1, NULL},
+    {"sleepForTimeInterval:", SP_SLEEP, 0, -1, NULL},
+    {"wait", SP_CONDITION, 0, -1, NULL},
+    {"waitUntilDate:", SP_CONDITION, 0, -1, NULL},
+    {"signal", SP_SIGNAL, 0, -1, NULL},
+    {"broadcast", SP_SIGNAL, 0, -1, NULL},
+    {"waitUntilAllOperationsAreFinished", SP_OPERATIONS, 0, -1, NULL},
+    {"waitUntilFinished", SP_OPERATIONS, 0, -1, NULL},
     {"encodeValuesOfObjCTypes:", SP_CODE_VALUES, 0, -1, NULL},
     {"decodeValuesOfObjCTypes:", SP_CODE_VALUES, 1, -1, NULL},
 };
@@ -1047,25 +1067,6 @@ static void own_type(const char *const *parts, int n, int index, const char *hty
     *gtype = dup_type(parts[index]);
 }
 
-static int changes_windows(SEL sel)
-{
-    static const char *const names[] = {"close", "center", "zoom:", "performClose:", "performMiniaturize:", "performZoom:", "miniaturize:",
-                                        "deminiaturize:", "toggleFullScreen:", "addChildWindow:ordered:", "removeChildWindow:",
-                                        "cascadeTopLeftFromPoint:"};
-    const char *name = sel_getName(sel);
-    int changes = !strncmp(name, "init", 4) || !strncmp(name, "set", 3) || !strncmp(name, "makeKey", 7) || !strncmp(name, "makeMain", 8) ||
-                  (!strncmp(name, "order", 5) && strncmp(name, "ordered", 7));
-    for (size_t k = 0; !changes && k < sizeof(names) / sizeof(names[0]); ++k) changes = !strcmp(name, names[k]);
-    return changes;
-}
-
-static int changes_menus(SEL sel)
-{
-    const char *name = sel_getName(sel);
-    return !strncmp(name, "addItem", 7) || !strncmp(name, "insertItem", 10) || !strncmp(name, "removeItem", 10) || !strcmp(name, "removeAllItems") ||
-           !strcmp(name, "setItemArray:") || !strcmp(name, "setSubmenu:") || !strcmp(name, "setSubmenu:forItem:") || !strcmp(name, "setMainMenu:");
-}
-
 static int descends_from(Class cls, Class ancestor)
 {
     while (cls && cls != ancestor) cls = class_getSuperclass(cls);
@@ -1167,9 +1168,8 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
     p->adopt = p->ret.htype[0] == '@' ? objc_memory_for(cls, name) : NULL;
     p->simple = simple && !p->fresh && !p->adopt;
     p->guest_bytes = offset;
-    p->changes_windows = changes_windows(sel);
-    p->changes_menus = changes_menus(sel);
     p->changes_object = objc_has_variables(cls) && (p->ret_kind == R_VOID || !strncmp(name, "init", 4) || !strncmp(name, "make", 4));
+    p->ui = s32_ui_rule(cls, sel);
     uint64_t v;
     if (umap_get(&special_by_sel, (uintptr_t)(void *)sel, &v)) {
         const struct special *s = &specials[v - 1];
@@ -2310,32 +2310,47 @@ static int is_window(id target)
     return !object_isClass(target) && [target isKindOfClass:window_class];
 }
 
-/* AppKit takes changes of the items in the menu bar's menus from the main thread only. */
-static int is_in_menu_bar(id target)
-{
-    if (object_isClass(target)) return 0;
-    if (target == NSApp) return 1;
-    NSMenu *bar = [NSApp mainMenu], *menu = nil;
-    if ([target isKindOfClass:[NSMenu class]]) menu = target;
-    else if ([target isKindOfClass:[NSMenuItem class]]) menu = [(NSMenuItem *)target menu];
-    for (int depth = 0; menu && depth < 32; ++depth, menu = [menu supermenu])
-        if (menu == bar) return 1;
-    return 0;
-}
-
-static int belongs_on_main(const struct plan *p, id target)
-{
-    if (pthread_main_np()) return 0;
-    return (p->changes_windows && is_window(target)) || (p->changes_menus && is_in_menu_bar(target));
-}
-
 /* The main thread may itself be waiting for this one, so a call without a result stays with it after a while, and sooner
    each time that happens. */
 static _Atomic int left_to_main, patience = 1000;
+static __thread int left_here;
+
+/* A main thread that is only busy does not take more than a quarter of this one's time with calls that need no answer. */
+static __thread int64_t credit = NSEC_PER_SEC;
+static __thread uint64_t counted;
+
+static uint64_t may_wait(void)
+{
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (counted) credit += (int64_t)(now - counted) / 4;
+    if (credit > (int64_t)NSEC_PER_SEC) credit = NSEC_PER_SEC;
+    counted = now;
+    return credit > (int64_t)NSEC_PER_MSEC ? (uint64_t)credit : NSEC_PER_MSEC;
+}
+
+static void has_waited(void)
+{
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    credit -= (int64_t)(now - counted);
+    if (credit < 0) credit = 0;
+    counted = now;
+}
+
+/* An answer is worth a second, and half as long after each one that did not come. */
+static int asks_main(void (^question)(void))
+{
+    static __thread uint64_t limit = NSEC_PER_SEC;
+    int answered = s32_main_try(question, limit);
+    if (answered) limit = NSEC_PER_SEC;
+    else if (limit > NSEC_PER_MSEC) limit /= 2;
+    return answered;
+}
 
 /* setLevel: with the level that the window has, and the like: some games do that for every picture */
 static int is_set_already(const struct plan *p, id target, SEL sel, uint32_t args)
 {
+    Class kind = [target isKindOfClass:[NSMenuItem class]] ? [NSMenuItem class] : [NSWindow class];
+    if (![target isKindOfClass:kind]) return 0;
     const char *name = sel_getName(sel);
     size_t length = strlen(name);
     char getter[64];
@@ -2344,7 +2359,7 @@ static int is_set_already(const struct plan *p, id target, SEL sel, uint32_t arg
     if (a->kind != K_VALUE || !a->hleaf || !strchr("cCBsSiIlLqQ", a->hleaf)) return 0;
     for (int is = 0; is < 2; ++is) {
         snprintf(getter, sizeof(getter), "%s%c%.*s", is ? "is" : "", is ? name[3] : tolower(name[3]), (int)length - 5, name + 4);
-        Method m = class_getInstanceMethod([NSWindow class], sel_registerName(getter));
+        Method m = class_getInstanceMethod(kind, sel_registerName(getter));
         if (!m || method_getNumberOfArguments(m) != 2) continue;
         char type[8] = "";
         method_getReturnType(m, type, sizeof(type));
@@ -2362,6 +2377,7 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
                          uint32_t hidden, int stret)
 {
     int orders = p->special == SP_PLACE_ORDER, content = sel == @selector(setContentView:);
+    if (p->special == SP_REDRAW || p->special == SP_DISPLAY) s32_redraw_wanted(target);
     if ((!orders && p->special != SP_PLACE && !content) || !s32_display_mode_switched() || !pthread_main_np() || !is_window(target)) {
         call_host(c, p, target, start, sel, args, hidden, stret, nil);
         if (orders) s32_display_check_cover();
@@ -2376,13 +2392,88 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
     if (orders) s32_display_check_cover();
 }
 
+/* The objects it answers with are to outlast the main thread's autorelease pool. */
+static void call_there(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
+                       uint32_t hidden, int stret, NSMutableArray *answers)
+{
+    const uint32_t ret = c->ret;
+    call_in_mode(c, p, target, start, sel, args, hidden, stret);
+    if (c->ret != ret) return;
+    id answer = *otype_skip_qualifiers(p->ret.htype) == '@' && c->eax ? objc_from_guest(c->eax) : nil;
+    if (answer) [answers addObject:answer];
+    for (int i = 0; i < p->nargs; ++i) {
+        const struct parg *a = &p->args[i];
+        uint32_t g = a->kind == K_POINTER_CONVERT && !a->readonly && *otype_skip_qualifiers(a->hpointee) == '@' ? gr32(args + a->goff) : 0;
+        answer = g && !handle_is(g) && gr32(g) ? objc_from_guest(gr32(g)) : nil;
+        if (answer) [answers addObject:answer];
+    }
+}
+
+/* Nothing may keep an object that is in its dealloc, or name it later. */
+static int is_going(id object)
+{
+    return object && !object_isClass(object) && class_respondsToSelector(object_getClass(object), @selector(allowsWeakReference)) &&
+           ![object allowsWeakReference];
+}
+
+static id object_argument(const struct plan *p, int i, uint32_t args)
+{
+    return *otype_skip_qualifiers(p->args[i].htype) == '@' ? objc_from_guest(gr32(args + p->args[i].goff)) : nil;
+}
+
+static NSArray *items_one_by_one(NSMenu *menu)
+{
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSInteger k = 0; k < [menu numberOfItems]; ++k) [items addObject:[menu itemAtIndex:k]];
+    return items;
+}
+
+/* The main thread is busy with something else, or waits for this one. A menu's answer does not depend on it. */
+static void call_without_main(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
+                              uint32_t hidden, int stret)
+{
+    if ([target isKindOfClass:[NSMenu class]] && !is_going(target)) {
+        const int adds = sel == @selector(addItemWithTitle:action:keyEquivalent:);
+        if (sel == @selector(itemArray)) {
+            R32(c, objc_to_guest(items_one_by_one(target)));
+            return;
+        }
+        NSString *title = p->nargs >= 3 ? objc_from_guest(gr32(args)) : nil, *key = title ? objc_from_guest(gr32(args + 8)) : nil;
+        if (key && (adds || sel == @selector(insertItemWithTitle:action:keyEquivalent:atIndex:))) {
+            NSInteger at = adds ? -1 : (NSInteger)(int32_t)gr32(args + 12);
+            NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle:title action:sel_host(gr32(args + 4)) keyEquivalent:key] autorelease];
+            ++left_to_main;
+            left_here = 1;
+            s32_main_later(^{
+                @try {
+                    if (at < 0) [(NSMenu *)target addItem:item];
+                    else [(NSMenu *)target insertItem:item atIndex:at];
+                } @catch (id exception) {
+                    s32_warn("menu item \"%s\": %s", [[item title] UTF8String], [[exception description] UTF8String]);
+                }
+                --left_to_main;
+            });
+            R32(c, objc_to_guest(item));
+            return;
+        }
+    }
+    call_host(c, p, target, start, sel, args, hidden, stret, nil);
+}
+
 static void call_on_main(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
                          uint32_t hidden, int stret)
 {
-    int waits = p->ret_kind != R_VOID;
-    for (int i = 0; i < p->nargs; ++i) waits |= p->args[i].kind == K_BLOCK || p->args[i].kind == K_POINTER_CONVERT;
-    if (waits) {
-        s32_main_now(^{ call_in_mode(c, p, target, start, sel, args, hidden, stret); });
+    int waits = p->ret_kind != R_VOID || (p->ui & UI_STAYS), going = is_going(target);
+    for (int i = 0; i < p->nargs; ++i) {
+        waits |= p->args[i].kind == K_BLOCK || p->args[i].kind == K_POINTER_CONVERT || p->args[i].kind == K_POINTER;
+        going |= is_going(object_argument(p, i, args));
+    }
+    if (waits || going) {
+        NSMutableArray *answers = [[[NSMutableArray alloc] init] autorelease];
+        void *it = target;
+        void (^call)(void) = ^{ call_there(c, p, it, start, sel, args, hidden, stret, answers); };
+        if ((p->ui & UI_ONLY_THERE) && !going) s32_main_now(call);
+        else if (!asks_main(call)) call_without_main(c, p, target, start, sel, args, hidden, stret);
         return;
     }
     if (!left_to_main && is_set_already(p, target, sel, args)) return;
@@ -2392,19 +2483,22 @@ static void call_on_main(struct gcall *c, const struct plan *p, id target, Class
     ((struct gcall *)[state mutableBytes])->sp = frame;
     NSMutableArray *held = [NSMutableArray array];
     for (int i = 0; i < p->nargs; ++i) {
-        id value = *otype_skip_qualifiers(p->args[i].htype) == '@' ? objc_from_guest(gr32(args + p->args[i].goff)) : nil;
+        id value = object_argument(p, i, args);
         if (value) [held addObject:value];
     }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
     int busy = left_to_main++;
-    s32_main_later(^{
+    s32_main_later_done(^{
         call_in_mode([state mutableBytes], p, target, start, sel, frame + before, hidden, stret);
         [held self];
         gfree(frame);
         --left_to_main;
-        dispatch_semaphore_signal(done);
-    });
-    if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (busy ? 1 : patience) * NSEC_PER_MSEC))) {
+    }, done);
+    uint64_t limit = (uint64_t)(busy ? 1 : patience) * NSEC_PER_MSEC, most = may_wait();
+    int did = s32_main_did(done, limit < most ? limit : most);
+    has_waited();
+    if (!did) {
+        left_here = 1;
         if (!busy && patience > 1) patience /= 2;
     } else {
         const struct gcall *after = [state bytes];
@@ -2417,6 +2511,67 @@ static void call_on_main(struct gcall *c, const struct plan *p, id target, Class
     }
     dispatch_release(done);
     [state release];
+}
+
+/* The main thread could draw between beginEditing and endEditing, so for a text in use both are left out and each change stands
+   alone. A text that this thread began with before stays with it until the end, as it holds the text's lock. */
+static __thread struct {
+    id storage;
+    int depth, left_out;
+} edited[8];
+
+static int edited_at(id storage)
+{
+    int k = 0;
+    while (k < 8 && edited[k].storage != storage) ++k;
+    return k;
+}
+
+static int leaves_editing_out(const struct plan *p, id storage)
+{
+    int k = edited_at(storage);
+    if (k == 8) {
+        if (p->special_arg < 0 || (k = edited_at(nil)) == 8) return 0;
+        edited[k].left_out = s32_ui_in_use(p->ui, storage);
+        edited[k].storage = storage;
+    }
+    if (!(edited[k].depth += p->special_arg)) edited[k].storage = nil;
+    return edited[k].left_out;
+}
+
+static int is_edited_here(id target)
+{
+    id storage = [target isKindOfClass:[NSTextView class]] ? [target textStorage] : target;
+    int k = [storage isKindOfClass:[NSTextStorage class]] ? edited_at(storage) : 8;
+    return k < 8 && !edited[k].left_out;
+}
+
+static int loads_window(struct gcall *c, id target)
+{
+    id raised = nil;
+    @try {
+        s32_ui_load_window(target);
+    } @catch (id exception) {
+        raised = [[exception retain] autorelease];
+    }
+    if (raised) objc_throw_to_guest(c, raised);
+    return !raised;
+}
+
+/* Whether the main thread has made the call. One that only asks waits for the changes that this thread left there. */
+static int called_on_main(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
+                          uint32_t hidden, int stret)
+{
+    if (!p->ui || pthread_main_np()) return 0;
+    if (!left_to_main) left_here = 0;
+    if (p->ui & UI_CHANGES) {
+        if ((p->ui & UI_LOADS) && !loads_window(c, target)) return 1;
+        if ((!left_here && !s32_ui_in_use(p->ui, target)) || is_edited_here(target)) return 0;
+        call_on_main(c, p, target, start, sel, args, hidden, stret);
+        return 1;
+    }
+    if (left_here) asks_main(^{});
+    return 0;
 }
 
 static void surface_redraw(id target, const NSRect *rect)
@@ -2538,6 +2693,33 @@ static void finite_geometry(id target, uint32_t args, int count)
     }
 }
 
+struct wanted_lock {
+    id lock;
+    SEL try;
+    NSInteger condition;
+};
+
+static int lock_taken(void *context)
+{
+    const struct wanted_lock *w = context;
+    return ((BOOL (*)(id, SEL, NSInteger))objc_msgSend)(w->lock, w->try, w->condition);
+}
+
+static void lock_condition(void *condition) { [(NSCondition *)condition lock]; }
+static void unlock_condition(void *condition) { [(NSCondition *)condition unlock]; }
+static int wait_for_condition(void *condition, uint64_t limit)
+{
+    @autoreleasepool {
+        return [(NSCondition *)condition waitUntilDate:[NSDate dateWithTimeIntervalSinceNow:(double)limit / NSEC_PER_SEC]];
+    }
+}
+
+static int is_plain_lock(id target)
+{
+    return [target isKindOfClass:[NSLock class]] || [target isKindOfClass:[NSRecursiveLock class]] ||
+           [target isKindOfClass:[NSConditionLock class]];
+}
+
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
 {
@@ -2656,7 +2838,9 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         return 1;
     }
     case SP_TEXT_EDITING:
-        if ([target isKindOfClass:[NSTextStorage class]]) note_text_editing(target, p->special_arg);
+        if (![target isKindOfClass:[NSTextStorage class]]) return 0;
+        if (!pthread_main_np() && leaves_editing_out(p, target)) return 1;
+        note_text_editing(target, p->special_arg);
         return 0;
     case SP_WEB_ADDRESS:
         if (p->special_arg < p->nargs && *otype_skip_qualifiers(p->args[p->special_arg].htype) == '@')
@@ -2831,11 +3015,9 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             return perform_by_host(c, p, other, target, start, sel, args);
         for (int i = 0; i < other->nargs; ++i)
             if (other->args[i].gsize != 4) return perform_by_host(c, p, other, target, start, sel, args);
-        if (belongs_on_main(other, target)) {
-            call_on_main(c, other, target, Nil, inner, args + 4, hidden, 0);
-        } else {
+        uint32_t unused = 0; /* the program's method runs on the thread that asks for it, as with a plain message */
+        if (guest_method_for(target, inner, &unused) || !called_on_main(c, other, target, Nil, inner, args + 4, hidden, 0))
             call_in_mode(c, other, target, Nil, inner, args + 4, hidden, 0);
-        }
         return 1;
     }
     case SP_CODE_VALUES: {
@@ -2862,6 +3044,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         if (sel == @selector(setNeedsDisplayInRect:) || sel == @selector(setNeedsDisplay:)) return 0;
         /* fall through */
     case SP_DISPLAY:
+        if (p->ui && !pthread_main_np() && (left_here || s32_ui_in_use(p->ui, target))) return 0;
         s32_redraw_wanted(target);
         if (!pthread_main_np()) return 0;
         {
@@ -2895,6 +3078,47 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         else if ([target isKindOfClass:[NSView class]] && (sel != @selector(setHidden:) || (uint8_t)gr32(args)))
             s32_window_surface_uncover(target, NULL);
         return 0;
+    case SP_LOCK: {
+        if (start || stret || !pthread_main_np() || !(sel == @selector(lock) ? is_plain_lock(target) : [target isKindOfClass:[NSConditionLock class]]))
+            return 0;
+        struct wanted_lock wanted = {target, p->replacement, p->nargs ? (NSInteger)(int32_t)gr32(args) : 0};
+        if (lock_taken(&wanted)) return 1;
+        if (s32_main_locks_plainly()) return 0;
+        s32_main_until(target, 1, lock_taken, &wanted);
+        return 1;
+    }
+    case SP_UNLOCK:
+        call_host(c, p, target, start, sel, args, hidden, stret, nil);
+        if (__atomic_load_n(&s32_main_wants, __ATOMIC_SEQ_CST) == target) s32_main_unlocked();
+        return 1;
+    case SP_SLEEP:
+        if (target == (id)[NSThread class]) s32_main_works();
+        return 0;
+    case SP_CONDITION: {
+        if (start || stret || !pthread_main_np() || ![target isKindOfClass:[NSCondition class]]) return 0;
+        uint64_t limit = UINT64_MAX;
+        if (p->nargs) {
+            double left = [(NSDate *)object_argument(p, 0, args) timeIntervalSinceNow];
+            limit = left <= 0 ? 0 : left < 1e9 ? (uint64_t)(left * NSEC_PER_SEC) : UINT64_MAX;
+        }
+        const struct s32_condition condition = {target, lock_condition, unlock_condition, wait_for_condition};
+        R32(c, (uint32_t)s32_main_condition(&condition, limit));
+        return 1;
+    }
+    case SP_SIGNAL:
+        if ([target isKindOfClass:[NSCondition class]]) s32_main_cond_signal(target);
+        return 0;
+    case SP_OPERATIONS: {
+        if (start || !pthread_main_np()) return 0;
+        const int all = [target isKindOfClass:[NSOperationQueue class]];
+        if (all ? ![(NSOperationQueue *)target operationCount] : ![target isKindOfClass:[NSOperation class]] || [(NSOperation *)target isFinished]) return 0;
+        if (s32_main_locks_plainly()) return 0;
+        s32_main_while(^{
+            if (all) [(NSOperationQueue *)target waitUntilAllOperationsAreFinished];
+            else [(NSOperation *)target waitUntilFinished];
+        });
+        return 0;
+    }
     case SP_FOCUS:
         if (s32_drawing_focus(target, sel)) {
             c->eax = 1;
@@ -3048,10 +3272,7 @@ static void forward(struct gcall *c, int stret, int super)
     }
     uint32_t args = c->sp + 4 + 4 * (base + 2);
     if (p->special && handle_special(c, p, target, start, sel, self, args, hidden, stret)) return;
-    if (belongs_on_main(p, target)) {
-        call_on_main(c, p, target, start, sel, args, hidden, stret);
-        return;
-    }
+    if (called_on_main(c, p, target, start, sel, args, hidden, stret)) return;
     call_host(c, p, target, start, sel, args, hidden, stret, nil);
     if (goes) goes->gone = 1;
     else if (p->changes_object) twin_refresh(self);
@@ -3162,10 +3383,7 @@ static void call_original(struct gcall *c, int stret)
     int kind = p->special;
     if ((variadic(p) || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP || kind == SP_REPLACE) &&
         handle_special(c, p, target, Nil, o->sel, self, args, hidden, stret)) return;
-    if (belongs_on_main(p, target)) {
-        call_on_main(c, p, target, Nil, o->sel, args, hidden, stret);
-        return;
-    }
+    if (called_on_main(c, p, target, Nil, o->sel, args, hidden, stret)) return;
     call_host(c, p, target, Nil, o->sel, args, hidden, stret, nil);
 }
 
