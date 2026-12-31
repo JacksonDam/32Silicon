@@ -480,6 +480,20 @@ static int before_command(const char *word)
     return word[strcspn(word, "=/")] == '=';
 }
 
+/* The rest of an hdiutil command says itself whether the Finder is to show the disk */
+static int shows_disk(const char *at)
+{
+    char word[PATH_MAX];
+    int known;
+    while (*at && !strchr("\n;&|()", *at)) {
+        const char *begin = at;
+        at = shell_word(at, word, &known);
+        if (!strncmp(word, "-autoopen", 9) || !strcmp(word, "-nobrowse")) return 1;
+        if (at == begin) ++at;
+    }
+    return 0;
+}
+
 /* A shell can't start an i386 program that was not there when the app was prepared, such as one that another has just unpacked.
    The command with the runtime before each of those, or NULL when it has none. The runtime gets the name as it stands there and
    looks for it itself, because only the shell knows which folder it is in by then: a cd may fail or never be reached.
@@ -532,7 +546,7 @@ char *s32_shell_command(const char *command)
             at += strcspn(at, "\n");
         } else {
             at = shell_word(begin, word, &known);
-            int attaches = images && (!strcmp(word, "attach") || !strcmp(word, "mount"));
+            int attaches = images && (!strcmp(word, "attach") || !strcmp(word, "mount")) && !shows_disk(at);
             images = here.starts && (!strcmp(word, "hdiutil") || !strcmp(word, "/usr/bin/hdiutil"));
             if (attaches) {
                 fwrite(begin, 1, (size_t)(at - begin), f);
