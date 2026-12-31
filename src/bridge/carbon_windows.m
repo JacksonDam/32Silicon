@@ -50,7 +50,7 @@ static uint32_t active_window;
 static uint32_t focus_window;
 static int app_suspended;
 static int host_syncing;
-static int screen_updates_disabled;
+static int updates_held(void);
 static int creating_custom;
 static int custom_part(struct cwindow *w, double h, double v);
 int carbon_window_region(struct cwindow *w, uint32_t code, struct qrgn *out);
@@ -1206,7 +1206,7 @@ static void end_update(struct cwindow *w)
         wm_rgn_free(was);
     }
     struct cport *port = handle_host(w->port);
-    if (port && !screen_updates_disabled) port_flush(port);
+    if (port && !updates_held()) port_flush(port);
 }
 
 static int wants_update(struct cwindow *w)
@@ -1349,7 +1349,7 @@ void carbon_present_dirty(void)
     for (struct cwindow *w = window_list; w; w = w->next) {
         if (w->disposed) continue;
         render_window(w);
-        if (w->dirty && !screen_updates_disabled) {
+        if (w->dirty && !updates_held()) {
             struct cport *port = handle_host(w->port);
             if (port) port_flush(port);
         }
@@ -3776,13 +3776,43 @@ void s32_window_port_flush(uint32_t port_ref)
     struct cwindow *w = port ? carbon_window(port->window) : NULL;
     if (!w) return;
     w->dirty = 1;
-    if (!screen_updates_disabled) port_flush(port);
+    if (!updates_held()) port_flush(port);
+}
+
+/* The window server turns updates on again when a program leaves them off for about a second (MacWindows.h, DisableScreenUpdates). */
+#define UPDATES_OFF_MOST 1.0
+static int updates_disabled, updates_watched;
+static double updates_disabled_at;
+
+static int updates_held(void)
+{
+    if (updates_disabled && CACurrentMediaTime() - updates_disabled_at >= UPDATES_OFF_MOST) {
+        s32_warn("carbon: the program left screen updates off for a second, so they are on again");
+        updates_disabled = 0;
+    }
+    return updates_disabled > 0;
+}
+
+static void watch_updates(double seconds)
+{
+    updates_watched = 1;
+    s32_main_turn_after(seconds, ^{
+        updates_watched = 0;
+        if (!updates_disabled) return;
+        if (updates_held()) watch_updates(updates_disabled_at + UPDATES_OFF_MOST - CACurrentMediaTime());
+        else carbon_present_dirty();
+    });
 }
 
 void carbon_screen_updates(int disable)
 {
-    if (disable) ++screen_updates_disabled;
-    else if (screen_updates_disabled > 0 && --screen_updates_disabled == 0) carbon_present_dirty();
+    if (!disable) {
+        if (updates_disabled > 0 && --updates_disabled == 0) carbon_present_dirty();
+        return;
+    }
+    if (updates_disabled++) return;
+    updates_disabled_at = CACurrentMediaTime();
+    if (!updates_watched) watch_updates(UPDATES_OFF_MOST);
 }
 
 CGContextRef s32_window_port_context(uint32_t port_ref)
@@ -3803,7 +3833,7 @@ BRIDGE(b_QDFlushPortBuffer)
     struct cwindow *w = port ? carbon_window(port->window) : NULL;
     if (!w) return;
     render_window(w);
-    if (!screen_updates_disabled) port_flush(port);
+    if (!updates_held()) port_flush(port);
 }
 
 static struct cview *nib_view(uint32_t ref);
@@ -7728,7 +7758,7 @@ BRIDGE(b_HIWindowFlush)
     }
     render_window(w);
     struct cport *port = port_for(w->port);
-    if (port && !screen_updates_disabled) port_flush(port);
+    if (port && !updates_held()) port_flush(port);
     R32(c, noErr);
 }
 
