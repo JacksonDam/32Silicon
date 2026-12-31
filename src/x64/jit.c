@@ -32,6 +32,7 @@ struct method { uint64_t code, selector, to, sum; }; /* sum: the three with xor,
 int x64_jit, x64_afp, x64_ordered, x64_solo;
 static uint32_t *soft_map; /* a bit for each word of the code */
 static int threads_direct; /* what pthread_getspecific gives, without the call */
+static int plan = 1; /* X64_PLAN=0: every load is ordered */
 static int private = 1; /* X64_PRIVATE=0: ordered accesses to the stack as well */
 static uint32_t room = HALF; /* X64_JIT_ROOM: MB, for tests */
 static unsigned turns; /* how often the other half was taken */
@@ -855,6 +856,7 @@ static int emit(struct jit *j)
     find_live(j);
     if (x64_ordered) x64_private_read(j->start);
     for (unsigned k = 0; k < j->count; ++k) j->alone[k] = (uint8_t)(private && x64_ordered && x64_private(j->in[k].rip));
+    if (x64_ordered && plan) x64_plan_order(j);
     for (unsigned k = 0; k < j->count; ++k) {
         unsigned op = j->in[k].op;
         if (backward(j, k) == 2) loop = 1; /* looks at the start instead */
@@ -1867,6 +1869,7 @@ void x64_jit_init(void)
     host_mark = x64_afp ? 1 : 19; /* AH, or a bit that only numbers of 16 bits mind */
     all_flags = getenv("X64_ALL_FLAGS") ? atoi(getenv("X64_ALL_FLAGS")) : 0;
     if (off("X64_PRIVATE")) private = 0;
+    if (off("X64_PLAN")) plan = 0;
     if (getenv("X64_JIT_ROOM")) room = (uint32_t)atoi(getenv("X64_JIT_ROOM")) * PIECE;
     const char *name = getenv("X64_JIT_DUMP");
     if (name && *name) dump = fopen(name, "w");

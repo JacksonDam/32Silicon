@@ -179,6 +179,9 @@ void x64_jit_ready(struct x64_cpu *c); /* flags and rounding as translated code 
 int x64_jit_target_host(uint64_t function); /* 0: still by the dispatcher */
 void x64_jit_forget_returns(uint64_t *from, uint64_t *to);
 
+void x64_plan_order(struct jit *j); /* jit_order.c */
+int x64_constant(uint64_t address); /* load.c: nobody writes there */
+
 /* jit_private.c, with the lock as well */
 void x64_private_entry(uint64_t rip);
 void x64_private_read(uint64_t rip);

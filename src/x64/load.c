@@ -280,6 +280,22 @@ static void protect(const struct x64_image *image)
     }
 }
 
+/* what is only read once the image is bound */
+int x64_constant(uint64_t address)
+{
+    const struct x64_image *image = x64_image_at(address);
+    for (unsigned k = 0; image && k < image->nsegments; ++k) {
+        const struct segment_command_64 *s = image->segment[k];
+        uint64_t at = address - (uint64_t)image->slide;
+        if (is_guard(s) || at - s->vmaddr >= s->vmsize) continue;
+        if (!(s->initprot & VM_PROT_WRITE) || s->flags & SG_READ_ONLY) return 1;
+        const struct section_64 *t = (const void *)(s + 1);
+        for (uint32_t n = 0; n < s->nsects; ++n)
+            if (at - t[n].addr < t[n].size) return (t[n].flags & SECTION_TYPE) == S_NON_LAZY_SYMBOL_POINTERS || (t[n].flags & SECTION_TYPE) == S_LAZY_SYMBOL_POINTERS;
+    }
+    return 0;
+}
+
 static void announce_code(const struct x64_image *image, int add)
 {
     for (unsigned k = 0; k < image->nsegments; ++k) {
