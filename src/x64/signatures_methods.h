@@ -44,7 +44,7 @@
 {"initWithCapabilities:queue:interruptRateHz:error:commandHandler:doorbellHandler:interestHandler:", "*****Q*@?<v@?*{#16,1,I0,I4,Q8}>@?<v@?**I>F(v*II*)"},
 {"initWithChannelLayout:orientation:", "****{#16,16,W16.0}"},
 {"initWithChannelLayout:orientation:identifier:", "****{#16,16,W16.0}*"},
-{"initWithColorsAndLocations:", "****~z"},
+{"initWithColorsAndLocations:", "****~c"},
 {"initWithData:boundingBox:voxelExtent:", "****{#32,16,W16.0,W16.16}f"},
 {"initWithData:topLeftOrigin:name:dimensions:rowStride:channelCount:channelEncoding:isCube:", "****c*W8qQqc"},
 {"initWithFormat:", "****~a2"},

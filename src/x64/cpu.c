@@ -14,11 +14,9 @@ enum { BLOCK_INSNS = 64, TABLE_BITS = 16, PAGE = 0x4000, PAGES = 1 << 14 };
 __attribute__((returns_twice)) int x64_place_save(uint64_t place[21]);
 __attribute__((noreturn)) void x64_place_jump(uint64_t place[21]);
 
-/* Where the program's code is, in order and without overlaps. Lists are replaced, never changed, so that readers need
-   no lock. */
-struct range { uint64_t start, end; int kind; };
-struct ranges { size_t count; struct range at[]; };
-static struct ranges *_Atomic code;
+/* Where the program's code is: one of X64_* for every 4 KB, in parts of 1 GB. */
+enum { PART_BITS = 18, PARTS = 1 << 17 };
+static uint8_t *_Atomic parts[PARTS];
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* for changes of code, table, engines and dropped */
 static struct xblock *_Atomic table[1 << TABLE_BITS], *near_page[1 << 12];
@@ -40,15 +38,9 @@ static inline unsigned slot(uint64_t rip, unsigned bits)
 
 static int kind_of(uint64_t address)
 {
-    const struct ranges *r = code;
-    size_t low = 0, high = r ? r->count : 0;
-    while (low < high) {
-        size_t k = (low + high) / 2;
-        if (address < r->at[k].start) high = k;
-        else if (address >= r->at[k].end) low = k + 1;
-        else return r->at[k].kind;
-    }
-    return X64_NO_CODE;
+    uint64_t page = address >> 12;
+    const uint8_t *part = page >> PART_BITS < PARTS ? atomic_load_explicit(&parts[page >> PART_BITS], memory_order_acquire) : NULL;
+    return part ? part[page & ((1 << PART_BITS) - 1)] : X64_NO_CODE;
 }
 
 int x64_is_code(uint64_t address) { return kind_of(address) != X64_NO_CODE; }
@@ -175,27 +167,27 @@ static struct page *page_of(uint64_t address)
     return NULL;
 }
 
-static void put_range(struct ranges *r, uint64_t start, uint64_t end, int kind)
+/* the next page from here on that is code; end: none */
+static uint64_t next_code(uint64_t at, uint64_t end)
 {
-    struct range *last = r->count ? &r->at[r->count - 1] : NULL;
-    if (start >= end || kind == X64_NO_CODE) return;
-    if (last && last->end == start && last->kind == kind) last->end = end;
-    else r->at[r->count++] = (struct range){start, end, kind};
+    while (at < end && !kind_of(at)) at = at >> 30 < PARTS && !parts[at >> 30] ? ((at >> 30) + 1) << 30 : at + 4096;
+    return at < end ? at : end;
 }
 
 void x64_code(uint64_t start, uint64_t size, int kind)
 {
-    uint64_t end = start + size;
-    if (!size) return;
+    uint64_t end = (start + size + 4095) & ~4095ull;
+    start &= ~4095ull;
+    if (!size || end >> 30 >= PARTS || (kind == X64_NO_CODE && next_code(start, end) == end)) return;
     sigset_t mask = take();
-    const struct ranges *old = code;
-    size_t count = old ? old->count : 0;
-    struct ranges *new = malloc(sizeof(*new) + (count + 2) * sizeof(struct range));
-    new->count = 0;
-    for (size_t k = 0; k < count; ++k) put_range(new, old->at[k].start, old->at[k].end < start ? old->at[k].end : start, old->at[k].kind);
-    put_range(new, start, end, kind);
-    for (size_t k = 0; k < count; ++k) put_range(new, old->at[k].start > end ? old->at[k].start : end, old->at[k].end, old->at[k].kind);
-    code = new; /* the old list stays: another thread may be reading it */
+    for (uint64_t at = start; at < end; at += 4096) {
+        uint8_t *part = parts[at >> 30];
+        if (!part) {
+            if (!(part = calloc(1 << PART_BITS, 1))) abort();
+            atomic_store_explicit(&parts[at >> 30], part, memory_order_release);
+        }
+        part[at >> 12 & ((1 << PART_BITS) - 1)] = (uint8_t)kind;
+    }
     drop(start, end);
     for (unsigned k = 0; k < PAGES; ++k) if (pages[k].at + PAGE > start && pages[k].at < end) pages[k].closed = pages[k].opened = 0;
     if (x64_jit) x64_jit_forget_targets();
@@ -209,6 +201,8 @@ void x64_code_changed(uint64_t start, uint64_t size)
     give(mask);
 }
 
+static _Atomic int any_closed;
+
 /* 0: nothing there is to be translated */
 static int close_pages(uint64_t start, uint64_t end)
 {
@@ -219,6 +213,7 @@ static int close_pages(uint64_t start, uint64_t end)
         if (p->opened > 200) return 0;
         p->at = at;
         p->closed = 1;
+        any_closed = 1;
         if (mprotect((void *)at, PAGE, PROT_READ)) return p->closed = 0;
     }
     return 1;
@@ -238,6 +233,15 @@ static int open_page(uint64_t address)
     }
     give(mask);
     return ours;
+}
+
+/* macOS itself opens nothing: a write of its kernel to a closed page is an error for the program */
+void x64_kernel_writes(uint64_t start, uint64_t size)
+{
+    uint64_t end = start + size;
+    if (!any_closed) return;
+    for (uint64_t at = next_code(start, end); at < end; at = next_code((at & ~(uint64_t)(PAGE - 1)) + PAGE, end))
+        if (x64_may_change(at)) open_page(at);
 }
 
 static int ends_block(const struct xinsn *i)
@@ -514,7 +518,7 @@ void x64_raise(struct x64_cpu *c, int kind)
     static const struct {
         uint8_t number, code;
     } signals[] = {{SIGFPE, FPE_INTDIV}, {SIGTRAP, TRAP_TRACE}, {SIGTRAP, TRAP_BRKPT}, {SIGILL, ILL_ILLOPC}, {SIGSEGV, SEGV_MAPERR},
-                   {SIGFPE, FPE_FLTINV}, {SIGFPE, FPE_FLTINV}, {SIGSYS, 0}};
+                   {SIGFPE, FPE_FLTINV}, {SIGFPE, FPE_FLTINV}};
     struct xengine *e = E(c);
     uint64_t rip = e->at->rip;
     c->rip = kind == X_EXC_BP ? e->at->next : rip;

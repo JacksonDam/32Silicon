@@ -38,9 +38,13 @@ _x64_invoke: /* function, struct x64_host *, stack, its size, a multiple of 16, 
     ldp x4, x5, [x19, #32]
     ldp x6, x7, [x19, #48]
     ldr x8, [x19, #64]
+    cbnz x20, 1f
     blr x16
-    mov x29, x29 /* the runtime looks for this and the call behind it */
-    bl take_result
+    b 2f
+1:  blr x16
+    mov x29, x29 /* the runtime looks for this: it does not use the autorelease pool then */
+    bl _objc_retainAutoreleasedReturnValue
+2:
     stp x0, x1, [x19]
     stp q0, q1, [x19, #HOST_Q]
     stp q2, q3, [x19, #HOST_Q + 32]
@@ -86,9 +90,13 @@ _x64_invoke_plain: /* struct x64_cpu *, function, whether the object is taken ov
     ldp x3, x2, [x19, #CPU_RCX]
     ldp x1, x0, [x19, #CPU_RSI]
     ldp x4, x5, [x19, #CPU_R8]
+    cbnz x20, 1f
     blr x16
-    mov x29, x29 /* the runtime looks for this and the call behind it */
-    bl take_result
+    b 2f
+1:  blr x16
+    mov x29, x29 /* the runtime looks for this: it does not use the autorelease pool then */
+    bl _objc_retainAutoreleasedReturnValue
+2:
     str x0, [x19]
     str x1, [x19, #CPU_RDX]
     stp q0, q1, [x19, #CPU_XMM]
@@ -102,12 +110,6 @@ _x64_invoke_plain: /* struct x64_cpu *, function, whether the object is taken ov
     .cfi_same_value w20
     ret
     .cfi_endproc
-
-.p2align 4
-take_result:
-    cbz x20, 1f
-    b _objc_retainAutoreleasedReturnValue
-1:  ret
 
 .p2align 4
 .globl _x64_entry_common

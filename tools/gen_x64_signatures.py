@@ -249,8 +249,8 @@ class Reader:
                     if c.Cursor_isVariadic(m) or '&' in how:
                         how += self.varies(m, 2)
                     selector = c.text(c.getCursorSpelling(m))
-                    if how.endswith('~'):
-                        how += KNOWN.get(selector, '')
+                    if '~' in how and selector in KNOWN:
+                        how = how[:how.index('~') + 1] + KNOWN[selector]
                     methods.setdefault(selector, how)
         c.disposeTranslationUnit(unit)
         return functions, methods, errors
@@ -262,7 +262,7 @@ for how, names in {
         'w1': 'open openat fcntl ioctl open_dprotected_np openat_dprotected_np curl_easy_setopt curl_easy_getinfo curl_multi_setopt curl_share_setopt '
               'semctl ulimit guarded_open_np openx_np shm_open sqlite3_vtab_config',
         'w2': 'sem_open', 'w3': 'sqlite3_config sqlite3_db_config sqlite3_test_control', 'w6': 'syscall makecontext',
-        'z': 'execl execlp', 'z1': 'execle', 'd': 'strfmon strfmon_l',
+        'z': 'execl execlp', 'z1': 'execle', 'c': 'initWithColorsAndLocations:', 'd': 'strfmon strfmon_l',
         'a1': 'NSRunAlertPanelRelativeToWindow NSRunCriticalAlertPanelRelativeToWindow NSRunInformationalAlertPanelRelativeToWindow',
         'p0': 'sqlite3_mprintf sqlite3_vmprintf printw setproctitle panic Tcl_Panic Tcl_PanicVA Tcl_ObjPrintf',
         'p1': 'syslog sqlite3_log sqlite3_str_appendf sqlite3_str_vappendf gzprintf gzvprintf wprintw vwprintw vw_printw Tcl_AppendPrintfToObj',

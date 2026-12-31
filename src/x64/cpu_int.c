@@ -999,7 +999,9 @@ static void two_byte(struct x64_cpu *c, const struct xinsn *i)
     if (i->op < 0x200) switch (op) {
     case 0x05:
     case 0x34:
-        x64_raise(c, X_EXC_SYSCALL);
+        x64_flags(c);
+        x64_system_call(c);
+        return;
     case 0x00: case 0x01: case 0x02: case 0x03:
         if (i->modrm == 0xf9 && op == 1) {
             v = ticks();

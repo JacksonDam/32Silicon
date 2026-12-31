@@ -4,6 +4,7 @@
 #include "x64.h"
 
 #include <mach-o/loader.h>
+#include <spawn.h>
 
 struct x64_image;
 
@@ -64,9 +65,17 @@ int x64_has_code(const char *path); /* for 64-bit Intel, in this file */
 int x64_is_system(const char *path);
 extern void (*x64_image_added)(struct x64_image *image);
 
+/* children.c */
+int x64_is_intel(const char *path); /* a program that has code for Intel only */
+int x64_start(int *pid, const char *program, const posix_spawn_file_actions_t *actions, const posix_spawnattr_t *attributes, short more, char *const *argv, char *const *envp,
+              const char *how);
+void x64_started(const char *program);
+extern const struct x64_replacement x64_child_functions[];
+
 /* bundles.m */
 void x64_bundles_start(void);
 void x64_bundle_of(const char *path);
+uint64_t x64_before_swift(void); /* the class NSProcessInfo that says macOS 10.14.3 */
 extern const struct x64_replacement x64_bundle_functions[];
 
 /* replaced.c */

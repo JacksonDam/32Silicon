@@ -4,11 +4,44 @@
 #include "call.h"
 #include "load.h"
 
+#include <dlfcn.h>
 #include <limits.h>
+#include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <string.h>
 
 /* Bundles with code for Intel: Foundation and CoreFoundation can only load what this Mac's processor runs. */
+
+@interface X64ProcessInfoBeforeSwift : NSProcessInfo
+@end
+@implementation X64ProcessInfoBeforeSwift
++ (NSProcessInfo *)processInfo
+{
+    static id one;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ one = [[self alloc] init]; });
+    return one;
+}
+- (NSOperatingSystemVersion)operatingSystemVersion { return (NSOperatingSystemVersion){10, 14, 3}; }
+- (BOOL)isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion)v
+{
+    return v.majorVersion < 10 || (v.majorVersion == 10 && (v.minorVersion < 14 || (v.minorVersion == 14 && v.patchVersion <= 3)));
+}
+@end
+
+uint64_t x64_before_swift(void) { return (uint64_t)[X64ProcessInfoBeforeSwift class]; }
+
+/* Without tagged pointers (main.c) Foundation makes some for method signatures all the same, and then the runtime does not
+   know their class. */
+static void repair_signatures(void)
+{
+    const uintptr_t *mask = dlsym(RTLD_DEFAULT, "objc_debug_taggedpointer_mask");
+    Class *plain = dlsym(RTLD_DEFAULT, "objc_debug_taggedpointer_classes"), *more = dlsym(RTLD_DEFAULT, "objc_debug_taggedpointer_ext_classes");
+    uintptr_t signature = (uintptr_t)[NSMethodSignature signatureWithObjCTypes:"v@:"];
+    if (!mask || *mask || !plain || !more || !(signature >> 63) || (signature & 7) != 7) return;
+    if (!plain[7]) plain[7] = objc_getClass("__NSUnrecognizedTaggedPointer");
+    if (!more[signature >> 55 & 0xff]) more[signature >> 55 & 0xff] = [NSMethodSignature class];
+}
 
 /* The bundles around the program's libraries, so that they are found by their identifiers. They are kept. */
 void x64_bundle_of(const char *path)
@@ -131,21 +164,50 @@ static Class principal(NSBundle *self, SEL _cmd)
     return found;
 }
 
-static IMP replace(SEL selector, IMP with)
+static IMP replace(Class class, SEL selector, IMP with)
 {
-    Method m = class_getInstanceMethod([NSBundle class], selector);
+    Method m = class_getInstanceMethod(class, selector);
     return m ? method_setImplementation(m, with) : NULL;
+}
+
+/* A task that starts an Intel program starts x64silicon with it. */
+static IMP before_launch, before_launch_error;
+
+static void prepare_task(NSTask *task)
+{
+    char here[PATH_MAX];
+    uint32_t size = sizeof(here);
+    NSString *program = [task launchPath];
+    if (!program || !x64_is_intel([program fileSystemRepresentation]) || _NSGetExecutablePath(here, &size)) return;
+    [task setArguments:[@[program] arrayByAddingObjectsFromArray:[task arguments] ?: @[]]];
+    [task setLaunchPath:@(here)];
+}
+
+static void launch(NSTask *self, SEL _cmd)
+{
+    prepare_task(self);
+    ((void (*)(id, SEL))before_launch)(self, _cmd);
+}
+
+static BOOL launch_error(NSTask *self, SEL _cmd, NSError **error)
+{
+    prepare_task(self);
+    return ((BOOL (*)(id, SEL, NSError **))before_launch_error)(self, _cmd, error);
 }
 
 void x64_bundles_start(void)
 {
-    before_load = replace(@selector(load), (IMP)just_load);
-    before_load_error = replace(@selector(loadAndReturnError:), (IMP)load_error);
-    before_preflight = replace(@selector(preflightAndReturnError:), (IMP)preflight);
-    before_unload = replace(@selector(unload), (IMP)unload);
-    before_loaded = replace(@selector(isLoaded), (IMP)is_loaded);
-    before_principal = replace(@selector(principalClass), (IMP)principal);
-    before_named = replace(@selector(classNamed:), (IMP)named);
+    repair_signatures();
+    Class task = NSClassFromString(@"NSConcreteTask");
+    before_launch = replace(task, @selector(launch), (IMP)launch);
+    before_launch_error = replace(task, @selector(launchAndReturnError:), (IMP)launch_error);
+    before_load = replace([NSBundle class], @selector(load), (IMP)just_load);
+    before_load_error = replace([NSBundle class], @selector(loadAndReturnError:), (IMP)load_error);
+    before_preflight = replace([NSBundle class], @selector(preflightAndReturnError:), (IMP)preflight);
+    before_unload = replace([NSBundle class], @selector(unload), (IMP)unload);
+    before_loaded = replace([NSBundle class], @selector(isLoaded), (IMP)is_loaded);
+    before_principal = replace([NSBundle class], @selector(principalClass), (IMP)principal);
+    before_named = replace([NSBundle class], @selector(classNamed:), (IMP)named);
 }
 
 /* The functions of CoreFoundation */

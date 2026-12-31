@@ -577,6 +577,8 @@ static unsigned missing;
 
 static uint64_t resolve_or_miss(struct x64_image *image, const char *name, int ordinal, int weak)
 {
+    /* Programs up to 2019 bring the libraries of Swift, and those stop from 10.14.4 on, where macOS has its own. */
+    if (!strcmp(name, "_OBJC_CLASS_$_NSProcessInfo") && !strcmp(strrchr(image->path, '/') + 1, "libswiftCore.dylib")) return x64_before_swift();
     uint64_t found = resolve(image, name, ordinal);
     if (found || weak) return found;
     if (!strcmp(name, "_dyld_stub_binder") || !strcmp(name, "dyld_stub_binder")) return x64_missing(name);
@@ -1257,6 +1259,7 @@ static void start(void)
     x64_replace(x64_functions);
     x64_replace(x64_objc_functions);
     x64_replace(x64_bundle_functions);
+    x64_replace(x64_child_functions);
     x64_bundles_start();
 }
 
@@ -1274,17 +1277,17 @@ int x64_check(const char *path)
     return missing != 0;
 }
 
-int x64_main(int argc, char **argv, char **envp)
+int x64_main(const char *path, int argc, char **argv, char **envp)
 {
     start();
-    if (!x64_load(argv[0], NULL, NULL)) {
+    if (!x64_load(path, NULL, NULL)) {
         s32_error("%s", x64_load_error);
         return 66;
     }
     *_NSGetArgc() = argc;
     *_NSGetArgv() = argv;
-    const char *slash = strrchr(argv[0], '/');
-    setprogname(slash ? slash + 1 : argv[0]);
+    const char *name = argc ? argv[0] : path, *slash = strrchr(name, '/');
+    setprogname(slash ? slash + 1 : name);
     atexit(run_terminators);
     x64_initialise(x64_program);
     struct x64_cpu *c = x64_this_thread();

@@ -79,6 +79,14 @@ def site_headers():
 ''')
 
 
+def exceptions(sysroot):
+    """macOS looks for catch_exception_raise among its libraries only, so the program needs its exc_server in Intel code."""
+    output = os.path.join(HEADERS, 'exc_server.c')
+    source = os.path.join(sysroot, 'usr', 'include', 'mach', 'exc.defs')
+    os.makedirs(HEADERS, exist_ok=True)
+    record.make(['xcrun', 'mig', '-arch', 'x86_64', '-user', os.devnull, '-header', os.devnull, '-server', output, '-sheader', os.path.join(HEADERS, 'exc_server.h'), source], output, [source])
+
+
 def helpers():
     """LLVM's helpers for the compiler, without those for types that macOS has not"""
     folder = os.path.join(LLVM, 'compiler-rt', 'lib', 'builtins')
@@ -114,7 +122,7 @@ def libraries():
                                                            'x86/unix64.S', 'x86/win64.S')],
          'flags': ['-I' + os.path.join(HEADERS, 'ffi'), '-I' + os.path.join(FFI, 'include'), '-I' + os.path.join(FFI, 'src', 'x86')], 'cxxflags': [], 'link': []},
         {'name': 'libx64system.dylib', 'install': '/usr/lib/libx64system.dylib', 'sources': sorted(glob.glob(os.path.join(ROOT, 'src', 'x64', 'intel', '*.c'))) + helpers(),
-         'flags': ['-fno-builtin', '-I' + os.path.join(LLVM, 'compiler-rt', 'lib', 'builtins')], 'cxxflags': [], 'link': [], 'missing': ['_closedir$NOCANCEL']},
+         'flags': ['-fno-builtin', '-I' + HEADERS, '-I' + os.path.join(LLVM, 'compiler-rt', 'lib', 'builtins')], 'cxxflags': [], 'link': [], 'missing': ['_closedir$NOCANCEL']},
     ]
 
 
@@ -152,6 +160,7 @@ def main():
     sysroot = os.path.realpath(subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True, check=True).stdout.strip())
     os.makedirs(os.path.join(OUT, 'x86_64'), exist_ok=True)
     site_headers()
+    exceptions(sysroot)
     chosen = libraries()
     jobs = [(l, s, sysroot) for l in chosen for s in l['sources']]
     try:

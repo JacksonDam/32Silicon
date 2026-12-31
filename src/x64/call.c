@@ -7,10 +7,13 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <pthread.h>
+#include <signal.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 #include <wchar.h>
 
@@ -24,6 +27,8 @@ static const uint8_t order[] = {X_RDI, X_RSI, X_RDX, X_RCX, X_R8, X_R9};
 /* Threads */
 
 static pthread_key_t thread_key;
+static struct x64_thread *threads;
+static pthread_mutex_t threads_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void thread_ends(void *value)
 {
@@ -32,6 +37,13 @@ static void thread_ends(void *value)
         pthread_setspecific(thread_key, t);
         return;
     }
+    pthread_mutex_lock(&threads_lock);
+    for (struct x64_thread **p = &threads; *p; p = &(*p)->next) {
+        if (*p != t) continue;
+        *p = t->next;
+        break;
+    }
+    pthread_mutex_unlock(&threads_lock);
     x64_engine_end(&t->cpu);
     free(t->dl_error);
     free(t->dl_error_given);
@@ -57,7 +69,34 @@ static struct x64_thread *new_thread(void)
     t->cpu.gs = base & ~(uint64_t)7; /* the thread's variables lie in the same order on both */
     t->other_stack.ss_flags = SS_DISABLE;
     pthread_setspecific(thread_key, t);
+    t->thread = pthread_self();
+    pthread_mutex_lock(&threads_lock);
+    t->next = threads;
+    threads = t;
+    pthread_mutex_unlock(&threads_lock);
     return t;
+}
+
+struct x64_thread *x64_thread_of(mach_port_t port)
+{
+    pthread_mutex_lock(&threads_lock);
+    struct x64_thread *t = threads;
+    while (t && pthread_mach_thread_np(t->thread) != port) t = t->next;
+    pthread_mutex_unlock(&threads_lock);
+    return t;
+}
+
+int x64_stack_of(pthread_t thread, uint64_t *start, uint64_t *size)
+{
+    pthread_mutex_lock(&threads_lock);
+    struct x64_thread *t = threads;
+    while (t && !pthread_equal(t->thread, thread)) t = t->next;
+    if (t) {
+        *start = (uint64_t)t->stack;
+        *size = t->stack_size;
+    }
+    pthread_mutex_unlock(&threads_lock);
+    return t != NULL;
 }
 
 struct x64_cpu *x64_this_thread(void)
@@ -79,6 +118,7 @@ struct callee {
         const char *name;
     };
     uint64_t target;
+    int kernel; /* a system call that writes where the program says */
 };
 
 struct table {
@@ -502,6 +542,14 @@ static void collect(const struct x64_signature *s, uint64_t format, struct intel
         for (unsigned k = 0; k < s->format; ++k) word(w, next_integer(l));
         break;
     }
+    case V_PAIRS: { /* a number and an object, until there is no object */
+        uint64_t value;
+        do {
+            word(w, next_double(l));
+            word(w, value = next_integer(l));
+        } while (value);
+        break;
+    }
     case V_DOUBLES:
         for (unsigned k = 0; k < 16; ++k) word(w, next_double(l));
         break;
@@ -698,9 +746,65 @@ static int call(struct x64_cpu *c, uint64_t function, const struct x64_signature
     return call_described(c, function, how);
 }
 
+static int by_text(const void *name, const void *entry) { return strcmp(name, *(const char *const *)entry); }
+
+static int is_system_call(uint64_t function)
+{
+    static const char *const names[] = {
+        "accept", "fcntl", "fgetattrlist", "fgetxattr", "flistxattr", "fread", "fstat", "fstatat", "fstatfs", "getattrlist", "getattrlistat", "getattrlistbulk",
+        "getdirentries", "getentropy", "getfsstat", "getgroups", "getitimer", "getpeername", "getrlimit", "getrusage", "getsockname", "getsockopt", "gettimeofday",
+        "getxattr", "ioctl", "kevent", "kevent64", "listxattr", "lstat", "mach_msg", "mach_msg_overwrite", "mach_vm_read_overwrite", "pipe", "poll", "pread", "preadv",
+        "proc_pidinfo", "pselect", "read", "readlink", "readlinkat", "readv", "recv", "recvfrom", "recvmsg", "select", "sigpending", "sigprocmask", "socketpair",
+        "stat", "statfs", "vm_read_overwrite", "wait", "wait3", "wait4", "waitpid"};
+    Dl_info info;
+    char name[32];
+    if (!dladdr((void *)function, &info) || (uint64_t)info.dli_saddr != function || !info.dli_sname) return 0;
+    snprintf(name, sizeof(name), "%.*s", (int)strcspn(info.dli_sname, "$"), info.dli_sname);
+    return bsearch(name, names, sizeof(names) / sizeof(names[0]), sizeof(names[0]), by_text) != NULL;
+}
+
+/* Where the call may write: every argument that is an address, as far as a later argument could mean. */
+static void open_pages(struct x64_cpu *c)
+{
+    for (unsigned k = 0; k < 6; ++k) {
+        uint64_t at = c->r[order[k]], size = 1;
+        if (at < 1ull << 32) continue;
+        for (unsigned m = k + 1; m < 6; ++m) {
+            uint64_t value = c->r[order[m]], both = m < 5 && value < 1u << 30 && c->r[order[m + 1]] < 1u << 30 ? value * c->r[order[m + 1]] : 0;
+            if (value < 1u << 30 && value > size) size = value;
+            if (both < 1u << 30 && both > size) size = both;
+        }
+        x64_kernel_writes(at, size);
+    }
+}
+
+static void open_vectors(const struct iovec *list, uint64_t count)
+{
+    for (uint64_t k = 0; k < count && k < 1024; ++k) x64_kernel_writes((uint64_t)list[k].iov_base, list[k].iov_len);
+}
+
+/* 0, or the signal for a jump to memory that is not code, neither the program's nor the system's */
+static int no_code(uint64_t function)
+{
+    Dl_info info;
+    mach_vm_address_t at = function;
+    mach_vm_size_t size = 0;
+    vm_region_basic_info_data_64_t region;
+    mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t object;
+    if (dladdr((void *)function, &info)) return 0;
+    if (mach_vm_region(mach_task_self(), &at, &size, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&region, &count, &object) || at > function) return SIGSEGV;
+    return region.protection & VM_PROT_EXECUTE ? 0 : SIGBUS;
+}
+
 static struct callee *learn(struct x64_cpu *c, uint64_t function)
 {
-    struct callee new = {.address = function, .kind = K_PLAIN};
+    int number = no_code(function);
+    if (number) {
+        x64_signal(c, number, number == SIGBUS ? BUS_ADRERR : SEGV_MAPERR, function);
+        return NULL;
+    }
+    struct callee new = {.address = function, .kind = K_PLAIN, .kernel = is_system_call(function)};
     const struct x64_signature *how = x64_signature_of(function);
     if (!how) how = x64_block_signature(c, function);
     if (how && !how->plain_out) new.kind = K_DESCRIBED;
@@ -719,7 +823,7 @@ int x64_direct(uint64_t function)
     const struct callee *k = find(function);
     if (!k) return X64_BY_DISPATCHER;
     if (k->kind == K_REPLACED) return x64_runtime_function(function);
-    if (k->kind != K_PLAIN) return X64_BY_DISPATCHER;
+    if (k->kind != K_PLAIN || k->kernel) return X64_BY_DISPATCHER;
     return x64_keeps_mode(function) ? X64_DIRECT_MODE : x64_direct_as(k->how);
 }
 
@@ -733,7 +837,12 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
 {
     uint64_t rsp = c->r[X_RSP];
     struct callee *k = find(function);
-    if (!k) k = learn(c, function);
+    if (!k && !(k = learn(c, function))) return;
+    if (__builtin_expect(k->kernel, 0)) {
+        open_pages(c);
+        if (function == (uint64_t)readv || function == (uint64_t)preadv) open_vectors((const struct iovec *)c->r[X_RSI], c->r[X_RDX]);
+        if (function == (uint64_t)recvmsg) open_vectors(((const struct msghdr *)c->r[X_RSI])->msg_iov, (uint64_t)((const struct msghdr *)c->r[X_RSI])->msg_iovlen);
+    }
     switch (k->kind) {
     case K_ENTRY: c->rip = k->target; return;
     case K_REPLACED:

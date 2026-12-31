@@ -46,6 +46,7 @@ enum { X64_NO_CODE, X64_CODE, X64_CODE_WRITABLE /* by the program itself */ };
 void x64_code(uint64_t start, uint64_t size, int kind); /* where the program's code is */
 int x64_is_code(uint64_t address);
 void x64_code_changed(uint64_t start, uint64_t size);
+void x64_kernel_writes(uint64_t start, uint64_t size); /* before a system call writes there, which may be a page of code */
 long double x64_st0(struct x64_cpu *c); /* pops */
 void x64_push_st0(struct x64_cpu *c, double value);
 int x64_engine_fault(struct x64_cpu *c, void *context); /* 1: a fault that the engine made for itself: go back and try again */
@@ -68,6 +69,8 @@ int x64_keeps_mode(uint64_t function); /* math.c */
 int x64_direct_as(const struct x64_signature *how);
 void x64_wanted(struct x64_cpu *c); /* between two instructions, everything written back to c; may change rip and registers */
 
+void x64_system_call(struct x64_cpu *c); /* replaced.c: the instruction syscall */
+
 /* signals.c: a signal for the instruction at c->rip. Comes back when a handler of the program has returned, with what it left
    in c; without a handler the program ends. */
 void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address);
@@ -89,7 +92,7 @@ uint64_t x64_entry_target(const void *entry); /* 0: not one of ours */
 uint64_t x64_call(uint64_t guest_function, int count, const uint64_t *arguments); /* integers only */
 
 /* load.c */
-int x64_main(int argc, char **argv, char **envp); /* argv[0] is the program */
+int x64_main(const char *path, int argc, char **argv, char **envp);
 int x64_check(const char *path); /* loads it without running anything and prints what is missing */
 uint64_t x64_symbol(const char *name, int *weak); /* in the program and its libraries, then in the system */
 uint64_t x64_missing(const char *name); /* an address for a function that is not there: a call of it ends the program with its name */

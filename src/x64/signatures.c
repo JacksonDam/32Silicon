@@ -518,7 +518,7 @@ static void variable(struct x64_signature *s, const char *p, const char *end)
     s->format = (uint16_t)number(&p, end);
     s->text_format = how == 'a' ? 1 : how == 'l' || how == 't' ? 2 : 0;
     s->varies = how == 'w' ? V_WORDS : how == 'p' || how == 'a' || how == 'l' ? V_PRINTF : how == 's' || how == 't' ? V_SCANF :
-                how == 'z' ? V_SENTINEL : how == 'd' ? V_DOUBLES : V_UNKNOWN;
+                how == 'z' ? V_SENTINEL : how == 'c' ? V_PAIRS : how == 'd' ? V_DOUBLES : V_UNKNOWN;
 }
 
 static struct x64_signature *build(const char *text)
