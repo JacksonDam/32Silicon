@@ -585,6 +585,13 @@ static struct x64_signature **known;
 static size_t known_size, known_count;
 static pthread_mutex_t known_lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
+void x64_signatures_fork(int when)
+{
+    if (when == FORK_BEFORE) pthread_mutex_lock(&known_lock);
+    else if (when == FORK_PARENT) pthread_mutex_unlock(&known_lock);
+    else known_lock = (pthread_mutex_t)PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
+}
+
 static uint64_t text_hash(const char *text, size_t length)
 {
     uint64_t h = 0xcbf29ce484222325;

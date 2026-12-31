@@ -919,7 +919,29 @@ uint64_t x64_call(uint64_t function, int count, const uint64_t *arguments)
     return c->r[X_RAX];
 }
 
+static void before_fork(void)
+{
+    pthread_mutex_lock(&lock);
+    x64_signatures_fork(FORK_BEFORE);
+    x64_engine_fork(FORK_BEFORE);
+}
+
+static void after_fork(void)
+{
+    x64_engine_fork(FORK_PARENT);
+    x64_signatures_fork(FORK_PARENT);
+    pthread_mutex_unlock(&lock);
+}
+
+static void in_child(void)
+{
+    lock = (pthread_mutex_t)PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
+    x64_signatures_fork(FORK_CHILD);
+    x64_engine_fork(FORK_CHILD);
+}
+
 void x64_call_start(void)
 {
+    pthread_atfork(before_fork, after_fork, in_child);
     pthread_key_create(&thread_key, thread_ends);
 }

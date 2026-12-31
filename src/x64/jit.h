@@ -159,6 +159,7 @@ void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b));
 struct jblock *x64_jit_find(uint64_t rip);
 void x64_jit_link(uint32_t *data, const struct jblock *b);
 void x64_jit_forget_targets(void);
+void x64_jit_in_child(void);
 void x64_jit_set_method(uint64_t code, uint64_t selector, const uint32_t *to, int how);
 int x64_jit_split(uint64_t pc);   /* an ordered access across 16 bytes gets another form; 0: this one cannot */
 

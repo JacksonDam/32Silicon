@@ -29,6 +29,8 @@ struct target { uint64_t rip, code; };
 struct method { uint64_t code, selector, to, sum; }; /* sum: the three with xor, as they are not written at once. to: bit 0: natively, bit 1: with the stack */
 
 int x64_jit, x64_afp, x64_ordered;
+static uint32_t room = HALF; /* X64_JIT_ROOM: MB, for tests */
+static unsigned turns; /* how often the other half was taken */
 static int all_flags; /* for the tests. 1: flags count as read when it is not known who comes next; 2: a signal handler may read them anywhere */
 static unsigned host_mark; /* the bit of FPCR that says that it is the program's */
 
@@ -837,13 +839,14 @@ static int emit(struct jit *j)
 }
 
 static void allow_writing(int yes) { pthread_jit_write_protect_np(!yes); }
+void x64_jit_in_child(void) { allow_writing(0); } /* which may begin with memory that can be written instead of run */
 
 int x64_jit_full(void)
 {
     struct half *h = now;
     if (h->kept_count + JIT_INSNS * 2 > KEPT / sizeof(struct xinsn)) return 1;
     if (h->hot + 4 * JIT_WORDS <= PIECE_HOT && h->cold + 4 * JIT_WORDS <= PIECE - PIECE_HOT) return 0;
-    if (h->piece + 2 * PIECE > HALF) return 1;
+    if (h->piece + 2 * PIECE > room) return 1;
     h->piece += PIECE;
     h->hot = h->cold = 0;
     return 0;
@@ -859,6 +862,7 @@ int x64_jit_other_half(int free_now)
     }
     if (h->count) return 0;
     now = h;
+    ++turns;
     memset(known, 0, sizeof(known));
     memset(near_page, 0, sizeof(near_page));
     x64_jit_forget_targets();
@@ -1182,6 +1186,7 @@ static void show_counts(void)
         for (unsigned p = 0; p < 4; ++p)
             for (unsigned g = 0; g < 16; ++g)
                 if (counts[op][p][g]) fprintf(stderr, "%llu %03x prefix %u /%u%s\n", counts[op][p][g], op, p, g & 7, g & 8 ? " memory" : "");
+    fprintf(stderr, "%u changes of the half\n", turns);
 }
 
 /* 1: it has changed code, and what follows may be old */
@@ -1765,6 +1770,7 @@ void x64_jit_init(void)
     x64_ordered = has("hw.optional.arm.FEAT_LRCPC2") && !off("X64_ORDER");
     host_mark = x64_afp ? 1 : 19; /* AH, or a bit that only numbers of 16 bits mind */
     all_flags = getenv("X64_ALL_FLAGS") ? atoi(getenv("X64_ALL_FLAGS")) : 0;
+    if (getenv("X64_JIT_ROOM")) room = (uint32_t)atoi(getenv("X64_JIT_ROOM")) * PIECE;
     const char *name = getenv("X64_JIT_DUMP");
     if (name && *name) dump = fopen(name, "w");
     if (getenv("X64_JIT_COUNTS")) {

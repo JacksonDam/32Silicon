@@ -63,6 +63,7 @@ struct x64_signature {
 
 const struct x64_signature *x64_signature_text(const char *text, size_t length);
 uint64_t x64_by_name(const char *name, uint64_t address); /* name without the underscore: address, or one that stands for it */
+void x64_signatures_fork(int when);
 double x64_from_long_double(const void *ten_bytes);
 void x64_to_long_double(double value, void *ten_bytes);
 

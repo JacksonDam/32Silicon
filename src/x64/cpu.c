@@ -379,6 +379,23 @@ void x64_jit_method(uint64_t method, uint64_t selector, uint64_t program, int ho
     give(mask);
 }
 
+void x64_engine_fork(int when)
+{
+    if (when == FORK_BEFORE) {
+        pthread_mutex_lock(&lock);
+    } else if (when == FORK_PARENT) {
+        pthread_mutex_unlock(&lock);
+    } else {
+        lock = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
+        engines = x64_this_thread()->engine; /* the other threads are not there */
+        if (engines) {
+            engines->next_engine = NULL;
+            engines->thread = pthread_mach_thread_np(pthread_self());
+        }
+        if (x64_jit) x64_jit_in_child();
+    }
+}
+
 static void engine_free(void *at)
 {
     struct xengine *e = at;

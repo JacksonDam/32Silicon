@@ -37,6 +37,8 @@ struct x64_cpu {
 struct x64_cpu *x64_this_thread(void); /* call.c: with a stack of the program's for each thread */
 
 /* cpu.c */
+enum { FORK_BEFORE, FORK_PARENT, FORK_CHILD };
+void x64_engine_fork(int when);
 uint64_t x64_flags(struct x64_cpu *c); /* brings c->flags up to date */
 void x64_run(struct x64_cpu *c); /* from c->rip until the program returns to X64_RETURN; a longjmp may leave it for good */
 void x64_engine_end(struct x64_cpu *c); /* the thread is over */
