@@ -20,6 +20,8 @@ def main(path):
     kinds = [struct.unpack_from('<I', c)[0] for c in commands]
     names = [bytes(c[8:24]).rstrip(b'\0') if k == SEGMENT else b'' for c, k in zip(commands, kinds)]
     old, text = names.index(b'__PROGRAM'), names.index(b'__TEXT')
+    if old < text:
+        return
     if kinds[:old + 1] != [SEGMENT] * (old + 1):
         sys.exit('%s: other commands between the segments' % path)
     room = commands.pop(old)

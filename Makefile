@@ -165,9 +165,10 @@ X64_OBJECTS := $(call objects,arm64,$(X64_SOURCES))
 -include $(patsubst %.o,%.d,$(X64_OBJECTS))
 
 $(BUILD)/arm64/x64silicon: $(X64_OBJECTS) Makefile tools/x64_room.py
-	$(ARM64) $(RELATIVE) $(X64_LAYOUT) $(X64_OBJECTS) -lobjc -lc++abi -framework CoreFoundation -framework Foundation -o $@
-	python3 tools/x64_room.py $@
-	codesign --force --sign - $@
+	$(ARM64) $(RELATIVE) $(X64_LAYOUT) $(X64_OBJECTS) -lobjc -lc++abi -framework CoreFoundation -framework Foundation -o $@.new
+	python3 tools/x64_room.py $@.new
+	codesign --force --sign - --identifier x64silicon $@.new
+	mv $@.new $@
 
 vendor/shader-tools.mk: tools/fetch_shader_tools.py
 	python3 tools/fetch_shader_tools.py
