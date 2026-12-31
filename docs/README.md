@@ -14,6 +14,7 @@
 | [clean-room.md](clean-room.md) | What may inform the code |
 | [bridges/](bridges/) | Notes on bridges to functions macOS still has |
 | [specs/](specs/) | Specifications of the functions that only 32-bit macOS had |
+| [website/](website/) | The source of https://jacksondam.com/32Silicon/ (`npm install`, then `npm run dev`) |
 
 ## Reading the specifications
 
