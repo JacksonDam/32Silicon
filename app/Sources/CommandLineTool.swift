@@ -101,20 +101,38 @@ enum CommandLineTool {
                     print("saved \(path)")
                 }
             case "--settings":
-                var games = Settings.games()
-                for change in rest {
+                var game: Settings.Game?, changes = rest[...]
+                if let first = changes.first, first.hasPrefix("game=") {
+                    let app = URL(fileURLWithPath: String(first.dropFirst(5)))
+                    guard let found = Settings.game(at: app) else { return usage() }
+                    game = found
+                    changes = changes.dropFirst()
+                    if Array(changes) == ["own=off"] {
+                        try Settings.followAll(found)
+                        changes = []
+                    }
+                }
+                var games = Settings.games(for: game?.id)
+                for change in changes {
                     switch change {
+                    case "stretch=on": games.stretches = true
+                    case "stretch=off": games.stretches = false
+                    case "camera=on": games.besideCamera = true
+                    case "camera=off": games.besideCamera = false
+                    case "corners=square": games.squareCorners = true
+                    case "corners=round": games.squareCorners = false
                     case "enlarge=on": games.enlarges = true
                     case "enlarge=off": games.enlarges = false
                     case "scaling=smooth": games.sharp = false
                     case "scaling=sharp": games.sharp = true
-                    case "steady=on": games.steady = true
-                    case "steady=off": games.steady = false
+                    case "steady=on" where game == nil: games.steady = true
+                    case "steady=off" where game == nil: games.steady = false
                     default: return usage()
                     }
                 }
-                if !rest.isEmpty { try Settings.save(games) }
+                if !changes.isEmpty { try Settings.save(games, for: game) }
                 print("enlarge=\(games.enlarges ? "on" : "off")\nscaling=\(games.sharp ? "sharp" : "smooth")\nsteady=\(games.steady ? "on" : "off")")
+                print("stretch=\(games.stretches ? "on" : "off")\ncamera=\(games.besideCamera ? "on" : "off")\ncorners=\(games.squareCorners ? "square" : "round")")
             default:
                 return usage()
             }
@@ -132,6 +150,8 @@ enum CommandLineTool {
                32Silicon --check-app APP|ZIP|DMG|PROGRAM | --open-archive ZIP|DMG|APP
                32Silicon --diagnostics [OUTPUT.zip]
                32Silicon --settings [enlarge=on|off] [scaling=smooth|sharp] [steady=on|off]
+                                 [stretch=on|off] [camera=on|off] [corners=round|square]
+               32Silicon --settings game=APP [own=off] [the same but steady]
                32Silicon --inspect-package PKG | --install-package PKG ROOT [SKIPPED-DESTINATION...]
 
         """.data(using: .utf8)!)

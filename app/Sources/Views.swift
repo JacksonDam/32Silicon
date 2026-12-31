@@ -379,10 +379,37 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Settings")
                 .font(.compatTitle2)
+            HStack(spacing: 10) {
+                Picker("Settings for:", selection: model.choice) {
+                    Text("All games").tag("")
+                    ForEach(model.own) { game in Text(game.name).tag(game.id) }
+                }
+                .fixedSize()
+                Button("Add Game…") { model.addGame() }
+                if model.chosen != nil {
+                    Button("Use All Games Settings") { model.followAll() }
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) { groups }
+            }
+            if let error = model.error {
+                CompatLabel(error, systemImage: "exclamationmark.triangle.fill")
+                    .foregroundColor(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var groups: some View {
+        Group {
             VStack(alignment: .leading, spacing: 12) {
                 Text("Full screen games with a low resolution").font(.headline)
                 Toggle("Enlarge the picture to fill the display", isOn: model.binding(\.enlarges))
                     .toggleStyle(CheckboxToggleStyle())
+                Toggle("Stretch it over the black bars, which makes everything wider", isOn: model.binding(\.stretches))
+                    .toggleStyle(CheckboxToggleStyle())
+                    .disabled(!model.games.enlarges)
                 Picker("Scaling:", selection: model.binding(\.sharp)) {
                     Text("Smooth").tag(false)
                     Text("Sharp").tag(true)
@@ -392,23 +419,30 @@ struct SettingsView: View {
             }
             .settingsGroup()
             VStack(alignment: .leading, spacing: 12) {
-                Text("Doom 3 and Prey").font(.headline)
-                Toggle("Keep the motion even, at 60 frames per second", isOn: model.binding(\.steady))
+                Text("MacBooks with a camera in the display").font(.headline)
+                Toggle("Also use the strip beside the camera", isOn: model.binding(\.besideCamera))
                     .toggleStyle(CheckboxToggleStyle())
-                Text("Both games move in steps that don't match a display, which shows as a small stutter when you turn. With this they take one step per frame. Below 60 frames per second they run slower.")
+                Text("The picture gets larger, but the camera hides a small part of it.")
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
+                Toggle("Square corners", isOn: model.binding(\.squareCorners))
+                    .toggleStyle(CheckboxToggleStyle())
             }
             .settingsGroup()
+            if model.chosen == nil {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Doom 3 and Prey").font(.headline)
+                    Toggle("Keep the motion even, at 60 frames per second", isOn: model.binding(\.steady))
+                        .toggleStyle(CheckboxToggleStyle())
+                    Text("Both games move in steps that don't match a display, which shows as a small stutter when you turn. With this they take one step per frame. Below 60 frames per second they run slower.")
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .settingsGroup()
+            }
             Text("A game follows these settings from its next start. If you patched or exported it with an older version of 32Silicon, do that again first.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            if let error = model.error {
-                CompatLabel(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundColor(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
         }
     }
 }

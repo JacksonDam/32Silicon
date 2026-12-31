@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-int s32_saved_setting(const char *name, int otherwise); /* what the 32Silicon app's settings say */
+int s32_saved_setting(const char *name, int otherwise); /* what the 32Silicon app's settings say, for this game or else for all */
 void s32_display_mode(uint32_t *width, uint32_t *height, uint32_t *depth);
 int s32_display_mode_switched(void);
 int s32_display_pretended(void);
@@ -13,6 +13,7 @@ int s32_display_mapped(void);
 double s32_display_strip(void); /* points at the top of the main screen, beside the camera, that no program is told of */
 int s32_display_captured(void);
 void s32_display_host_frame(double frame[4]);
+int s32_display_stretched(void); /* the switched mode fills the display, whatever its shape */
 int s32_display_sharp(void); /* pictures of the switched mode are enlarged without smoothing */
 void s32_display_picture_in(double width, double height, double frame[4]);
 void s32_display_set_picture_aspect(double aspect);
