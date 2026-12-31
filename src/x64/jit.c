@@ -918,6 +918,11 @@ static void one(struct jit *j, const struct xinsn *i)
             j_interpret(j, i);
             j->only8 = j->only4 = 0;
         }
+        if (j->fk == FK_FCMP && i->op != 0x12e && i->op != 0x12f) {
+            unsigned reads, kills;
+            x64_flag_effects(i, &reads, &kills);
+            if (kills & LV_P) j->fk = FK_SUB; /* nobody reads the others */
+        }
     }
     for (unsigned k = 0; k < 2; ++k) {
         struct jea *e = &j->ea[k];

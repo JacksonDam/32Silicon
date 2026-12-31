@@ -77,6 +77,15 @@ static int by_value(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
+/* the parity of a number after a comparison of two others */
+__attribute__((noinline)) static int parities(double a, double b, unsigned v)
+{
+    uint8_t first, second;
+    __asm__("ucomisd %2, %1\n testb %b3, %b3\n setp %0\n orl $0, %3" : "=&q"(first) : "x"(a), "x"(b), "q"(v) : "cc");
+    __asm__("ucomisd %2, %1\n setp %0\n addl $1, %3" : "=&q"(second) : "x"(a), "x"(b), "r"(v) : "cc");
+    return first << 1 | second;
+}
+
 static void *with_modes(void *unused)
 {
     _mm_setcsr(0x9fc0);
@@ -115,6 +124,9 @@ int main(void)
         for (int k = 0; k < N; ++k) list[k] = -list[k] / 1.25;
     }
     _mm_setcsr(0x1f80);
+    int seen = 0;
+    for (unsigned k = 0; k < 100; ++k) seen = seen * 7 + parities(k & 1 ? NAN : 1, k & 2 ? NAN : 2, k);
+    printf("parities %d\n", seen);
     volatile double three = 3;
     three = 1 / three;
     printf("inexact %d, ", _mm_getcsr() >> 5 & 1);
