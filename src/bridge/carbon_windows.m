@@ -4259,6 +4259,45 @@ static void nib_view_rect(struct cwindow *w, NSXMLElement *e, NSXMLElement *arou
     }
 }
 
+/* What a view of the program's class is told when it starts: lists of names, types and values that belong together. */
+static uint32_t nib_init_event(NSXMLElement *e)
+{
+    uint32_t event = carbon_event_create(kEventClassHIObject, kEventHIObjectInitialize, nil);
+    NSArray *parts = [child_named(e, @"parameters") children], *lists[3] = {nil, nil, nil};
+    for (NSUInteger p = 0; p + 1 < [parts count]; p += 2) {
+        NSUInteger which = [@[@"names", @"types", @"values"] indexOfObject:[[parts objectAtIndex:p] stringValue]];
+        if (which < 3) lists[which] = [[parts objectAtIndex:p + 1] children];
+    }
+    for (NSUInteger k = 0; k < [lists[0] count] && k < [lists[1] count] && k < [lists[2] count]; ++k) {
+        uint32_t name = UTGetOSTypeFromString((CFStringRef)[[lists[0] objectAtIndex:k] stringValue]);
+        uint32_t type = UTGetOSTypeFromString((CFStringRef)[[lists[1] objectAtIndex:k] stringValue]), size = 4;
+        NSString *text = [[lists[2] objectAtIndex:k] stringValue];
+        union {
+            uint8_t flag;
+            int16_t small;
+            uint32_t word;
+            int64_t big;
+            float single;
+            double full;
+        } value = {.word = 0};
+        switch (type) {
+        case typeCFStringRef: value.word = s32_cf_to_guest((CFStringRef)text); break;
+        case typeBoolean: value.flag = [text boolValue]; size = 1; break;
+        case typeSInt16: case typeUInt16: value.small = (int16_t)[text intValue]; size = 2; break;
+        case typeSInt64: case typeUInt64: value.big = [text longLongValue]; size = 8; break;
+        case typeIEEE32BitFloatingPoint: value.single = [text floatValue]; break;
+        case typeIEEE64BitFloatingPoint: value.full = [text doubleValue]; size = 8; break;
+        case typeSInt32: case typeUInt32: value.word = (uint32_t)[text longLongValue]; break;
+        case typeType: case typeEnumerated: value.word = UTGetOSTypeFromString((CFStringRef)text); break;
+        default:
+            carbon_event_set_param(event, name, type, (uint32_t)strlen([text UTF8String]), [text UTF8String]);
+            continue;
+        }
+        carbon_event_set_param(event, name, type, size, &value);
+    }
+    return event;
+}
+
 static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *container, NSXMLElement *element)
 {
     NSXMLElement *subviews = child_named(element, @"subviews");
@@ -4285,12 +4324,15 @@ static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *co
         int is_tab = [cls isEqualToString:@"IBCarbonTab"];
         struct ctl_nib_tab *tabs = is_tab ? nib_tabs(e, &more.ntabs) : NULL;
         more.tabs = tabs;
+        if ([cls isEqualToString:@"IBCarbonHIView"]) more.class_id = (CFStringRef)string_named(e, @"classID");
+        if (more.class_id) more.init_event = nib_init_event(e);
         struct hiobject *v = ctl_nib_view(w->ref, container, cls ? cls : @"", r, (CFStringRef)title,
                                           ostype_named(e, @"controlSignature"), int_named(e, @"controlID", 0),
                                           ostype_named(e, @"command"), int_named(e, is_tab ? @"size" : @"controlSize", 0),
                                           int_named(e, @"justification", 0), int_named(e, @"buttonType", 0) == 1, nested,
                                           &more);
         if (menu) menu_release(menu);
+        if (more.init_event) carbon_event_release(more.init_event);
         free(tabs);
         if (!v) continue;
         if ([cls isEqualToString:@"IBCarbonRadioGroup"]) {

@@ -359,6 +359,8 @@ struct ctl_nib {
     uint32_t icon_creator, icon_type;
     int direction, ntabs;
     const struct ctl_nib_tab *tabs;
+    CFStringRef class_id; /* of a view that a class of the program makes */
+    uint32_t init_event;
 };
 struct ctl_nib_tab {
     CFStringRef name;

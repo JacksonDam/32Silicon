@@ -30,8 +30,18 @@ struct hiobject *ctl_nib_view(uint32_t window, struct hiobject *container, NSStr
         kind = ctl_kind_for_code(more->title_kind == CTL_NIB_TITLE_CHECK   ? kControlKindCheckGroupBox
                                  : more->title_kind == CTL_NIB_TITLE_POPUP ? kControlKindPopupGroupBox
                                                                            : kControlKindGroupBox);
-    else if (![cls isEqualToString:@"IBCarbonUserPane"]) s32_warn("nib: %s becomes a user pane", [cls UTF8String]);
-    struct hiobject *v = ctl_new(kind, &frame, 0);
+    struct hiobject *v = NULL;
+    int32_t status = more->class_id ? hiobject_create(more->class_id, more->init_event, &v) : noErr;
+    if (v && ctl_view(v)) {
+        ctl_set_frame(v, frame);
+    } else {
+        if (v) hiobject_release(v);
+        if (more->class_id) s32_warn("nib: a view of the class %s could not be made (%d)", [(NSString *)more->class_id UTF8String], (int)status);
+        else if (kind == &ctl_kind_user_pane && ![cls isEqualToString:@"IBCarbonUserPane"]) s32_warn("nib: %s becomes a user pane", [cls UTF8String]);
+        v = ctl_new(kind, &frame, 0);
+        status = -1;
+    }
+    const int custom = more->class_id && status == noErr;
     struct cview *cv = ctl_view(v);
     cv->signature = signature;
     cv->id = id;
@@ -54,8 +64,8 @@ struct hiobject *ctl_nib_view(uint32_t window, struct hiobject *container, NSStr
     } else if (kind->code == kControlKindEditText) {
         ctl_text_init_model(v, title ? title : CFSTR(""), 0, 1);
     }
-    if (kind == &ctl_kind_user_pane) cv->features |= more->features | (has_subviews ? F_EMBED : 0);
-    ctl_nib_configure(v, more);
+    if (kind == &ctl_kind_user_pane && !custom) cv->features |= more->features | (has_subviews ? F_EMBED : 0);
+    if (!custom) ctl_nib_configure(v, more);
     if (size) {
         int16_t s16 = (int16_t)size;
         uint32_t buffer = gmemdup(&s16, 2);
