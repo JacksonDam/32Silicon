@@ -542,6 +542,14 @@ static void collect(const struct x64_signature *s, uint64_t format, struct intel
         for (unsigned k = 0; k < s->format; ++k) word(w, next_integer(l));
         break;
     }
+    case V_PAIRS: { /* a number and an object, until there is no object */
+        uint64_t value;
+        do {
+            word(w, next_double(l));
+            word(w, value = next_integer(l));
+        } while (value);
+        break;
+    }
     case V_DOUBLES:
         for (unsigned k = 0; k < 16; ++k) word(w, next_double(l));
         break;

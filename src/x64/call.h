@@ -48,7 +48,7 @@ struct x64_callbacks {
 };
 
 enum x64_result { R_REGISTERS, R_LONG_DOUBLE, R_LONG_DOUBLES, R_MEMORY, R_MEMORY_HERE }; /* the last: in memory for Intel, in registers natively */
-enum x64_varies { V_NONE, V_WORDS, V_PRINTF, V_SCANF, V_SENTINEL, V_DOUBLES, V_UNKNOWN };
+enum x64_varies { V_NONE, V_WORDS, V_PRINTF, V_SCANF, V_SENTINEL, V_PAIRS, V_DOUBLES, V_UNKNOWN };
 
 struct x64_signature {
     const char *text;
