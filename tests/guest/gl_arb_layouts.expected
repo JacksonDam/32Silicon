@@ -9,3 +9,4 @@ over two lines         position -1, error 0, colour 102 102 255
 a comment inside       position -1, error 0, colour 102 255 255
 old line ends          position -1, error 0, colour 102 255 255
 every parameter        position -1, error 0, colour 102 0 0
+after a label          position -1, error 0, colour 102 255 255
