@@ -6,4 +6,5 @@ threw the C++ exception std::runtime_error: \"quoted\" C:\\DATA\\ \u0009
 looked for /tmp/none ... whole
 threw the C++ exception std::runtime_error: /tmp/none ... whole
 threw the C++ exception std::runtime_error: x/tmp/none ... cut inside a character
+looked for /Library/Application Support/none/a.txt, which is not there
 threw the C++ exception std::runtime_error: the end"

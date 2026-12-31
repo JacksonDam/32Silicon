@@ -96,11 +96,29 @@ static NSString *behind_link(NSString *path)
     return file != asked ? [[NSFileManager defaultManager] stringWithFileSystemRepresentation:file length:strlen(file)] : path;
 }
 
+/* and what a program finds there besides */
+static NSArray *with_urls_behind(NSFileManager *files, NSURL *url, NSArray *items, NSArray *keys, NSDirectoryEnumerationOptions options)
+{
+    char path[PATH_MAX], behind[PATH_MAX];
+    NSMutableArray *all = nil;
+    if (!items || ![url isFileURL] || ![url getFileSystemRepresentation:path maxLength:sizeof(path)]) return items;
+    while (s32_library_behind(path, behind, sizeof(behind))) {
+        if (!all) all = [[items mutableCopy] autorelease];
+        NSSet *names = [NSSet setWithArray:[all valueForKey:@"lastPathComponent"]];
+        NSURL *folder = [(NSURL *)CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)behind, (CFIndex)strlen(behind), true) autorelease];
+        for (NSURL *item in [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:keys options:options error:NULL])
+            if (![names containsObject:[item lastPathComponent]]) [all addObject:item];
+        strlcpy(path, behind, sizeof(path));
+    }
+    return all ?: items;
+}
+
 static NSArray *urls_in(NSFileManager *files, NSURL *url, NSArray *keys, NSDirectoryEnumerationOptions options, NSError **error)
 {
     NSString *path = [url isFileURL] ? [url path] : nil, *folder = behind_link(path);
     if (folder != path) url = [NSURL fileURLWithPath:folder isDirectory:YES];
     NSArray *items = [files contentsOfDirectoryAtURL:url includingPropertiesForKeys:keys options:options error:error];
+    items = with_urls_behind(files, url, items, keys, options);
     const char *link = getenv("S32_SHOWN_FOLDER");
     const char *name = link && [path length] ? [path fileSystemRepresentation] : NULL;
     if (!name || ![items count] || !(s32_within(name, link) || s32_within(name, s32_without_private(link)))) return items;
@@ -171,7 +189,8 @@ typedef BOOL (^url_error_handler)(NSURL *url, NSError *error);
 {
     if (root) {
         struct stat st;
-        return lstat([[root stringByAppendingPathComponent:current] fileSystemRepresentation], &st) == 0 && S_ISDIR(st.st_mode);
+        const char *path = s32_system_file([[root stringByAppendingPathComponent:current] fileSystemRepresentation]);
+        return lstat(path, &st) == 0 && S_ISDIR(st.st_mode);
     }
     NSNumber *folder = nil, *package = nil;
     [current_url getResourceValue:&folder forKey:NSURLIsDirectoryKey error:NULL];

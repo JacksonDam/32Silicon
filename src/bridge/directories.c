@@ -86,7 +86,7 @@ struct s32_dir {
     size_t count, at, room;
     struct chunk *chunks;
     int loaded;
-    const char *shared; /* one of the folders that s32_library_rest knows */
+    char *shown; /* its path, when s32_library_behind knows another folder for it */
 };
 
 static int dots(const char *name) { return !strcmp(name, ".") ? 1 : !strcmp(name, "..") ? 2 : 0; }
@@ -155,15 +155,21 @@ static void add(struct s32_dir *d, const struct dirent *e)
     }
 }
 
-static void load_host(struct s32_dir *d, DIR *host, const char *beside)
+static int is_in(const char *folder, const char *name)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    return (size_t)snprintf(path, sizeof(path), "%s/%s", folder, name) >= sizeof(path) || lstat(path, &st) == 0;
+}
+
+/* names that are in one of the folders before are left out */
+static void load_host(struct s32_dir *d, DIR *host, char *const *before, int count)
 {
     struct dirent *e;
     while ((e = readdir(host))) {
-        struct stat st;
-        char there[PATH_MAX];
-        if (beside && dots(e->d_name)) continue;
-        if (beside && ((size_t)snprintf(there, sizeof(there), "%s/%s", beside, e->d_name) >= sizeof(there) || !lstat(there, &st)))
-            continue;
+        int known = count && dots(e->d_name);
+        for (int k = 0; k < count && !known; ++k) known = is_in(before[k], e->d_name);
+        if (known) continue;
         size_t size = offsetof(struct dirent, d_name) + e->d_namlen + 1u;
         struct chunk *c = new_chunk(d, size);
         if (!c) break;
@@ -176,7 +182,7 @@ static void load(struct s32_dir *d)
 {
     d->loaded = 1;
     if (d->host) {
-        load_host(d, d->host, NULL);
+        load_host(d, d->host, NULL, 0);
     } else {
         uint32_t flags = 0;
         for (size_t size = CHUNK; !(flags & FLAG_END); size = LARGE_CHUNK) {
@@ -196,12 +202,15 @@ static void load(struct s32_dir *d)
             }
         }
     }
-    char rest[PATH_MAX];
-    DIR *more = d->shared && s32_library_rest(d->shared, rest, sizeof(rest)) ? opendir(rest) : NULL;
-    if (more) {
-        load_host(d, more, d->shared);
-        closedir(more);
+    char *before[3] = {d->shown}, behind[PATH_MAX];
+    int count = d->shown ? 1 : 0;
+    while (count && count < 3 && s32_library_behind(before[count - 1], behind, sizeof(behind))) {
+        DIR *more = opendir(behind);
+        if (more) load_host(d, more, before, count);
+        if (more) closedir(more);
+        before[count++] = strdup(behind);
     }
+    for (int k = 1; k < count; ++k) free(before[k]);
     if (d->count > 1) qsort(d->list, d->count, sizeof(*d->list), listed_order);
 }
 
@@ -227,9 +236,9 @@ static struct s32_dir *open_folder(const char *path)
 
 struct s32_dir *s32_opendir(const char *path)
 {
-    char rest[PATH_MAX];
+    char behind[PATH_MAX];
     struct s32_dir *d = open_folder(path);
-    if (d) d->shared = s32_library_rest(path, rest, sizeof(rest));
+    if (d && s32_library_behind(path, behind, sizeof(behind))) d->shown = strdup(path);
     return d;
 }
 
@@ -261,9 +270,19 @@ int s32_dirfd(struct s32_dir *d) { return d->host ? dirfd(d->host) : d->fd; }
 int s32_closedir(struct s32_dir *d)
 {
     forget(d);
+    free(d->shown);
     int r = d->host ? closedir(d->host) : close(d->fd);
     free(d);
     return r;
+}
+
+uint32_t s32_count_entries(const char *path)
+{
+    uint32_t count = 0;
+    struct s32_dir *d = s32_opendir(path);
+    for (const struct dirent *e; d && (e = s32_readdir(d));) count += !dots(e->d_name);
+    if (d) s32_closedir(d);
+    return count;
 }
 
 enum { G_FTS_OPTIONS = 0x4ff, FTS_HIDDEN = 8, FTS_NAME_ROOM = 256 };

@@ -1692,7 +1692,8 @@ void s32_note_missing(const char *path)
 {
     static const char *const system[] = {"/System/", "/usr/", "/dev/", "/etc/", "/var/", "/private/etc/", "/private/var/db/", "/Library/"};
     if ((errno != ENOENT && errno != ENOTDIR) || !path || !*path) return;
-    for (size_t k = 0; k < sizeof(system) / sizeof(system[0]); ++k)
+    static const char programs[] = "/Library/Application Support/";
+    for (size_t k = 0; strncmp(path, programs, sizeof(programs) - 1) && k < sizeof(system) / sizeof(system[0]); ++k)
         if (!strncmp(path, system[k], strlen(system[k]))) return;
     s32_record_note("looked for %s, which is not there", path);
 }

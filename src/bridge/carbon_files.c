@@ -197,7 +197,7 @@ void s32_parent_path(const char *path, char *out, size_t size)
     else if (slash == out) out[1] = '\0';
     else *slash = '\0';
     const char *known = s32_library_folder(out);
-    if (known != out) strlcpy(out, known, size);
+    if (known != out) memmove(out, known, strlen(known) + 1);
 }
 
 const char *s32_base_name(const char *path)
@@ -633,15 +633,7 @@ static void fill_catalog(uint32_t info, uint32_t which, const char *path, const 
         memcpy(p + 120, &rsrc, 8);
         memcpy(p + 128, &rsrc_physical, 8);
     }
-    uint32_t valence = 0;
-    if (directory && (which & 0x00012000)) {
-        DIR *d = opendir(path);
-        struct dirent *e;
-        while (d && (e = readdir(d))) {
-            if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) ++valence;
-        }
-        if (d) closedir(d);
-    }
+    uint32_t valence = directory && (which & 0x00012000) ? s32_count_entries(path) : 0;
     memcpy(p + 136, &valence, 4);
     uint32_t encoding = 0;
     memcpy(p + 140, &encoding, 4);

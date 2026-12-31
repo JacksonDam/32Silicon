@@ -3,6 +3,7 @@
 #include "carbon_files.h"
 #include "cf.h"
 #include "cfm.h"
+#include "copied_links.h"
 #include "shown_folder.h"
 #include "../log.h"
 
@@ -429,7 +430,7 @@ BRIDGE(b_FSPathCopyObjectSync)
 {
     if (!A(c, 0) || !A(c, 1)) FAIL(c, paramErr);
     char *target = NULL;
-    OSStatus err = FSPathCopyObjectSync(AS(c, 0), AS(c, 1), CFA(c, 2), A(c, 3) ? &target : NULL, A(c, 4));
+    OSStatus err = s32_copy_or_move(s32_system_file(AS(c, 0)), s32_system_file(AS(c, 1)), CFA(c, 2), A(c, 3) ? &target : NULL, A(c, 4), 0);
     give_path(A(c, 3), target);
     R32(c, (uint32_t)err);
 }
@@ -438,8 +439,9 @@ BRIDGE(b_FSPathMoveObjectSync)
 {
     if (!A(c, 0) || !A(c, 1)) FAIL(c, paramErr);
     char *target = NULL;
-    OSStatus err = FSPathMoveObjectSync(AS(c, 0), AS(c, 1), CFA(c, 2), &target, A(c, 4));
-    moved(err, AS(c, 0), target);
+    const char *from = s32_system_file(AS(c, 0));
+    OSStatus err = s32_copy_or_move(from, s32_system_file(AS(c, 1)), CFA(c, 2), &target, A(c, 4), 1);
+    moved(err, from, target);
     give_path(A(c, 3), target);
     R32(c, (uint32_t)err);
 }
@@ -448,8 +450,9 @@ BRIDGE(b_FSPathMoveObjectToTrashSync)
 {
     if (!A(c, 0)) FAIL(c, paramErr);
     char *target = NULL;
-    OSStatus err = FSPathMoveObjectToTrashSync(AS(c, 0), &target, A(c, 2));
-    moved(err, AS(c, 0), target);
+    const char *from = s32_system_file(AS(c, 0));
+    OSStatus err = FSPathMoveObjectToTrashSync(from, &target, A(c, 2));
+    moved(err, from, target);
     give_path(A(c, 1), target);
     R32(c, (uint32_t)err);
 }
@@ -464,6 +467,7 @@ struct status {
     uint32_t callback;
     uint32_t context[5];
     int references;
+    struct s32_link *link;
     struct status *next;
 };
 
@@ -504,6 +508,7 @@ static void status_release(const void *info)
             break;
         }
     pthread_mutex_unlock(&status_lock);
+    s32_link_free(s->link);
     free(s);
 }
 
@@ -518,10 +523,13 @@ static void status_callback(FSFileOperationRef op, const char *item, FSFileOpera
                             CFDictionaryRef dict, void *info)
 {
     struct status *s = info;
-    uint32_t path = item ? gstrdup(item) : 0;
-    const uint32_t args[] = {s32_cf_to_guest(op), path, stage, (uint32_t)error, s32_cf_to_guest(dict), s->context[1]};
+    const char *made = s32_link_made(s->link, error);
+    if (made) dict = s32_link_status(dict);
+    uint32_t path = made || item ? gstrdup(made ? made : item) : 0;
+    const uint32_t args[] = {s32_cf_to_guest(op), path, stage, (uint32_t)(made ? noErr : error), s32_cf_to_guest(dict), s->context[1]};
     cpu_call(s->callback, args, 6);
     if (path) gfree(path);
+    if (made && dict) CFRelease(dict);
 }
 
 static struct status *status_new(uint32_t callback, uint32_t context)
@@ -541,6 +549,7 @@ static FSFileOperationClientContext status_context(struct status *s)
 static void status_started(struct status *s)
 {
     if (!__atomic_load_n(&s->references, __ATOMIC_ACQUIRE)) {
+        s32_link_free(s->link);
         free(s);
         return;
     }
@@ -557,7 +566,7 @@ BRIDGE(b_FSPathMoveObjectToTrashAsync)
     struct status *s = status_new(A(c, 3), A(c, 6));
     FSFileOperationClientContext cx = status_context(s);
     s32_copy_begins(1);
-    OSStatus err = FSPathMoveObjectToTrashAsync(op, AS(c, 1), A(c, 2), s->callback ? status_callback : NULL, AD(c, 4), &cx);
+    OSStatus err = FSPathMoveObjectToTrashAsync(op, s32_system_file(AS(c, 1)), A(c, 2), s->callback ? status_callback : NULL, AD(c, 4), &cx);
     s32_copy_begins(0);
     status_started(s);
     R32(c, (uint32_t)err);
@@ -569,8 +578,13 @@ static void path_operation(struct gcall *c, int move)
     if (!op || !A(c, 1) || !A(c, 2)) FAIL(c, paramErr);
     struct status *s = status_new(A(c, 5), A(c, 8));
     FSFileOperationClientContext cx = status_context(s);
+    char there[PATH_MAX];
+    CFStringRef name = s32_cf_from_guest(A(c, 3));
+    const char *from = s32_system_file(AS(c, 1));
+    const char *to = s32_copy_folder(from, s32_system_file(AS(c, 2)), name, there, sizeof(there));
+    s->link = s32_link_new(from, to, name, move);
     s32_copy_begins(1);
-    OSStatus err = (move ? FSPathMoveObjectAsync : FSPathCopyObjectAsync)(op, AS(c, 1), AS(c, 2), s32_cf_from_guest(A(c, 3)), A(c, 4),
+    OSStatus err = (move ? FSPathMoveObjectAsync : FSPathCopyObjectAsync)(op, from, to, name, A(c, 4),
                                                                           s->callback ? status_callback : NULL, AD(c, 6), &cx);
     s32_copy_begins(0);
     status_started(s);
@@ -590,6 +604,14 @@ BRIDGE(b_FSPathFileOperationCopyStatus)
     CFDictionaryRef dict = NULL;
     void *info = NULL;
     OSStatus err = FSPathFileOperationCopyStatus(op, A(c, 1) ? &item : NULL, &stage, &error, A(c, 4) ? &dict : NULL, &info);
+    const char *made = !err && info && known_status(info) ? s32_link_made(((struct status *)info)->link, error) : NULL;
+    if (made) {
+        if (item) free(item), item = strdup(made);
+        CFDictionaryRef done = s32_link_status(dict);
+        if (dict) CFRelease(dict);
+        dict = done;
+        error = noErr;
+    }
     give_path(A(c, 1), item);
     if (A(c, 2)) gw32(A(c, 2), stage);
     if (A(c, 3)) gw32(A(c, 3), (uint32_t)error);

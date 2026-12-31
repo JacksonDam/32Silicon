@@ -20,6 +20,10 @@ enum { NSHARED = sizeof(shared) / sizeof(shared[0]) };
 
 static _Atomic int working_in; /* 1 + the one of them that relative paths start in */
 
+/* A Mac answers with the first of them when a program names no domain. The program gets the user's, where every call can
+   write. What is not in that one is looked for in the shared one. Here it is as HOME has it and without links. */
+static _Atomic(char *) users[2];
+
 static int instead(size_t k, char *out, size_t size)
 {
     const char *home = s32_home();
@@ -60,15 +64,90 @@ static const char *shared_part(const char *path, size_t *which)
     return NULL;
 }
 
+void s32_library_any_domain(void)
+{
+    const char *home = s32_home();
+    char path[PATH_MAX], real[PATH_MAX];
+    if (!home || !*home || (size_t)snprintf(path, sizeof(path), "%s%s", home, shared[0]) >= sizeof(path)) return;
+    if (users[0] && !strcmp(users[0], path)) return;
+    if (!realpath(path, real) && realpath(home, real)) strlcat(real, shared[0], sizeof(real));
+    users[1] = strdup(real);
+    users[0] = strdup(path);
+}
+
+static const char *users_part(const char *path)
+{
+    static const char ours[] = "32Silicon";
+    for (int k = 0; path && *path == '/' && k < 2; ++k) {
+        const char *rest = users[k] ? inside(path, users[k]) : NULL;
+        if (rest && *rest) return strcspn(rest, "/") == sizeof(ours) - 1 && !strncasecmp(rest, ours, sizeof(ours) - 1) ? NULL : rest;
+    }
+    return NULL;
+}
+
+static void make_folders(const char *path)
+{
+    char folder[PATH_MAX];
+    if (strlcpy(folder, path, sizeof(folder)) >= sizeof(folder)) return;
+    for (char *p = strchr(folder + 1, '/'); p; p = strchr(p + 1, '/')) {
+        *p = '\0';
+        mkdir(folder, 0755);
+        *p = '/';
+    }
+    mkdir(folder, 0755);
+}
+
+static int is_folder(const char *path)
+{
+    struct stat st;
+    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+/* name is where in path the names below the shared folder begin */
+static int in_bundle(const char *path, size_t name)
+{
+    char part[PATH_MAX];
+    for (size_t n = name + strcspn(path + name, "/");; n += 1 + strcspn(path + n + 1, "/")) {
+        if ((size_t)snprintf(part, sizeof(part), "%.*s/Contents", (int)n, path) >= sizeof(part) || access(part, F_OK) == 0) return 1;
+        if (!path[n]) return 0;
+    }
+}
+
+/* A folder that is only in the shared one is made in the user's too, so that calls that know nothing of this can write in it. */
+static const char *users_file(const char *path, const char *rest, char *out, size_t size)
+{
+    char all[PATH_MAX];
+    struct stat st;
+    if (lstat(path, &st) == 0 || errno != ENOENT) return path;
+    if ((size_t)snprintf(all, sizeof(all), "%s/%s", shared[0], rest) >= sizeof(all)) return path;
+    if (s32_library_file(all, out, size) == all && strlcpy(out, all, size) >= size) return path;
+    if (stat(out, &st) != 0) return path;
+    if (!S_ISDIR(st.st_mode) || in_bundle(out, strlen(out) - strlen(rest))) return out;
+    make_folders(path);
+    return is_folder(path) ? path : out;
+}
+
+static int can_be_made(const char *path, size_t folder)
+{
+    char there[PATH_MAX];
+    if (strlcpy(there, path, sizeof(there)) >= sizeof(there)) return 1;
+    for (char *slash; (slash = strrchr(there, '/')) && (size_t)(slash - there) >= folder;) {
+        *slash = '\0';
+        if (access(there, W_OK) == 0) return 1;
+        if (errno != ENOENT) return 0;
+    }
+    return 0;
+}
+
 const char *s32_library_file(const char *path, char *out, size_t size)
 {
     size_t k;
-    const char *rest = shared_part(path, &k);
-    size_t name = rest ? strcspn(rest, "/") : 0;
+    const char *mine = users_part(path), *rest = mine ? NULL : shared_part(path, &k);
     char there[PATH_MAX];
     struct stat st;
-    if (!name || (size_t)snprintf(there, sizeof(there), "%s/%.*s", shared[k], (int)name, rest) >= sizeof(there)) return path;
-    if (lstat(there, &st) == 0 || errno != ENOENT || access(shared[k], W_OK) == 0 || !instead(k, there, sizeof(there)))
+    if (mine) return users_file(path, mine, out, size);
+    if (!rest || !*rest || (size_t)snprintf(there, sizeof(there), "%s/%s", shared[k], rest) >= sizeof(there)) return path;
+    if (lstat(there, &st) == 0 || errno != ENOENT || can_be_made(there, strlen(shared[k])) || !instead(k, there, sizeof(there)))
         return path;
     return (size_t)snprintf(out, size, "%s%s", there, rest) < size ? out : path;
 }
@@ -76,40 +155,49 @@ const char *s32_library_file(const char *path, char *out, size_t size)
 /* before something is made at a path from s32_library_file */
 void s32_library_ready(const char *path)
 {
+    char base[PATH_MAX], folder[PATH_MAX], known[PATH_MAX];
+    const char *slash = strrchr(path, '/');
+    if (!slash) return;
+    snprintf(folder, sizeof(folder), "%.*s", (int)(slash - path), path);
+    if (users_part(folder)) s32_library_file(folder, known, sizeof(known));
     for (size_t k = 0; k < NSHARED; ++k) {
-        char base[PATH_MAX];
-        struct stat st;
-        if (!instead(k, base, sizeof(base)) || strncmp(path, base, strlen(base)) || stat(base, &st) == 0) continue;
-        for (char *p = strchr(base + 1, '/'); p; p = strchr(p + 1, '/')) {
-            *p = '\0';
-            mkdir(base, 0755);
-            *p = '/';
-        }
+        if (!instead(k, base, sizeof(base)) || strncmp(path, base, strlen(base)) || is_folder(folder)) continue;
+        const char *rest = path + strlen(base);
+        snprintf(known, sizeof(known), "%s/%.*s", shared[k], slash > rest ? (int)(slash - rest) : 0, rest);
+        if (is_folder(known)) make_folders(folder);
     }
 }
 
-/* The folder the program knows, for the one of the user's that stands for it */
+/* The folder the program knows, for the one of the user's that stands for it: the end of path, or path */
 const char *s32_library_folder(const char *path)
 {
-    const char *users = strstr(path, USERS "/");
-    for (size_t k = 0; users && k < NSHARED; ++k)
-        if (!strcmp(users + strlen(USERS), shared[k])) return shared[k];
+    const char *stand_in = strstr(path, USERS "/"), *known = stand_in ? stand_in + strlen(USERS) : NULL;
+    for (size_t k = 0; known && k < NSHARED; ++k) {
+        size_t n = strlen(shared[k]);
+        if (!strncmp(known, shared[k], n) && (!known[n] || (known[n] == '/' && is_folder(known)))) return known;
+    }
     return path;
 }
 
-/* For one of the shared folders its name, and in out the user's folder with the rest of what it holds */
-const char *s32_library_rest(const char *path, char *out, size_t size)
+int s32_library_behind(const char *path, char *out, size_t size)
 {
     size_t k;
-    const char *rest = shared_part(path, &k);
-    return rest && !*rest && access(shared[k], W_OK) != 0 && instead(k, out, size) ? shared[k] : NULL;
+    char all[PATH_MAX], base[PATH_MAX];
+    const char *mine = users_part(path), *rest = mine ? NULL : shared_part(path, &k);
+    if (mine) {
+        if ((size_t)snprintf(all, sizeof(all), "%s/%s", shared[0], mine) >= sizeof(all)) return 0;
+        if (s32_library_file(all, out, size) == all) strlcpy(out, all, size);
+        return is_folder(out);
+    }
+    if (!rest || access(shared[k], W_OK) == 0 || !instead(k, base, sizeof(base))) return 0;
+    return (size_t)snprintf(out, size, "%s%s", base, rest) < size && is_folder(out);
 }
 
 int s32_access(const char *path, int mode)
 {
     size_t k;
     const char *rest = mode & W_OK ? shared_part(path, &k) : NULL;
-    return access(path, rest && !*rest ? mode & ~W_OK : mode);
+    return access(path, rest && (!*rest || is_folder(path)) ? mode & ~W_OK : mode);
 }
 
 int s32_chdir(int result)
@@ -172,10 +260,21 @@ int64_t s32_file_size(const char *path, int64_t size)
 
 const char *s32_read_file(const char *path) { return s32_program_file(s32_system_file(path)); }
 
+static int can_be_replaced(const char *file)
+{
+    char folder[PATH_MAX];
+    const char *slash = strrchr(file, '/');
+    if (!slash || access(file, W_OK) != 0) return 0;
+    snprintf(folder, sizeof(folder), "%.*s", (int)(slash - file), file);
+    return access(folder, W_OK) == 0;
+}
+
 const char *s32_new_file(const char *path)
 {
     const char *file = s32_system_file(path);
-    if (file && file != path) s32_library_ready(file);
+    if (!file) return file;
+    if (file != path && users_part(path) && !can_be_replaced(file)) file = path;
+    if (file != path || users_part(path)) s32_library_ready(file);
     return file;
 }
 

@@ -32,6 +32,9 @@ static int start()
     stat(longer.substr(0, 9 + 300).c_str(), &st);
     fail(longer);
     fail("x" + longer);
+    stat("/usr/none/a.txt", &st);
+    stat("/Library/Preferences/none/a.txt", &st);
+    stat("/Library/Application Support/none/a.txt", &st);
     fail("the end");
     return 0;
 }

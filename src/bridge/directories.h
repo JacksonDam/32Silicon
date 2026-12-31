@@ -15,6 +15,7 @@ long s32_telldir(struct s32_dir *d);
 void s32_seekdir(struct s32_dir *d, long position);
 int s32_dirfd(struct s32_dir *d);
 int s32_closedir(struct s32_dir *d);
+uint32_t s32_count_entries(const char *path);
 void s32_fill_dirent(uint32_t at, const struct dirent *e, int wide);
 
 struct __CFArray;

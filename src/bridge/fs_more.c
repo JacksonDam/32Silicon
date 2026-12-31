@@ -2,6 +2,7 @@
 #include "bridge.h"
 #include "carbon_files.h"
 #include "cf.h"
+#include "copied_links.h"
 #include "handles.h"
 #include "../log.h"
 
@@ -168,7 +169,7 @@ static void sync_copy_or_move(struct gcall *c, int move)
     if (!copy_path(A(c, 0), from, sizeof(from))) FAIL(c, A(c, 0) ? (uint32_t)fnfErr : s32_bad_fsref(0));
     if (!copy_path(A(c, 1), to, sizeof(to))) FAIL(c, A(c, 1) ? (uint32_t)ioErr : s32_bad_fsref(0));
     CFStringRef name = (CFStringRef)s32_cf_from_guest(A(c, 2));
-    OSStatus err = move ? FSPathMoveObjectSync(from, to, name, &target, A(c, 4)) : FSPathCopyObjectSync(from, to, name, &target, A(c, 4));
+    OSStatus err = s32_copy_or_move(from, to, name, &target, A(c, 4), move);
     if (!err && target) {
         if (move) s32_node_moved(from, target);
         if (A(c, 3)) store_item(A(c, 3), target);
@@ -791,20 +792,22 @@ struct file_op {
     FSFileOperationRef host;
     uint32_t guest, callback, info, retain, release;
     int references;
+    struct s32_link *link;
     struct file_op *next;
 };
 
 /* Between two volumes macOS reads ahead on another thread, which can still look at the stack of the thread that copied
    after that one has ended, and crash. So the thread made in such a call ends a little later. */
+enum { COPY_THREADS = 256 };
 static __thread int copy_begins;
-static _Atomic(pthread_t) copy_threads[32];
+static _Atomic(pthread_t) copy_threads[COPY_THREADS];
 static pthread_introspection_hook_t next_hook;
 
 static void copy_thread_hook(unsigned event, pthread_t thread, void *address, size_t size)
 {
     if (event == PTHREAD_INTROSPECTION_THREAD_CREATE ? copy_begins : event == PTHREAD_INTROSPECTION_THREAD_TERMINATE) {
         pthread_t from = event == PTHREAD_INTROSPECTION_THREAD_CREATE ? NULL : thread, to = from ? NULL : thread;
-        for (int k = 0; k < 32; ++k) {
+        for (int k = 0; k < COPY_THREADS; ++k) {
             pthread_t there = from;
             if (atomic_load_explicit(&copy_threads[k], memory_order_relaxed) != from) continue;
             if (!atomic_compare_exchange_strong(&copy_threads[k], &there, to)) continue;
@@ -838,18 +841,27 @@ static void op_status(FSFileOperationRef op, const FSRef *item, FSFileOperationS
                       CFDictionaryRef status, void *info)
 {
     struct file_op *r = info;
+    const char *made = s32_link_made(r->link, error);
+    FSRef link;
     (void)op;
+    if (made) {
+        if (host_item(made, &link)) item = &link;
+        status = s32_link_status(status);
+        error = noErr;
+    }
     if (error) {
         char path[PATH_MAX] = "a file";
         if (item) host_FSRefMakePath(item, (UInt8 *)path, sizeof(path));
         s32_warn("could not copy or move %s: error %d", path, (int)error);
     }
-    if (!r->callback) return;
-    uint32_t ref = gcalloc(1, FS_REF);
-    int have = guest_ref_from_host(item, ref);
-    uint32_t args[6] = {r->guest, have ? ref : 0, stage, (uint32_t)error, s32_cf_to_guest(status), r->info};
-    cpu_call(r->callback, args, 6);
-    gfree(ref);
+    if (r->callback) {
+        uint32_t ref = gcalloc(1, FS_REF);
+        int have = guest_ref_from_host(item, ref);
+        uint32_t args[6] = {r->guest, have ? ref : 0, stage, (uint32_t)error, s32_cf_to_guest(status), r->info};
+        cpu_call(r->callback, args, 6);
+        gfree(ref);
+    }
+    if (made && status) CFRelease(status);
 }
 
 static const void *op_retain(const void *info)
@@ -869,6 +881,7 @@ static void op_forget(struct file_op *r)
     while (*link && *link != r) link = &(*link)->next;
     if (*link) *link = r->next;
     pthread_mutex_unlock(&op_lock);
+    s32_link_free(r->link);
     free(r);
 }
 
@@ -915,11 +928,16 @@ static void copy_or_move(struct gcall *c, int move)
 {
     FSRef src, dir;
     FSFileOperationClientContext ctx;
-    if (!guest_host_item(A(c, 1), &src) || !guest_host_ref(A(c, 2), &dir)) FAIL(c, fnfErr);
+    char from[PATH_MAX], given[PATH_MAX], there[PATH_MAX];
+    if (!copy_path(A(c, 1), from, sizeof(from)) || !host_item(from, &src)) FAIL(c, fnfErr);
+    if (!copy_path(A(c, 2), given, sizeof(given))) FAIL(c, fnfErr);
+    CFStringRef name = (CFStringRef)s32_cf_from_guest(A(c, 3));
+    const char *to = s32_copy_folder(from, given, name, there, sizeof(there));
+    if (!host_ref(to, &dir)) FAIL(c, fnfErr);
     struct file_op *r = start_op(c, 5, 8, &ctx);
     if (!r) FAIL(c, paramErr);
-    CFStringRef name = (CFStringRef)s32_cf_from_guest(A(c, 3));
     double interval = AD(c, 6);
+    r->link = s32_link_new(from, to, name, move);
     s32_copy_begins(1);
     OSStatus err = move ? host_FSMoveObjectAsync(r->host, &src, &dir, name, A(c, 4), op_status, interval, &ctx)
                         : host_FSCopyObjectAsync(r->host, &src, &dir, name, A(c, 4), op_status, interval, &ctx);
@@ -970,14 +988,22 @@ BRIDGE(b_FSFileOperationCopyStatus)
     void *info = NULL;
     OSStatus err = host_FSFileOperationCopyStatus(op, &item, &stage, &error, A(c, 4) ? &dict : NULL, &info);
     if (!err) {
-        if (A(c, 1) && !guest_ref_from_host(&item, A(c, 1))) memset(AP(c, 1), 0, FS_REF);
-        if (A(c, 2)) gw32(A(c, 2), stage);
-        if (A(c, 3)) gw32(A(c, 3), (uint32_t)error);
-        if (A(c, 4)) gw32(A(c, 4), dict ? cf_give(dict) : 0);
         pthread_mutex_lock(&op_lock);
         struct file_op *r = op_record(op);
         uint32_t guest_info = r ? r->info : 0;
         pthread_mutex_unlock(&op_lock);
+        const char *made = r ? s32_link_made(r->link, error) : NULL;
+        if (made) {
+            host_item(made, &item);
+            CFDictionaryRef done = s32_link_status(dict);
+            if (dict) CFRelease(dict);
+            dict = done;
+            error = noErr;
+        }
+        if (A(c, 1) && !guest_ref_from_host(&item, A(c, 1))) memset(AP(c, 1), 0, FS_REF);
+        if (A(c, 2)) gw32(A(c, 2), stage);
+        if (A(c, 3)) gw32(A(c, 3), (uint32_t)error);
+        if (A(c, 4)) gw32(A(c, 4), dict ? cf_give(dict) : 0);
         if (A(c, 5)) gw32(A(c, 5), guest_info);
     }
     R32(c, (uint32_t)err);

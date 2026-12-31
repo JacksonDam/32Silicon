@@ -289,8 +289,9 @@ char *s32_settings_file(unsigned k);
 int s32_settings_name(uint32_t width, uint32_t height); /* the preferences or a file noted holds both numbers */
 const char *s32_library_file(const char *path, char *out, size_t size);
 void s32_library_ready(const char *path);
+void s32_library_any_domain(void); /* the program named no domain and gets the Application Support folder of the user */
 const char *s32_library_folder(const char *path);
-const char *s32_library_rest(const char *path, char *out, size_t size);
+int s32_library_behind(const char *path, char *out, size_t size); /* the folder whose names a program finds in this one too */
 int s32_access(const char *path, int mode); /* a folder where s32_new_file can make something counts as writable */
 int s32_chdir(int result);                  /* after the working folder changed */
 void s32_note_missing(const char *path);

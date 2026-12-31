@@ -242,6 +242,7 @@ static int personal(uint32_t type) { return type == 'asup' || type == 'pref' || 
 static int builtin_path(int16_t domain, const struct folder_type *f, char *out, size_t size)
 {
     int volume = s32_volume_ok(domain) && !any_domain(domain);
+    if (f->type == 'asup' && (volume || any_domain(domain))) s32_library_any_domain();
     if (domain == kUserDomain || ((volume || any_domain(domain)) && personal(f->type))) domain = kUserDomain;
     else if (volume) domain = kLocalDomain;
     else if (domain == kNetworkDomain && f->type != 'cusr' && (f->placement != FIXED || f->type == 'temp')) return 0;

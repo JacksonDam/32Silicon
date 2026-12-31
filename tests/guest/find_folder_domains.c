@@ -10,7 +10,7 @@ typedef int32_t OSStatus;
 extern OSErr FSFindFolder(int16_t domain, uint32_t type, uint8_t create, FSRef *ref);
 extern OSStatus FSRefMakePath(const FSRef *ref, uint8_t *path, uint32_t max);
 
-enum { kOnSystemDisk = -32768, kSystemDomain = -32766, kLocalDomain = -32765, kNetworkDomain = -32764, kUserDomain = -32763 };
+enum { kOnSystemDisk = -32768, kOnAppropriateDisk = -32767, kSystemDomain = -32766, kLocalDomain = -32765, kNetworkDomain = -32764, kUserDomain = -32763 };
 
 static void show(const char *label, int16_t domain, uint32_t type)
 {
@@ -44,7 +44,10 @@ int main(void)
     show("local documents", kLocalDomain, 'docs');
     show("network application support", kNetworkDomain, 'asup');
     under("user application support", kUserDomain, 'asup', "HOME");
+    /* a Mac answers with the shared one, where programs can't write any more */
     under("system disk application support", kOnSystemDisk, 'asup', "HOME");
+    under("appropriate disk application support", kOnAppropriateDisk, 'asup', "HOME");
+    under("any application support", 0, 'asup', "HOME");
     under("system disk preferences", kOnSystemDisk, 'pref', "HOME");
     under("local temporary items", kLocalDomain, 'temp', "TMPDIR");
     return 0;

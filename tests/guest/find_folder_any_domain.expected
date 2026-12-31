@@ -1,0 +1,9 @@
+folder 0 0
+not installed: 0 0
+found: read "installed" "installed too", child 0, path 0, the same 1, spec 0, Cocoa "installed"
+installed: data.txt parts; iterator 2, valence 2, index 2, paths 2, URLs 2, below 3
+made: folder there 1, save 1, copy 0 "saved", program 7, bundles 1 1, sound 0 1, statfs 0, glob 0 2
+with its files: data.txt parts Plug.bundle run.sh save.txt sound.wav; iterator 6, valence 6, index 6, paths 6, URLs 6, below 10
+removed: 0
+new: 0 1, there 1, removed 0
+taken name: there 1, saved 1 "saved", removed 0 0

@@ -618,18 +618,6 @@ static uint8_t file_attributes(const char *path, const struct stat *st)
                      (open_forks ? 0x80 : 0));
 }
 
-static uint32_t directory_valence(const char *path)
-{
-    uint32_t count = 0;
-    DIR *d = opendir(path);
-    struct dirent *e;
-    while (d && (e = readdir(d))) {
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) ++count;
-    }
-    if (d) closedir(d);
-    return count;
-}
-
 static void fill_file_lengths(uint32_t pb, const char *path, const struct stat *st)
 {
     uint64_t rsrc = s32_resource_fork_size(path);
@@ -655,7 +643,7 @@ static void fill_cat_info(uint32_t pb, const char *path, const struct stat *st)
     s32_swap_fields(g2h(pb + 32), finder, directory ? DINFO : FINFO);
     gw32(pb + 48, s32_node_id(path));
     if (directory) {
-        uint32_t valence = directory_valence(path);
+        uint32_t valence = s32_count_entries(path);
         gw16(pb + 52, (uint16_t)(valence > 0xffff ? 0xffff : valence));
         gw32(pb + 72, s32_mac_seconds(st->st_birthtimespec.tv_sec));
         gw32(pb + 76, s32_mac_seconds(st->st_mtimespec.tv_sec));
@@ -670,7 +658,7 @@ static void fill_cat_info(uint32_t pb, const char *path, const struct stat *st)
 
 struct listing {
     char *path;
-    struct timespec modified;
+    struct timespec modified, modified_behind;
     ino_t inode;
     char **names;
     size_t count;
@@ -679,11 +667,6 @@ struct listing {
 enum { LISTINGS = 4 };
 static struct listing listings[LISTINGS];
 static pthread_mutex_t listing_lock = PTHREAD_MUTEX_INITIALIZER;
-
-static int hfs_order(const void *a, const void *b)
-{
-    return s32_name_order(*(const char *const *)a, *(const char *const *)b);
-}
 
 static void listing_free(struct listing *l)
 {
@@ -695,15 +678,19 @@ static void listing_free(struct listing *l)
 
 static int listing_entry(const char *directory, int index, int files_only, char *out, size_t size)
 {
-    struct stat st;
+    struct stat st, more = {0};
+    char behind[PATH_MAX];
     if (stat(directory, &st) != 0 || !S_ISDIR(st.st_mode)) return dirNFErr;
+    if (s32_library_behind(directory, behind, sizeof(behind))) stat(behind, &more);
     pthread_mutex_lock(&listing_lock);
     struct listing *l = NULL;
     for (int k = 0; k < LISTINGS && !l; ++k) {
         struct listing *candidate = &listings[k];
         if (candidate->path && !strcmp(candidate->path, directory) && candidate->inode == st.st_ino &&
             candidate->modified.tv_sec == st.st_mtimespec.tv_sec &&
-            candidate->modified.tv_nsec == st.st_mtimespec.tv_nsec)
+            candidate->modified.tv_nsec == st.st_mtimespec.tv_nsec &&
+            candidate->modified_behind.tv_sec == more.st_mtimespec.tv_sec &&
+            candidate->modified_behind.tv_nsec == more.st_mtimespec.tv_nsec)
             l = candidate;
     }
     if (!l) {
@@ -714,11 +701,11 @@ static int listing_entry(const char *directory, int index, int files_only, char 
         memset(l, 0, sizeof(*l));
         l->path = strdup(directory);
         l->modified = st.st_mtimespec;
+        l->modified_behind = more.st_mtimespec;
         l->inode = st.st_ino;
         size_t room = 0;
-        DIR *d = opendir(directory);
-        struct dirent *e;
-        while (d && (e = readdir(d))) {
+        struct s32_dir *d = s32_opendir(directory);
+        for (const struct dirent *e; d && (e = s32_readdir(d));) {
             if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
             if (l->count == room) {
                 room = room ? room * 2 : 64;
@@ -726,12 +713,15 @@ static int listing_entry(const char *directory, int index, int files_only, char 
             }
             l->names[l->count++] = strdup(e->d_name);
         }
-        if (d) closedir(d);
-        if (l->count) qsort(l->names, l->count, sizeof(*l->names), hfs_order);
+        if (d) s32_closedir(d);
     }
     int16_t err = fnfErr;
     for (size_t k = 0; k < l->count; ++k) {
         char path[PATH_MAX];
+        if (index > 1 && !files_only) {
+            --index;
+            continue;
+        }
         s32_join(path, sizeof(path), directory, l->names[k]);
         if (files_only && stat(path, &st) == 0 && S_ISDIR(st.st_mode)) continue;
         if (--index == 0) {
