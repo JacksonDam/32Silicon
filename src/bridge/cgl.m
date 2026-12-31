@@ -1260,6 +1260,11 @@ void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowby
     ctx->vdf.offscreen_color_size = color <= 16 ? 16 : 32;
 }
 
+int s32_cgl_has_buffer(struct cgl_ctx *ctx)
+{
+    return ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base;
+}
+
 void s32_cgl_detach(struct cgl_ctx *ctx)
 {
     if (ctx->fullscreen) s32_debug("gl: context %08x leaves full screen", ctx->guest);
@@ -1320,6 +1325,7 @@ void s32_gl_detach_offscreen(CGLContextObj host)
     if (ctx) s32_cgl_detach(ctx);
 }
 
+/* The program's memory starts with the top row, as a pixel map does. */
 static void copy_out(struct cgl_ctx *ctx)
 {
     struct s32_vdf *v = &ctx->vdf;
@@ -1330,7 +1336,7 @@ static void copy_out(struct cgl_ctx *ctx)
         uint8_t *rgba = malloc((size_t)v->width * 4 * (size_t)v->height);
         if (s32_mgl_read_frame(ctx->mgl, v->width, v->height, rgba)) {
             for (GLsizei y = 0; y < v->height; ++y) {
-                const uint8_t *s = rgba + (size_t)y * (size_t)v->width * 4;
+                const uint8_t *s = rgba + (size_t)(v->height - 1 - y) * (size_t)v->width * 4;
                 uint8_t *o = g2h(v->offscreen_base + (uint32_t)(y * v->offscreen_rowbytes));
                 for (GLsizei x = 0; x < v->width; ++x, s += 4) {
                     if (bpp == 2) {
@@ -1371,7 +1377,7 @@ static void copy_out(struct cgl_ctx *ctx)
     uint8_t *pixels = malloc(row * (size_t)v->height);
     glReadPixels(0, 0, v->width, v->height, GL_BGRA, type, pixels);
     for (GLsizei y = 0; y < v->height; ++y)
-        memcpy(g2h(v->offscreen_base + (uint32_t)(y * v->offscreen_rowbytes)), pixels + row * (size_t)y, row);
+        memcpy(g2h(v->offscreen_base + (uint32_t)(y * v->offscreen_rowbytes)), pixels + row * (size_t)(v->height - 1 - y), row);
     free(pixels);
     glPixelStorei(GL_PACK_ALIGNMENT, alignment);
     glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
