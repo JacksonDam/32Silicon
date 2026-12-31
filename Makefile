@@ -226,9 +226,11 @@ unit-live:
 
 fuzz: arm64
 	python3 tests/fuzz.py
+	python3 tests/x64_cpu.py
 
 fuzz-live: both
 	python3 tests/fuzz.py --live --count 100000
+	python3 tests/x64_cpu.py --live
 
 reference: both
 	$(MAKE) -C tests/unit build/x87_test_x86_64
@@ -236,6 +238,7 @@ reference: both
 	$(MAKE) -f tests/unit/sse.mk build/tests/sse_test_x86_64
 	arch -x86_64 build/tests/sse_test_x86_64 --write-digest tests/reference/sse.digest
 	python3 tests/fuzz.py --record
+	python3 tests/x64_cpu.py --record
 
 clean:
 	rm -f $(BUILD)/x86_64/32silicon $(BUILD)/arm64/32silicon $(BUILD)/arm64/libs32host.dylib
