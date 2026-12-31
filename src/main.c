@@ -436,7 +436,7 @@ int main(int argc, char **argv)
             return s32_host_open()->selftest(argc - index - 1, argv + index + 1);
         }
         else if (!strcmp(option, "--list-bridges")) {
-            if (gmem_init() != 0) return 71;
+            if (gmem_init() != 0 || cpu_init(choose_cpu(cpu)) != 0) return 71;
             bridge_init();
             bridge_list(stdout);
             return 0;
