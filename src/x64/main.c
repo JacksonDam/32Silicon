@@ -34,8 +34,9 @@ int main(int argc, char **argv)
     unsetenv("X64_STARTED");
     s32_log_init();
     if (argc < 2) {
-        fprintf(stderr, "usage: x64silicon <x86_64 program> [arguments...]\n");
+        fprintf(stderr, "usage: x64silicon [--check] <x86_64 program> [arguments...]\n");
         return 64;
     }
+    if (!strcmp(argv[1], "--check") && argc == 3) return x64_check(argv[2]);
     return x64_main(argc - 1, argv + 1, environ);
 }

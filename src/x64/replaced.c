@@ -309,6 +309,14 @@ static int do_executable_path(struct x64_cpu *c)
     return give(c, 0);
 }
 
+/* how programs for 10.4 reach the dynamic linker */
+static int do_func_lookup(struct x64_cpu *c)
+{
+    uint64_t found = x64_symbol((const char *)argument(c, 0), NULL);
+    *(uint64_t *)argument(c, 1) = found ? found : (uint64_t)do_nothing;
+    return give(c, 1);
+}
+
 static int do_program_header(struct x64_cpu *c) { return give(c, (uint64_t)x64_program->header); }
 
 static int do_header_containing(struct x64_cpu *c)
@@ -555,6 +563,7 @@ const struct x64_replacement x64_functions[] = {
     {"_dlclose", do_dlclose},
     {"_dladdr", do_dladdr},
     {"_dlopen_preflight", do_dlopen_preflight},
+    {"__dyld_func_lookup", do_func_lookup},
     {"__dyld_image_count", do_image_count},
     {"__dyld_get_image_header", do_image_header},
     {"__dyld_get_image_vmaddr_slide", do_image_slide},

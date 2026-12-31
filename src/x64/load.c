@@ -23,6 +23,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#define ROOM_START 0x100000000
+#define ROOM_SIZE 0x60000000
 enum { PAGE = 0x4000, WEAK_LOOKUP = -3, FLAT = -2, PROGRAM = -1 };
 
 struct x64_image *x64_images, *x64_program;
@@ -211,7 +213,8 @@ static int map(struct x64_image *image, int fd, uint64_t offset, uint64_t size)
         mach_vm_address_t wish = low & ~(uint64_t)(PAGE - 1), at = wish;
         mach_vm_size_t span = ((high + PAGE - 1) & ~(uint64_t)(PAGE - 1)) - wish;
         int program = first.filetype == MH_EXECUTE;
-        kern_return_t result = program ? mach_vm_allocate(mach_task_self(), &at, span, VM_FLAGS_FIXED) : KERN_NO_SPACE;
+        int kept = program && !x64_program && at >= ROOM_START && at + span <= ROOM_START + ROOM_SIZE; /* room.S */
+        kern_return_t result = program ? mach_vm_allocate(mach_task_self(), &at, span, VM_FLAGS_FIXED | (kept ? VM_FLAGS_OVERWRITE : 0)) : KERN_NO_SPACE;
         if (result && (!program || first.flags & MH_PIE)) {
             at = 0;
             result = mach_vm_allocate(mach_task_self(), &at, span, VM_FLAGS_ANYWHERE);
@@ -499,12 +502,18 @@ static uint64_t resolve(struct x64_image *image, const char *name, int ordinal)
     return found ? found : x64_symbol(name, NULL);
 }
 
+static int checking;
+static unsigned missing;
+
 static uint64_t resolve_or_miss(struct x64_image *image, const char *name, int ordinal, int weak)
 {
     uint64_t found = resolve(image, name, ordinal);
     if (found || weak) return found;
     if (!strcmp(name, "_dyld_stub_binder") || !strcmp(name, "dyld_stub_binder")) return x64_missing(name);
-    s32_debug("%s: %s is missing (%s)", image->path, name, ordinal > 0 && ordinal <= (int)image->nlibraries ? image->library[ordinal - 1].name : "any library");
+    const char *library = ordinal > 0 && ordinal <= (int)image->nlibraries ? image->library[ordinal - 1].name : "any library";
+    s32_debug("%s: %s is missing (%s)", image->path, name, library);
+    if (checking) printf("missing %s (%s)\n", name, library);
+    ++missing;
     return x64_missing(name);
 }
 
@@ -773,6 +782,12 @@ static void thread_variables(struct x64_image *image)
     }
 }
 
+static void old_linker(const struct x64_image *image)
+{
+    const struct section_64 *s = x64_section(image, "__DATA", "__dyld");
+    if (s && s->size >= 16) ((uint64_t *)(s->addr + (uint64_t)image->slide))[1] = x64_replaced("__dyld_func_lookup");
+}
+
 /* Where libraries are */
 
 static const char *runtime_folder(void)
@@ -1034,6 +1049,7 @@ struct x64_image *x64_load(const char *name, struct x64_image *loader, void **sy
         if (new->bound) continue;
         new->bound = 1;
         thread_variables(new);
+        old_linker(new);
         failed = fix(new);
         if (!failed && new->info) failed = bind(new, new->info->weak_bind_off, new->info->weak_bind_size, 0, 1);
         announce_code(new, 1); /* a resolver of one image may be needed for the next */
@@ -1152,12 +1168,31 @@ static uint64_t first_stack(struct x64_cpu *c, int argc, char **argv, char **env
     return (uint64_t)at;
 }
 
-int x64_main(int argc, char **argv, char **envp)
+static void start(void)
 {
     x64_call_start();
     x64_signals_start();
     x64_replace(x64_functions);
     x64_replace(x64_objc_functions);
+}
+
+int x64_check(const char *path)
+{
+    unsigned count = 0;
+    start();
+    checking = 1;
+    if (!x64_load(path, NULL, NULL)) {
+        printf("%s\n", x64_load_error);
+        return 1;
+    }
+    for (struct x64_image *image = x64_images; image; image = image->next) ++count;
+    printf("%u images, %u missing\n", count, missing);
+    return missing != 0;
+}
+
+int x64_main(int argc, char **argv, char **envp)
+{
+    start();
     if (!x64_load(argv[0], NULL, NULL)) {
         s32_error("%s", x64_load_error);
         return 66;
