@@ -34,6 +34,8 @@ unsigned fixes_imports(struct gimage *image, uint32_t (*replacement)(const char 
 extern const struct game_fix fix_portal_fonts;
 extern const struct game_fix fix_zuma_revenge_capture;
 extern const struct game_fix fix_zuma_revenge_aspect;
+extern const struct game_fix fix_zuma_revenge_name_box;
+extern const struct game_fix fix_zuma_revenge_title_bar;
 extern const struct game_fix fix_bioshock_infinite_displays;
 extern const struct game_fix fix_bioshock_infinite_physics;
 extern const struct game_fix fix_popcap_sound_release;

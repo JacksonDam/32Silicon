@@ -529,7 +529,19 @@ static NSRect (*original_constrain)(id, SEL, NSRect, NSScreen *);
 static NSRect constrain(NSWindow *self, SEL _cmd, NSRect frame, NSScreen *screen)
 {
     if (state_of(self) || (s32_display_mode_switched() && covers_mode([self contentRectForFrameRect:frame]))) return frame;
-    return original_constrain(self, _cmd, frame, screen);
+    NSRect to = original_constrain(self, _cmd, frame, screen);
+    /* A program that captured the display makes its titled window as large as the screen and a title bar of 22 points, and AppKit
+       put the title bar at the top of the screen. Today's bar is higher, so the content is too small and a full screen context that
+       goes by it leaves a black strip; and it stays below the camera, which puts the pointer off. */
+    NSRect area = s32_screen_area(screen ?: [[NSScreen screens] firstObject]);
+    if (s32_display_captured() && is_program_window(self) && [self styleMask] & NSWindowStyleMaskTitled &&
+        to.size.width >= area.size.width && to.size.height >= area.size.height && to.size.height <= area.size.height + 40) {
+        NSRect all = [self frameRectForContentRect:area];
+        all.origin.y = NSMaxY(area) - all.size.height;
+        if (!NSEqualRects(all, to)) s32_debug("appkit: a window as large as the screen gets %.0fx%.0f from the top", all.size.width, all.size.height);
+        to = all;
+    }
+    return to;
 }
 
 static void space_changes(NSNotification *note)

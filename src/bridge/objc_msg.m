@@ -165,6 +165,7 @@ static const struct special specials[] = {
     {"bytes", SP_BYTES, 0, -1, NULL},
     {"mutableBytes", SP_MUTABLE_BYTES, 0, -1, NULL},
     {"bitmapData", SP_BITMAP, 0, -1, NULL},
+    {"isKeyWindow", SP_REPLACE, 0, -1, "s32_isKeyWindow"},
     {"stringByExpandingTildeInPath", SP_REPLACE, 0, -1, "s32_stringByExpandingTildeInPath"},
     {"stringByAbbreviatingWithTildeInPath", SP_REPLACE, 0, -1, "s32_stringByAbbreviatingWithTildeInPath"},
     {"URLsForDirectory:inDomains:", SP_REPLACE, 0, -1, "s32_URLsForDirectory:inDomains:"},
