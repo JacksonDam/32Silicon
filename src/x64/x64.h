@@ -71,6 +71,8 @@ int x64_main(int argc, char **argv, char **envp); /* argv[0] is the program */
 uint64_t x64_symbol(const char *name, int *weak); /* in the program and its libraries, then in the system */
 uint64_t x64_missing(const char *name); /* an address for a function that is not there: a call of it ends the program with its name */
 
+const char *x64_image_path(const void *header); /* the file of a loaded image, NULL when it is not the program's */
+
 /* objc.m */
 int x64_objc_image(const void *header, intptr_t slide); /* registers the classes, categories and protocols of a loaded image */
 void x64_objc_load(const void *header); /* +load, right before the image's initialisers */
