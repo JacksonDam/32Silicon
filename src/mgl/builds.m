@@ -1,6 +1,7 @@
 #import "mgl.h"
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,13 +43,16 @@ static void build(struct mgl_build *b)
 {
     int waiting = WAITING;
     if (!atomic_compare_exchange_strong(&b->state, &waiting, RUNNING)) return;
-    int work = mgl_work_begin("Metal's compiler for the %s shader of program %u, %zu bytes", b->stage == MGL_VERTEX ? "vertex" : "fragment",
-                              b->program, strlen(b->msl));
+    char name[64];
+    const char *stage = b->stage == MGL_VERTEX ? "vertex" : "fragment";
+    if (b->program) snprintf(name, sizeof(name), "the %s shader of program %u", stage, b->program);
+    else snprintf(name, sizeof(name), "a %s shader of the fixed function", stage);
+    int work = mgl_work_begin("Metal's compiler for %s, %zu bytes", name, strlen(b->msl));
     @autoreleasepool {
         b->library = mgl_library(b->device, b->msl, &b->log);
     }
     mgl_work_end(work);
-    if (!b->library) mgl_refused(b->log, b->msl, "Metal refuses the %s shader of program %u", b->stage == MGL_VERTEX ? "vertex" : "fragment", b->program);
+    if (!b->library) mgl_refused(b->log, b->msl, "Metal refuses %s", name);
     pthread_mutex_lock(&lock);
     atomic_store(&b->state, DONE);
     pthread_cond_broadcast(&built);
