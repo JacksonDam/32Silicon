@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "../log.h"
 #include "objc.h"
 
 /* for programs that make images without dyld: macOS 13 and later */
@@ -26,6 +27,7 @@ extern void *objc_ehtype_vtable[];
 struct image {
     struct image *next;
     const struct mach_header_64 *header;
+    intptr_t slide;
     uint64_t start, end;
 };
 
@@ -203,6 +205,7 @@ int x64_objc_image(const void *start, intptr_t slide)
     begin_once();
     struct image *image = calloc(1, sizeof(*image));
     image->header = header;
+    image->slide = slide;
     image->start = UINT64_MAX;
     const struct load_command *command = (const void *)(header + 1);
     for (uint32_t n = 0; n < header->ncmds; ++n, command = (const void *)((const char *)command + command->cmdsize)) {
@@ -273,6 +276,8 @@ static const char *after(const char *name, const char *start)
     return strncmp(name, start, length) ? NULL : name + length;
 }
 
+static const uint64_t no_table; /* old compilers name it in every class; prepare_classes takes it out again */
+
 uint64_t x64_objc_symbol(const char *name)
 {
     const char *rest;
@@ -289,7 +294,30 @@ uint64_t x64_objc_symbol(const char *name)
         *type = (struct exception_type){objc_ehtype_vtable + 2, class_getName(class), class};
         return (uint64_t)type;
     }
+    if (!strcmp(name, "__objc_empty_vtable")) return (uint64_t)&no_table;
     return 0;
+}
+
+static Class stand_in(const char *name)
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
+    Class class = objc_getClass(name);
+    if (!class && (class = objc_allocateClassPair([NSObject class], name, 0))) {
+        s32_warn("this macOS has no class %s: an empty one stands for it", name);
+        objc_registerClassPair(class);
+    }
+    pthread_mutex_unlock(&lock);
+    return class;
+}
+
+uint64_t x64_objc_missing(const char *name)
+{
+    static int64_t no_offset;
+    const char *rest;
+    if (after(name, "_OBJC_IVAR_$_")) return (uint64_t)&no_offset;
+    if (!(rest = after(name, "_OBJC_CLASS_$_")) && !(rest = after(name, "_OBJC_METACLASS_$_")) && !(rest = after(name, "_OBJC_EHTYPE_$_"))) return 0;
+    return stand_in(rest) ? x64_objc_symbol(name) : 0;
 }
 
 /* ---- messages ---- */
@@ -493,6 +521,57 @@ static int run_block_code(struct x64_cpu *c)
     return 1;
 }
 
+/* ---- the runtime's lists of images, which it makes with dyld's help ---- */
+
+static int run_image_names(struct x64_cpu *c)
+{
+    unsigned count = 0;
+    const char **names = objc_copyImageNames(&count);
+    unsigned more = 0;
+    for (struct image *i = atomic_load(&images); i; i = i->next) ++more;
+    names = realloc(names, (count + more + 1) * sizeof(*names));
+    for (struct image *i = atomic_load(&images); i; i = i->next) {
+        const char *path = x64_image_path(i->header);
+        if (path) names[count++] = path;
+    }
+    names[count] = NULL;
+    if (c->r[X_RDI]) *(unsigned *)c->r[X_RDI] = count;
+    c->r[X_RAX] = (uint64_t)names;
+    return 0;
+}
+
+struct names {
+    const char **list;
+    unsigned count;
+};
+
+static void add_names(void *start, uint64_t size, void *context)
+{
+    struct names *n = context;
+    n->list = realloc(n->list, (n->count + size / 8 + 1) * sizeof(*n->list));
+    for (uint64_t k = 0; k < size / 8; ++k) {
+        const char *name = class_getName(((Class *)start)[k]);
+        if (objc_getClass(name) == ((Class *)start)[k]) n->list[n->count++] = name;
+    }
+    n->list[n->count] = NULL;
+}
+
+static int run_class_names(struct x64_cpu *c)
+{
+    const char *image = (const char *)c->r[X_RDI];
+    for (struct image *i = atomic_load(&images); image && i; i = i->next) {
+        const char *path = x64_image_path(i->header);
+        if (!path || strcmp(path, image)) continue;
+        struct names n = {0};
+        each_section(i->header, i->slide, "__objc_classlist", add_names, &n);
+        if (c->r[X_RSI]) *(unsigned *)c->r[X_RSI] = n.count;
+        c->r[X_RAX] = (uint64_t)n.list;
+        return 0;
+    }
+    x64_call_host_as(c, (uint64_t)objc_copyClassNamesForImage, NULL);
+    return 1;
+}
+
 /* ---- results on their way from one method to the next ---- */
 
 /* Compiled code gives a result with one of these and takes it with the other. When they follow each other directly, the
@@ -592,6 +671,8 @@ const struct x64_replacement x64_objc_functions[] = {
     {"_method_setImplementation", run_set_code},
     {"_method_getImplementation", run_get_code},
     {"_imp_implementationWithBlock", run_block_code},
+    {"_objc_copyImageNames", run_image_names},
+    {"_objc_copyClassNamesForImage", run_class_names},
     {"_objc_autoreleaseReturnValue", run_give_result},
     {"_objc_retainAutoreleaseReturnValue", run_give_retained_result},
     {"_objc_retainAutoreleasedReturnValue", run_take_result},
