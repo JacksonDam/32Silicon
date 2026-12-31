@@ -23,6 +23,8 @@ static void start_again(char **argv, const char *how)
     if (_NSGetExecutablePath(path, &size)) return;
     setenv("X64_STARTED", how, 1);
     if (realpath(argv[0], program)) setenv("CFProcessPath", program, 1);
+    const char *home = getenv("HOME");
+    if (home && home[0]) setenv("CFFIXED_USER_HOME", home, 0);
     posix_spawnattr_init(&attributes);
     posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETEXEC | NO_RANDOM_ADDRESSES);
     int error = posix_spawn(NULL, path, NULL, &attributes, argv, environ);

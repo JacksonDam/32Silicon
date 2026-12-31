@@ -547,15 +547,16 @@ static void perform_plain(void *context)
 static int guarded(struct call *k, void (*how)(void *))
 {
     struct x64_thread *t = X64_THREAD(k->c);
-    uint64_t rounding = __arm_rsr64("fpcr");
-    if (__builtin_expect(rounding != 0, 0)) __arm_wsr64("fpcr", 0);
+    static const uint64_t modes[] = {0, 2 << 22, 1 << 22, 3 << 22};
+    uint64_t rounding = __arm_rsr64("fpcr"), wanted = modes[k->c->mxcsr >> 13 & 3];
+    if (__builtin_expect(rounding != wanted, 0)) __arm_wsr64("fpcr", wanted);
     uint32_t outer = t->in_system;
     t->in_system = 1;
     k->take = (uint64_t)x64_takes_result(*(uint64_t *)k->c->r[X_RSP]);
     int thrown = x64_guarded(k->c, how, k);
     if (k->take && !thrown) x64_give_result(k->c, k->h ? k->h->x[0] : k->c->r[X_RAX]);
     t->in_system = outer;
-    if (__builtin_expect(rounding != 0, 0)) __arm_wsr64("fpcr", rounding);
+    if (__builtin_expect(rounding != wanted, 0)) __arm_wsr64("fpcr", rounding);
     return thrown;
 }
 

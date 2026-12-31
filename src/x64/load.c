@@ -10,6 +10,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/fat.h>
 #include <mach-o/fixup-chains.h>
+#include <mach-o/getsect.h>
 #include <mach-o/nlist.h>
 #include <mach-o/reloc.h>
 #include <mach-o/x86_64/reloc.h>
@@ -411,50 +412,81 @@ uint64_t x64_export_linked(struct x64_image *image, const char *name)
     return found;
 }
 
-static struct x64_image *supports[2];
+static struct x64_image *supports[3];
 static int loading;
 
-/* What belongs to C++ and its unwinder must be the Intel one, also for a program that has no C++ library. */
+/* What belongs to C++ and its unwinder must be the Intel one, also for a program that has no C++ library; and libx64system
+   has what only the system for Intel has, or has in another way. */
 static uint64_t support_symbol(const char *name)
 {
     static int tried;
+    if (!tried) {
+        tried = 1;
+        static const char *const names[] = {"/usr/lib/libx64system.dylib", "/usr/lib/libc++abi.dylib", "/usr/lib/libunwind.dylib"};
+        void *system;
+        for (int n = 0; n < 3; ++n) supports[n] = loading ? x64_open_library(names[n], x64_program, &system) : x64_load(names[n], x64_program, &system);
+    }
     static const char *const starts[] = {"__Unwind_", "_unw_", "___cxa_", "___gxx_", "___register_frame", "___deregister_frame",
                                          "__ZTIN10__cxxabiv1", "__ZTVN10__cxxabiv1", "__Zn", "__Zd"};
     unsigned k = 0;
-    while (k < sizeof(starts) / sizeof(starts[0]) && strncmp(name, starts[k], strlen(starts[k]))) ++k;
-    if (k == sizeof(starts) / sizeof(starts[0])) return 0;
-    if (!tried) {
-        tried = 1;
-        static const char *const names[] = {"/usr/lib/libc++abi.dylib", "/usr/lib/libunwind.dylib"};
-        void *system;
-        for (int n = 0; n < 2; ++n) supports[n] = loading ? x64_open_library(names[n], x64_program, &system) : x64_load(names[n], x64_program, &system);
+    uint64_t found = supports[0] ? x64_export(supports[0], name) : 0;
+    while (!found && k < sizeof(starts) / sizeof(starts[0]) && strncmp(name, starts[k], strlen(starts[k]))) ++k;
+    for (int n = 1; !found && k < sizeof(starts) / sizeof(starts[0]) && n < 3; ++n) found = supports[n] ? x64_export(supports[n], name) : 0;
+    return found;
+}
+
+static uint64_t replaced(const char *name)
+{
+    uint64_t found = x64_replaced(name);
+    return found ? found : x64_replaced_data(name);
+}
+
+/* What a library in DYLD_INSERT_LIBRARIES puts in the place of a function; dlsym still gives the function. */
+static uint64_t inserted(uint64_t function)
+{
+    static const struct { uint64_t mine, theirs; } *lists[8];
+    static unsigned long counts[8];
+    static int nlists = -1;
+    if (nlists < 0) {
+        nlists = 0;
+        for (uint32_t k = 0; getenv("DYLD_INSERT_LIBRARIES") && k < _dyld_image_count() && nlists < 8; ++k) {
+            unsigned long size = 0;
+            const struct mach_header_64 *header = (const struct mach_header_64 *)_dyld_get_image_header(k);
+            if (header->flags & MH_DYLIB_IN_CACHE || !(lists[nlists] = (const void *)getsectiondata(header, "__DATA", "__interpose", &size))) continue;
+            counts[nlists++] = size / 16;
+        }
     }
-    for (int n = 0; n < 2; ++n) {
-        uint64_t found = supports[n] ? x64_export(supports[n], name) : 0;
-        if (found) return found;
-    }
-    return 0;
+    for (int n = 0; n < nlists; ++n)
+        for (unsigned long k = 0; k < counts[n]; ++k)
+            if (lists[n][k].theirs == function) return lists[n][k].mine;
+    return function;
+}
+
+static uint64_t from_system(void *library, const char *name)
+{
+    uint64_t found = library ? (uint64_t)dlsym(library, name + 1) : 0;
+    if (!found) found = (uint64_t)dlsym(RTLD_DEFAULT, name + 1);
+    return found ? x64_by_name(name + 1, inserted(found)) : 0;
 }
 
 uint64_t x64_system_symbol(void *library, const char *name)
 {
     char plain[1024];
-    uint64_t found = x64_replaced(name);
-    if (!found) found = x64_replaced_data(name);
+    uint64_t found = replaced(name);
     if (!found && !strncmp(name, "_OBJC_IVAR_$_", 13)) found = x64_objc_symbol(name);
     if (!found) found = support_symbol(name);
     if (found || name[0] != '_') return found;
-    found = library ? (uint64_t)dlsym(library, name + 1) : 0;
-    if (!found) found = (uint64_t)dlsym(RTLD_DEFAULT, name + 1);
-    if (found) return x64_by_name(name + 1, found);
-    if ((found = x64_objc_symbol(name))) return found;
+    if ((found = from_system(library, name)) || (found = x64_objc_symbol(name))) return found;
     const char *variant = strchr(name, '$');
     if (!variant || variant - name >= (long)sizeof(plain) || !strncmp(name, "_OBJC_", 6)) return found;
-    static const char *const same[] = {"$INODE64", "$NOCANCEL", "$DARWIN_EXTSN", "$UNIX2003", "$1050", "$NCANCEL"};
+    static const char *const same[] = {"$INODE64", "$NOCANCEL", "$DARWIN_EXTSN", "$UNIX2003", "$1050", "$NCANCEL", "$fenv_access_off"};
     for (size_t k = 0; k < sizeof(same) / sizeof(same[0]); ++k) {
         if (strncmp(variant, same[k], strlen(same[k]))) continue;
         snprintf(plain, sizeof(plain), "%.*s", (int)(variant - name), name);
-        return x64_system_symbol(library, plain);
+        /* the plain names of libx64system are the ones with small inode numbers */
+        found = k == 6 ? support_symbol(plain) : 0;
+        if (!found) found = replaced(plain);
+        return found ? found : from_system(library, plain);
     }
     return 0;
 }
@@ -1116,7 +1148,7 @@ void x64_initialise(struct x64_image *image)
 {
     if (image->initialised) return;
     image->initialised = 1;
-    for (unsigned k = 0; k < 2; ++k)
+    for (unsigned k = 0; k < 3; ++k)
         if (supports[k]) x64_initialise(supports[k]);
     for (unsigned k = 0; k < image->nlibraries; ++k)
         if (image->library[k].image && !image->library[k].upward) x64_initialise(image->library[k].image);
