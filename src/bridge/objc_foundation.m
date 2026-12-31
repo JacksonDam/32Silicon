@@ -3191,6 +3191,33 @@ static void finish_launching_hidden(id self, SEL _cmd)
     s32_nsopengl_launched();
 }
 
+static void answer_panels(void)
+{
+    replace(objc_getClass("NSSavePanel"), @selector(runModal), (IMP)modal_cancel);
+    Class save = objc_getClass("NSSavePanel"), open = objc_getClass("NSOpenPanel");
+    original_panel_url = replace(save, @selector(URL), (IMP)panel_url);
+    original_panel_urls = replace(open, @selector(URLs), (IMP)panel_urls);
+    SEL legacy_save = sel_registerName("runModalForDirectory:file:"), legacy_open = sel_registerName("runModalForDirectory:file:types:");
+    if (class_getInstanceMethod(save, legacy_save)) replace(save, legacy_save, (IMP)modal_cancel_with);
+    else class_addMethod(save, legacy_save, (IMP)modal_cancel_with, "q@:@@");
+    if (class_getInstanceMethod(open, legacy_open)) replace(open, legacy_open, (IMP)modal_cancel_with3);
+    else class_addMethod(open, legacy_open, (IMP)modal_cancel_with3, "q@:@@@");
+    struct { Class cls; const char *name; IMP imp; const char *types; } sheets[] = {
+        {open, "beginSheetForDirectory:file:types:modalForWindow:modalDelegate:didEndSelector:contextInfo:", (IMP)open_sheet, "v@:@@@@@:^v"},
+        {open, "beginForDirectory:file:types:modelessDelegate:didEndSelector:contextInfo:", (IMP)open_modeless, "v@:@@@@:^v"},
+        {save, "beginSheetForDirectory:file:modalForWindow:modalDelegate:didEndSelector:contextInfo:", (IMP)save_sheet, "v@:@@@@:^v"},
+    };
+    for (size_t k = 0; k < sizeof(sheets) / sizeof(sheets[0]); ++k) {
+        SEL sel = sel_registerName(sheets[k].name);
+        if (class_getInstanceMethod(sheets[k].cls, sel)) replace(sheets[k].cls, sel, sheets[k].imp);
+        else class_addMethod(sheets[k].cls, sel, sheets[k].imp, sheets[k].types);
+    }
+    if (!class_getInstanceMethod(save, sel_registerName("filename")))
+        class_addMethod(save, sel_registerName("filename"), class_getMethodImplementation(save, @selector(s32_answeredFilename)), "@@:");
+    if (!class_getInstanceMethod(open, sel_registerName("filenames")))
+        class_addMethod(open, sel_registerName("filenames"), class_getMethodImplementation(open, @selector(s32_answeredFilenames)), "@@:");
+}
+
 static void install_headless(void)
 {
     watch_launch();
@@ -3252,29 +3279,7 @@ static void install_headless(void)
     replace(object_getClass((id)cursor), @selector(setHiddenUntilMouseMoves:), (IMP)no_op_arg);
     replace(object_getClass((id)cursor), @selector(pop), (IMP)no_op);
     replace(objc_getClass("NSAlert"), @selector(runModal), (IMP)alert_modal);
-    replace(objc_getClass("NSSavePanel"), @selector(runModal), (IMP)modal_cancel);
-    Class save = objc_getClass("NSSavePanel"), open = objc_getClass("NSOpenPanel");
-    original_panel_url = replace(save, @selector(URL), (IMP)panel_url);
-    original_panel_urls = replace(open, @selector(URLs), (IMP)panel_urls);
-    SEL legacy_save = sel_registerName("runModalForDirectory:file:"), legacy_open = sel_registerName("runModalForDirectory:file:types:");
-    if (class_getInstanceMethod(save, legacy_save)) replace(save, legacy_save, (IMP)modal_cancel_with);
-    else class_addMethod(save, legacy_save, (IMP)modal_cancel_with, "q@:@@");
-    if (class_getInstanceMethod(open, legacy_open)) replace(open, legacy_open, (IMP)modal_cancel_with3);
-    else class_addMethod(open, legacy_open, (IMP)modal_cancel_with3, "q@:@@@");
-    struct { Class cls; const char *name; IMP imp; const char *types; } sheets[] = {
-        {open, "beginSheetForDirectory:file:types:modalForWindow:modalDelegate:didEndSelector:contextInfo:", (IMP)open_sheet, "v@:@@@@@:^v"},
-        {open, "beginForDirectory:file:types:modelessDelegate:didEndSelector:contextInfo:", (IMP)open_modeless, "v@:@@@@:^v"},
-        {save, "beginSheetForDirectory:file:modalForWindow:modalDelegate:didEndSelector:contextInfo:", (IMP)save_sheet, "v@:@@@@:^v"},
-    };
-    for (size_t k = 0; k < sizeof(sheets) / sizeof(sheets[0]); ++k) {
-        SEL sel = sel_registerName(sheets[k].name);
-        if (class_getInstanceMethod(sheets[k].cls, sel)) replace(sheets[k].cls, sel, sheets[k].imp);
-        else class_addMethod(sheets[k].cls, sel, sheets[k].imp, sheets[k].types);
-    }
-    if (!class_getInstanceMethod(save, sel_registerName("filename")))
-        class_addMethod(save, sel_registerName("filename"), class_getMethodImplementation(save, @selector(s32_answeredFilename)), "@@:");
-    if (!class_getInstanceMethod(open, sel_registerName("filenames")))
-        class_addMethod(open, sel_registerName("filenames"), class_getMethodImplementation(open, @selector(s32_answeredFilenames)), "@@:");
+    answer_panels();
     [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidHideNotification object:nil queue:nil
                                                   usingBlock:^(NSNotification *note) {
         s32_main_turn(^{ [NSApp unhideWithoutActivation]; });
@@ -3445,6 +3450,7 @@ void objc_foundation_register(void)
     objc_memory_install();
     objc_bundles_install();
     if (s32_headless()) install_headless();
+    else if (getenv("S32_PANEL_ANSWERS")) answer_panels();
     else install_on_screen();
     if (s32_headless() || s32_muted()) {
         replace(objc_getClass("NSResponder"), @selector(noResponderFor:), (IMP)quiet_no_responder);

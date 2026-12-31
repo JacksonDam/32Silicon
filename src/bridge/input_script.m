@@ -253,6 +253,13 @@ static void post_mouse(NSEventType type, NSInteger clicks)
                                        timestamp:[[NSProcessInfo processInfo] systemUptime]
                                     windowNumber:window ? [window windowNumber] : 0 context:nil eventNumber:0
                                       clickCount:clicks pressure:pressed ? 1 : 0];
+    if (type == NSEventTypeLeftMouseDown && window) {
+        NSView *top = [[window contentView] superview];
+        NSView *hit = [top hitTest:[top convertPoint:location fromView:nil]];
+        NSRect frame = [hit frame];
+        s32_debug("input script: the pointer is over %s %g,%g %gx%g in %s", hit ? object_getClassName(hit) : "nothing", frame.origin.x,
+                 frame.origin.y, frame.size.width, frame.size.height, hit ? object_getClassName([hit superview]) : "nothing");
+    }
     double h, v;
     take_moved(type, &h, &v);
     event = with_delta(event, h, v);
@@ -905,7 +912,13 @@ static void perform(const char *action, const char *argument)
         [[NSNotificationCenter defaultCenter] postNotificationName:name object:NSApp];
         if (key) carbon_script_key_change(1);
     } else if (!strcmp(action, "menu")) {
-        run_menu_item(argument);
+        if (s32_headless()) {
+            run_menu_item(argument);
+        } else { /* the script goes on while the item's dialog runs */
+            NSString *path = [NSString stringWithUTF8String:argument];
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ run_menu_item([path UTF8String]); });
+            CFRunLoopWakeUp(CFRunLoopGetMain());
+        }
     } else if (!strcmp(action, "open")) {
         open_document(argument);
     } else if (!strcmp(action, "panel")) {

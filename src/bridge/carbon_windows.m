@@ -10334,7 +10334,7 @@ static const struct bridge_def defs[] = {
     BFN("_EndAppModalStateForWindow", b_EndAppModalStateForWindow),
     BFN("_GetWindowActivationScope", b_GetWindowActivationScope),
     BFN("_SetWindowActivationScope", b_SetWindowActivationScope),
-    BFN("_SetWindowCGOrderingEnabled", b_SetWindowCGOrderingEnabled),
+    BFN("__SetWindowCGOrderingEnabled", b_SetWindowCGOrderingEnabled),
     BFN("_HIWindowShowsFocus", b_HIWindowShowsFocus),
     BFN("_HIApplicationGetFocus", b_HIApplicationGetFocus),
     BFN("_GetWindowDefaultButton", b_GetWindowDefaultButton),
