@@ -58,10 +58,7 @@ def main():
     os.chdir(ROOT)
     os.environ['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin:' + os.environ.get('PATH', '')  # not Homebrew's libtool and others
     run('make', '-j%d' % min(8, os.cpu_count() or 4), *archs)
-    if not all(os.path.exists(os.path.join(BUILD, 'runtime', 'i386', name)) for name in
-               ('libs32.dylib', 'liboldcodecs.dylib', 'Python2.3', 'python23.zip', 'Python2.7', 'python27.zip', 'libssl.0.9.7.dylib',
-                'libssl.0.9.8.dylib', 'libxml2.2.dylib', 'source-start')):
-        run('make', 'runtime')
+    run('make', 'runtime')
     work = os.path.join(BUILD, 'app')
     os.makedirs(work, exist_ok=True)
     runtime = os.path.join(work, '32silicon')
