@@ -17,6 +17,7 @@ RUNTIME = Path(TOOL).parents[1] / 'Resources/Runtime'
 LEOPARD, TIGER, YOSEMITE = 0x000A0500, 0x000A0400, 0x000A0A00
 
 PROBE = r'''#import <Foundation/Foundation.h>
+#include <dlfcn.h>
 #include <mach-o/dyld.h>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
@@ -91,6 +92,9 @@ int main(int argc, char **argv)
                 ask(argv[k] + 8);
             } else if (!strcmp(argv[k], "--check")) {
                 puts("an option of the program");
+            } else if (!strncmp(argv[k], "load=", 5)) {
+                int (*part)(void) = dlsym(dlopen(argv[k] + 5, RTLD_NOW) ?: RTLD_NEXT, "s64_part");
+                printf("library: %d\n", part ? part() : -1);
             } else if (!strcmp(argv[k], "word")) {
                 return 42;
             }
@@ -379,6 +383,30 @@ def check_script(shop):
     print('script passed')
 
 
+def check_start_script(shop):
+    """Steam starts Valve's games with a script beside the program."""
+    folder = shop.common / 'Valve'
+    (folder / 'bin').mkdir(parents=True)
+    shutil.copy2(shop.program(), folder / 'hl2_osx')
+    shutil.copy2(shop.library(), folder / 'bin/libpart.dylib')
+    (folder / 'hl2.sh').write_text(patch_apps.SCRIPT.replace('NAME', 'GAME_DEBUGGER'))
+    (folder / 'hl2.sh').chmod(0o755)
+    before = tree(folder)
+    shop.run(TOOL, '--patch', folder / 'hl2_osx')
+    expect('the program that a script starts', (folder / 'hl2_osx').read_bytes(), shop.program().read_bytes())
+    expect('started by the script', shop.run(folder / 'hl2.sh', 'load=libpart.dylib'), line(shop.root, folder / 'hl2_osx', folder) + 'library: 0\n')
+    expect('inspected', inspect(shop, folder / 'hl2_osx'), 'patched')
+    listed = [text.split('\t')[1:] for text in shop.run(TOOL, '--scan').splitlines()]
+    expect('listed', listed, [['patched', str(folder / 'hl2_osx')]])
+    patch_apps.age(folder / 'hl2_osx')
+    update(shop, folder / 'hl2_osx')
+    expect('updated', (inspect(shop, folder / 'hl2_osx'), 'library: 0' in shop.run(folder / 'hl2.sh', 'load=libpart.dylib')), ('patched', True))
+    shop.run(TOOL, '--restore', folder / 'hl2_osx')
+    same('restored', tree(folder), before)
+    shutil.rmtree(folder)
+    print('start script of a game passed')
+
+
 def check_old(shop):
     """Programs from before 10.8 don't say which SDK they were made with."""
     folder = shop.root / 'Old'
@@ -540,7 +568,7 @@ def main():
     if not here():
         print('not tested: 64-bit Intel apps need Apple silicon and macOS 13')
         return
-    checks = [check_export, check_patch, check_helpers, check_unsealed, check_script, check_old, check_refused, check_report, check_update, check_replaced, check_forks, check_broken]
+    checks = [check_export, check_patch, check_helpers, check_unsealed, check_script, check_start_script, check_old, check_refused, check_report, check_update, check_replaced, check_forks, check_broken]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

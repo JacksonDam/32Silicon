@@ -270,10 +270,10 @@ enum SteamLibrary {
         let saved = FileManager.default.fileExists(atPath: guestImage(for: executable).path)
         if machO.runsNatively { return saved ? .patched : .native }
         if machO.isPowerPCOnly { return .powerPC }
-        if !machO.isLegacyIntel, Engine.x86_64.runs(machO) { return .ready(.intel64) }
-        guard machO.isLegacyIntel else { return .unsupported(Guest.otherCode(machO)) }
+        guard machO.isLegacyIntel || Engine.x86_64.runs(machO) else { return .unsupported(Guest.otherCode(machO)) }
         if let script = StartScript.find(for: executable, patched: true),
            FileManager.default.isExecutableFile(atPath: script.runtime.path) { return .patched }
+        if !machO.isLegacyIntel { return .ready(.intel64) }
         if machO.hasValveDRM { return .unsupported("Uses Steam's DRM outside an app bundle, which 32Silicon can't patch yet") }
         return .ready(machO.hasSteamStub ? .steamStub : .plain)
     }
@@ -285,6 +285,7 @@ enum SteamLibrary {
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), !isDirectory.boolValue,
                   FileManager.default.isExecutableFile(atPath: url.path), let machO = MachOFile.inspect(url) else { return false }
             if machO.isLegacyIntel { return machO.isProgram }
+            if Engine.x86_64.runs(machO) { return [true, false].contains { StartScript.find(for: url, patched: $0) != nil } }
             return machO.runsNatively && MachOFile.inspect(guestImage(for: url))?.isProgram == true
         }
     }
@@ -453,8 +454,8 @@ enum SteamPatcher {
         let image = game.backup
         let support = image.deletingLastPathComponent()
         try Runtime.check(engine)
-        try refuseMix(in: support, with: engine)
         let script = addsStarter ? nil : StartScript.find(for: executable, patched: false)
+        try refuseMix(in: support, with: engine, besides: [image] + (script.map { [$0.original, $0.runtime] } ?? []))
         if fileManager.fileExists(atPath: image.path) { try fileManager.removeItem(at: image) }
         try putBackLibraries(from: support)
         progress("Adding the 32Silicon runtime…")
@@ -489,12 +490,11 @@ enum SteamPatcher {
     }
 
     /// Programs beside each other share the folder with the runtime's libraries.
-    private static func refuseMix(in support: URL, with engine: Engine) throws {
-        for name in (try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [] {
-            guard let other = MachOFile.inspect(support.appendingPathComponent(name)), Engine.allCases.contains(where: { $0.runs(other) }),
-                  other.isLegacyIntel == (engine == .x86_64) else { continue }
-            throw ToolError("\(name) beside it is patched and has another kind of code. 32Silicon can patch only one kind in a folder.")
-        }
+    private static func refuseMix(in support: URL, with engine: Engine, besides replaced: [URL]) throws {
+        let fileManager = FileManager.default, names = Set((try? fileManager.contentsOfDirectory(atPath: support.path)) ?? [])
+        guard names.contains("Runtime"), !names.subtracting(replaced.map { $0.lastPathComponent } + ["Runtime"]).isEmpty,
+              fileManager.fileExists(atPath: support.appendingPathComponent("Runtime/libx64system.dylib").path) != (engine == .x86_64) else { return }
+        throw ToolError("Another program in this folder is patched and has another kind of code. 32Silicon can patch only one kind in a folder.")
     }
 
     private static func install(_ runtime: URL, startedBy script: StartScript) throws {

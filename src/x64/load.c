@@ -896,7 +896,7 @@ static const char *runtime_folder(void)
     }
     if (_NSGetExecutablePath(path, &size) || !realpath(path, real)) return "";
     *strrchr(real, '/') = '\0';
-    static const char *const places[] = {"../SharedSupport/32Silicon/Runtime", "32Silicon/Runtime", "x86_64", "../runtime/x86_64", "../Frameworks/x86_64"};
+    static const char *const places[] = {"../SharedSupport/32Silicon/Runtime", "32Silicon/Runtime", "Runtime", "x86_64", "../runtime/x86_64", "../Frameworks/x86_64"};
     for (unsigned k = 0; k < sizeof(places) / sizeof(places[0]); ++k) {
         snprintf(folder, sizeof(folder), "%s/%s", real, places[k]);
         if (!access(folder, F_OK)) return folder;
