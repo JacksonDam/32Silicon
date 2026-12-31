@@ -10,29 +10,33 @@
 #include <unistd.h>
 #include <xlocale.h>
 
-enum { LARGEST = 1 << 18 };
+/* The two numbers of a size stand a few lines apart in every game's settings looked at, some 150 bytes at most. Those of a table or
+   a text can be anywhere. */
+enum { LARGEST = 1 << 18, APART = 256, APART_IN_LIST = 1024 };
 
-static int has_both(const char *text, uint32_t width, uint32_t height)
+static int has_both(const char *text, uint32_t width, uint32_t height, int apart)
 {
-    int found = 0;
-    for (const char *p = text; *p && found != 3;) {
+    const char *w = NULL, *h = NULL;
+    for (const char *p = text; *p;) {
         if (!isdigit((unsigned char)*p)) {
             ++p;
             continue;
         }
         char *end;
         double value = strtod_l(p, &end, NULL);
-        found |= (value == width) | (value == height) << 1;
+        if (value == width) w = p;
+        if (value == height) h = p;
+        if (w && h && labs(w - h) <= apart) return 1;
         p = end;
     }
-    return found == 3;
+    return 0;
 }
 
 static int list_has_both(CFPropertyListRef list, uint32_t width, uint32_t height)
 {
     CFDataRef xml = CFPropertyListCreateData(NULL, list, kCFPropertyListXMLFormat_v1_0, 0, NULL);
     char *text = xml ? strndup((const char *)CFDataGetBytePtr(xml), (size_t)CFDataGetLength(xml)) : NULL;
-    int found = text && has_both(text, width, height);
+    int found = text && has_both(text, width, height, APART_IN_LIST);
     free(text);
     if (xml) CFRelease(xml);
     return found;
@@ -57,7 +61,7 @@ static int file_has_both(const char *path, uint32_t width, uint32_t height)
         for (ssize_t k = 0; k < n; ++k)
             if (text[k]) text[length++] = text[k];
         text[length] = 0;
-        found = has_both(text, width, height);
+        found = has_both(text, width, height, APART);
     }
     free(text);
     return found;

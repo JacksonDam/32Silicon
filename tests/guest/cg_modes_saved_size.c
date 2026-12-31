@@ -69,7 +69,12 @@ int main(int argc, char **argv)
     write_file(path, below, strlen(below));
     list("another size saved");
     ask(argv[0], "other");
-    static const char saved[] = "<value name=\"ScreenH\" type=\"integer\">2160</value>\n<value name=\"ScreenW\" type=\"integer\">3340</value>\n";
+    FILE *table = fopen(path, "w");
+    for (int k = 1; k <= 2500; ++k) fprintf(table, "item %d price %d\n", k, 2 * k);
+    fclose(table);
+    ask(argv[0], "table");
+    static const char saved[] = "<value name=\"ScreenH\" type=\"integer\">2160</value>\n<value name=\"ScreenR\" type=\"integer\">9437184</value>\n"
+                                "<value name=\"ScreenW\" type=\"integer\">3340</value>\n";
     write_file(path, saved, strlen(saved));
     ask(argv[0], "saved");
     static const char ini[] = "ResX=1670\r\nResY=1080\r\n";
