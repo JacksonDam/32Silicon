@@ -376,6 +376,15 @@ static void search(void *context)
     if (nobody_has(s->code)) s->how = describe_forwarded((id)s->object, s->selector);
 }
 
+/* Searches that have found something. The class has begun by then, so the next one does not run the program's code. */
+static uint64_t found[1 << 12];
+
+static uint64_t found_key(const struct search *s)
+{
+    uint64_t class = (uint64_t)(s->super ? s->super->super_class : object_getClass((id)s->object)) + (s->super ? 1 : 0);
+    return (class ^ s->selector * 0x9e3779b97f4a7c15) * 0xd6e8feb86659fd93;
+}
+
 static int nothing(struct x64_cpu *c, int kind)
 {
     if (kind & STRUCTURE) {
@@ -401,16 +410,22 @@ static int send(struct x64_cpu *c, int kind)
     s.object = c->r[at];
     if (!s.object) return nothing(c, kind);
 
-    /* it may run +initialize or +resolveInstanceMethod: of the program, in these registers */
-    struct {
-        uint64_t r[16];
-        x64_xmm x[8];
-    } kept;
-    memcpy(kept.r, c->r, sizeof(kept.r));
-    memcpy(kept.x, c->x, sizeof(kept.x));
-    if (x64_guarded(c, search, &s)) return 1;
-    memcpy(c->r, kept.r, sizeof(kept.r));
-    memcpy(c->x, kept.x, sizeof(kept.x));
+    uint64_t key = found_key(&s), *place = &found[key >> 52];
+    if (__atomic_load_n(place, __ATOMIC_RELAXED) == key && !(kind & SUPER)) {
+        search(&s);
+    } else {
+        /* it may run +initialize or +resolveInstanceMethod: of the program, in these registers */
+        struct {
+            uint64_t r[16];
+            x64_xmm x[8];
+        } kept;
+        memcpy(kept.r, c->r, sizeof(kept.r));
+        memcpy(kept.x, c->x, sizeof(kept.x));
+        if (x64_guarded(c, search, &s)) return 1;
+        memcpy(c->r, kept.r, sizeof(kept.r));
+        memcpy(c->x, kept.x, sizeof(kept.x));
+        if (!nobody_has(s.code)) __atomic_store_n(place, key, __ATOMIC_RELAXED);
+    }
 
     uint64_t program = x64_entry_target((const void *)s.code);
     if (program) return x64_go(c, program);
