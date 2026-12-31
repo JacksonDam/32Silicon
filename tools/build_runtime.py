@@ -243,6 +243,24 @@ LIBXML_SOURCES = ('SAX entities encoding error parserInternals parser tree hash 
                   'DOCBparser')
 
 
+def libxml_source(name):
+    if name != 'parser':
+        return os.path.join(LIBXML, name + '.c')
+    # Mac OS X 10.4 and 10.5 read a UTF-8 file that says UTF-16; Age of Empires III's list of fonts is one
+    old = 'xmlFatalErrMsg(ctxt, XML_ERR_INVALID_ENCODING,\n\t\t  "Document labelled UTF-16 but has UTF-8 content\\n");'
+    with open(os.path.join(LIBXML, 'parser.c'), encoding='latin-1') as f:
+        text = f.read()
+    if text.count(old) != 1:
+        sys.exit('build_runtime: libxml2 has changed')
+    text = text.replace(old, old.replace('xmlFatalErrMsg', 'xmlWarningMsg').replace(');', ', NULL, NULL);'))
+    path = os.path.join(OUT, 'changed', 'libxml2', 'parser.c')
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not os.path.exists(path) or open(path, encoding='latin-1').read() != text:
+        with open(path, 'w', encoding='latin-1') as f:
+            f.write(text)
+    return path
+
+
 def libxml_licence(folder):
     shutil.copyfile(os.path.join(LIBXML, 'Copyright'), os.path.join(folder, 'libxml2-licence.txt'))
 
@@ -320,8 +338,8 @@ def libraries():
         {
             'name': 'libxml2.2.dylib',
             'install': '/usr/lib/libxml2.2.dylib',
-            'sources': [os.path.join(LIBXML, name + '.c') for name in LIBXML_SOURCES.split()],
-            'flags': ['-fno-strict-aliasing', '-I' + os.path.join(ROOT, 'runtime', 'libxml2'), '-I' + os.path.join(LIBXML, 'include')],
+            'sources': [libxml_source(name) for name in LIBXML_SOURCES.split()],
+            'flags': ['-fno-strict-aliasing', '-I' + os.path.join(ROOT, 'runtime', 'libxml2'), '-I' + LIBXML, '-I' + os.path.join(LIBXML, 'include')],
             'cxxflags': [],
             'links': [],
             'extras': ('libxml2-licence.txt', libxml_licence),

@@ -115,6 +115,11 @@ int main(void)
     sax.startElement = element;
     printf("sax %d, elements %d\n", xmlSAXUserParseMemory(&sax, &elements, "<a k='v'><b/></a>", 17), elements);
 
+    static const char mislabelled[] = "\xef\xbb\xbf<?xml version = \"1.0\" encoding = \"UTF-16\"?>\r\n<fonts name='\xc3\xa9'><font/></fonts>";
+    elements = 0;
+    int result = xmlSAXUserParseMemory(&sax, &elements, mislabelled, sizeof(mislabelled) - 1);
+    printf("utf-8 that says utf-16 %d, elements %d\n", result, elements);
+
     htmlDocPtr page = htmlReadMemory("<p>one<p>two<br>", 16, NULL, NULL, HTML_PARSE_NOERROR);
     for (xmlNode *n = xmlDocGetRootElement(page)->children->children; n; n = n->next) printf("%s ", n->name);
     printf("\n");

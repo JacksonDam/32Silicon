@@ -17,6 +17,8 @@ read again map
 <save level="3 of 7.5"><name>Q &amp; A</name></save>
 sax a k=v
 sax 0, elements 2
+sax fonts name=é
+utf-8 that says utf-16 0, elements 2
 p p 
 broken 1, line 1, code 77, told 1
 valid 1
