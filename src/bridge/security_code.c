@@ -160,7 +160,9 @@ static OSStatus check_bundle(CFURLRef url, SecCSFlags flags, CFErrorRef *error)
    the one around it, that is the signature of the outer one. */
 static OSStatus check_files(SecCSFlags flags, CFErrorRef *error)
 {
-    const char *path = program_path(), *outer = strstr(path, ".app/"), *inner = strstr(path, ".app/Contents/MacOS/");
+    char real[PATH_MAX];
+    const char *path = realpath(program_path(), real) ? real : program_path();
+    const char *outer = strstr(path, ".app/"), *inner = strstr(path, ".app/Contents/MacOS/");
     int within = outer && inner && outer < inner;
     OSStatus s = check_bundle(own_url(), flags, within ? NULL : error);
     if (s == errSecSuccess || !within) return s;
