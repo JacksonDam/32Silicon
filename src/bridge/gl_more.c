@@ -206,9 +206,8 @@ static void keep(struct s32_pbuffer *pb, const struct binding *b, GLenum source)
     *kept = read_pixels(pb, b->ctx, b->level, source);
 }
 
-static void write_pixels(struct s32_pbuffer *pb, struct cgl_ctx *ctx, GLint level, const void *pixels)
+static void write_pixels(struct cgl_ctx *ctx, GLsizei w, GLsizei h, int depth, const void *pixels)
 {
-    int depth = pb->internal == GL_DEPTH_COMPONENT;
     CGLContextObj host = s32_cgl_host(ctx), previous = CGLGetCurrentContext();
 #ifdef S32_MGL
     void *metal = s32_cgl_mgl_for_host(host);
@@ -217,7 +216,6 @@ static void write_pixels(struct s32_pbuffer *pb, struct cgl_ctx *ctx, GLint leve
         return;
     }
 #endif
-    GLsizei w = side(pb->width, level), h = side(pb->height, level);
     CGLSetCurrentContext(host);
     struct s32_vdf *v = s32_gl_vdf_current();
     if (!v || (depth && !v->depth)) {
@@ -265,6 +263,11 @@ static void write_pixels(struct s32_pbuffer *pb, struct cgl_ctx *ctx, GLint leve
     glDeleteTextures(1, &name);
     restore_pixels(0, &p);
     CGLSetCurrentContext(previous);
+}
+
+void s32_cgl_fill_offscreen(struct cgl_ctx *ctx, GLsizei width, GLsizei height, const uint8_t *rgba)
+{
+    write_pixels(ctx, width, height, 0, rgba);
 }
 
 int s32_pbuffer_bound(struct cgl_ctx *ctx)
@@ -323,7 +326,7 @@ int s32_pbuffer_attach(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum face,
         if (pb->internal == GL_DEPTH_COMPONENT)
             for (size_t k = 0; k < count; ++k) ((float *)*kept)[k] = 1;
     }
-    write_pixels(pb, ctx, level, *kept);
+    write_pixels(ctx, side(pb->width, level), side(pb->height, level), pb->internal == GL_DEPTH_COMPONENT, *kept);
     pthread_mutex_unlock(&pb_lock);
     return kCGLNoError;
 }

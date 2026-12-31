@@ -1,0 +1,16 @@
+context 1, off screen 1 current 1
+before drawing: 55555555
+first row ff0000ff, last row ffff0000, beside them as before 1
+read from the lowest line ff0000ff
+the same memory again 1, its picture 55555555
+a corner drawn ff00ff00, the rest 55555555 55555555
+drawn, then no drawable 1: ff0000ff ffff0000
+nothing new drawn: 66666666 66666666
+no drawable 1, then drawn: 55555555 ff0000ff ffff0000
+a block of the heap ff0000ff ffff0000, after it is gone 77777777
+destroy 1
+16 bit 1: 001f 7c00 beside 5555
+worlds 0 0
+off screen 1
+copied: top 0000 0000 ffff, bottom ffff 0000 0000
+error 0

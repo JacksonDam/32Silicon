@@ -22,6 +22,9 @@ struct s32_vdf {
     uint32_t offscreen_base;
     int32_t offscreen_rowbytes;
     int offscreen_color_size;
+    int offscreen_left; /* the program let go of the memory, but may still draw */
+    size_t offscreen_block; /* of the heap, 0 when the memory comes from elsewhere */
+    uint64_t offscreen_hash; /* of the picture last seen in the memory */
 };
 
 extern int s32_gl_vdf_live;
@@ -95,7 +98,8 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program); /* program: 
 int s32_cgl_is_fullscreen(CGLContextObj host);
 void s32_cgl_leave_fullscreen(CGLContextObj host, NSView *view);
 void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowbytes, uint32_t base);
-int s32_cgl_has_buffer(struct cgl_ctx *ctx);
+int s32_cgl_let_go_of_buffer(struct cgl_ctx *ctx);
+void s32_cgl_fill_offscreen(struct cgl_ctx *ctx, GLsizei width, GLsizei height, const uint8_t *rgba);
 void s32_cgl_detach(struct cgl_ctx *ctx);
 void s32_cgl_update(struct cgl_ctx *ctx);
 void s32_cgl_flush(struct cgl_ctx *ctx);

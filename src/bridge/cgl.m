@@ -925,11 +925,13 @@ static void metal_attach(struct cgl_ctx *ctx, NSView *parent, NSRect frame, int 
               ctx->surface_size[1], ctx->pixel_size[0], ctx->pixel_size[1], ctx->samples);
 }
 
+static void leave_offscreen(struct cgl_ctx *ctx);
+
 void s32_cgl_metal_view(CGLContextObj host, NSView *view, int best, int another)
 {
     struct cgl_ctx *ctx = s32_cgl_from_host(host);
     if (!ctx || !ctx->mgl) return;
-    s32_pbuffer_leave(ctx);
+    leave_offscreen(ctx);
     if (!view) {
         metal_release(ctx);
         return;
@@ -990,6 +992,15 @@ static void forget_gone(struct cgl_ctx *ctx)
     [there release];
 }
 
+static void copy_out(struct cgl_ctx *ctx, int changed);
+
+/* The context gets another drawable. Drawing on the program's memory writes to it at once, so nothing waits for a flush. */
+static void leave_offscreen(struct cgl_ctx *ctx)
+{
+    if (ctx->vdf.offscreen_base && !ctx->vdf.offscreen_left) copy_out(ctx, 1);
+    s32_pbuffer_leave(ctx);
+}
+
 static void view_release(struct cgl_ctx *ctx)
 {
 #ifdef S32_MGL
@@ -1025,7 +1036,7 @@ static void view_release(struct cgl_ctx *ctx)
 static void attach_vdf(struct cgl_ctx *ctx, int width, int height)
 {
     GLint enabled = 0, backing[2] = {0, 0};
-    if (CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && enabled &&
+    if (!ctx->vdf.offscreen_base && CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && enabled &&
         CGLGetParameter(ctx->host, kCGLCPSurfaceBackingSize, backing) == kCGLNoError && backing[0] > 0 && backing[1] > 0) {
         width = backing[0];
         height = backing[1];
@@ -1103,7 +1114,7 @@ static void leave_fullscreen(struct cgl_ctx *ctx)
 
 void s32_cgl_attach_view(struct cgl_ctx *ctx, NSView *parent, const int *rect)
 {
-    s32_pbuffer_leave(ctx);
+    leave_offscreen(ctx);
     leave_fullscreen(ctx);
     void (^attach)(void) = ^{
         NSRect bounds = [parent bounds];
@@ -1147,11 +1158,13 @@ int s32_cgl_is_surface_view(NSView *view)
 
 void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height)
 {
-    s32_pbuffer_leave(ctx);
+    leave_offscreen(ctx);
     leave_fullscreen(ctx);
     ctx->vdf.offscreen_base = 0;
     attach_vdf(ctx, width, height);
 }
+
+static void take_in(struct cgl_ctx *ctx);
 
 static NSRect letterbox_in(NSRect bounds)
 {
@@ -1233,7 +1246,7 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program)
         observing = 1;
         s32_display_add_observer(display_changed, NULL);
     }
-    s32_pbuffer_leave(ctx);
+    leave_offscreen(ctx);
     leave_fullscreen(ctx);
     ctx->fullscreen = 1;
     __atomic_add_fetch(&fullscreen_contexts, 1, __ATOMIC_RELAXED);
@@ -1249,30 +1262,39 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program)
 
 void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowbytes, uint32_t base)
 {
-    s32_pbuffer_leave(ctx);
+    leave_offscreen(ctx);
     leave_fullscreen(ctx);
-    attach_vdf(ctx, width, height);
     ctx->vdf.offscreen_base = base;
+    attach_vdf(ctx, width, height);
     ctx->vdf.offscreen_rowbytes = rowbytes;
+    ctx->vdf.offscreen_left = 0;
+    ctx->vdf.offscreen_block = gmalloc_size(base);
     GLint color = 32;
     CGLPixelFormatObj format = CGLGetPixelFormat(ctx->host);
     if (format) CGLDescribePixelFormat(format, 0, kCGLPFAColorSize, &color);
-    ctx->vdf.offscreen_color_size = color <= 16 ? 16 : 32;
+    ctx->vdf.offscreen_color_size = color <= 16 || rowbytes < width * 4 ? 16 : 32;
+    take_in(ctx);
 }
 
-int s32_cgl_has_buffer(struct cgl_ctx *ctx)
+/* The program takes the drawable away from a context that draws into its memory. What it draws until the next flush still
+   gets there. */
+int s32_cgl_let_go_of_buffer(struct cgl_ctx *ctx)
 {
-    return ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base;
+    if (ctx->kind != DRAWABLE_VDF || !ctx->vdf.offscreen_base) return 0;
+    leave_offscreen(ctx);
+    ctx->vdf.offscreen_left = 1;
+    return 1;
 }
 
 void s32_cgl_detach(struct cgl_ctx *ctx)
 {
     if (ctx->fullscreen) s32_debug("gl: context %08x leaves full screen", ctx->guest);
-    s32_pbuffer_leave(ctx);
+    leave_offscreen(ctx);
     leave_fullscreen(ctx);
     vdf_release(ctx);
     view_release(ctx);
     ctx->kind = DRAWABLE_NONE;
+    ctx->vdf.offscreen_base = 0;
 }
 
 int s32_cgl_is_fullscreen(CGLContextObj host)
@@ -1325,34 +1347,73 @@ void s32_gl_detach_offscreen(CGLContextObj host)
     if (ctx) s32_cgl_detach(ctx);
 }
 
-/* The program's memory starts with the top row, as a pixel map does. */
-static void copy_out(struct cgl_ctx *ctx)
+static uint64_t hash_row(uint64_t hash, const uint8_t *row, size_t size)
+{
+    for (size_t k = 0; k + 2 <= size; k += 8) {
+        uint64_t word = 0;
+        memcpy(&word, row + k, size - k < 8 ? size - k : 8);
+        hash = (hash ^ word) * 0x9e3779b97f4a7c15u;
+        hash ^= hash >> 29;
+    }
+    return hash;
+}
+
+/* What the program's memory holds is the picture to draw on. It starts with the top row, as a pixel map does. */
+static void take_in(struct cgl_ctx *ctx)
 {
     struct s32_vdf *v = &ctx->vdf;
-    if (ctx->kind != DRAWABLE_VDF || !v->offscreen_base || ctx->vdf_pending) return;
     int bpp = v->offscreen_color_size / 8;
-#ifdef S32_MGL
-    if (ctx->mgl) {
-        uint8_t *rgba = malloc((size_t)v->width * 4 * (size_t)v->height);
-        if (s32_mgl_read_frame(ctx->mgl, v->width, v->height, rgba)) {
-            for (GLsizei y = 0; y < v->height; ++y) {
-                const uint8_t *s = rgba + (size_t)(v->height - 1 - y) * (size_t)v->width * 4;
-                uint8_t *o = g2h(v->offscreen_base + (uint32_t)(y * v->offscreen_rowbytes));
-                for (GLsizei x = 0; x < v->width; ++x, s += 4) {
-                    if (bpp == 2) {
-                        uint16_t p = (uint16_t)((s[3] >= 128 ? 0x8000 : 0) | ((s[0] >> 3) << 10) | ((s[1] >> 3) << 5) | (s[2] >> 3));
-                        memcpy(o + 2 * x, &p, 2);
-                    } else {
-                        o[4 * x] = s[2];
-                        o[4 * x + 1] = s[1];
-                        o[4 * x + 2] = s[0];
-                        o[4 * x + 3] = s[3];
-                    }
+    size_t row = (size_t)v->width * 4;
+    uint8_t *rgba = malloc(row * (size_t)v->height);
+    v->offscreen_hash = 0;
+    for (GLsizei y = 0; y < v->height; ++y) {
+        const uint8_t *s = g2h(v->offscreen_base + (uint32_t)(y * v->offscreen_rowbytes));
+        uint8_t *o = rgba + (size_t)(v->height - 1 - y) * row;
+        v->offscreen_hash = hash_row(v->offscreen_hash, s, (size_t)v->width * (size_t)bpp);
+        for (GLsizei x = 0; x < v->width; ++x, o += 4) {
+            if (bpp == 2) {
+                uint16_t p;
+                memcpy(&p, s + 2 * x, 2);
+                for (int k = 0; k < 3; ++k) {
+                    uint8_t five = (p >> (10 - 5 * k)) & 31;
+                    o[k] = (uint8_t)(five << 3 | five >> 2);
                 }
+                o[3] = p & 0x8000 ? 255 : 0;
+            } else {
+                o[0] = s[4 * x + 2];
+                o[1] = s[4 * x + 1];
+                o[2] = s[4 * x];
+                o[3] = s[4 * x + 3];
             }
         }
-        free(rgba);
-        return;
+    }
+    s32_cgl_fill_offscreen(ctx, v->width, v->height, rgba);
+    free(rgba);
+}
+
+static uint8_t *read_offscreen(struct cgl_ctx *ctx, int bpp)
+{
+    struct s32_vdf *v = &ctx->vdf;
+    size_t row = (size_t)v->width * (size_t)bpp;
+#ifdef S32_MGL
+    if (ctx->mgl) {
+        uint8_t *rgba = malloc((size_t)v->width * 4 * (size_t)v->height), *o = rgba;
+        if (!s32_mgl_read_frame(ctx->mgl, v->width, v->height, rgba)) {
+            free(rgba);
+            return NULL;
+        }
+        const uint8_t *s = rgba, *end = rgba + (size_t)v->width * 4 * (size_t)v->height;
+        for (; s < end; s += 4, o += bpp) {
+            if (bpp == 2) {
+                uint16_t p = (uint16_t)((s[3] >= 128 ? 0x8000 : 0) | ((s[0] >> 3) << 10) | ((s[1] >> 3) << 5) | (s[2] >> 3));
+                memcpy(o, &p, 2);
+            } else {
+                uint8_t red = s[0];
+                o[0] = s[2];
+                o[2] = red;
+            }
+        }
+        return rgba;
     }
 #endif
     GLint read = 0, pack = 0, alignment = 4, row_length = 0, skip_rows = 0, skip_pixels = 0, swap = 0, lsb = 0;
@@ -1372,13 +1433,8 @@ static void copy_out(struct cgl_ctx *ctx)
     glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
     glPixelStorei(GL_PACK_SWAP_BYTES, 0);
     glPixelStorei(GL_PACK_LSB_FIRST, 0);
-    GLenum type = bpp == 2 ? GL_UNSIGNED_SHORT_1_5_5_5_REV : GL_UNSIGNED_INT_8_8_8_8_REV;
-    size_t row = (size_t)v->width * (size_t)bpp;
     uint8_t *pixels = malloc(row * (size_t)v->height);
-    glReadPixels(0, 0, v->width, v->height, GL_BGRA, type, pixels);
-    for (GLsizei y = 0; y < v->height; ++y)
-        memcpy(g2h(v->offscreen_base + (uint32_t)(y * v->offscreen_rowbytes)), pixels + row * (size_t)(v->height - 1 - y), row);
-    free(pixels);
+    glReadPixels(0, 0, v->width, v->height, GL_BGRA, bpp == 2 ? GL_UNSIGNED_SHORT_1_5_5_5_REV : GL_UNSIGNED_INT_8_8_8_8_REV, pixels);
     glPixelStorei(GL_PACK_ALIGNMENT, alignment);
     glPixelStorei(GL_PACK_ROW_LENGTH, row_length);
     glPixelStorei(GL_PACK_SKIP_ROWS, skip_rows);
@@ -1387,6 +1443,27 @@ static void copy_out(struct cgl_ctx *ctx)
     glPixelStorei(GL_PACK_LSB_FIRST, lsb);
     glBindBuffer(GL_PIXEL_PACK_BUFFER_ARB, (GLuint)pack);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, (GLuint)read);
+    return pixels;
+}
+
+static void copy_out(struct cgl_ctx *ctx, int changed)
+{
+    struct s32_vdf *v = &ctx->vdf;
+    if (ctx->kind != DRAWABLE_VDF || !v->offscreen_base || ctx->vdf_pending) return;
+    if (v->offscreen_left && gmalloc_size(v->offscreen_base) != v->offscreen_block) return;
+    int bpp = v->offscreen_color_size / 8;
+    size_t row = (size_t)v->width * (size_t)bpp;
+    __block uint8_t *pixels = NULL;
+    if (ctx->mgl) pixels = read_offscreen(ctx, bpp);
+    else with_current(ctx, ^{ pixels = read_offscreen(ctx, bpp); });
+    if (!pixels) return;
+    uint64_t hash = 0;
+    for (GLsizei y = v->height; y-- > 0;) hash = hash_row(hash, pixels + row * (size_t)y, row);
+    if (!changed || hash != v->offscreen_hash)
+        for (GLsizei y = 0; y < v->height; ++y)
+            memcpy(g2h(v->offscreen_base + (uint32_t)(y * v->offscreen_rowbytes)), pixels + row * (size_t)(v->height - 1 - y), row);
+    v->offscreen_hash = hash;
+    free(pixels);
 }
 
 static void present(struct cgl_ctx *ctx);
@@ -1529,7 +1606,7 @@ void s32_gl_flushed(void)
     }
 #endif
     if (!ctx->mgl && s32_surface_textures && single_buffered(ctx)) show_surface(ctx);
-    copy_out(ctx);
+    copy_out(ctx, ctx->vdf.offscreen_left);
 }
 
 int s32_mgl_dump_texture(void *opaque, unsigned name, const char *path);
@@ -1910,7 +1987,7 @@ static void present_mgl(struct cgl_ctx *ctx)
         return;
     }
     s32_mgl_present(ctx->mgl);
-    if (ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base) copy_out(ctx);
+    if (ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base) copy_out(ctx, ctx->vdf.offscreen_left);
     follow_whole(ctx);
 }
 #endif
@@ -2012,7 +2089,7 @@ static void present(struct cgl_ctx *ctx)
         with_current(ctx, ^{
             if (ctx->vdf_pending) vdf_build(ctx);
             glFlush();
-            copy_out(ctx);
+            copy_out(ctx, ctx->vdf.offscreen_left);
         });
     } else {
         GLint waits = 1;
@@ -2563,7 +2640,7 @@ BRIDGE(b_CGLSetOffScreen)
 BRIDGE(b_CGLGetOffScreen)
 {
     WITH_CONTEXT(ctx);
-    int on = ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base;
+    int on = ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base && !ctx->vdf.offscreen_left;
     if (A(c, 1)) gw32(A(c, 1), on ? (uint32_t)ctx->vdf.width : 0);
     if (A(c, 2)) gw32(A(c, 2), on ? (uint32_t)ctx->vdf.height : 0);
     if (A(c, 3)) gw32(A(c, 3), on ? (uint32_t)ctx->vdf.offscreen_rowbytes : 0);
