@@ -12,8 +12,8 @@
 #include "objc.h"
 
 /* for programs that make images without dyld: macOS 13 and later */
-extern void _objc_map_images(unsigned count, const char *const *paths, const struct mach_header *const *headers);
-extern void _objc_load_image(const char *path, const struct mach_header *header);
+extern void _objc_map_images(unsigned count, const char *const *paths, const struct mach_header *const *headers) __attribute__((weak_import));
+extern void _objc_load_image(const char *path, const struct mach_header *header) __attribute__((weak_import));
 extern char _objc_empty_cache;
 extern id objc_retain(id object);
 extern void objc_release(id object);
@@ -188,6 +188,7 @@ static uint64_t lookup_super(const struct objc_super *super, uint64_t selector)
 
 static void begin(void)
 {
+    if (!_objc_map_images || !_objc_load_image) s32_fatal("64-bit Intel programs need macOS 13 or later");
     objc_setHook_getImageName(image_name, &image_name_before);
     nowhere[0] = lookup((uint64_t)[NSObject class], (uint64_t)sel_getName(sel_registerName("x64_aMethodThatNobodyHas")));
     nowhere[1] = (uint64_t)_objc_msgForward;
