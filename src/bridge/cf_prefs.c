@@ -16,7 +16,7 @@ struct domain {
     int any_user;
     int current_host;
     CFMutableDictionaryRef values;
-    CFMutableDictionaryRef users; /* the user's own settings; read only */
+    CFMutableDictionaryRef users; /* the user's settings, or an installer's; read only */
     int dirty;
     struct domain *next;
 };
@@ -136,16 +136,10 @@ static CFMutableDictionaryRef users_settings(void)
     return out;
 }
 
-static void load(struct domain *d)
+static CFMutableDictionaryRef read_settings(const char *path)
 {
-    if (!d->any_user && !d->current_host && CFEqual(d->name, global_name())) d->users = users_settings();
-    d->values = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeDictionaryKeyCallBacks,
-                                          &kCFTypeDictionaryValueCallBacks);
-    char path[PATH_MAX];
-    file_name(d, path, sizeof(path));
-    if (!path[0]) return;
-    FILE *f = fopen(path, "rb");
-    if (!f) return;
+    FILE *f = path[0] ? fopen(path, "rb") : NULL;
+    if (!f) return NULL;
     CFMutableDataRef data = CFDataCreateMutable(kCFAllocatorSystemDefault, 0);
     uint8_t buffer[65536];
     size_t n;
@@ -153,13 +147,33 @@ static void load(struct domain *d)
     fclose(f);
     CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorSystemDefault, data, kCFPropertyListImmutable, NULL, NULL);
     CFRelease(data);
-    if (plist && CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
-        CFRelease(d->values);
-        d->values = CFDictionaryCreateMutableCopy(kCFAllocatorSystemDefault, 0, plist);
-    } else if (plist) {
-        s32_warn("preferences file %s does not hold a dictionary; ignoring it", path);
-    }
+    CFMutableDictionaryRef out = NULL;
+    if (plist && CFGetTypeID(plist) == CFDictionaryGetTypeID()) out = CFDictionaryCreateMutableCopy(kCFAllocatorSystemDefault, 0, plist);
+    else if (plist) s32_warn("preferences file %s does not hold a dictionary; ignoring it", path);
     if (plist) CFRelease(plist);
+    return out;
+}
+
+/* what an installer has written to /Library/Preferences */
+static CFMutableDictionaryRef installed_settings(CFStringRef name)
+{
+    char file[512], path[PATH_MAX];
+    if (CFEqual(name, global_name()) || CFStringFind(name, CFSTR("/"), 0).length ||
+        !CFStringGetFileSystemRepresentation(name, file, sizeof(file))) return NULL;
+    const char *root = getenv("S32_INSTALL_ROOT");
+    snprintf(path, sizeof(path), "%s/Library/Preferences/%s.plist", root ? root : "", file);
+    return read_settings(path);
+}
+
+static void load(struct domain *d)
+{
+    if (!d->any_user && !d->current_host && CFEqual(d->name, global_name())) d->users = users_settings();
+    else if (d->any_user && d->current_host) d->users = installed_settings(d->name);
+    char path[PATH_MAX];
+    file_name(d, path, sizeof(path));
+    d->values = read_settings(path);
+    if (!d->values) d->values = CFDictionaryCreateMutable(kCFAllocatorSystemDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                          &kCFTypeDictionaryValueCallBacks);
 }
 
 static struct domain *domain_for(CFStringRef application, CFStringRef user, CFStringRef host)
