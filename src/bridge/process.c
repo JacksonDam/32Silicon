@@ -482,7 +482,9 @@ static int before_command(const char *word)
 
 /* A shell can't start an i386 program that was not there when the app was prepared, such as one that another has just unpacked.
    The command with the runtime before each of those, or NULL when it has none. The runtime gets the name as it stands there and
-   looks for it itself, because only the shell knows which folder it is in by then: a cd may fail or never be reached. */
+   looks for it itself, because only the shell knows which folder it is in by then: a cd may fail or never be reached.
+   A disk image is attached without its Finder window. Mini Ninjas attaches its data as it starts, and the window that opens
+   makes the Finder the active program: the game leaves full screen and waits until it is clicked in the Dock. macOS 27 opens it despite -noautoopen. */
 char *s32_shell_command(const char *command)
 {
     static char *none[] = {NULL};
@@ -491,7 +493,7 @@ char *s32_shell_command(const char *command)
     struct shell_text texts[MOST_TEXTS];
     char *out = NULL, word[PATH_MAX], first[PATH_MAX], *start = getcwd(first, sizeof(first));
     size_t size;
-    int depth = 0, waiting = 0, changed = 0, clear = 1, known;
+    int depth = 0, waiting = 0, changed = 0, clear = 1, images = 0, known;
     FILE *f = command ? open_memstream(&out, &size) : NULL;
     if (!f) return NULL;
     if (start) strcpy(here.folder, start), here.known = 1;
@@ -530,7 +532,14 @@ char *s32_shell_command(const char *command)
             at += strcspn(at, "\n");
         } else {
             at = shell_word(begin, word, &known);
-            if (here.enters) {
+            int attaches = images && (!strcmp(word, "attach") || !strcmp(word, "mount"));
+            images = here.starts && (!strcmp(word, "hdiutil") || !strcmp(word, "/usr/bin/hdiutil"));
+            if (attaches) {
+                fwrite(begin, 1, (size_t)(at - begin), f);
+                fputs(" -nobrowse", f);
+                changed = 1;
+                continue;
+            } else if (here.enters) {
                 enter_folder(&here, word, known);
             } else if (here.starts && !strcmp(word, "cd")) {
                 here.enters = 1;

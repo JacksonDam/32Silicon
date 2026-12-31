@@ -2787,7 +2787,7 @@ static void step_aside(void)
 {
     for (NSWindow *w in [NSApp windows]) {
         NSInteger level = [w level];
-        if (![w isVisible] || level <= NSNormalWindowLevel || [w hidesOnDeactivate]) continue;
+        if (![w isVisible] || level <= NSNormalWindowLevel || [w hidesOnDeactivate] || s32_display_is_shield(w)) continue;
         if (!covers_display(w)) continue;
         objc_setAssociatedObject(w, &floated_key, [NSNumber numberWithInteger:level], OBJC_ASSOCIATION_RETAIN);
         ++moving_aside;

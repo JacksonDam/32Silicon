@@ -31,7 +31,7 @@ struct mode {
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 static struct mode native_mode;
-static uint32_t native_pixels[2], screen_pixels[2];
+static uint32_t native_pixels[2], screen_pixels[2], whole_pixels[2];
 static double camera_strip;
 static struct mode current_mode;
 static int switched;
@@ -124,6 +124,7 @@ static void ensure_native(void)
         [pool release];
     }
     if (camera_strip < 0 || camera_strip > native_mode.height / 4) camera_strip = 0;
+    memcpy(whole_pixels, screen_pixels, sizeof(whole_pixels));
     native_pixels[1] -= (uint32_t)lround(camera_strip * native_pixels[1] / native_mode.height);
     screen_pixels[1] -= (uint32_t)lround(camera_strip * screen_pixels[1] / native_mode.height);
     native_mode.height -= (uint32_t)camera_strip;
@@ -584,17 +585,19 @@ static const uint32_t standard_sizes[][2] = {
     {1680, 1050}, {1920, 1080}, {1920, 1200}, {2048, 1280}, {2560, 1440}, {2560, 1600}, {2880, 1800}, {3840, 2160},
 };
 
-/* Up to the pixels of a Retina display, whose desktop is smaller: a picture larger than the desktop is scaled to it when shown. */
+/* Up to the pixels of a Retina display, whose desktop is smaller: a picture larger than the desktop is scaled to it when shown.
+   The whole screen with the place beside the camera comes last: programs have saved that size while it was offered, and
+   Mini Ninjas goes to 800 x 600 when the size it has saved is gone. */
 static int size_list(uint32_t out[][2], int max)
 {
     pthread_mutex_lock(&lock);
     ensure_native();
     int n = 0;
     const size_t standard = sizeof(standard_sizes) / sizeof(standard_sizes[0]);
-    for (size_t k = 0; k < standard + 2 && n < max; ++k) {
-        const uint32_t own[2][2] = {{native_mode.width, native_mode.height}, {screen_pixels[0], screen_pixels[1]}};
+    for (size_t k = 0; k < standard + 3 && n < max; ++k) {
+        const uint32_t own[3][2] = {{native_mode.width, native_mode.height}, {screen_pixels[0], screen_pixels[1]}, {whole_pixels[0], whole_pixels[1]}};
         const uint32_t *size = k < standard ? standard_sizes[k] : own[k - standard];
-        int seen = size[0] > screen_pixels[0] || size[1] > screen_pixels[1];
+        int seen = k < standard + 2 && (size[0] > screen_pixels[0] || size[1] > screen_pixels[1]);
         for (int j = 0; j < n && !seen; ++j) seen = out[j][0] == size[0] && out[j][1] == size[1];
         if (seen) continue;
         out[n][0] = size[0];
@@ -750,6 +753,13 @@ static NSRect picture_frame(void)
     return NSMakeRect(full.origin.x + f[0], NSMaxY(full) - f[1] - f[3], f[2], f[3]);
 }
 
+/* Beside a camera, the covers stay while another program is in front, for as long as the game's own window does. Without them,
+   its title bar shows there: Mini Ninjas waits like that while macOS asks whether it may read its disk image. */
+static int covers_stay(void)
+{
+    return s32_display_strip() > 0;
+}
+
 static NSWindow *black_window(void)
 {
     NSWindow *window = [[S32BlackWindow alloc] initWithContentRect:main_display_frame()
@@ -758,7 +768,7 @@ static NSWindow *black_window(void)
                                                              defer:NO];
     [window setBackgroundColor:[NSColor blackColor]];
     [window setOpaque:YES];
-    [window setHidesOnDeactivate:YES];
+    [window setHidesOnDeactivate:!covers_stay()];
     [window setAcceptsMouseMovedEvents:YES];
     [window setReleasedWhenClosed:NO];
     return window;
@@ -798,8 +808,10 @@ static void place_bars(NSWindow *game)
         }
         if (!bars[k]) bars[k] = black_window();
         [bars[k] setFrame:sides[k] display:YES];
-        [bars[k] setLevel:[game level] + 1];
-        if (![bars[k] isVisible]) [bars[k] orderFront:nil];
+        int left = covers_stay() && ![NSApp isActive]; /* then no higher than the game, which other programs' windows may cover */
+        [bars[k] setLevel:[game level] + !left];
+        if (left) [bars[k] orderWindow:NSWindowAbove relativeTo:[game windowNumber]];
+        else if (![bars[k] isVisible]) [bars[k] orderFront:nil];
     }
 }
 
@@ -834,6 +846,11 @@ static void place_shield(void)
     NSWindow *game = largest_window();
     [shield setFrame:main_display_frame() display:NO];
     if (s32_headless()) return;
+    if (covers_stay() && ![NSApp isActive] && !(game && s32_display_covered_by(game))) {
+        [shield orderOut:nil];
+        place_bars(nil);
+        return;
+    }
     place_bars(game);
     NSInteger level = game ? [game level] : NSNormalWindowLevel;
     if ([shield level] != level) [shield setLevel:level]; /* also brings it to the front of its level, and that may come later than the order */
@@ -856,6 +873,14 @@ static void check_order(void)
         checking = 0;
         return;
     }
+}
+
+/* AppKit and the program hide windows of their own at about the same time */
+static void place_shield_soon(void)
+{
+    static const double after[] = {0, 0.1, 0.5, 2};
+    if (!covers_stay()) return;
+    for (int k = 0; k < 4; ++k) s32_main_turn_after(after[k], ^{ place_shield(); });
 }
 
 static void check_order_soon(void)
@@ -882,7 +907,9 @@ static void show_shield(int on)
             [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:nil
                                                                queue:nil usingBlock:^(NSNotification *n) { place_shield(); }];
             [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification object:nil
-                                                               queue:nil usingBlock:^(NSNotification *n) { check_order_soon(); }];
+                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); check_order_soon(); }];
+            [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidResignActiveNotification object:nil
+                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); }];
             shield = black_window();
         }
         place_shield();
