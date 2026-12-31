@@ -10,15 +10,26 @@ static int is_arb_program(const char *source, size_t size)
     return size >= 10 && (!memcmp(source, "!!ARBvp1.0", 10) || !memcmp(source, "!!ARBfp1.0", 10));
 }
 
+static int is_blank(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
 static const char *skip_blank(const char *p, const char *end)
 {
-    while (p < end && (*p == ' ' || *p == '\t')) ++p;
+    while (p < end && is_blank(*p)) ++p;
     return p;
 }
 
 static const char *trim_end(const char *start, const char *p)
 {
-    while (p > start && (p[-1] == ' ' || p[-1] == '\t')) --p;
+    while (p > start && is_blank(p[-1])) --p;
+    return p;
+}
+
+static const char *line_end(const char *p, const char *end)
+{
+    while (p < end && *p != '\n' && *p != '\r') ++p;
     return p;
 }
 
@@ -29,25 +40,19 @@ struct unary {
     size_t src_size;
 };
 
-static int parse_unary(const char *line, const char *end, const char *opcode, struct unary *out)
+/* a whole statement, from its opcode to its semicolon */
+static int parse_unary(const char *p, const char *end, const char *opcode, struct unary *out)
 {
-    const char *p = skip_blank(line, end);
-    if (end - p < 4 || memcmp(p, opcode, 3) || (p[3] != ' ' && p[3] != '\t')) return 0;
-    p = skip_blank(p + 4, end);
-    const char *dst = p;
-    while (p < end && *p != ',') ++p;
-    const char *dst_end = trim_end(dst, p);
-    if (p == end || dst_end == dst) return 0;
-    p = skip_blank(p + 1, end);
-    const char *src = p;
-    while (p < end && *p != ';') ++p;
-    const char *src_end = trim_end(src, p);
-    if (p == end || src_end == src) return 0;
+    if (end - p < 5 || memcmp(p, opcode, 3) || !is_blank(p[3]) || end[-1] != ';') return 0;
+    --end;
+    const char *dst = skip_blank(p + 4, end), *comma = memchr(dst, ',', (size_t)(end - dst));
+    if (!comma) return 0;
+    const char *src = skip_blank(comma + 1, end);
     out->dst = dst;
-    out->dst_size = (size_t)(dst_end - dst);
+    out->dst_size = (size_t)(trim_end(dst, comma) - dst);
     out->src = src;
-    out->src_size = (size_t)(src_end - src);
-    return 1;
+    out->src_size = (size_t)(trim_end(src, end) - src);
+    return out->dst_size && out->src_size;
 }
 
 struct text {
@@ -79,19 +84,21 @@ static void appendf(struct text *t, const char *format, ...)
     if (n > 0) append(t, buffer, (size_t)n < sizeof(buffer) ? (size_t)n : sizeof(buffer) - 1);
 }
 
+/* up to the last OPTION: nothing may be declared before it, but there can be comments */
 static size_t header_size(const char *source, size_t size)
 {
-    const char *end = source + size;
-    const char *newline = memchr(source, '\n', size);
-    const char *p = newline ? newline + 1 : end;
-    while (p < end) {
-        const char *line_end = memchr(p, '\n', (size_t)(end - p));
-        if (!line_end) line_end = end;
-        const char *q = skip_blank(p, line_end);
-        if (line_end - q < 7 || memcmp(q, "OPTION ", 7)) break;
-        p = line_end < end ? line_end + 1 : end;
+    const char *end = source + size, *after = source + 10;
+    for (const char *p = after;;) {
+        p = skip_blank(p, end);
+        if (p < end && *p == '#') {
+            p = line_end(p, end);
+            continue;
+        }
+        if (end - p < 7 || memcmp(p, "OPTION", 6) || !is_blank(p[6])) return (size_t)(after - source);
+        const char *semicolon = memchr(p, ';', (size_t)(end - p));
+        if (!semicolon) return (size_t)(after - source);
+        after = p = semicolon + 1;
     }
-    return (size_t)(p - source);
 }
 
 char *s32_arb_guard_math(const char *source, size_t size, size_t *out_size)
@@ -100,29 +107,27 @@ char *s32_arb_guard_math(const char *source, size_t size, size_t *out_size)
     const char *end = source + size;
     struct unary u;
     int found = 0;
-    for (const char *p = source; p < end && !found;) {
-        const char *line_end = memchr(p, '\n', (size_t)(end - p));
-        if (!line_end) line_end = end;
-        found = parse_unary(p, line_end, "RSQ", &u) || parse_unary(p, line_end, "RCP", &u);
-        p = line_end < end ? line_end + 1 : end;
-    }
-    if (!found) return NULL;
     struct text t = {0};
     size_t head = header_size(source, size);
     append(&t, source, head);
-    static const char declarations[] = "PARAM s32_math_guard = { 1e-20, -2, 1, 0 };\nTEMP s32_math_scratch;\n";
+    static const char declarations[] = "\nPARAM s32_math_guard = { 1e-20, -2, 1, 0 };\nTEMP s32_math_scratch;\n";
     append(&t, declarations, sizeof(declarations) - 1);
     for (const char *p = source + head; p < end;) {
-        const char *line_end = memchr(p, '\n', (size_t)(end - p));
-        if (!line_end) line_end = end;
-        const char *next = line_end < end ? line_end + 1 : end;
-        if (parse_unary(p, line_end, "RSQ", &u)) {
+        const char *start = skip_blank(p, end), *next = start;
+        append(&t, p, (size_t)(start - p));
+        if (start < end && *start == '#') next = line_end(start, end);
+        else {
+            while (next < end && *next != ';' && *next != '#') ++next;
+            if (next < end && *next == ';') ++next;
+        }
+        if (parse_unary(start, next, "RSQ", &u)) {
             appendf(&t,
                     "ABS s32_math_scratch.x, %.*s;\n"
                     "MAX s32_math_scratch.x, s32_math_scratch.x, s32_math_guard.x;\n"
-                    "RSQ %.*s, s32_math_scratch.x;\n",
+                    "RSQ %.*s, s32_math_scratch.x;",
                     (int)u.src_size, u.src, (int)u.dst_size, u.dst);
-        } else if (parse_unary(p, line_end, "RCP", &u)) {
+            found = 1;
+        } else if (parse_unary(start, next, "RCP", &u)) {
             appendf(&t,
                     "MOV s32_math_scratch.x, %.*s;\n"
                     "SLT s32_math_scratch.y, s32_math_scratch.x, s32_math_guard.w;\n"
@@ -130,12 +135,17 @@ char *s32_arb_guard_math(const char *source, size_t size, size_t *out_size)
                     "MAX s32_math_scratch.x, s32_math_scratch.x, s32_math_guard.x;\n"
                     "RCP s32_math_scratch.x, s32_math_scratch.x;\n"
                     "MAD s32_math_scratch.y, s32_math_scratch.y, s32_math_guard.y, s32_math_guard.z;\n"
-                    "MUL %.*s, s32_math_scratch.x, s32_math_scratch.y;\n",
+                    "MUL %.*s, s32_math_scratch.x, s32_math_scratch.y;",
                     (int)u.src_size, u.src, (int)u.dst_size, u.dst);
+            found = 1;
         } else {
-            append(&t, p, (size_t)(next - p));
+            append(&t, start, (size_t)(next - start));
         }
         p = next;
+    }
+    if (!found) {
+        free(t.data);
+        return NULL;
     }
     *out_size = t.size;
     return t.data;

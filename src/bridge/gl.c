@@ -3295,10 +3295,15 @@ BRIDGE(b_glFinish)
     if (live || s32_surface_textures) s32_gl_flushed();
 }
 
+/* Programs are made safe for Apple's processors only. The drivers of the others are those the games were made with. */
 static int arb_guards_enabled(void)
 {
     static int enabled = -1;
-    if (enabled < 0) enabled = getenv("S32_GL_RAW_ARB_PROGRAMS") == NULL;
+    if (enabled < 0) {
+        const char *vendor = (const char *)glGetString(GL_VENDOR);
+        if (!vendor) return 0;
+        enabled = !strncmp(vendor, "Apple", 5) && !getenv("S32_GL_RAW_ARB_PROGRAMS");
+    }
     return enabled;
 }
 
@@ -3314,24 +3319,22 @@ BRIDGE(b_glProgramStringARB)
         glGetProgramivARB(target, GL_PROGRAM_BINDING_ARB, &name);
         shader_dump(target == GL_FRAGMENT_PROGRAM_ARB ? "arbfp" : "arbvp", (unsigned)name, "arb", source, (size_t)size);
     }
-    if (arb_guards_enabled() && source && size > 0 && format == GL_PROGRAM_FORMAT_ASCII_ARB) {
-        size_t out = 0;
-        if (target == GL_FRAGMENT_PROGRAM_ARB) {
-            plain = s32_arb_plain_shadow_targets(source, (size_t)size, &out);
-            if (plain) {
-                source = plain;
-                size = (GLsizei)out;
-            }
-        }
-        guarded = s32_arb_guard_math(source, (size_t)size, &out);
-        if (guarded) {
-            source = guarded;
-            size = (GLsizei)out;
+    if (source && size > 0 && format == GL_PROGRAM_FORMAT_ASCII_ARB && arb_guards_enabled()) {
+        const char *text = source;
+        size_t length = (size_t)size;
+        if (target == GL_FRAGMENT_PROGRAM_ARB && (plain = s32_arb_plain_shadow_targets(text, length, &length))) text = plain;
+        if ((guarded = s32_arb_guard_math(text, length, &length))) text = guarded;
+        if (text != source) {
+            GLint wrong = -1;
+            glProgramStringARB(target, format, (GLsizei)length, text);
+            glGetIntegerv(GL_PROGRAM_ERROR_POSITION_ARB, &wrong);
+            free(guarded);
+            free(plain);
+            if (wrong == -1) return;
+            glGetError();
         }
     }
     glProgramStringARB(target, format, size, source);
-    free(guarded);
-    free(plain);
 }
 
 static const GLfloat *finite_parameters(const GLfloat *values, GLsizei count, GLfloat *scratch, size_t capacity)

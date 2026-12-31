@@ -1,0 +1,11 @@
+plain                  position -1, error 0, colour 102 255 255
+comment before option  position -1, error 0, colour 102 255 255
+comment after option   position -1, error 0, colour 102 255 255
+options on a line      position -1, error 0, colour 102 255 255
+two on a line          position -1, error 0, colour 102 102 255
+second on a line       position -1, error 0, colour 102 102 255
+all on a line          position -1, error 0, colour 102 102 255
+over two lines         position -1, error 0, colour 102 102 255
+a comment inside       position -1, error 0, colour 102 255 255
+old line ends          position -1, error 0, colour 102 255 255
+every parameter        position -1, error 0, colour 102 0 0
