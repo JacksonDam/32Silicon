@@ -2,6 +2,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <IOKit/graphics/IOGraphicsTypes.h>
 
+#include <objc/runtime.h>
 #include "bridge.h"
 #include "iokit.h"
 #include "cf.h"
@@ -51,9 +52,9 @@ static int observer_count;
    the screen's size counts it, and what a game draws there is hidden. So the program's display begins below it. */
 static double screen_strip(NSScreen *screen)
 {
-    static int pretend = -1;
-    if (pretend < 0) pretend = getenv("S32_CAMERA_STRIP") ? atoi(getenv("S32_CAMERA_STRIP")) : 0;
-    if (pretend > 0) return [screen isEqual:[[NSScreen screens] firstObject]] ? pretend : 0;
+    static int pretend = -2; /* -1: as the screen says; 0: the whole screen, also behind the camera */
+    if (pretend < -1) pretend = getenv("S32_CAMERA_STRIP") ? MAX(atoi(getenv("S32_CAMERA_STRIP")), 0) : -1;
+    if (pretend >= 0) return [screen isEqual:[[NSScreen screens] firstObject]] ? pretend : 0;
     if (@available(macOS 12.0, *)) return s32_headless() ? 0 : [screen safeAreaInsets].top;
     return 0;
 }
@@ -196,7 +197,7 @@ int s32_saved_setting(const char *name, int otherwise)
     return on;
 }
 
-static int natural_size, sharp_pixels;
+static int natural_size, sharp_pixels, stretched;
 
 /* The 32Silicon app's settings, unless S32_ENLARGE or S32_SCALING says otherwise */
 static void read_scaling(void)
@@ -204,7 +205,8 @@ static void read_scaling(void)
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         const char *enlarge = getenv("S32_ENLARGE"), *scaling = getenv("S32_SCALING");
-        natural_size = enlarge && *enlarge ? !atoi(enlarge) : !s32_saved_setting("EnlargeFullScreen", 1);
+        stretched = enlarge && !strcmp(enlarge, "stretch");
+        natural_size = stretched ? 0 : enlarge && *enlarge ? !atoi(enlarge) : !s32_saved_setting("EnlargeFullScreen", 1);
         sharp_pixels = scaling && *scaling ? !strcmp(scaling, "sharp") : s32_saved_setting("SharpPixels", 0);
     });
 }
@@ -232,6 +234,11 @@ void s32_display_picture_in(double width, double height, double frame[4])
     if (smaller) {
         frame[0] = floor(frame[0]);
         frame[1] = floor(frame[1]);
+    }
+    if (stretched && switched) {
+        frame[0] = frame[1] = 0;
+        frame[2] = width;
+        frame[3] = height;
     }
     pthread_mutex_unlock(&lock);
 }
@@ -797,6 +804,28 @@ static void place_bars(NSWindow *game)
     }
 }
 
+/* macOS rounds the corners of a window with a title bar, also where it is a game's whole screen, and cuts the picture there.
+   S32_SQUARE_CORNERS=1 leaves them square while the window covers the program's display. A radius of 0 stands for the usual one. */
+@interface NSWindow (S32CornerRadius)
+- (void)_setCornerRadius:(double)radius;
+@end
+
+static void square_corners(NSWindow *game)
+{
+    static char key;
+    static int wants = -1;
+    if (wants < 0) wants = getenv("S32_SQUARE_CORNERS") && atoi(getenv("S32_SQUARE_CORNERS")) &&
+                           [NSWindow instancesRespondToSelector:@selector(_setCornerRadius:)];
+    if (!wants) return;
+    for (NSWindow *w in [NSApp windows]) {
+        int squared = objc_getAssociatedObject(w, &key) != nil;
+        int square = w == game && [w styleMask] & NSWindowStyleMaskTitled && s32_display_covered_by(w);
+        if (squared == square) continue;
+        objc_setAssociatedObject(w, &key, square ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [w _setCornerRadius:square ? 0.01 : 0];
+    }
+}
+
 static void place_shield(void)
 {
     if (!shield_on) return;
@@ -894,6 +923,7 @@ void s32_display_check_cover(void)
     }
     if (strip) follow_menu_bar();
     if (shield_on) place_bars(largest_window());
+    square_corners(shield_on && switched ? largest_window() : nil);
     if (shield_on) check_order();
     if (now == covered) return;
     covered = now;
