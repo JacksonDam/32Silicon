@@ -1,0 +1,30 @@
+10.6
+  FILE/rsrc: fork
+  FILE/..namedfork/rsrc: fork
+  a view over the title bar hides it
+  languages: without regions
+10.7
+  FILE/rsrc: no such file
+  FILE/..namedfork/rsrc: fork
+  a view over the title bar hides it
+  languages: without regions
+10.9
+  FILE/rsrc: no such file
+  FILE/..namedfork/rsrc: fork
+  a view over the title bar hides it
+  languages: without regions
+10.10
+  FILE/rsrc: no such file
+  FILE/..namedfork/rsrc: fork
+  a view over the title bar is below it
+  languages: without regions
+10.11
+  FILE/rsrc: no such file
+  FILE/..namedfork/rsrc: fork
+  a view over the title bar is below it
+  languages: without regions
+10.12
+  FILE/rsrc: no such file
+  FILE/..namedfork/rsrc: fork
+  a view over the title bar is below it
+  languages: with their regions

@@ -66,6 +66,30 @@ BRIDGE(v_vDSP_zvma) { DSPSplitComplex p0 = split(A(c, 0)); DSPSplitComplex p2 = 
 BRIDGE(v_vDSP_zvmaD) { DSPDoubleSplitComplex p0 = split_double(A(c, 0)); DSPDoubleSplitComplex p2 = split_double(A(c, 2)); DSPDoubleSplitComplex p4 = split_double(A(c, 4)); DSPDoubleSplitComplex p6 = split_double(A(c, 6)); vDSP_zvmaD(&p0, stride(A(c, 1)), &p2, stride(A(c, 3)), &p4, stride(A(c, 5)), &p6, stride(A(c, 7)), A(c, 8)); }
 BRIDGE(v_vDSP_zvmmaa) { DSPSplitComplex p0 = split(A(c, 0)); DSPSplitComplex p2 = split(A(c, 2)); DSPSplitComplex p4 = split(A(c, 4)); DSPSplitComplex p6 = split(A(c, 6)); DSPSplitComplex p8 = split(A(c, 8)); DSPSplitComplex p10 = split(A(c, 10)); vDSP_zvmmaa(&p0, stride(A(c, 1)), &p2, stride(A(c, 3)), &p4, stride(A(c, 5)), &p6, stride(A(c, 7)), &p8, stride(A(c, 9)), &p10, stride(A(c, 11)), A(c, 12)); }
 BRIDGE(v_vDSP_zvmmaaD) { DSPDoubleSplitComplex p0 = split_double(A(c, 0)); DSPDoubleSplitComplex p2 = split_double(A(c, 2)); DSPDoubleSplitComplex p4 = split_double(A(c, 4)); DSPDoubleSplitComplex p6 = split_double(A(c, 6)); DSPDoubleSplitComplex p8 = split_double(A(c, 8)); DSPDoubleSplitComplex p10 = split_double(A(c, 10)); vDSP_zvmmaaD(&p0, stride(A(c, 1)), &p2, stride(A(c, 3)), &p4, stride(A(c, 5)), &p6, stride(A(c, 7)), &p8, stride(A(c, 9)), &p10, stride(A(c, 11)), A(c, 12)); }
+/* vForce from Mac OS X 10.7 on */
+BRIDGE(v_vvcbrt) { vvcbrt(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvcbrtf) { vvcbrtf(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvcopysign) { vvcopysign(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3))); }
+BRIDGE(v_vvcospi) { vvcospi(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvcospif) { vvcospif(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvexp2) { vvexp2(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvexp2f) { vvexp2f(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvexpm1) { vvexpm1(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvfabs) { vvfabs(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvfabsf) { vvfabsf(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvfmod) { vvfmod(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3))); }
+BRIDGE(v_vvlog1p) { vvlog1p(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvlog2) { vvlog2(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvlog2f) { vvlog2f(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvlogb) { vvlogb(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvnextafter) { vvnextafter(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3))); }
+BRIDGE(v_vvpows) { vvpows(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3))); }
+BRIDGE(v_vvpowsf) { vvpowsf(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3))); }
+BRIDGE(v_vvremainder) { vvremainder(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2)), gp(A(c, 3))); }
+BRIDGE(v_vvsinpi) { vvsinpi(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvsinpif) { vvsinpif(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvtanpi) { vvtanpi(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
+BRIDGE(v_vvtanpif) { vvtanpif(gp(A(c, 0)), gp(A(c, 1)), gp(A(c, 2))); }
 
 static const struct bridge_def newer[] = {
     BFN("_vDSP_DCT_CreateSetup", v_vDSP_DCT_CreateSetup),
@@ -135,4 +159,27 @@ static const struct bridge_def newer[] = {
     BFN("_vDSP_zvmaD", v_vDSP_zvmaD),
     BFN("_vDSP_zvmmaa", v_vDSP_zvmmaa),
     BFN("_vDSP_zvmmaaD", v_vDSP_zvmmaaD),
+    BFN("_vvcbrt", v_vvcbrt),
+    BFN("_vvcbrtf", v_vvcbrtf),
+    BFN("_vvcopysign", v_vvcopysign),
+    BFN("_vvcospi", v_vvcospi),
+    BFN("_vvcospif", v_vvcospif),
+    BFN("_vvexp2", v_vvexp2),
+    BFN("_vvexp2f", v_vvexp2f),
+    BFN("_vvexpm1", v_vvexpm1),
+    BFN("_vvfabs", v_vvfabs),
+    BFN("_vvfabsf", v_vvfabsf),
+    BFN("_vvfmod", v_vvfmod),
+    BFN("_vvlog1p", v_vvlog1p),
+    BFN("_vvlog2", v_vvlog2),
+    BFN("_vvlog2f", v_vvlog2f),
+    BFN("_vvlogb", v_vvlogb),
+    BFN("_vvnextafter", v_vvnextafter),
+    BFN("_vvpows", v_vvpows),
+    BFN("_vvpowsf", v_vvpowsf),
+    BFN("_vvremainder", v_vvremainder),
+    BFN("_vvsinpi", v_vvsinpi),
+    BFN("_vvsinpif", v_vvsinpif),
+    BFN("_vvtanpi", v_vvtanpi),
+    BFN("_vvtanpif", v_vvtanpif),
 };

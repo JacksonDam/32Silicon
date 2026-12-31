@@ -19,6 +19,7 @@ enum {
 
 CFAllocatorRef cf_guest_allocator(void);
 CFURLRef cf_path_url(CFURLRef url);
+CFURLRef cf_url_with_host(CFURLRef url);
 CFStringRef cf_plain_spaces(CFStringRef text, UniChar to);
 CFURLRef cf_url_without_parameters(CFURLRef url, CFStringRef *parameters);
 CFURLRef cf_url_change_path(CFURLRef url, CFURLRef (^change)(CFURLRef));

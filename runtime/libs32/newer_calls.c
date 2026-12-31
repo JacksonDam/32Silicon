@@ -35,6 +35,17 @@ void *memmem(const void *in, size_t size, const void *what, size_t length)
     return NULL;
 }
 
+typedef struct {
+    double latitude, longitude;
+} CLLocationCoordinate2D;
+
+CLLocationCoordinate2D CLLocationCoordinate2DMake(double latitude, double longitude) { return (CLLocationCoordinate2D){latitude, longitude}; }
+
+signed char CLLocationCoordinate2DIsValid(CLLocationCoordinate2D place)
+{
+    return place.latitude >= -90 && place.latitude <= 90 && place.longitude >= -180 && place.longitude <= 180;
+}
+
 static void check(size_t size, size_t room)
 {
     if (size > room) abort();

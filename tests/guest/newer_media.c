@@ -42,6 +42,51 @@ static void times(void)
     CFRelease(e);
 }
 
+static void sources(void)
+{
+    CMTimebaseRef first = NULL, second = NULL;
+    CMClockRef clock = CMClockGetHostTimeClock();
+    printf("from a clock %d", (int)CMTimebaseCreateWithSourceClock(NULL, clock, &first));
+    printf(", from a timebase %d\n", (int)CMTimebaseCreateWithSourceTimebase(NULL, first, &second));
+    CMClockRef of_first = CMTimebaseCopySourceClock(first), last = CMTimebaseCopyUltimateSourceClock(second);
+    CMTimebaseRef of_second = CMTimebaseCopySourceTimebase(second);
+    CMClockOrTimebaseRef any = CMTimebaseCopySource(second);
+    printf("sources %d %d %d %d\n", of_first == clock, last == clock, of_second == first, any == (CMClockOrTimebaseRef)first);
+    CFRelease(any);
+    CFRelease(of_first);
+    CFRelease(of_second);
+    CFRelease(last);
+    printf("changed %d", (int)CMTimebaseSetSourceClock(second, clock));
+    of_first = CMTimebaseCopySourceClock(second);
+    printf(" %d", of_first == clock);
+    CFRelease(of_first);
+    printf(" %d", (int)CMTimebaseSetSourceTimebase(second, first));
+    of_second = CMTimebaseCopySourceTimebase(second);
+    printf(" %d\n", of_second == first);
+    CFRelease(of_second);
+    CFRelease(second);
+    CFRelease(first);
+}
+
+static void hevc(void)
+{
+    static const uint8_t video[] = {0x40, 0x01, 0x0c, 0x01, 0xff, 0xff, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0xb0, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0x15, 0xc0, 0x90},
+                         sequence[] = {0x42, 0x01, 0x01, 0x01, 0x60, 0x00, 0x00, 0x03, 0x00, 0xb0, 0x00, 0x00, 0x03, 0x00, 0x00, 0x03, 0x00, 0x1e, 0xa0, 0x14, 0x20, 0x61, 0xc2, 0x3e, 0x20, 0x57, 0xb9, 0x16, 0x54, 0x40},
+                         picture[] = {0x44, 0x01, 0xc0, 0x2c, 0xbc, 0x14, 0xc9};
+    const uint8_t *sets[3] = {video, sequence, picture}, *set = NULL;
+    const size_t sizes[3] = {sizeof(video), sizeof(sequence), sizeof(picture)};
+    CMFormatDescriptionRef format = NULL;
+    printf("HEVC %d", (int)CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, 3, sets, sizes, 4, NULL, &format));
+    CMVideoDimensions size = CMVideoFormatDescriptionGetDimensions(format);
+    printf(" %d %d %d\n", size.width, size.height, CMFormatDescriptionGetMediaSubType(format) == kCMVideoCodecType_HEVC);
+    size_t length = 0, count = 0;
+    int header = 0;
+    printf("second set %d", (int)CMVideoFormatDescriptionGetHEVCParameterSetAtIndex(format, 1, &set, &length, &count, &header));
+    printf(" %d of %d, header %d, same %d\n", (int)length, (int)count, header, length == sizeof(sequence) && !memcmp(set, sequence, length));
+    CFRelease(format);
+    VTRegisterProfessionalVideoWorkflowVideoEncoders();
+}
+
 static void clocks(void)
 {
     CMTimebaseRef base = NULL;
@@ -201,6 +246,8 @@ int main(void)
     setvbuf(stdout, NULL, _IONBF, 0);
     times();
     clocks();
+    sources();
+    hevc();
     buffers();
     sessions();
     return 0;

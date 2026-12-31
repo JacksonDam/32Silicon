@@ -1,0 +1,12 @@
+lzfse smaller 1, back 60000 1
+  start 0 some 0 left 0 rest 1 left 0 agree 1 end 0
+  start 0 status 1 several 1 back 60000 1 end 0
+lz4 smaller 1, back 60000 1
+  start 0 some 0 left 0 rest 1 left 0 agree 1 end 0
+  start 0 status 1 several 1 back 60000 1 end 0
+zlib smaller 1, back 60000 1
+  start 0 some 0 left 0 rest 1 left 0 agree 1 end 0
+  start 0 status 1 several 1 back 60000 1 end 0
+lzma smaller 1, back 60000 1
+  start 0 some 0 left 0 rest 1 left 0 agree 1 end 0
+  start 0 status 1 several 1 back 60000 1 end 0

@@ -1822,6 +1822,7 @@ static const struct bridge_def defs[] = {
     BFN("_MPGetTaskStorageValue", b_MPGetTaskStorageValue),
     BFN("_MPSetTaskStorageValue", b_MPSetTaskStorageValue),
     BFN("_pthread_create", b_create),
+    BFN("_pthread_create_from_mach_thread", b_create),
     BFN("_pthread_join", b_join),
     BFN("_pthread_detach", b_detach),
     BFN("_pthread_self", b_self),

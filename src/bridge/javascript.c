@@ -411,7 +411,7 @@ static void call(struct gcall *c, void *function, const char *shape)
     X(JSStringGetLength, "i:s") X(JSStringIsEqual, "b:ss") X(JSStringGetMaximumUTF8CStringSize, "i:s")                 \
     X(JSValueGetType, "i:cj") X(JSValueIsUndefined, "b:cj") X(JSValueIsNull, "b:cj") X(JSValueIsBoolean, "b:cj")       \
     X(JSValueIsNumber, "b:cj") X(JSValueIsString, "b:cj") X(JSValueIsObject, "b:cj")                                   \
-    X(JSValueIsObjectOfClass, "b:cjO") X(JSValueIsEqual, "b:cjje") X(JSValueIsStrictEqual, "b:cjj")                    \
+    X(JSValueIsObjectOfClass, "b:cjO") X(JSValueIsEqual, "b:cjje") X(JSValueIsStrictEqual, "b:cjj") X(JSValueIsArray, "b:cj") X(JSValueIsDate, "b:cj")                    \
     X(JSValueIsInstanceOfConstructor, "b:cjOe") X(JSValueMakeUndefined, "j:c") X(JSValueMakeNull, "j:c")               \
     X(JSValueMakeBoolean, "j:cb") X(JSValueMakeString, "j:cs") X(JSValueMakeFromJSONString, "j:cs")                    \
     X(JSValueCreateJSONString, "s:cjie") X(JSValueToBoolean, "b:cj") X(JSValueToStringCopy, "s:cje")                   \
@@ -707,6 +707,23 @@ BRIDGE(b_JSStringRetain)
     R32(c, string ? string_claim(HOST(JSStringRetain)(string)) : 0);
 }
 
+BRIDGE(b_JSContextGetGlobalContext)
+{
+    JSContextRef ctx = opaque_in(A(c, 0));
+    R32(c, ctx ? handle_for_opaque(HOST(JSContextGetGlobalContext)(ctx)) : 0);
+}
+BRIDGE(b_JSGlobalContextCopyName)
+{
+    JSGlobalContextRef ctx = opaque_in(A(c, 0));
+    JSStringRef name = ctx ? HOST(JSGlobalContextCopyName)(ctx) : NULL;
+    R32(c, name ? string_claim(name) : 0);
+}
+BRIDGE(b_JSGlobalContextSetName)
+{
+    JSGlobalContextRef ctx = opaque_in(A(c, 0));
+    if (ctx) HOST(JSGlobalContextSetName)(ctx, opaque_in(A(c, 1)));
+}
+
 BRIDGE(b_JSStringRelease)
 {
     JSStringRef string = opaque_in(A(c, 0));
@@ -734,6 +751,7 @@ static const struct bridge_def defs[] = {
     PLAIN(PLAIN_NAME)
     NAME(JSGarbageCollect) NAME(JSValueMakeNumber) NAME(JSValueToNumber) NAME(JSValueProtect) NAME(JSValueUnprotect)
     NAME(JSGlobalContextCreate) NAME(JSGlobalContextCreateInGroup) NAME(JSGlobalContextRetain) NAME(JSGlobalContextRelease)
+    NAME(JSContextGetGlobalContext) NAME(JSGlobalContextCopyName) NAME(JSGlobalContextSetName)
     NAME(JSClassCreate) NAME(JSObjectMakeFunctionWithCallback) NAME(JSObjectMakeConstructor) NAME(JSObjectMakeFunction)
     NAME(JSObjectCopyPropertyNames) NAME(JSPropertyNameArrayRetain) NAME(JSPropertyNameArrayRelease)
     NAME(JSPropertyNameArrayGetCount) NAME(JSPropertyNameArrayGetNameAtIndex) NAME(JSStringCreateWithCharacters)

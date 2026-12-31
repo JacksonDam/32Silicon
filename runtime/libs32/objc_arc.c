@@ -8,6 +8,7 @@ typedef struct objc_object *id;
 typedef struct objc_selector *SEL;
 typedef struct objc_class *Class;
 typedef struct objc_property *objc_property_t;
+typedef struct objc_ivar *Ivar;
 typedef signed char BOOL;
 typedef struct {
     const char *name;
@@ -20,6 +21,8 @@ extern Class objc_getClass(const char *name);
 extern int objc_getClassList(Class *buffer, int count);
 extern Class object_getClass(id object);
 extern BOOL class_isMetaClass(Class cls);
+extern Ivar class_getInstanceVariable(Class cls, const char *name);
+extern ptrdiff_t ivar_getOffset(Ivar variable);
 extern const char *property_getAttributes(objc_property_t property);
 extern void objc_setProperty(id self, SEL _cmd, ptrdiff_t offset, id value, BOOL atomic, BOOL copy);
 extern id objc_loadWeakRetained(id *location);
@@ -54,6 +57,18 @@ void objc_storeStrong(id *location, id object)
     objc_retain(object);
     *location = object;
     objc_release(old);
+}
+
+void object_setIvarWithStrongDefault(id object, Ivar variable, id value)
+{
+    if (object && variable) objc_storeStrong((id *)((char *)object + ivar_getOffset(variable)), value);
+}
+
+Ivar object_setInstanceVariableWithStrongDefault(id object, const char *name, id value)
+{
+    Ivar variable = object && name ? class_getInstanceVariable(object_getClass(object), name) : NULL;
+    object_setIvarWithStrongDefault(object, variable, value);
+    return variable;
 }
 
 id objc_loadWeak(id *location) { return objc_autorelease(objc_loadWeakRetained(location)); }

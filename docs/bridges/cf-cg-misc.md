@@ -213,9 +213,10 @@ The arm64 host refuses pbuffers: natively, `CGLCreatePBuffer` returns `kCGLBadDr
 
 - **vDSP, vForce and the C BLAS** are forwarded by `veclib_generated.h`, which `tools/gen_veclib.py` writes from the 10.6 headers. `veclib_newer.h` has what vDSP gained from 10.7 on. Strides and lengths widen, split complex numbers become a pair of host pointers, and set-ups are handles.
 - **LAPACK and the Fortran names of the BLAS** take pointers to characters, 32-bit integers and floating point numbers only, which are the same on both sides. One bridge passes up to 30 of them for every name in `lapack_names.h`; the functions that return a number have another, and those that take a `SELECT` function a third, which calls the program's function. Names whose arguments changed after 10.6 (`dlarrv_`, `dlasq3_` and other internal ones) are left out, and so are the few that today's system no longer has (`second_`, `dsecnd_`, `dlazq3_`).
-- **Missing:** `vBigNum`, the 64 and 128-bit parts of `vBasicOps`, and the vector functions of `vfp.h`, which pass SSE vectors in registers, and the multichannel `vDSP_biquadm`.
+- **Missing:** `vBigNum`, and the 64 and 128-bit parts of `vBasicOps`.
+- **`vfp.h`** passes SSE vectors in registers, so its functions are 32-bit code (`runtime/libs32/vector_math.c`) that calls vForce with four numbers.
 
-`tests/guest/accelerate_newer.c` covers the additions.
+`tests/guest/accelerate_newer.c` and `accelerate_vectors.c` cover the additions.
 
 ## The Unicode Converter, the Text Encoding Converter and Unicode utilities (`src/bridge/unicode_converter.c`)
 

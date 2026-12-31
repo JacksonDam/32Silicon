@@ -152,6 +152,30 @@ BRIDGE(b_CTRunGetAdvances)
     free(s);
 }
 
+BRIDGE(b_CTRunGetBaseAdvancesAndOrigins)
+{
+    CTRunRef run = (CTRunRef)obj(c, 0);
+    if (!run) return;
+    CFRange r = ARANGE(c, 1);
+    CFIndex n = span(r, CTRunGetGlyphCount(run));
+    if (n <= 0) return;
+    CGSize *advances = calloc((size_t)n, sizeof(*advances));
+    CGPoint *origins = calloc((size_t)n, sizeof(*origins));
+    CTRunGetBaseAdvancesAndOrigins(run, CFRangeMake(r.location, n), advances, origins);
+    if (A(c, 3)) points_out(A(c, 3), (CGPoint *)advances, n);
+    if (A(c, 4)) points_out(A(c, 4), origins, n);
+    free(advances);
+    free(origins);
+}
+
+BRIDGE(b_CTRubyAnnotationCreate)
+{
+    CFStringRef text[kCTRubyPositionCount];
+    if (!A(c, 3)) return;
+    for (int k = 0; k < kCTRubyPositionCount; ++k) text[k] = s32_cf_from_guest(gr32(A(c, 3) + 4 * (uint32_t)k));
+    RGIVE(c, CTRubyAnnotationCreate((CTRubyAlignment)A(c, 0), (CTRubyOverhang)A(c, 1), AF(c, 2), text));
+}
+
 BRIDGE(b_CTRunGetPositions)
 {
     CTRunRef run = (CTRunRef)obj(c, 0);
@@ -417,6 +441,8 @@ static const struct bridge_def defs[] = {
     BFN("_CTFontManagerCreateFontRequestRunLoopSource", b_CTFontManagerCreateFontRequestRunLoopSource),
     BFN("_CTFrameGetLineOrigins", b_CTFrameGetLineOrigins),
     BFN("_CTRunGetAdvances", b_CTRunGetAdvances),
+    BFN("_CTRunGetBaseAdvancesAndOrigins", b_CTRunGetBaseAdvancesAndOrigins),
+    BFN("_CTRubyAnnotationCreate", b_CTRubyAnnotationCreate),
     BFN("_CTRunGetPositions", b_CTRunGetPositions),
     BFN("_CTRunGetStringIndices", b_CTRunGetStringIndices),
     BFN("_CTRunGetAdvancesPtr", b_CTRunPointerNull),

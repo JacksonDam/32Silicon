@@ -75,7 +75,7 @@ static void add_language(CFMutableArrayRef out, CFStringRef language)
     if (!CFArrayContainsValue(out, CFRangeMake(0, CFArrayGetCount(out)), language)) CFArrayAppendValue(out, language);
 }
 
-/* AppleLanguages as 10.7 and older wrote it: de for German, zh-Hans for Chinese, and English always somewhere in the list. */
+/* AppleLanguages as macOS wrote it before 10.12: de for German, zh-Hans for Chinese, and English always somewhere in the list. */
 static CFArrayRef old_languages(CFArrayRef languages)
 {
     static const char *const kept[] = {"zh-Hans", "zh-Hant", "pt-PT", "en-GB", "en-AU", "en-CA", "fr-CA"};
@@ -118,7 +118,7 @@ static CFMutableDictionaryRef users_settings(void)
     for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); ++k) {
         CFStringRef key = CFStringCreateWithCString(kCFAllocatorSystemDefault, names[k], kCFStringEncodingUTF8);
         CFPropertyListRef value = CFPreferencesCopyValue(key, kCFPreferencesAnyApplication, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        if (value && k == 0 && CFGetTypeID(value) == CFArrayGetTypeID()) {
+        if (value && k == 0 && s32_os_release() < 12 && CFGetTypeID(value) == CFArrayGetTypeID()) {
             CFArrayRef old = old_languages(value);
             CFRelease(value);
             value = old;

@@ -152,6 +152,9 @@ BRIDGE(b_acl_get_permset)
     entry_out(c, r, A(c, 1), set);
 }
 
+BRIDGE(b_acl_get_permset_mask_np) { fail(c, acl_get_permset_mask_np(H(c, 0), AP(c, 1))); }
+BRIDGE(b_acl_set_permset_mask_np) { fail(c, acl_set_permset_mask_np(H(c, 0), (acl_permset_mask_t)AQ(c, 1))); }
+
 BRIDGE(b_acl_get_flagset_np)
 {
     acl_flagset_t set = NULL;
@@ -1251,6 +1254,8 @@ static const struct bridge_def defs[] = {
     BFN("_acl_copy_entry", b_acl_copy_entry),
     BFN("_acl_calc_mask", b_acl_calc_mask),
     BFN("_acl_get_permset", b_acl_get_permset),
+    BFN("_acl_get_permset_mask_np", b_acl_get_permset_mask_np),
+    BFN("_acl_set_permset_mask_np", b_acl_set_permset_mask_np),
     BFN("_acl_set_permset", b_acl_set_permset),
     BFN("_acl_add_perm", b_acl_add_perm),
     BFN("_acl_clear_perms", b_acl_clear_perms),

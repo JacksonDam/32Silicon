@@ -18,6 +18,7 @@
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
 #include <mach/machine.h>
+#include <pthread/spawn.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdlib.h>
@@ -252,7 +253,7 @@ static int run_i386(const char *path, const struct spawn *spawn)
 static char **child_environment(char **envp, char *cpu, char *program)
 {
     static const char *const settings[] = {
-        "S32_GUEST_LIBRARIES", "S32_OS_VERSION", "S32_GPU_VENDOR", "S32_HOST_TIMEBASE",
+        "S32_GUEST_LIBRARIES", "S32_OS_VERSION", "S32_SDK_VERSION", "S32_GPU_VENDOR", "S32_HOST_TIMEBASE",
         "S32_JIT", "S32_MGL", "S32_GAME_FIXES", "S32_HEADLESS", "S32_MUTE", "S32_NO_NETWORK",
         "S32_NO_IPC", "S32_STEAM_REMOTE_DIR", "S32_CAPTURE_TEST_DEVICES", "S32_NO_LOG_FILE",
         "S32_NO_WINDOW_SERVER", "S32_GUEST_FOLDER", "S32_SHOWN_FOLDER",
@@ -774,6 +775,8 @@ ATTR_CALL(getsigmask, AP(c, 1))
 ATTR_CALL(setsigmask, AP(c, 1))
 ATTR_CALL(getsigdefault, AP(c, 1))
 ATTR_CALL(setsigdefault, AP(c, 1))
+ATTR_CALL(set_qos_class_np, (qos_class_t)A(c, 1))
+ATTR_CALL(get_qos_class_np, AP(c, 1))
 #undef ATTR_CALL
 
 static void spawn_binpref(struct gcall *c, int set)
@@ -876,6 +879,8 @@ static const struct bridge_def defs[] = {
     BFN("_posix_spawnattr_setsigmask", b_attr_setsigmask),
     BFN("_posix_spawnattr_getsigdefault", b_attr_getsigdefault),
     BFN("_posix_spawnattr_setsigdefault", b_attr_setsigdefault),
+    BFN("_posix_spawnattr_set_qos_class_np", b_attr_set_qos_class_np),
+    BFN("_posix_spawnattr_get_qos_class_np", b_attr_get_qos_class_np),
     BFN("_posix_spawnattr_setbinpref_np", b_attr_setbinpref),
     BFN("_posix_spawnattr_getbinpref_np", b_attr_getbinpref),
     BFN("_execve", b_execve),

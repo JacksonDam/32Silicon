@@ -26,8 +26,10 @@ static void number_formatter(id made)
 static void text_view(id made)
 {
     NSTextView *object = made;
-    [object setAutomaticDashSubstitutionEnabled:NO];
-    [object setAutomaticQuoteSubstitutionEnabled:NO];
+    if (s32_sdk_release() < 9) {
+        [object setAutomaticDashSubstitutionEnabled:NO];
+        [object setAutomaticQuoteSubstitutionEnabled:NO];
+    }
     [object setGrammarCheckingEnabled:NO];
 }
 
@@ -45,6 +47,8 @@ static void table_view(id made)
     if (@available(macOS 11.0, *)) [object setStyle:NSTableViewStylePlain];
     [object setIntercellSpacing:NSMakeSize(3, 2)];
     [object setRowHeight:17];
+    NSTableHeaderView *header = [object headerView];
+    if (header && s32_sdk_release() < 11) [header setFrameSize:NSMakeSize([header frame].size.width, 17)];
     [object tile];
     [object setFrame:frame];
 }
@@ -164,8 +168,13 @@ static BOOL clips(id self, SEL _cmd)
     return YES;
 }
 
+static float old_animation_value(id self, SEL _cmd);
+static float (*animation_value)(id, SEL);
+
 void objc_defaults_install(void)
 {
+    Method value = class_getInstanceMethod([NSAnimation class], @selector(currentValue));
+    animation_value = (float (*)(id, SEL))method_setImplementation(value, (IMP)old_animation_value);
     Method clipping = class_getClassMethod([NSView class], sel_registerName("clipsToBounds"));
     if (clipping) method_setImplementation(clipping, (IMP)clips);
     table_decode = (id(*)(id, SEL, id))hook_decoder("NSTableView", (IMP)decode_table);
@@ -256,12 +265,24 @@ static int old_position(NSCellImagePosition position)
 }
 
 @implementation NSButton (S32Defaults)
-- (int)s32_guestImagePosition { return old_position([self imagePosition]); }
+- (int)s32_guestImagePosition { return s32_sdk_release() < 12 ? old_position([self imagePosition]) : (int)[self imagePosition]; }
 @end
 
 @implementation NSButtonCell (S32Defaults)
-- (int)s32_guestImagePosition { return old_position([self imagePosition]); }
+- (int)s32_guestImagePosition { return s32_sdk_release() < 12 ? old_position([self imagePosition]) : (int)[self imagePosition]; }
 @end
+
+/* Before the 10.12 SDK NSAnimationEaseOut was the ease-in curve from the end back to the start. */
+static float old_animation_value(id self, SEL _cmd)
+{
+    NSAnimation *animation = self;
+    if ([animation animationCurve] != NSAnimationEaseOut || s32_sdk_release() >= 12 ||
+        [[animation delegate] respondsToSelector:@selector(animation:valueForProgress:)])
+        return animation_value(self, _cmd);
+    NSAnimation *in = [[[NSAnimation alloc] initWithDuration:1 animationCurve:NSAnimationEaseIn] autorelease];
+    [in setCurrentProgress:[animation currentProgress]];
+    return 1 - animation_value(in, _cmd);
+}
 
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"

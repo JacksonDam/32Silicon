@@ -18,7 +18,16 @@ The C library's output is unchanged: the new rules apply only to the other frame
 - `X(signature)`: a pointer to a structure of a callback and its context.
 - `x` as a result: a pointer the program gave earlier.
 
-`tests/guest/newer_media.c` covers them.
+`tests/guest/newer_media.c` covers them, and `newer_frameworks.m` what AppKit, Core Text, Security, IOKit and Media Accessibility gained.
+
+**Bridged by hand** are the functions that need more than a conversion:
+
+- `xpc.m`: objects, dictionaries, arrays, connections, endpoints and transactions of libxpc. An object is a handle; a type (`XPC_TYPE_STRING`) and an error (`XPC_ERROR_CONNECTION_INVALID`) are guest symbols that stand for the host's. Shared memory, `xpc_main`, sessions and activities are missing.
+- `compression.c`: libcompression. The program's `state` stands for the host's stream; the four public fields are copied before and after each call.
+- `system_log.c`: the lists of the message log (`asl_append`, `asl_next` and others of 10.10), which hold references to their messages.
+- `accelerate.c`, `veclib_newer.h` and `runtime/libs32/vector_math.c`: see [cf-cg-misc.md](cf-cg-misc.md).
+
+**Missing** from what 10.7 to 10.13 added, because no 32-bit program seen so far asks for them: the audit library, GSS, policies of Open Directory, the CUPS protocol calls, OpenCL's `gcl_` functions, `sparse_` and `la_` of Accelerate, extensible `printf`, Core Media I/O, typed arrays of JavaScriptCore, processing taps of audio queues, custom Security transforms, and the functions of Metal, Map Kit, Game Controller and Vision.
 
 ## Conversions
 

@@ -219,7 +219,7 @@ static const char *fork_path(const char *path, char *out, size_t size)
     size_t length = strlen(path);
     struct stat st;
     char file[PATH_MAX], target[PATH_MAX];
-    if (length < 6 || length >= size || strcmp(path + length - 5, "/rsrc")) return path;
+    if (length < 6 || length >= size || strcmp(path + length - 5, "/rsrc") || s32_os_release() > 6) return path;
     snprintf(file, sizeof(file), "%.*s", (int)(length - 5), path);
     if (stat(file, &st) != 0 || !S_ISREG(st.st_mode)) return path;
     int link = lstat(file, &st) == 0 && S_ISLNK(st.st_mode) && realpath(file, target);

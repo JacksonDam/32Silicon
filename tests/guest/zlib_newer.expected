@@ -21,3 +21,5 @@ buffer 0, items 30, wrong close -2, close 0
 characters 1 1
 items 29, right 1, offset 1
 at the end -1, close 0
+formatted 17, close 0
+it has 7 and 1.50

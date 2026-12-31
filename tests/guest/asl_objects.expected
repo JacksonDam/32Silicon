@@ -1,0 +1,11 @@
+types 2 1 count 0
+message 0 of 2
+3: c a b -
+forward: c a b - -
+backward: b a c - -
+both: c a a a
+from the second a, from the end b
+kept by the list: a
+retained: c
+nothing: 0 4294967295 1
+message 0

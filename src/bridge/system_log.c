@@ -21,20 +21,22 @@ struct attribute {
     uint32_t key, value, op;
 };
 
+enum { TYPE_MESSAGE, TYPE_QUERY, TYPE_LIST, TYPE_CLIENT = 5 };
+
 struct message {
-    uint32_t magic, count;
+    uint32_t magic, count, type, more_owners;
     struct attribute *attributes;
 };
 
 struct client {
-    uint32_t magic, options;
+    uint32_t magic, options, more_owners;
     char *sender, *facility;
     int filter;
     int files[FILES], file_count;
 };
 
 struct response {
-    uint32_t magic, count, next;
+    uint32_t magic, count, next, more_owners;
     uint32_t *messages;
 };
 
@@ -96,15 +98,41 @@ static void set(struct message *m, const char *key, const char *value, uint32_t 
     a->op = op;
 }
 
-BRIDGE(b_asl_new) { R32(c, handle_for_opaque(new_message())); }
-
-BRIDGE(b_asl_free)
+static void release_message(uint32_t handle)
 {
-    struct message *m = message_at(A(c, 0));
-    if (!m) return;
-    handle_drop(A(c, 0));
+    struct message *m = message_at(handle);
+    if (!m || m->more_owners--) return;
+    handle_drop(handle);
     free_message(m);
 }
+
+static struct response *list_at(uint32_t handle) { return object(handle, RESPONSE_MAGIC); }
+
+static void release_list(uint32_t handle)
+{
+    struct response *r = list_at(handle);
+    if (!r || r->more_owners--) return;
+    handle_drop(handle);
+    for (uint32_t k = 0; k < r->count; ++k) release_message(r->messages[k]);
+    r->magic = 0;
+    free(r->messages);
+    free(r);
+}
+
+BRIDGE(b_asl_new)
+{
+    if (A(c, 0) == TYPE_LIST) {
+        struct response *r = calloc(1, sizeof(*r));
+        r->magic = RESPONSE_MAGIC;
+        R32(c, handle_for_opaque(r));
+        return;
+    }
+    struct message *m = new_message();
+    m->type = A(c, 0);
+    R32(c, handle_for_opaque(m));
+}
+
+BRIDGE(b_asl_free) { release_message(A(c, 0)); }
 
 static void set_from(struct gcall *c, uint32_t op)
 {
@@ -155,7 +183,7 @@ BRIDGE(b_asl_open)
 BRIDGE(b_asl_close)
 {
     struct client *a = object(A(c, 0), CLIENT_MAGIC);
-    if (!a) return;
+    if (!a || a->more_owners--) return;
     handle_drop(A(c, 0));
     a->magic = 0;
     free(a->sender);
@@ -336,29 +364,84 @@ BRIDGE(b_asl_search)
 
 BRIDGE(b_aslresponse_next)
 {
-    struct response *r = object(A(c, 0), RESPONSE_MAGIC);
+    struct response *r = list_at(A(c, 0));
     R32(c, r && r->next < r->count ? r->messages[r->next++] : 0);
 }
+BRIDGE(b_aslresponse_free) { release_list(A(c, 0)); }
 
-BRIDGE(b_aslresponse_free)
+/* the one set of functions for messages, lists and clients of Mac OS X 10.10 */
+BRIDGE(b_asl_prev)
 {
-    struct response *r = object(A(c, 0), RESPONSE_MAGIC);
-    if (!r) return;
-    handle_drop(A(c, 0));
-    for (uint32_t k = 0; k < r->count; ++k) {
-        struct message *m = message_at(r->messages[k]);
-        handle_drop(r->messages[k]);
-        if (m) free_message(m);
-    }
-    r->magic = 0;
-    free(r->messages);
-    free(r);
+    struct response *r = list_at(A(c, 0));
+    R32(c, r && r->next ? r->messages[--r->next] : 0);
+}
+BRIDGE(b_asl_reset_iteration)
+{
+    struct response *r = list_at(A(c, 0));
+    if (r) r->next = A(c, 1) < r->count ? A(c, 1) : r->count;
+}
+BRIDGE(b_asl_count)
+{
+    struct response *r = list_at(A(c, 0));
+    struct message *m = message_at(A(c, 0));
+    R32(c, r ? r->count : m ? m->count : 0);
+}
+BRIDGE(b_asl_get_index)
+{
+    struct response *r = list_at(A(c, 0));
+    R32(c, r && A(c, 1) < r->count ? r->messages[A(c, 1)] : 0);
+}
+BRIDGE(b_asl_get_type)
+{
+    struct message *m = message_at(A(c, 0));
+    R32(c, m ? m->type : list_at(A(c, 0)) ? TYPE_LIST : object(A(c, 0), CLIENT_MAGIC) ? TYPE_CLIENT : UINT32_MAX);
+}
+static void put(struct gcall *c, int first)
+{
+    struct response *r = list_at(A(c, 0));
+    struct message *m = message_at(A(c, 1));
+    if (!r || !m) return;
+    ++m->more_owners;
+    r->messages = realloc(r->messages, (r->count + 1) * sizeof(*r->messages));
+    if (first) memmove(r->messages + 1, r->messages, r->count * sizeof(*r->messages));
+    r->messages[first ? 0 : r->count] = A(c, 1);
+    ++r->count;
+}
+BRIDGE(b_asl_append) { put(c, 0); }
+BRIDGE(b_asl_prepend) { put(c, 1); }
+BRIDGE(b_asl_retain)
+{
+    struct message *m = message_at(A(c, 0));
+    struct response *r = list_at(A(c, 0));
+    struct client *a = object(A(c, 0), CLIENT_MAGIC);
+    if (m) ++m->more_owners;
+    if (r) ++r->more_owners;
+    if (a) ++a->more_owners;
+    R32(c, A(c, 0));
+}
+BRIDGE(b_asl_release)
+{
+    if (object(A(c, 0), CLIENT_MAGIC)) b_asl_close(c);
+    release_message(A(c, 0));
+    release_list(A(c, 0));
+}
+BRIDGE(b_asl_log_message)
+{
+    struct s32_buffer text;
+    struct gva va = {c->sp + 12};
+    s32_buffer_init(&text);
+    s32_format_log(&text, AS(c, 1), &va);
+    post(NULL, NULL, (int)A(c, 0), text.data);
+    s32_buffer_free(&text);
+    R32(c, 0);
 }
 
 static const struct bridge_def defs[] = {
 #define D(name) BFN("_" #name, b_##name)
     D(asl_add_log_file), D(asl_close), D(asl_free), D(asl_get), D(asl_key), D(asl_log), D(asl_new), D(asl_open), D(asl_remove_log_file),
     D(asl_search), D(asl_send), D(asl_set), D(asl_set_filter), D(asl_set_query), D(asl_unset), D(asl_vlog), D(aslresponse_free), D(aslresponse_next),
+    BFN("_asl_next", b_aslresponse_next), D(asl_prev), D(asl_reset_iteration), D(asl_count), D(asl_get_index), D(asl_get_type), D(asl_append),
+    D(asl_prepend), D(asl_retain), D(asl_release), D(asl_log_message),
 };
 
 void bridge_system_log_register(void) { bridge_register(defs, sizeof(defs) / sizeof(defs[0])); }

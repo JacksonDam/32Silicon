@@ -513,6 +513,13 @@ static const struct special specials[] = {
     {"initWithLong:", SP_REPLACE, 0, -1, "initWithInt:"},
     {"initWithInteger:", SP_REPLACE, 0, -1, "initWithInt:"},
     {"numberWithUnsignedLong:", SP_REPLACE, 0, -1, "numberWithUnsignedInt:"},
+    {"getObjectValue:forString:errorDescription:", SP_REPLACE, 0, -1, "s32_guestGetObjectValue:forString:errorDescription:"},
+    {"numberFromString:", SP_REPLACE, 0, -1, "s32_guestNumberFromString:"},
+    {"dateFromString:", SP_REPLACE, 0, -1, "s32_guestDateFromString:"},
+    {"getBytes:range:", SP_REPLACE, 0, -1, "s32_guestGetBytes:range:"},
+    {"rangeOfString:options:range:", SP_REPLACE, 0, -1, "s32_guestRangeOfString:options:range:"},
+    {"setPropertyList:forType:", SP_REPLACE, 0, -1, "s32_guestSetPropertyList:forType:"},
+    {"descriptionWithLocale:", SP_REPLACE, 0, -1, "s32_guestDescriptionWithLocale:"},
     {"attributes", SP_REPLACE, 0, -1, "s32_guestAttributes"},
     {"imagePosition", SP_REPLACE, 0, -1, "s32_guestImagePosition"},
     {"formatterBehavior", SP_REPLACE, 0, -1, "s32_guestFormatterBehavior"},
@@ -2983,6 +2990,11 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             } @catch (id e) {
                 files[k] = nil;
             }
+        }
+        /* no file to copy, move or link: an exception since the 10.6 SDK */
+        if (slots[1] >= 0 && !asked[0] && asked[1] && s32_sdk_release() < 6) {
+            R32(c, 0);
+            return 1;
         }
         int moves = sel == @selector(changeCurrentDirectoryPath:);
         if (!files[0] && !files[1] && !moves && p->special != SP_WRITES) return 0;

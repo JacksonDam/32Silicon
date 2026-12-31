@@ -1,5 +1,6 @@
 // target: 10.13
 // What zlib has gained since the one in Mac OS X 10.6, and the gzgetc that newer headers put into the program.
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,15 @@ static void inflated(z_stream *s, unsigned size)
     printf("inflate %d, %d bytes, right %d\n", r, (int)s->total_out, s->total_out == sizeof(text) && !memcmp(back, text, sizeof(text)));
 }
 
+static int format(gzFile f, const char *text, ...)
+{
+    va_list values;
+    va_start(values, text);
+    const int n = gzvprintf(f, text, values);
+    va_end(values);
+    return n;
+}
+
 int main(void)
 {
     for (unsigned k = 0; k < sizeof(text); ++k) text[k] = (unsigned char)("the quick brown fox "[k % 20] + (k % 97 == 0));
@@ -78,6 +88,14 @@ int main(void)
     printf("items %d", (int)gzfread(back, 10, 40, f));
     printf(", right %d, offset %d\n", !memcmp(back, text + 2, 298), gzoffset(f) > 18);
     printf("at the end %d, close %d\n", gzgetc(f), gzclose_r(f));
+    f = gzopen(path, "wb");
+    printf("formatted %d", format(f, "%s has %d and %.2f", "it", 7, 1.5));
+    printf(", close %d\n", gzclose(f));
+    f = gzopen(path, "rb");
+    char line[40] = "";
+    gzgets(f, line, sizeof(line));
+    printf("%s\n", line);
+    gzclose(f);
     unlink(path);
     return 0;
 }

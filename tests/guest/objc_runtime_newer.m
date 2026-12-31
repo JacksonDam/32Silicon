@@ -14,6 +14,9 @@ Protocol *objc_allocateProtocol(const char *name);
 void objc_registerProtocol(Protocol *proto);
 void protocol_addMethodDescription(Protocol *proto, SEL name, const char *types, BOOL required, BOOL instance);
 void protocol_addProtocol(Protocol *proto, Protocol *addition);
+void object_setIvarWithStrongDefault(id object, Ivar variable, id value);
+Ivar object_setInstanceVariableWithStrongDefault(id object, const char *name, void *value);
+objc_property_t *protocol_copyPropertyList2(Protocol *proto, unsigned int *count, BOOL required, BOOL instance);
 void protocol_addProperty(Protocol *proto, const char *name, const objc_property_attribute_t *attributes, unsigned int count, BOOL required, BOOL instance);
 #endif
 
@@ -42,6 +45,14 @@ typedef struct { int a, b, c, d, e; } Five;
     printf("forwarding %s\n", sel_getName([call selector]));
     [call invokeWithTarget:[[[Target alloc] init] autorelease]];
 }
+@end
+
+@interface Holder : NSObject {
+@public
+    id held;
+}
+@end
+@implementation Holder
 @end
 
 static void show(Class cls, const char *name)
@@ -100,6 +111,21 @@ int main(void)
     Five f = [relay five];
     printf("structure %d %d %d %d %d\n", f.a, f.b, f.c, f.d, f.e);
     [relay release];
+
+    objc_property_t *properties = protocol_copyPropertyList2(made, &count, YES, YES);
+    printf("required of the instance %u %s\n", count, count ? property_getName(properties[0]) : "");
+    free(properties);
+    printf("optional %d", protocol_copyPropertyList2(made, &count, NO, YES) != NULL);
+    printf(" %u\n", count);
+
+    Holder *holder = [[Holder alloc] init];
+    NSObject *kept = [[NSObject alloc] init];
+    object_setIvarWithStrongDefault(holder, class_getInstanceVariable([Holder class], "held"), kept);
+    printf("kept %d %d\n", (int)[kept retainCount], holder->held == kept);
+    printf("by name %d", object_setInstanceVariableWithStrongDefault(holder, "held", nil) == class_getInstanceVariable([Holder class], "held"));
+    printf(" %d %d, no such %d\n", (int)[kept retainCount], holder->held == nil, object_setInstanceVariableWithStrongDefault(holder, "other", kept) != NULL);
+    [kept release];
+    [holder release];
     [pool release];
     return 0;
 }

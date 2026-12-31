@@ -315,6 +315,12 @@ BRIDGE(b_protocol_copyPropertyList)
     if (A(c, 0)) add_properties(&found, protocol_properties(A(c, 0)));
     R32(c, items_out(&found, A(c, 1)));
 }
+BRIDGE(b_protocol_copyPropertyList2)
+{
+    struct items found = {0};
+    if (A(c, 0) && (A(c, 2) & 0xff) && (A(c, 3) & 0xff)) add_properties(&found, protocol_properties(A(c, 0)));
+    R32(c, items_out(&found, A(c, 1)));
+}
 static uint32_t protocol_property(uint32_t protocol, const char *name, int depth)
 {
     if (!protocol || depth > 16) return 0;
@@ -1127,7 +1133,7 @@ static const struct bridge_def defs[] = {
     D(class_getIvarLayout), D(class_setIvarLayout), D(class_getWeakIvarLayout), D(class_setWeakIvarLayout),
     D(class_copyPropertyList), D(class_getProperty), D(property_getName), D(property_getAttributes),
     D(class_copyProtocolList), D(protocol_copyProtocolList), D(objc_copyProtocolList), D(protocol_conformsToProtocol), D(protocol_isEqual),
-    D(protocol_copyMethodDescriptionList), D(protocol_getMethodDescription), D(protocol_copyPropertyList), D(protocol_getProperty), D(class_addProtocol),
+    D(protocol_copyMethodDescriptionList), D(protocol_getMethodDescription), D(protocol_copyPropertyList), D(protocol_copyPropertyList2), D(protocol_getProperty), D(class_addProtocol),
     D(class_addProperty), D(class_replaceProperty), D(objc_allocateProtocol), D(objc_registerProtocol), D(protocol_addMethodDescription), D(protocol_addProtocol),
     D(protocol_addProperty),
     D(method_getDescription), D(class_respondsToMethod), D(method_copyReturnType), D(method_copyArgumentType), D(method_getReturnType),

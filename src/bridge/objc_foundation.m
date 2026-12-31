@@ -360,12 +360,14 @@ void objc_note_web_address(id address)
     if ([address isKindOfClass:[NSURLRequest class]]) address = [address URL];
     if ([address isKindOfClass:[NSURL class]]) address = [address absoluteString];
     if (![address isKindOfClass:[NSString class]] || ![[address lowercaseString] hasPrefix:@"file:"]) return;
-    __atomic_store_n(&web_names_host, [[address lowercaseString] hasPrefix:@"file://localhost/"], __ATOMIC_RELEASE);
+    int names = s32_os_release() < 12 && [[address lowercaseString] hasPrefix:@"file://localhost/"];
+    __atomic_store_n(&web_names_host, names, __ATOMIC_RELEASE);
 }
 
 static NSURL *web_url(NSURL *url)
 {
-    return __atomic_load_n(&web_names_host, __ATOMIC_ACQUIRE) ? path_url(url) : url;
+    if (!url || !__atomic_load_n(&web_names_host, __ATOMIC_ACQUIRE)) return url;
+    return [(NSURL *)cf_url_with_host((CFURLRef)[path_url(url) retain]) autorelease];
 }
 
 static NSString *web_text(NSString *address)
@@ -1036,12 +1038,26 @@ static void init_app_cell(uint32_t address)
     gw32(address, objc_to_guest(NSApp));
 }
 
+/* Up to the 10.7 SDK a number described for a locale got its decimal point and nothing else from it. */
+static NSString *number_for_locale(NSNumber *number, id locale)
+{
+    if (!locale || s32_sdk_release() >= 8 || [number isKindOfClass:[NSDecimalNumber class]]) return [number descriptionWithLocale:locale];
+    NSString *point = [locale respondsToSelector:@selector(objectForKey:)] ? [locale objectForKey:[locale isKindOfClass:[NSLocale class]] ? NSLocaleDecimalSeparator : @"NSDecimalSeparator"] : nil;
+    NSString *text = [number description];
+    return point ? [text stringByReplacingOccurrencesOfString:@"." withString:point] : text;
+}
+
+@implementation NSNumber (S32Description)
+- (NSString *)s32_guestDescriptionWithLocale:(id)locale { return number_for_locale(self, locale); }
+@end
+
 static CFStringRef describe(uint32_t value, int localized, id locale)
 {
     id object = objc_from_guest(value);
     if (!object) return NULL;
     @try {
         NSString *description = [object isKindOfClass:[NSString class]] ? object
+            : localized && [object isKindOfClass:[NSNumber class]] ? number_for_locale(object, locale)
             : localized && [object respondsToSelector:@selector(descriptionWithLocale:)] ? [object descriptionWithLocale:locale]
             : [object description];
         return (CFStringRef)(description ? [description copy] : @"(null)");
@@ -3093,15 +3109,15 @@ id objc_lost_content_view(id window)
     return objc_getAssociatedObject(window, &lost_content);
 }
 
-/* A title bar was drawn by the frame view, below its subviews, so a content view as large as the window hid all but the buttons.
-   Now it is a view of its own above the content. */
+/* Up to 10.9 a title bar was drawn by the frame view, below its subviews, so a content view as large as the window hid all but the
+   buttons. Now it is a separate view above the content. */
 static char covered_title;
 
 static void title_bar_follows(NSWindow *window)
 {
     NSView *content = [window contentView] ?: objc_lost_content_view(window), *frame = [content superview];
     NSUInteger style = [window styleMask];
-    if (!(style & NSWindowStyleMaskTitled) || (style & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen))) return;
+    if (s32_os_release() >= 10 || !(style & NSWindowStyleMaskTitled) || (style & (NSWindowStyleMaskFullSizeContentView | NSWindowStyleMaskFullScreen))) return;
     NSRect all = [frame bounds], own = [content frame];
     int covers = frame && ![frame superview] && [frame window] == window && NSMaxY(own) >= NSMaxY(all) - 0.5 &&
                  NSMinX(own) <= 0.5 && NSMaxX(own) >= NSMaxX(all) - 0.5 && all.size.height > 0;
@@ -3402,6 +3418,15 @@ static void keep_users_locale(void)
     CFDictionaryRemoveValue(info, key);
 }
 
+/* App Transport Security refuses addresses with http: to programs built with the 10.11 SDK or later. */
+static void allow_plain_http(void)
+{
+    CFBundleRef bundle = CFBundleGetMainBundle();
+    CFMutableDictionaryRef info = bundle ? (CFMutableDictionaryRef)CFBundleGetInfoDictionary(bundle) : NULL;
+    if (!info || !CFDictionaryGetCount(info) || s32_sdk_release() >= 11) return;
+    CFDictionarySetValue(info, CFSTR("NSAppTransportSecurity"), @{@"NSAllowsArbitraryLoads" : @YES});
+}
+
 static void observe_main(struct gimage *image)
 {
     static int done;
@@ -3415,6 +3440,7 @@ static void observe_main(struct gimage *image)
         setprogname(base);
     }
     keep_users_locale();
+    allow_plain_http();
 }
 
 static int picture_at(const unsigned char *p, NSUInteger length, NSUInteger offset)

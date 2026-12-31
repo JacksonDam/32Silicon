@@ -1,0 +1,9 @@
+SDK 10.7: file://localhost/tmp 12345
+SDK 10.8: file://localhost/tmp 12,345
+SDK 10.9 and an older libSystem: file://localhost/tmp 12,345
+SDK 10.10: file:///tmp 12,345
+SDK 10.13: file:///tmp 12,345
+libSystem of 10.6: file://localhost/tmp 12345
+libSystem of 10.7: file://localhost/tmp 12345
+libSystem of 10.8: file://localhost/tmp 12,345
+libSystem of 10.9: file://localhost/tmp 12,345

@@ -234,6 +234,8 @@ int s32_set_state_of_fault(struct gthread *t, uint32_t flavor, const uint32_t *w
 uint32_t s32_signals_thread_ports(uint32_t *ports, uint32_t capacity);
 const char *s32_home(void);
 void s32_os_version(int *minor, int *bugfix);
+int s32_os_release(void); /* N of the Mac OS X 10.N the program is told it runs on */
+int s32_sdk_release(void); /* N of the 10.N SDK it was linked with, which decides where macOS kept old behaviour for old programs */
 const char *s32_os_build(void);
 void s32_framework_versions(double *corefoundation, double *foundation, double *appkit);
 /* the version of a library ("System" is libSystem.B.dylib) the image was linked against, or UINT32_MAX */
@@ -351,6 +353,8 @@ void bridge_video_decode_register(void);
 void bridge_opencl_register(void);
 void bridge_address_book_register(void);
 void bridge_javascript_register(void);
+void bridge_xpc_register(void);
+void bridge_compression_register(void);
 void bridge_java_register(void);
 void bridge_draw_sprocket_register(void);
 void bridge_vimage_register(void);

@@ -225,7 +225,7 @@ BRIDGE(b_fgetc) { FILE *f = FP(c, 0); R32(c, f ? (uint32_t)fgetc(f) : (uint32_t)
 BRIDGE(b_ungetc) { FILE *f = FP(c, 1); R32(c, f ? (uint32_t)ungetc((int)A(c, 0), f) : (uint32_t)EOF); }
 BRIDGE(b_putchar) { R32(c, (uint32_t)putchar((int)A(c, 0))); }
 BRIDGE(b_getchar) { R32(c, (uint32_t)getchar()); }
-BRIDGE(b_puts) { R32(c, (uint32_t)puts(AS(c, 0))); }
+BRIDGE(b_puts) { R32(c, (uint32_t)puts(A(c, 0) ? AS(c, 0) : "(null)")); }
 BRIDGE(b_fflush)
 {
     FILE *f = A(c, 0) ? FP(c, 0) : NULL;

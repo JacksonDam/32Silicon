@@ -530,31 +530,36 @@ BRIDGE(b_CMAudioFormatDescriptionGetMostCompatibleFormat)
     R32(c, format ? list_item(format, 5, CMAudioFormatDescriptionGetMostCompatibleFormat(format), sizeof(AudioFormatListItem)) : 0);
 }
 
-BRIDGE(b_CMVideoFormatDescriptionCreateFromH264ParameterSets)
+static void from_parameter_sets(struct gcall *c, int hevc)
 {
+    const uint32_t out = hevc ? A(c, 6) : A(c, 5);
     const uint32_t count = A(c, 1);
     CMFormatDescriptionRef format = NULL;
     OSStatus status = kCMFormatDescriptionError_InvalidParameter;
-    if (count && count <= 64 && A(c, 2) && A(c, 3) && A(c, 5)) {
+    if (count && count <= 64 && A(c, 2) && A(c, 3) && out) {
         const uint8_t *sets[64];
         size_t sizes[64];
         for (uint32_t k = 0; k < count; ++k) {
             sets[k] = gp(gr32(A(c, 2) + 4 * k));
             sizes[k] = gr32(A(c, 3) + 4 * k);
         }
-        status = CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, count, sets, sizes, (int)A(c, 4), &format);
+        status = hevc ? CMVideoFormatDescriptionCreateFromHEVCParameterSets(NULL, count, sets, sizes, (int)A(c, 4), CFA(c, 5), &format)
+                      : CMVideoFormatDescriptionCreateFromH264ParameterSets(NULL, count, sets, sizes, (int)A(c, 4), &format);
     }
-    give(A(c, 5), status, format);
+    give(out, status, format);
     R32(c, (uint32_t)status);
 }
-BRIDGE(b_CMVideoFormatDescriptionGetH264ParameterSetAtIndex)
+BRIDGE(b_CMVideoFormatDescriptionCreateFromH264ParameterSets) { from_parameter_sets(c, 0); }
+BRIDGE(b_CMVideoFormatDescriptionCreateFromHEVCParameterSets) { from_parameter_sets(c, 1); }
+
+static void parameter_set(struct gcall *c, __typeof__(CMVideoFormatDescriptionGetH264ParameterSetAtIndex) *get)
 {
     CFTypeRef format = CFA(c, 0);
     const uint8_t *set = NULL;
     size_t size = 0, count = 0;
     int header = 0;
     const OSStatus status = format && CFGetTypeID(format) == CMFormatDescriptionGetTypeID()
-        ? CMVideoFormatDescriptionGetH264ParameterSetAtIndex(format, A(c, 1), &set, &size, &count, &header) : kCMFormatDescriptionError_InvalidParameter;
+        ? get(format, A(c, 1), &set, &size, &count, &header) : kCMFormatDescriptionError_InvalidParameter;
     if (!status) {
         if (A(c, 2)) gw32(A(c, 2), A(c, 1) < 8 ? format_copy(format, 6 + (int)A(c, 1), set, size) : 0);
         if (A(c, 3)) gw32(A(c, 3), (uint32_t)size);
@@ -563,6 +568,9 @@ BRIDGE(b_CMVideoFormatDescriptionGetH264ParameterSetAtIndex)
     }
     R32(c, (uint32_t)status);
 }
+
+BRIDGE(b_CMVideoFormatDescriptionGetH264ParameterSetAtIndex) { parameter_set(c, CMVideoFormatDescriptionGetH264ParameterSetAtIndex); }
+BRIDGE(b_CMVideoFormatDescriptionGetHEVCParameterSetAtIndex) { parameter_set(c, CMVideoFormatDescriptionGetHEVCParameterSetAtIndex); }
 
 /* a simple queue holds pointers it never looks at */
 BRIDGE(b_CMSimpleQueueEnqueue)
@@ -718,6 +726,8 @@ static const struct bridge_def defs[] = {
     BFN("_CMAudioFormatDescriptionGetRichestDecodableFormat", b_CMAudioFormatDescriptionGetRichestDecodableFormat),
     BFN("_CMAudioFormatDescriptionGetMostCompatibleFormat", b_CMAudioFormatDescriptionGetMostCompatibleFormat),
     BFN("_CMVideoFormatDescriptionCreateFromH264ParameterSets", b_CMVideoFormatDescriptionCreateFromH264ParameterSets),
+    BFN("_CMVideoFormatDescriptionCreateFromHEVCParameterSets", b_CMVideoFormatDescriptionCreateFromHEVCParameterSets),
+    BFN("_CMVideoFormatDescriptionGetHEVCParameterSetAtIndex", b_CMVideoFormatDescriptionGetHEVCParameterSetAtIndex),
     BFN("_CMVideoFormatDescriptionGetH264ParameterSetAtIndex", b_CMVideoFormatDescriptionGetH264ParameterSetAtIndex),
     BFN("_CMSimpleQueueEnqueue", b_CMSimpleQueueEnqueue),
     BFN("_CMSimpleQueueDequeue", b_CMSimpleQueueDequeue),

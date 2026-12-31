@@ -1,0 +1,44 @@
+of folders and of files
+  00000409 3 201 file type 1 modified 1 links 1 size 5
+  00000409 3 201 folder type 2 modified 1 links 1 entries 2
+with the set
+  80000009 0 201 file type 1 links 1 size 5
+  80000009 3 0 folder type 2 links 1 entries 2
+with the set, all values
+  90000009 0 201 file type 1 added 1 links 1 size 5
+  90000009 3 0 folder type 2 added 1 links 1 entries 2
+newer ones
+  d0000009 0 0 file type 1 added 1 protected 1
+  d0000009 3a 0 folder type 2 added 1 protected 1 entries 2 room 1 blocks of 4096 size 1
+extended
+  80000009 0 201 file type 1 links 1 size 5 number 1
+  80000009 3 0 folder type 2 links 1 entries 2 number 1
+extended without the option
+  refused 22
+  refused 22
+an error
+  20000009 0 0 error 0 file type 1
+  20000009 0 0 error 0 folder type 2
+an error with the set
+  80000009 0 0 file type 1
+  80000009 0 0 folder type 2
+an error with the set, all values
+  a0000009 0 0 error 0 file type 1
+  a0000009 0 0 error 0 folder type 2
+the manual's example 2, then 0
+  80000009 0 0 file type 1
+  80000009 0 0 folder type 2
+all values 2, then 0
+  a0000009 0 0 error 0 file type 1
+  a0000009 0 0 error 0 folder type 2
+of folders and of files 2, then 0
+  90000409 0 201 file type 1 modified 1 added 1 links 1 size 5
+  90000409 3 0 folder type 2 modified 1 added 1 links 1 entries 2
+all of them 2, then 0
+  b0000409 0 201 error 0 file type 1 modified 1 added 1 links 1 size 5
+  b0000409 3 0 error 0 folder type 2 modified 1 added 1 links 1 entries 2
+newer ones 2, then 0
+  c0000009 0 1000 file type 1 protected 1 resources 0 number 1
+  c0000009 38 0 folder type 2 protected 1 room 1 blocks of 4096 size 1 number 1
+no name refused 22
+of the volume refused 22
