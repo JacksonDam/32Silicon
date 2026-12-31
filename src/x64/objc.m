@@ -386,6 +386,13 @@ static uint64_t found_key(const struct search *s)
     return (class ^ s->selector * 0x9e3779b97f4a7c15) * 0xd6e8feb86659fd93;
 }
 
+static int run_dispose_class(struct x64_cpu *c) /* the next class may get its address */
+{
+    memset(found, 0, sizeof(found));
+    x64_call_host_as(c, (uint64_t)objc_disposeClassPair, NULL);
+    return 1;
+}
+
 static int nothing(struct x64_cpu *c, int kind)
 {
     if (kind & STRUCTURE) {
@@ -686,6 +693,7 @@ const struct x64_replacement x64_objc_functions[] = {
     {"_method_setImplementation", run_set_code},
     {"_method_getImplementation", run_get_code},
     {"_imp_implementationWithBlock", run_block_code},
+    {"_objc_disposeClassPair", run_dispose_class},
     {"_objc_copyImageNames", run_image_names},
     {"_objc_copyClassNamesForImage", run_class_names},
     {"_objc_autoreleaseReturnValue", run_give_result},

@@ -69,9 +69,33 @@ static void show(id o)
     printf("%s %s\n", [NSStringFromRange([s range:NSMakeRange(1, 2)]) UTF8String], [NSStringFromRect([s rect:NSMakeRect(0, 0, 10, 20) by:NSMakeSize(1, 2)]) UTF8String]);
 }
 
+static int begun;
+@interface Begins : NSObject @end
+@implementation Begins
++ (void)initialize { begun += (int)[[NSString stringWithFormat:@"%d %d %d %g %g", 1, 2, 3, 1.5, 2.5] length] > 0; }
++ (double)add:(int)a to:(double)b and:(NSString *)c { return a + b + [c length]; }
+@end
+
+static void made_and_disposed(void)
+{
+    int right = 0, again = 0;
+    Class before = Nil;
+    for (int k = 0; k < 200; ++k) {
+        Class made = objc_allocateClassPair([Begins class], "Made", 0);
+        objc_registerClassPair(made);
+        right += [made add:k to:0.5 and:@"four"] == k + 4.5;
+        again += made == before;
+        before = made;
+        objc_disposeClassPair(made);
+    }
+    printf("%d right, %d begun\n", right, begun);
+    if (getenv("AGAIN")) fprintf(stderr, "%d at the address of the last one\n", again);
+}
+
 int main(void)
 {
     @autoreleasepool {
+        made_and_disposed();
         Shapes *s = [Shapes new];
         show(s);
         show([Forwards new]);
