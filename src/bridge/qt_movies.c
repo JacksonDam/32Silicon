@@ -256,6 +256,8 @@ struct qt_movie *qt_movie_new(int active)
     m->gain = 1;
     m->saturation = m->contrast = 1;
     m->thread = qt_this_thread();
+    /* as QuickTime does, a new movie draws into the port that is current */
+    m->gworld = qt_raw_port();
     m->handle = handle_for_opaque(m);
     return m;
 }
