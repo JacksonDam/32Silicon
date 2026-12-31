@@ -17,7 +17,7 @@ int x64_uses_fp(const struct xinsn *i)
     case 0x151: case 0x158 ... 0x15f: case 0x1c2: return 1;
     case 0x17c: case 0x17d: case 0x1d0: return p == P_66 || p == P_F2;
     case 0x1e6: return p != P_NONE;
-    case 0x308 ... 0x30b: return p == P_66;
+    case 0x308 ... 0x30b: case 0x340: case 0x341: return p == P_66;
     }
     return 0;
 }
@@ -45,9 +45,7 @@ static unsigned from(struct jit *j, const struct xinsn *i, unsigned sz, unsigned
 #define V_TBL 0x4e000000u
 #define V_ADDP 0x4e20bc00u
 
-struct three { uint32_t base; uint8_t size; };
-
-static const struct three plain[256] = {
+static const struct jthree plain[256] = {
     [0x60] = {ZIP1, 0}, [0x61] = {ZIP1, 1}, [0x62] = {ZIP1, 2}, [0x6c] = {ZIP1, 3}, [0x68] = {ZIP2, 0}, [0x69] = {ZIP2, 1}, [0x6a] = {ZIP2, 2}, [0x6d] = {ZIP2, 3},
     [0x64] = {0x4e203400, 0}, [0x65] = {0x4e203400, 1}, [0x66] = {0x4e203400, 2}, [0x74] = {0x6e208c00, 0}, [0x75] = {0x6e208c00, 1}, [0x76] = {0x6e208c00, 2},
     [0xd4] = {0x4e208400, 3}, [0xfc] = {0x4e208400, 0}, [0xfd] = {0x4e208400, 1}, [0xfe] = {0x4e208400, 2},
@@ -58,11 +56,13 @@ static const struct three plain[256] = {
     [0xe0] = {0x6e201400, 0}, [0xe3] = {0x6e201400, 1}, [0xd5] = {0x4e209c00, 1}, [0xdb] = {V_AND, 0}, [0xeb] = {V_ORR, 0}, [0xef] = {V_EOR, 0},
 };
 
-static const struct three plain38[0x42] = {
+static const struct jthree plain38[0x42] = {
     [0x01] = {V_ADDP, 1}, [0x02] = {V_ADDP, 2}, [0x29] = {0x6e208c00, 3}, [0x37] = {0x4e203400, 3},
     [0x38] = {0x4e206c00, 0}, [0x39] = {0x4e206c00, 2}, [0x3a] = {0x6e206c00, 1}, [0x3b] = {0x6e206c00, 2},
     [0x3c] = {0x4e206400, 0}, [0x3d] = {0x4e206400, 2}, [0x3e] = {0x6e206400, 1}, [0x3f] = {0x6e206400, 2}, [0x40] = {0x4e209c00, 2},
 };
+
+struct jthree j_plain(unsigned op) { return op < 0x200 ? plain[op & 0xff] : op < 0x203 ? plain38[op & 0xff] : (struct jthree){0, 0}; }
 
 /* the lanes of 4 bytes of s in the order of an immediate */
 static void shuffle(struct jit *j, unsigned d, unsigned s, unsigned imm)
@@ -140,7 +140,7 @@ static void shift_by(struct jit *j, unsigned d, unsigned size, int right, unsign
     else o(j, 0x4f005400u | (bits + n) << 16 | d << 5 | d);
 }
 
-static void shift_by_register(struct jit *j, unsigned d, unsigned size, int right, unsigned count)
+void j_vshift(struct jit *j, unsigned d, unsigned size, int right, unsigned count, int half)
 {
     unsigned live = j_live(j);
     o(j, a_fmov_from(1, T0, count));
@@ -151,7 +151,20 @@ static void shift_by_register(struct jit *j, unsigned d, unsigned size, int righ
     if (live) o(j, a_msr_nzcv(T1));
     if (right) o(j, a_add(0, 1, 0, T0, ZR, T0, LSL, 0));
     o(j, a_dupg(1u << size, V7, T0));
-    o(j, V3(right == 2 ? 0x4e204400u : 0x6e204400u, size, d, d, V7)); /* sshl, ushl */
+    uint32_t base = right == 2 ? 0x4e204400u : 0x6e204400u; /* sshl, ushl */
+    if (half) base = size == 3 ? base | 0x10000000u : base & ~0x40000000u;
+    o(j, V3(base, size, d, d, V7));
+}
+
+/* d times the sign of s, 0 for 0 */
+void j_vsign(struct jit *j, unsigned d, unsigned s, unsigned size, int half)
+{
+    uint32_t q = half ? 0x40000000u : 0;
+    o(j, V2(0x4e20a800u ^ q, size, V5, s)); /* cmlt #0 */
+    o(j, V2(0x4e209800u ^ q, size, V6, s)); /* cmeq #0 */
+    o(j, V2(0x6e20b800u ^ q, size, V7, d)); /* neg */
+    o(j, V3(V_BIT ^ q, 0, d, V7, V5));
+    o(j, V3(V_BIC ^ q, 0, d, d, V6));
 }
 
 static void byte_mask(struct jit *j, unsigned d, unsigned s)
@@ -438,9 +451,9 @@ static int integers(struct jit *j, const struct xinsn *i, unsigned d)
         shift_by(j, s, size, g == 2 ? 1 : g == 4 ? 2 : 0, imm);
         return 1;
     }
-    case 0xd1: case 0xd2: case 0xd3: shift_by_register(j, d, op & 3, 1, from(j, i, 16, V0)); return 1;
-    case 0xe1: case 0xe2: shift_by_register(j, d, op & 3, 2, from(j, i, 16, V0)); return 1;
-    case 0xf1: case 0xf2: case 0xf3: shift_by_register(j, d, op & 3, 0, from(j, i, 16, V0)); return 1;
+    case 0xd1: case 0xd2: case 0xd3: j_vshift(j, d, op & 3, 1, from(j, i, 16, V0), 0); return 1;
+    case 0xe1: case 0xe2: j_vshift(j, d, op & 3, 2, from(j, i, 16, V0), 0); return 1;
+    case 0xf1: case 0xf2: case 0xf3: j_vshift(j, d, op & 3, 0, from(j, i, 16, V0), 0); return 1;
     case 0xc4:
         insert(j, i, d, 2, imm & 7);
         return 1;
@@ -498,12 +511,27 @@ static int later(struct jit *j, const struct xinsn *i, unsigned d)
         o(j, V3(V_AND, 0, V7, V7, s));
         o(j, V3(V_TBL, 0, d, d, V7));
         return 1;
-    case 0x205: case 0x206:
+    case 0x203: case 0x205: case 0x206: case 0x207:
         s = from(j, i, 16, V0);
-        k = op - 0x204;
+        k = op == 0x206 ? 2 : 1;
         o(j, V3(UZP1, k, V1, d, s));
         o(j, V3(UZP2, k, V2, d, s));
-        o(j, V3(0x6e208400u, k, d, V1, V2));
+        o(j, V3(op == 0x203 ? 0x4e200c00u : op == 0x207 ? 0x4e202c00u : 0x6e208400u, k, d, V1, V2));
+        return 1;
+    case 0x204:
+        s = from(j, i, 16, V0);
+        o(j, 0x2f08a400u | d << 5 | V1); /* the unsigned bytes, the signed ones, and the same of the upper halves */
+        o(j, 0x0f08a400u | s << 5 | V2);
+        o(j, 0x6f08a400u | d << 5 | V3);
+        o(j, 0x4f08a400u | s << 5 | V4);
+        o(j, V3(0x4e209c00u, 1, V1, V1, V2));
+        o(j, V3(0x4e209c00u, 1, V3, V3, V4));
+        o(j, V3(UZP1, 1, V2, V1, V3));
+        o(j, V3(UZP2, 1, V4, V1, V3));
+        o(j, V3(0x4e200c00u, 1, d, V2, V4));
+        return 1;
+    case 0x208: case 0x209: case 0x20a:
+        j_vsign(j, d, from(j, i, 16, V0), op & 3, 0);
         return 1;
     case 0x20b:
         s = from(j, i, 16, V0);
@@ -519,7 +547,6 @@ static int later(struct jit *j, const struct xinsn *i, unsigned d)
         return 1;
     case 0x217: {
         unsigned live = j_live(j);
-        if (live & ~(unsigned)(LV_Z | LV_C)) return 0;
         s = from(j, i, 16, V0);
         if (live & LV_C) {
             o(j, V3(V_BIC, 0, V1, s, d));
@@ -531,8 +558,16 @@ static int later(struct jit *j, const struct xinsn *i, unsigned d)
         o(j, V3(V_AND, 0, V1, d, s));
         o(j, V3(0x6ea0a400u, 0, V1, V1, V1));
         o(j, a_fmov_from(1, T0, V1));
-        if (live) o(j, a_addi(1, 1, 1, ZR, T0, 0, 0));
-        j->fk = FK_SUB;
+        if (live & (LV_S | LV_O)) {
+            o(j, a_addi(1, 1, 1, ZR, T0, 0, 0));
+            o(j, a_cset(T0, C_NE));
+        }
+        if (live & LV_NZCV) {
+            o(j, a_addi(1, 1, 1, ZR, T0, 0, 0));
+            j->fk = FK_SUB;
+        }
+        if (live & LV_P) o(j, a_movz(0, R_PF, 1, 0));
+        if (live & LV_A) o(j, a_str(8, ZR, R_CPU, AT_J(JS_AF)));
         if (live & LV_C) {
             o(j, a_rmif(T1, 63, 2));
             j->fk = FK_ADD;
@@ -563,6 +598,29 @@ static int later(struct jit *j, const struct xinsn *i, unsigned d)
         j_need_fp(j);
         if (op < 0x30a) o(j, V2(imm & 4 ? 0x6ea19800u : vector[imm & 3], dbl, d, from(j, i, 16, V0)));
         else o(j, a_f1(imm & 4 ? 0x1e27c000u : scalar[imm & 3], dbl, d, from(j, i, dbl ? 8 : 4, V0)));
+        return 1;
+    }
+    case 0x340: case 0x341: {
+        int dbl = op & 1;
+        uint64_t v[2] = {0, 0};
+        if (!x64_afp) return 0;
+        j_need_fp(j);
+        s = from(j, i, 16, V0);
+        o(j, V3(0x6e20dc00u, dbl, V1, d, s));
+        for (k = 0; k < (dbl ? 2u : 4u); ++k) if (imm >> (4 + k) & 1) v[dbl ? k : k / 2] |= dbl ? ~0ull : 0xffffffffull << (32 * (k & 1));
+        if (~v[0] || ~v[1]) {
+            j_vconst(j, V7, v[0], v[1]);
+            o(j, V3(V_AND, 0, V1, V1, V7));
+        }
+        o(j, V3(0x6e20d400u, dbl, V1, V1, V1)); /* faddp */
+        if (!dbl) o(j, V3(0x6e20d400u, 0, V1, V1, V1));
+        v[0] = v[1] = 0;
+        for (k = 0; k < (dbl ? 2u : 4u); ++k) if (imm >> k & 1) v[dbl ? k : k / 2] |= dbl ? ~0ull : 0xffffffffull << (32 * (k & 1));
+        if (~v[0] || ~v[1]) {
+            j_vconst(j, V7, v[0], v[1]);
+            o(j, V3(V_AND, 0, V1, V1, V7));
+        }
+        o(j, a_vmov(d, V1));
         return 1;
     }
     case 0x30c: case 0x30d: case 0x30e: {
@@ -625,7 +683,10 @@ int j_sse(struct jit *j, const struct xinsn *i)
     int fp = x64_uses_fp(i), dbl;
     if (i->pfx & PFX_LOCK) return 0;
     if (fp && !x64_afp) return 0;
-    if (op >= 0x200) return p == P_66 ? later(j, i, d) : 0;
+    if (op >= 0x200 && p == P_66) return later(j, i, d);
+    if (op >= 0x200) return p == P_NONE && (op < 0x220 || op == 0x30f) ? j_mmx(j, i) : 0;
+    if ((p == P_NONE && ((op >= 0x160 && op <= 0x17f) || (op >= 0x1d1 && op != 0x1e6 && op != 0x1f7) || op == 0x1c4 || op == 0x1c5)) || (op == 0x1d6 && p != P_66))
+        return j_mmx(j, i);
     if (fp) j_need_fp(j);
     switch (op) {
     case 0x110 ... 0x113: case 0x116: case 0x117: case 0x128: case 0x129: case 0x12b: case 0x16f: case 0x17f: case 0x1e7: case 0x1f0:

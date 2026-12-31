@@ -83,6 +83,7 @@ struct jit {
     int fk;
     int fp;       /* FPCR is the program's here */
     int ended;
+    unsigned mmx; /* the MMX registers that are marked as such, and bit 8 when the x87 stack is in that state */
     struct jea ea[2];
     unsigned next_ea;
     uint32_t written;        /* registers that the current instruction changes */
@@ -136,6 +137,13 @@ void j_interpret_cold(struct jit *j, const struct xinsn *i, unsigned from, unsig
 
 int j_int(struct jit *j, const struct xinsn *i); /* 0: not here */
 int j_sse(struct jit *j, const struct xinsn *i);
+int j_mmx(struct jit *j, const struct xinsn *i);
+
+/* vectors, for both kinds of registers; half: 8 bytes */
+struct jthree { uint32_t base; uint8_t size; }; /* a V3 that does the same, base 0: there is none */
+struct jthree j_plain(unsigned op);
+void j_vshift(struct jit *j, unsigned d, unsigned size, int right, unsigned count, int half); /* right: 0 left, 1 with zeros, 2 with the sign */
+void j_vsign(struct jit *j, unsigned d, unsigned s, unsigned size, int half);
 int x64_uses_fp(const struct xinsn *i);
 void x64_flag_effects(const struct xinsn *i, unsigned *reads, unsigned *kills);
 

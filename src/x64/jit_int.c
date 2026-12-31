@@ -316,14 +316,81 @@ static void result_flags(struct jit *j, unsigned sz, unsigned result, unsigned f
     if (live & LV_A) keep_af(j, ZR);
 }
 
-static int shift(struct jit *j, const struct xinsn *i, unsigned sz, int by_cl, unsigned count)
+/* A count of 0 leaves the flags alone. */
+static int shift_by_cl(struct jit *j, const struct xinsn *i, unsigned sz)
+{
+    unsigned kind = i->reg & 7, bits = 8 * sz, live = j_live(j), a, d, how = kind == 1 ? ROR : kind == 5 ? LSR : kind == 7 ? ASR : LSL, skip;
+    int x = sz == 8, right = kind & 1;
+    struct jmem m = {0, 0};
+    if (kind == 2 || kind == 3 || (kind < 2 && sz < 4)) return 0;
+    if (kind < 2) live &= LV_C | LV_O;
+    if (live) j_common(j, j_live(j));
+    if (i->mod == 3) {
+        a = low_bits(j, i, i->rm, sz, T3);
+        d = target(j, i->rm, sz, T0);
+    } else {
+        m = j_mem(j, i, sz);
+        j_load(j, sz, a = T3, m);
+        d = T0;
+    }
+    if (sz < 4 && right) {
+        o(j, kind == 7 ? a_sbfx(0, T3, a, 0, bits) : a_ubfx(0, T3, a, 0, bits));
+        a = T3;
+    }
+    if (live) {
+        o(j, a_logici(0, L_AND, T2, G(X_RCX), a_bitmask(0, x ? 63 : 31)));
+        if (a != T3) o(j, a_mov(1, T3, a));
+        a = T3;
+    }
+    unsigned by = live ? T2 : G(X_RCX);
+    if (kind == 0) {
+        o(j, a_add(0, 1, 0, T1, ZR, by, LSL, 0));
+        o(j, a_shift(x, ROR, d, a, T1));
+    } else {
+        o(j, a_shift(x, how, d, a, by));
+    }
+    if (i->mod != 3) j_store(j, sz, d, m);
+    if (live) {
+        skip = j_label(j);
+        j_branch(j, a_cbz(0, 0, T2, 0), skip);
+        if (live & (LV_S | LV_Z)) {
+            if (sz < 4) o(j, a_lsli(0, T4, d, 32 - bits));
+            o(j, a_addi(x, 1, 1, ZR, sz < 4 ? T4 : d, 0, 0));
+        } else if ((live & LV_O) && kind == 7) {
+            o(j, a_rmif(ZR, 0, 1));
+        }
+        if (live & LV_C) {
+            /* bit 0 of T2: the last one that went out */
+            if (kind == 0) o(j, a_mov(0, T2, d));
+            else if (kind == 1) o(j, a_lsri(x, T2, d, bits - 1));
+            else if (sz < 4 && !right) o(j, a_lsri(0, T2, d, bits));
+            else if (right) o(j, a_addi(0, 1, 0, T2, T2, 1, 0)), o(j, a_shift(x, how, T2, T3, T2));
+            else o(j, a_add(0, 1, 0, T2, ZR, T2, LSL, 0)), o(j, a_shift(x, LSR, T2, T3, T2));
+            o(j, a_logici(0, L_EOR, T2, T2, a_bitmask(0, 1)));
+            o(j, a_rmif(T2, 63, 2));
+        }
+        if ((live & LV_O) && kind != 7) {
+            /* for a count of 1, others leave it undefined */
+            unsigned from = T3;
+            if (kind == 1) o(j, a_logic(1, L_EOR, 0, T1, d, d, LSL, 1)), from = T1;
+            else if (kind != 5) o(j, a_logic(1, L_EOR, 0, T1, T3, d, LSL, 0)), from = T1;
+            o(j, a_rmif(from, bits - 1, 1));
+        }
+        if (live & LV_P) o(j, a_mov(0, R_PF, d));
+        j_place(j, skip);
+    }
+    if (i->mod == 3) finish(j, i, i->rm, sz, d);
+    return 1;
+}
+
+static int shift(struct jit *j, const struct xinsn *i, unsigned sz, unsigned count)
 {
     unsigned kind = i->reg & 7, bits = 8 * sz, live = j_live(j), a, d;
     int x = sz == 8;
     struct jmem m = {0, 0};
     count &= x ? 63 : 31;
-    if (kind == 2 || kind == 3 || (by_cl && (live & (kind < 2 ? LV_C | LV_O : LV_ALL))) || (by_cl && kind < 2 && sz < 4) || (by_cl && i->mod != 3)) return 0;
-    if (!by_cl && !count) {
+    if (kind == 2 || kind == 3) return 0;
+    if (!count) {
         if (i->mod == 3) {
             if (sz == 4) o(j, a_mov(0, rw(j, i->rm), G(i->rm)));
         } else {
@@ -342,17 +409,6 @@ static int shift(struct jit *j, const struct xinsn *i, unsigned sz, int by_cl, u
     if (kind == 7 && sz < 4) {
         o(j, a_sbfx(0, T3, a, 0, bits));
         a = T3;
-    }
-    if (by_cl) {
-        unsigned cl = G(X_RCX);
-        if (kind == 0) {
-            o(j, a_add(0, 1, 0, T1, ZR, cl, LSL, 0));
-            o(j, a_shift(x, ROR, d, a, T1));
-        } else {
-            o(j, a_shift(x, kind == 1 ? ROR : kind == 5 ? LSR : kind == 7 ? ASR : LSL, d, a, cl));
-        }
-        finish(j, i, i->rm, sz, d);
-        return 1;
     }
     if (kind < 2) {
         unsigned right = kind ? count & (bits - 1) : -count & (bits - 1);
@@ -729,9 +785,9 @@ static int bits(struct jit *j, const struct xinsn *i, unsigned kind, int constan
 
 static int find_bit(struct jit *j, const struct xinsn *i, int last)
 {
-    unsigned sz = i->osz, live = j_live(j), v;
+    unsigned sz = i->osz, v;
     int x = sz == 8;
-    if (sz == 2 || (live & ~(unsigned)LV_Z)) return 0;
+    if (sz == 2) return 0;
     v = source(j, i, sz);
     if (!last) o(j, a_rbit(x, T0, v));
     o(j, a_clz(x, T0, last ? v : T0));
@@ -1045,9 +1101,9 @@ int j_int(struct jit *j, const struct xinsn *i)
         j_const(j, osz == 2 ? T0 : rw(j, d), i->imm & mask_of(osz));
         if (osz == 2) put(j, i, d, 2, T0);
         return 1;
-    case 0xc0: case 0xc1: return shift(j, i, sz, 0, (unsigned)i->imm & 0xff);
-    case 0xd0: case 0xd1: return shift(j, i, sz, 0, 1);
-    case 0xd2: case 0xd3: return shift(j, i, sz, 1, 0);
+    case 0xc0: case 0xc1: return shift(j, i, sz, (unsigned)i->imm & 0xff);
+    case 0xd0: case 0xd1: return shift(j, i, sz, 1);
+    case 0xd2: case 0xd3: return shift_by_cl(j, i, sz);
     case 0xc6: case 0xc7:
         if (i->reg & 7) return 0;
         if (i->mod == 3) {
