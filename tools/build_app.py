@@ -29,22 +29,26 @@ LICENCES = {
     'build/runtime/i386/OpenSSL-licence.txt': 'OpenSSL.txt',
     'build/runtime/i386/libxml2-licence.txt': 'libxml2.txt',
 }
+ONLY_64_BIT = {
+    'vendor/llvm-22/LICENSE.TXT': 'LLVM.txt',
+    'vendor/libffi/LICENSE': 'libffi.txt',
+}
 
 
 def run(*command, **kwargs):
     subprocess.run(command, check=True, **kwargs)
 
 
-def stamp(info, folder, sources):
+def stamp(info, folder, program, libraries, sources):
     """The version, and a line that is another one for every other runtime or patcher: with it the app knows what is out of date."""
     digest = hashlib.sha256()
-    for path in [*sources, os.path.join(folder, '32silicon'),
-                 *(os.path.join(folder, 'i386', name) for name in sorted(os.listdir(os.path.join(folder, 'i386'))))]:
+    for path in [*sources, os.path.join(folder, program),
+                 *(os.path.join(folder, libraries, name) for name in sorted(os.listdir(os.path.join(folder, libraries))))]:
         with open(path, 'rb') as f:
             digest.update(os.path.basename(path).encode() + b'\0' + hashlib.sha256(f.read()).digest())
     with open(info, 'rb') as f:
         version = plistlib.load(f)['CFBundleShortVersionString']
-    with open(os.path.join(folder, 'i386', 'Version'), 'w') as f:
+    with open(os.path.join(folder, libraries, 'Version'), 'w') as f:
         f.write('%s\n%s\n' % (version, digest.hexdigest()[:16]))
 
 
@@ -57,11 +61,13 @@ def main():
     archs = list(TARGETS) if options.universal else [options.arch or ('arm64' if apple else 'x86_64')]
     os.chdir(ROOT)
     os.environ['PATH'] = '/usr/bin:/bin:/usr/sbin:/sbin:' + os.environ.get('PATH', '')  # not Homebrew's libtool and others
-    run('make', '-j%d' % min(8, os.cpu_count() or 4), *archs)
+    run('make', '-j%d' % min(8, os.cpu_count() or 4), *archs, *(['x64'] if 'arm64' in archs else []))
     if not all(os.path.exists(os.path.join(BUILD, 'runtime', 'i386', name)) for name in
                ('libs32.dylib', 'liboldcodecs.dylib', 'Python2.3', 'python23.zip', 'Python2.7', 'python27.zip', 'libssl.0.9.7.dylib',
                 'libssl.0.9.8.dylib', 'libxml2.2.dylib', 'source-start')):
         run('make', 'runtime')
+    if 'arm64' in archs:
+        run(sys.executable, 'tools/build_x64_runtime.py')
     work = os.path.join(BUILD, 'app')
     os.makedirs(work, exist_ok=True)
     runtime = os.path.join(work, '32silicon')
@@ -90,9 +96,12 @@ def main():
     shutil.copytree(os.path.join(BUILD, 'runtime', 'i386'), os.path.join(resources, 'Runtime', 'i386'))
     if 'arm64' in archs:
         shutil.copy2(os.path.join(BUILD, 'arm64', 'libs32host.dylib'), os.path.join(resources, 'Runtime', 'i386'))
-    stamp('app/Info.plist', os.path.join(resources, 'Runtime'), sources)
+        shutil.copy2(os.path.join(BUILD, 'arm64', 'x64silicon'), os.path.join(resources, 'Runtime'))
+        shutil.copytree(os.path.join(BUILD, 'runtime', 'x86_64'), os.path.join(resources, 'Runtime', 'x86_64'))
+        stamp('app/Info.plist', os.path.join(resources, 'Runtime'), 'x64silicon', 'x86_64', sources)
+    stamp('app/Info.plist', os.path.join(resources, 'Runtime'), '32silicon', 'i386', sources)
     os.makedirs(os.path.join(resources, 'Licences'))
-    for source, name in LICENCES.items():
+    for source, name in {**LICENCES, **(ONLY_64_BIT if 'arm64' in archs else {})}.items():
         shutil.copy2(source, os.path.join(resources, 'Licences', name))
     run('codesign', '--force', '--sign', '-', os.path.join(resources, 'Runtime', '32silicon'))
     run('codesign', '--force', '--deep', '--sign', '-', bundle)
