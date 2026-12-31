@@ -44,6 +44,7 @@ final class AppsModel: ObservableObject {
     private var checkToken = UUID()
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
+    let shelf = Shelf()
 
     init() {
         watches = [
@@ -222,6 +223,7 @@ final class AppsModel: ObservableObject {
                     self.progress = nil
                     self.exported = output
                     self.activity.end(path)
+                    self.shelf.finish(Shelf.droppedID, worked: true)
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -229,6 +231,7 @@ final class AppsModel: ObservableObject {
                     self.progress = nil
                     self.error = error.localizedDescription
                     self.activity.end(path)
+                    self.shelf.finish(Shelf.droppedID, worked: false)
                 }
             }
         }
@@ -250,6 +253,7 @@ final class AppsModel: ObservableObject {
                 case .failure(let error): self.error = error.localizedDescription
                 }
                 self.activity.end(path)
+                self.shelf.finish(Shelf.droppedID, worked: self.error == nil)
             }
         }
     }
@@ -274,9 +278,12 @@ final class SteamModel: ObservableObject {
     private let scan: () -> [SteamGame]
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
+    let shelf: Shelf
+    private var failed: String?
 
-    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }) {
+    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }, shelf: Shelf = Shelf()) {
         self.scan = scan
+        self.shelf = shelf
         watches = [
             activity.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
             activity.ended.sink { [weak self] in self?.look(at: $0) },
@@ -296,6 +303,18 @@ final class SteamModel: ObservableObject {
     @Published var steamInstalled = SteamLibrary.isInstalled
 
     var patchable: [SteamGame] { games.filter { $0.canPatch } }
+
+    /// Without those that 32Silicon has nothing to do for, unless all are asked for
+    func visible(all: Bool) -> [SteamGame] {
+        all ? games : games.filter { game in
+            switch game.state {
+            case .native, .unsupported: return false
+            case .exported: return game.canUpdate
+            default: return true
+            }
+        }
+    }
+
     var selectedCount: Int { patchable.filter { selected.contains($0.id) }.count }
 
     /// Another part of the window may have updated a game in the list.
@@ -361,6 +380,8 @@ final class SteamModel: ObservableObject {
 
     func patchAll() { patch(patchable) }
 
+    func patch(_ game: SteamGame) { patch([game]) }
+
     private func patch(_ queue: [SteamGame]) {
         guard !queue.isEmpty, busy == nil else { return }
         run(queue, result: "Patched") { try SteamPatcher.patch($0, progress: $1) }
@@ -404,11 +425,13 @@ final class SteamModel: ObservableObject {
             busy = nil
             round = nil
             rescan()
+            showFailed()
             return
         }
         let rest = Array(queue.dropFirst())
         guard let path = activity.begin(game.app) else {
             failures[game.id] = Activity.refusal(game.title)
+            failed = failed ?? game.id
             round?.done += 1
             return run(rest, result: result, work)
         }
@@ -428,14 +451,26 @@ final class SteamModel: ObservableObject {
             DispatchQueue.main.async {
                 self.notes[game.id] = failure == nil ? remark.map { "\(result). \($0)" } ?? result : nil
                 self.failures[game.id] = failure
+                if failure != nil { self.failed = self.failed ?? game.id }
                 if self.round != nil {
                     self.round?.done += 1
                     if failure == nil { self.updated += 1 }
                 }
                 self.selected.remove(game.id)
                 self.activity.end(path)
+                self.shelf.finish(game.id, worked: failure == nil)
                 self.run(rest, result: result, work)
             }
+        }
+    }
+
+    /// After several games, back to the first one that needs a look
+    private func showFailed() {
+        guard let id = failed else { return }
+        failed = nil
+        let last = shelf.middle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if self.busy == nil, self.shelf.middle == last { self.shelf.go(to: id) }
         }
     }
 

@@ -8,37 +8,48 @@ struct RootView: View {
     @ObservedObject var settings: SettingsModel
     @ObservedObject var made: SteamModel
     @ObservedObject var releases: ReleaseModel
+    @ObservedObject private var style = ShelfStyle.shared
     @LocalState private var page = Page.apps
 
     private enum Page { case apps, steam, installers, settings }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 0) {
+            Picker("Page", selection: $page) {
+                Text("Apps").tag(Page.apps)
+                Text("Steam Games").tag(Page.steam)
+                Text("Installers").tag(Page.installers)
+                Text("Settings").tag(Page.settings)
+            }
+            .pickerStyle(SegmentedPickerStyle())
+            .labelsHidden()
+            .fixedSize()
+            .frame(height: 52)
             NoticeBar(steam: steam, made: made, settings: settings, releases: releases)
-            tabs
+                .padding(.horizontal, 20)
+            shown
         }
-        .padding(12)
-        .frame(minWidth: 640, minHeight: 520)
+        .frame(minWidth: 760, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
+        .background(Color.black)
+        .edgesIgnoringSafeArea(.top)
     }
 
-    private var tabs: some View {
-        TabView(selection: $page) {
-            AppsView(model: apps, made: made, showSettings: showSettings)
-                .padding(20)
-                .tabItem { Text("Apps") }
-                .tag(Page.apps)
-            SteamView(model: steam, showSettings: showSettings)
-                .padding(20)
-                .tabItem { Text("Steam Games") }
-                .tag(Page.steam)
-            InstallersView(model: installers, apps: apps)
-                .padding(20)
-                .tabItem { Text("Installers") }
-                .tag(Page.installers)
-            SettingsView(model: settings)
-                .padding(20)
-                .tabItem { Text("Settings") }
-                .tag(Page.settings)
+    @ViewBuilder private var shown: some View {
+        switch page {
+        case .apps:
+            if style.isList {
+                AppsView(model: apps, made: made, showSettings: showSettings).padding(20)
+            } else {
+                AppShelf(model: apps, made: made, shelf: apps.shelf, showSettings: showSettings)
+            }
+        case .steam:
+            if style.isList {
+                SteamView(model: steam, showSettings: showSettings).padding(20)
+            } else {
+                GameShelf(model: steam, shelf: steam.shelf, showSettings: showSettings)
+            }
+        case .installers: InstallersView(model: installers, apps: apps, showApps: { page = .apps }).padding(20)
+        case .settings: SettingsView(model: settings).padding(20)
         }
     }
 
@@ -128,11 +139,19 @@ struct NoticeBar: View {
 typealias LocalState = SwiftUI.State
 
 struct AppIcon: View {
+    private static let known = NSCache<NSString, NSImage>()
     let url: URL
     let size: CGFloat
 
+    private var image: NSImage {
+        if let image = Self.known.object(forKey: url.path as NSString) { return image }
+        let image = AppPicture.drawn(for: url) ?? NSWorkspace.shared.icon(forFile: url.path)
+        Self.known.setObject(image, forKey: url.path as NSString)
+        return image
+    }
+
     var body: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+        Image(nsImage: image)
             .resizable()
             .frame(width: size, height: size)
     }
@@ -185,6 +204,7 @@ struct AppsView: View {
             }
 
             HStack {
+                ShelfStylePicker()
                 if model.package != nil {
                     Button("Start Over") { model.clear() }
                         .disabled(model.working)
@@ -377,14 +397,7 @@ struct SteamView: View {
     @LocalState private var showAll = false
 
     private var visible: [SteamGame] {
-        let games = showAll ? model.games : model.games.filter { game in
-            switch game.state {
-            case .native, .unsupported: return false
-            case .exported: return game.canUpdate
-            default: return true
-            }
-        }
-        return games.sorted { rank($0) < rank($1) || (rank($0) == rank($1) && $0.title < $1.title) }
+        model.visible(all: showAll).sorted { rank($0) < rank($1) || (rank($0) == rank($1) && $0.title < $1.title) }
     }
 
     var body: some View {
@@ -423,6 +436,7 @@ struct SteamView: View {
             }
 
             HStack {
+                ShelfStylePicker()
                 Toggle("Show all games", isOn: $showAll)
                     .toggleStyle(CheckboxToggleStyle())
                 Button("Rescan") { model.rescan() }
@@ -665,13 +679,14 @@ private extension View {
     func settingsGroup() -> some View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.14)))
     }
 }
 
 struct InstallersView: View {
     @ObservedObject var model: InstallersModel
     @ObservedObject var apps: AppsModel
+    let showApps: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -723,7 +738,10 @@ struct InstallersView: View {
                     Spacer()
                     Button("Show in Finder") { model.reveal() }
                     if let app = model.installedApps.first {
-                        Button("Run with 32Silicon…") { apps.load(app) }
+                        Button("Run with 32Silicon…") {
+                            apps.load(app)
+                            showApps()
+                        }
                     }
                 }
             }
