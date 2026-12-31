@@ -276,6 +276,8 @@ def run_together(tests, times, singles, most, each):
 
 def same_elsewhere(test, folder, env, home):
     """whether another build gives one of the wrong answers this one gives; some answers vary by themselves"""
+    if notes().get(test.program) == 'here':
+        return False
     other = [os.path.join(folder, *test.command[0].split(os.sep)[-2:])] + test.command[1:]
     answers, others = {test.failure}, set()
     for _ in range(3):

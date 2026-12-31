@@ -1,6 +1,7 @@
 #include "../record.h"
 #include "cf.h"
 #include "fixedmap.h"
+#include "longtail.h"
 #include "objc_internal.h"
 #include "../log.h"
 
@@ -463,6 +464,7 @@ uint32_t objc_mirror(Class cls)
     gw32(m + GC_SUPER, objc_mirror(class_getSuperclass(cls)));
     gw32(m + GC_ISA, objc_mirror(object_getClass((id)cls)));
     s32_rlock_unlock(&objc_lock);
+    if (!class_isMetaClass(cls)) objc_longtail_image_loaded(); /* dyld tells of a library before its classes are there */
     return m;
 }
 
