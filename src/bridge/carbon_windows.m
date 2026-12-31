@@ -4467,6 +4467,7 @@ static struct menu *decode_menu(struct cnib *nib, NSXMLElement *element, int dep
     if (title) menu_set_title(m, (CFStringRef)title);
     if (bool_named(element, @"disabled")) m->enabled = 0;
     m->from_nib = 1;
+    m->window_menu = [string_named(element, @"name") isEqualToString:@"_NSWindowsMenu"];
     for (NSXMLNode *node in [child_named(element, @"items") children]) {
         if ([node kind] != NSXMLElementKind) continue;
         NSXMLElement *e = nib_resolve(nib, (NSXMLElement *)node);

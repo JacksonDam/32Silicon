@@ -1510,23 +1510,52 @@ void menu_prepare_for_display(struct menu *m)
     if (menu_from_ref(ref)) enable_menu(m, 0, 0);
 }
 
+static int item_with_command(struct menu *m, int from, uint32_t command)
+{
+    while (from <= m->nitems && m->items[from - 1].command != command) ++from;
+    return from <= m->nitems ? from : 0;
+}
+
+static int window_list_end(struct menu *m, uint32_t command, int after)
+{
+    int at = item_with_command(m, after + 1, command);
+    if (at) return at;
+    struct mitem *it = menu_insert_text(m, after, CFSTR("-"));
+    it->attributes = kMenuItemAttrSeparator | kMenuItemAttrHidden;
+    it->command = command;
+    return after + 1;
+}
+
+/* The windows between the two placeholders of CarbonEvents.h. A window keeps its item, with the command key and all else
+   the program set on it, and the program's items outside the placeholders stay. */
 static void window_menu_items(struct menu *m)
 {
-    int fixed = 0;
-    while (fixed < m->nitems && m->items[fixed].command != kHICommandSelectWindow) ++fixed;
-    while (m->nitems > fixed) menu_delete_item(m, m->nitems);
-    int separated = 0;
+    int start = item_with_command(m, 1, kHICommandWindowListSeparator);
+    if (!start) start = window_list_end(m, kHICommandWindowListSeparator, m->nitems);
+    int end = window_list_end(m, kHICommandWindowListTerminator, start), next = start + 1;
     for (struct cwindow *w = carbon_windows(); w; w = w->next) {
         if (w->disposed || !w->visible || !(w->attributes & kWindowInWindowMenuAttribute)) continue;
-        if (!separated) {
-            menu_append(m, CFSTR("-"), kMenuItemAttrSeparator, kHICommandSelectWindow);
-            separated = 1;
-        }
         CFStringRef title = w->alternate_title ? w->alternate_title : w->title ? w->title : CFSTR("");
-        int index = menu_append(m, title, 0, kHICommandSelectWindow);
-        menu_item(m, (uint32_t)index)->refcon = w->ref;
-        if (w->ref == carbon_active_window()) menu_item(m, (uint32_t)index)->mark = 0x12;
+        int at = next;
+        while (at < end && m->items[at - 1].refcon != w->ref) ++at;
+        if (at < end) {
+            menu_raise_item(m, at, next);
+            menu_set_item_text(m, menu_item(m, (uint32_t)next), title);
+        } else {
+            struct mitem *it = menu_insert_text(m, next - 1, title);
+            it->command = kHICommandSelectWindow;
+            it->refcon = w->ref;
+            ++end;
+        }
+        menu_item(m, (uint32_t)next)->mark = w->ref == carbon_active_window() ? 0x12 : 0;
+        ++next;
     }
+    while (end > next) menu_delete_item(m, --end);
+    struct mitem *separator = menu_item(m, (uint32_t)start);
+    uint32_t hidden = next == start + 1 ? kMenuItemAttrHidden : 0;
+    if ((separator->attributes & kMenuItemAttrHidden) == hidden) return;
+    separator->attributes ^= kMenuItemAttrHidden;
+    menu_item_changed(m, separator);
 }
 
 int32_t menu_track_builtin(struct menu *m, uint32_t event)

@@ -186,6 +186,8 @@ int menu_item_takes_key(struct menu *m, int index, NSEvent *native);
 void menu_dispose_bar_handle(uint32_t h);
 void menu_delete_item(struct menu *m, int index);
 struct mitem *menu_insert_text(struct menu *m, int after, CFStringRef text);
+void menu_set_item_text(struct menu *m, struct mitem *it, CFStringRef text);
+void menu_raise_item(struct menu *m, int from, int to);
 void menu_delete_id(int16_t id);
 int menu_bar_visible(void);
 
