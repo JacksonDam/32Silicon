@@ -8,7 +8,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { KEPT = 1 }; /* the getter may answer an object nobody else holds */
+enum {
+    KEPT = 1,     /* the getter may answer an object nobody else holds */
+    SUBCLASS = 2, /* only programs that build on the class use it */
+};
 
 struct variable {
     const char *cls;
@@ -22,6 +25,7 @@ struct variable {
 };
 
 static struct variable variables[] = {
+    {"NSCountedSet", 4, '@', SUBCLASS, "s32_table", "s32_setTable:", NULL, NULL, NULL, Nil},
     {"NSResponder", 4, '@', 0, "nextResponder", NULL, NULL, NULL, NULL, Nil},
     {"NSView", 8, 'r', 0, "frame", NULL, NULL, NULL, NULL, Nil},
     {"NSView", 24, 'r', 0, "bounds", NULL, NULL, NULL, NULL, Nil},
@@ -67,8 +71,12 @@ static struct variable variables[] = {
     {"NSScrollView", 80, '@', 0, "verticalScroller", NULL, NULL, NULL, NULL, Nil},
     {"NSScrollView", 84, '@', 0, "horizontalScroller", NULL, NULL, NULL, NULL, Nil},
     {"NSScrollView", 88, '@', 0, "contentView", NULL, NULL, NULL, NULL, Nil},
+    {"NSScrollView", 104, 'i', SUBCLASS, "s32_flags", NULL, NULL, NULL, NULL, Nil},
+    {"NSScrollView", 112, '@', SUBCLASS, "s32_horizontalRuler", NULL, NULL, NULL, NULL, Nil},
+    {"NSScrollView", 116, '@', SUBCLASS, "s32_verticalRuler", NULL, NULL, NULL, NULL, Nil},
     {"NSClipView", 80, '@', KEPT, "backgroundColor", NULL, NULL, NULL, NULL, Nil},
     {"NSClipView", 84, '@', 0, "documentView", NULL, NULL, NULL, NULL, Nil},
+    {"NSClipView", 88, 'r', SUBCLASS, "s32_documentRect", "s32_setDocumentRect:", NULL, NULL, NULL, Nil},
     {"NSBox", 84, '@', 0, "contentView", NULL, NULL, NULL, NULL, Nil},
     {"NSColorWell", 92, '@', KEPT, "color", NULL, NULL, NULL, NULL, Nil},
     {"NSColorWell", 96, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil},
@@ -94,7 +102,7 @@ static struct variable variables[] = {
 enum { COUNT = sizeof(variables) / sizeof(variables[0]) };
 
 struct variable_list {
-    unsigned count;
+    unsigned count, settable;
     const struct variable *items[];
 };
 
@@ -102,6 +110,47 @@ struct seen {
     uint64_t words[4];
     uint32_t guest;
 };
+
+/* a program's counted set may bring a CFBag with callbacks of its choice, and has then released the old one itself */
+@implementation NSCountedSet (S32Table)
+- (id)s32_table { return object_getIvar(self, class_getInstanceVariable([NSCountedSet class], "_table")); }
+- (void)s32_setTable:(id)table
+{
+    Ivar place = class_getInstanceVariable([NSCountedSet class], "_table");
+    if (place && (!table || CFGetTypeID(table) == CFBagGetTypeID() || CFGetTypeID(table) == CFDictionaryGetTypeID())) object_setIvar(self, place, table);
+}
+@end
+
+/* the bits of _sFlags; Pages '09 lays its scrollers out after them */
+@implementation NSScrollView (S32Variables)
+- (NSInteger)s32_flags
+{
+    const uint32_t flags = (uint32_t)[self hasVerticalScroller] << 31 | (uint32_t)[self hasHorizontalScroller] << 30 |
+                           (uint32_t)[[self verticalScroller] isEnabled] << 29 | (uint32_t)[[self horizontalScroller] isEnabled] << 28 |
+                           ((uint32_t)[self borderType] & 3) << 25 | (uint32_t)[self rulersVisible] << 23 |
+                           (uint32_t)[self hasHorizontalRuler] << 22 | (uint32_t)[self hasVerticalRuler] << 21 |
+                           (uint32_t)[self autohidesScrollers] << 15;
+    return (int32_t)flags;
+}
+- (id)s32_horizontalRuler { return [self hasHorizontalRuler] && [self rulersVisible] ? [self horizontalRulerView] : nil; }
+- (id)s32_verticalRuler { return [self hasVerticalRuler] && [self rulersVisible] ? [self verticalRulerView] : nil; }
+@end
+
+/* The clip view of Pages '09 has a _pinDocRect of the program's, which leaves the area to scroll in here. */
+@implementation NSClipView (S32Variables)
+static NSRect *document_rect(NSClipView *self)
+{
+    static ptrdiff_t offset;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Ivar place = class_getInstanceVariable([NSClipView class], "_docRect");
+        if (place && !strncmp(ivar_getTypeEncoding(place), "{CGRect=", 8)) offset = ivar_getOffset(place);
+    });
+    return offset ? (NSRect *)((uint8_t *)self + offset) : NULL;
+}
+- (NSRect)s32_documentRect { return document_rect(self) ? *document_rect(self) : NSZeroRect; }
+- (void)s32_setDocumentRect:(NSRect)rect { if (document_rect(self)) *document_rect(self) = rect; }
+@end
 
 static struct variable_list none;
 static struct umap plain_lists; /* Cocoa's class: its list, for objects that are not the program's */
@@ -149,7 +198,7 @@ static struct variable_list *new_list(Class cls, uint32_t limit, int plain)
         struct variable *v = &variables[k];
         const uint32_t size = v->kind == 'r' ? 16 : v->kind == 'z' || v->kind == 'd' ? 8 : 4;
         Class native = objc_getClass(v->cls);
-        if (!native || v->offset + size > limit || !descends(cls, native) || (plain && (v->flags & KEPT))) continue;
+        if (!native || v->offset + size > limit || !descends(cls, native) || (plain && v->flags)) continue;
         if (!v->native) {
             SEL sel = sel_registerName(v->get);
             if (!class_getInstanceMethod(native, sel)) continue;
@@ -158,9 +207,10 @@ static struct variable_list *new_list(Class cls, uint32_t limit, int plain)
             v->imp = class_getMethodImplementation(native, sel);
             if (v->set) {
                 v->set_sel = sel_registerName(v->set);
-                watch_setter(v);
+                if (v->kind == '@') watch_setter(v);
             }
         }
+        list->settable += v->set_sel != NULL;
         list->items[list->count++] = v;
     }
     if (list->count) return list;
@@ -230,6 +280,37 @@ static void write_guest(const struct variable *v, uint32_t at, const uint64_t wo
     }
 }
 
+static int written(const struct variable *v, uint32_t place, const struct seen *seen)
+{
+    if (v->kind != 'r') return gr32(place) != seen->guest;
+    for (int k = 0; k < 4; ++k) {
+        double wide;
+        float narrow;
+        memcpy(&wide, &seen->words[k], 8);
+        memcpy(&narrow, g2h(place + 4 * (uint32_t)k), 4);
+        if (narrow != (float)wide) return 1;
+    }
+    return 0;
+}
+
+/* the program wrote it itself */
+static void take(const struct variable *v, id object, uint32_t place, struct seen *seen)
+{
+    IMP set = class_getMethodImplementation(v->native, v->set_sel);
+    seen->guest = gr32(place);
+    if (v->kind == 'r') {
+        float f[4];
+        memcpy(f, g2h(place), sizeof(f));
+        const NSRect rect = NSMakeRect(f[0], f[1], f[2], f[3]);
+        ((void (*)(id, SEL, NSRect))set)(object, v->set_sel, rect);
+        memcpy(seen->words, &rect, sizeof(rect));
+        return;
+    }
+    id value = objc_from_guest(seen->guest);
+    ((void (*)(id, SEL, id))set)(object, v->set_sel, value);
+    seen->words[0] = (uintptr_t)value;
+}
+
 static void fill(id object, uint32_t at, const struct variable_list *list, struct seen *seen)
 {
     filling = 1;
@@ -239,7 +320,8 @@ static void fill(id object, uint32_t at, const struct variable_list *list, struc
             const uint32_t place = at + v->offset;
             uint64_t words[4];
             read_host(v, object, words);
-            if (memcmp(words, seen[k].words, sizeof(words))) {
+            const int first = v->set_sel && v->kind != 'r' && !seen[k].guest && gr32(place);
+            if (!first && memcmp(words, seen[k].words, sizeof(words))) {
                 if (v->flags & KEPT) {
                     [(id)(uintptr_t)words[0] retain];
                     [(id)(uintptr_t)seen[k].words[0] autorelease];
@@ -247,12 +329,8 @@ static void fill(id object, uint32_t at, const struct variable_list *list, struc
                 memcpy(seen[k].words, words, sizeof(words));
                 write_guest(v, place, words);
                 seen[k].guest = gr32(place);
-            } else if (v->set_sel && gr32(place) != seen[k].guest) {
-                /* the program wrote it itself */
-                seen[k].guest = gr32(place);
-                id value = objc_from_guest(seen[k].guest);
-                ((void (*)(id, SEL, id))class_getMethodImplementation(v->native, v->set_sel))(object, v->set_sel, value);
-                seen[k].words[0] = (uintptr_t)value;
+            } else if (v->set_sel && written(v, place, &seen[k])) {
+                take(v, object, place, &seen[k]);
             }
         }
     }
@@ -277,6 +355,27 @@ void objc_fill_variables(id object, uint32_t block, struct gclass *g, SEL called
     if (!seen) umap_put(&seen_at, block, (uintptr_t)(seen = calloc(list->count, sizeof(*seen))));
     s32_rlock_unlock(&objc_lock);
     fill(object, block, list, seen);
+}
+
+/* a method of the program that the host called has returned */
+void objc_take_variables(uint32_t block)
+{
+    if (filling) return;
+    struct gclass *g = gclass_at(gr32(block));
+    const struct variable_list *list = g && !g->meta ? __atomic_load_n(&g->variables, __ATOMIC_ACQUIRE) : NULL;
+    if (!list || !list->settable) return;
+    s32_rlock_lock(&objc_lock);
+    uint64_t found = 0;
+    struct seen *seen = umap_get(&seen_at, block, &found) ? (struct seen *)(uintptr_t)found : NULL;
+    s32_rlock_unlock(&objc_lock);
+    id object = seen ? twin_host(block) : nil;
+    if (!object) return;
+    filling = 1;
+    for (unsigned k = 0; k < list->count; ++k) {
+        const struct variable *v = list->items[k];
+        if (v->set_sel && written(v, block + v->offset, &seen[k])) take(v, object, block + v->offset, &seen[k]);
+    }
+    filling = 0;
 }
 
 /* an object of Cocoa's class, whose variables only the program's categories read */

@@ -1,0 +1,18 @@
+new: required 0 0, status 0 0, border 0, rulers 0 0 0, no background 0, hides 0
+new: scrollers 1 1, contents 1, rulers 0 0
+vertical: required 1 0, status 0 0, border 0, rulers 0 0 0, no background 0, hides 0
+both: required 1 1, status 0 0, border 0, rulers 0 0 0, no background 0, hides 0
+both: scrollers 1 1, contents 1, rulers 0 0
+large document: required 1 1, status 1 1, border 0, rulers 0 0 0, no background 0, hides 0
+small document: required 1 1, status 0 0, border 0, rulers 0 0 0, no background 0, hides 0
+hidden when small: required 1 1, status 0 0, border 0, rulers 0 0 0, no background 0, hides 1
+hidden when small, tall document: required 1 1, status 1 0, border 0, rulers 0 0 0, no background 0, hides 1
+no horizontal: required 1 0, status 1 0, border 0, rulers 0 0 0, no background 0, hides 0
+bezel without background: required 1 0, status 1 0, border 2, rulers 0 0 0, no background 0, hides 0
+groove: required 1 0, status 1 0, border 3, rulers 0 0 0, no background 0, hides 0
+horizontal ruler: required 1 0, status 1 0, border 3, rulers 1 0 0, no background 0, hides 0
+horizontal ruler: scrollers 1 1, contents 1, rulers 0 0
+rulers shown: required 1 0, status 1 0, border 3, rulers 1 0 1, no background 0, hides 0
+vertical ruler: required 1 0, status 1 0, border 3, rulers 1 1 1, no background 0, hides 0
+vertical ruler: scrollers 1 1, contents 1, rulers 1 1
+no horizontal ruler: required 1 0, status 1 0, border 3, rulers 0 1 1, no background 0, hides 0
