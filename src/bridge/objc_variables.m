@@ -1,6 +1,7 @@
 /* The variables of Cocoa's classes, which 32-bit programs read straight from their objects: a subclass of NSTableView finds its
    data source at _dataSource. Each stands at its place in the i386 instance and follows the host object. */
 #include "objc_internal.h"
+#include "handles.h"
 
 #import <AppKit/AppKit.h>
 #include <pthread.h>
@@ -18,77 +19,76 @@ struct variable {
     SEL sel, set_sel;
     IMP imp;
     Class native;
-    int watched;
 };
 
 static struct variable variables[] = {
-    {"NSResponder", 4, '@', 0, "nextResponder", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSView", 8, 'r', 0, "frame", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSView", 24, 'r', 0, "bounds", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSView", 40, '@', 0, "superview", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSView", 48, '@', 0, "window", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSControl", 80, 'i', 0, "tag", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSControl", 84, '@', 0, "cell", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 92, '@', 0, "headerView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 96, '@', 0, "cornerView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 108, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 112, '@', 0, "dataSource", "setDataSource:", NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 116, 'z', 0, "intercellSpacing", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 124, 'f', 0, "rowHeight", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 156, '@', KEPT, "backgroundColor", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 160, '@', KEPT, "gridColor", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 168, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 172, ':', 0, "action", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableView", 176, ':', 0, "doubleAction", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableHeaderView", 80, '@', 0, "tableView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableColumn", 4, '@', KEPT, "identifier", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableColumn", 8, 'f', 0, "width", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableColumn", 12, 'f', 0, "minWidth", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableColumn", 16, 'f', 0, "maxWidth", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableColumn", 20, '@', 0, "tableView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableColumn", 24, '@', 0, "headerCell", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTableColumn", 28, '@', 0, "dataCell", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 92, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 96, ':', 0, "action", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 100, ':', 0, "doubleAction", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 108, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 112, '@', 0, "selectedCell", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 116, 'i', 0, "selectedRow", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 120, 'i', 0, "selectedColumn", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 124, 'i', 0, "numberOfRows", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 128, 'i', 0, "numberOfColumns", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 132, 'z', 0, "cellSize", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSMatrix", 140, 'z', 0, "intercellSpacing", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSBrowser", 92, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil, 0},
-    {"NSBrowser", 96, ':', 0, "action", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSBrowser", 100, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil, 0},
-    {"NSTextField", 92, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil, 0},
-    {"NSComboBox", 100, '@', 0, "dataSource", "setDataSource:", NULL, NULL, NULL, Nil, 0},
-    {"NSScrollView", 80, '@', 0, "verticalScroller", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSScrollView", 84, '@', 0, "horizontalScroller", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSScrollView", 88, '@', 0, "contentView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSClipView", 80, '@', KEPT, "backgroundColor", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSClipView", 84, '@', 0, "documentView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSBox", 84, '@', 0, "contentView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSColorWell", 92, '@', KEPT, "color", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSColorWell", 96, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil, 0},
-    {"NSColorWell", 100, ':', 0, "action", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSActionCell", 20, 'i', 0, "tag", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSActionCell", 24, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil, 0},
-    {"NSActionCell", 28, ':', 0, "action", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSActionCell", 32, '@', 0, "controlView", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTextFieldCell", 36, '@', KEPT, "backgroundColor", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSTextFieldCell", 40, '@', KEPT, "textColor", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSSliderCell", 60, 'd', 0, "doubleValue", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSSliderCell", 68, 'd', 0, "maxValue", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSSliderCell", 76, 'd', 0, "minValue", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSWindow", 28, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil, 0},
-    {"NSWindow", 32, '@', 0, "firstResponder", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSImage", 8, 'z', 0, "size", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSApplication", 8, '@', 0, "currentEvent", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSApplication", 16, '@', 0, "keyWindow", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSApplication", 20, '@', 0, "mainWindow", NULL, NULL, NULL, NULL, Nil, 0},
-    {"NSApplication", 24, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil, 0},
+    {"NSResponder", 4, '@', 0, "nextResponder", NULL, NULL, NULL, NULL, Nil},
+    {"NSView", 8, 'r', 0, "frame", NULL, NULL, NULL, NULL, Nil},
+    {"NSView", 24, 'r', 0, "bounds", NULL, NULL, NULL, NULL, Nil},
+    {"NSView", 40, '@', 0, "superview", NULL, NULL, NULL, NULL, Nil},
+    {"NSView", 48, '@', 0, "window", NULL, NULL, NULL, NULL, Nil},
+    {"NSControl", 80, 'i', 0, "tag", NULL, NULL, NULL, NULL, Nil},
+    {"NSControl", 84, '@', 0, "cell", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 92, '@', 0, "headerView", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 96, '@', 0, "cornerView", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 108, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil},
+    {"NSTableView", 112, '@', 0, "dataSource", "setDataSource:", NULL, NULL, NULL, Nil},
+    {"NSTableView", 116, 'z', 0, "intercellSpacing", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 124, 'f', 0, "rowHeight", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 156, '@', KEPT, "backgroundColor", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 160, '@', KEPT, "gridColor", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 168, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil},
+    {"NSTableView", 172, ':', 0, "action", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableView", 176, ':', 0, "doubleAction", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableHeaderView", 80, '@', 0, "tableView", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableColumn", 4, '@', KEPT, "identifier", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableColumn", 8, 'f', 0, "width", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableColumn", 12, 'f', 0, "minWidth", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableColumn", 16, 'f', 0, "maxWidth", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableColumn", 20, '@', 0, "tableView", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableColumn", 24, '@', 0, "headerCell", NULL, NULL, NULL, NULL, Nil},
+    {"NSTableColumn", 28, '@', 0, "dataCell", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 92, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil},
+    {"NSMatrix", 96, ':', 0, "action", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 100, ':', 0, "doubleAction", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 108, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil},
+    {"NSMatrix", 112, '@', 0, "selectedCell", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 116, 'i', 0, "selectedRow", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 120, 'i', 0, "selectedColumn", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 124, 'i', 0, "numberOfRows", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 128, 'i', 0, "numberOfColumns", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 132, 'z', 0, "cellSize", NULL, NULL, NULL, NULL, Nil},
+    {"NSMatrix", 140, 'z', 0, "intercellSpacing", NULL, NULL, NULL, NULL, Nil},
+    {"NSBrowser", 92, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil},
+    {"NSBrowser", 96, ':', 0, "action", NULL, NULL, NULL, NULL, Nil},
+    {"NSBrowser", 100, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil},
+    {"NSTextField", 92, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil},
+    {"NSComboBox", 100, '@', 0, "dataSource", "setDataSource:", NULL, NULL, NULL, Nil},
+    {"NSScrollView", 80, '@', 0, "verticalScroller", NULL, NULL, NULL, NULL, Nil},
+    {"NSScrollView", 84, '@', 0, "horizontalScroller", NULL, NULL, NULL, NULL, Nil},
+    {"NSScrollView", 88, '@', 0, "contentView", NULL, NULL, NULL, NULL, Nil},
+    {"NSClipView", 80, '@', KEPT, "backgroundColor", NULL, NULL, NULL, NULL, Nil},
+    {"NSClipView", 84, '@', 0, "documentView", NULL, NULL, NULL, NULL, Nil},
+    {"NSBox", 84, '@', 0, "contentView", NULL, NULL, NULL, NULL, Nil},
+    {"NSColorWell", 92, '@', KEPT, "color", NULL, NULL, NULL, NULL, Nil},
+    {"NSColorWell", 96, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil},
+    {"NSColorWell", 100, ':', 0, "action", NULL, NULL, NULL, NULL, Nil},
+    {"NSActionCell", 20, 'i', 0, "tag", NULL, NULL, NULL, NULL, Nil},
+    {"NSActionCell", 24, '@', 0, "target", "setTarget:", NULL, NULL, NULL, Nil},
+    {"NSActionCell", 28, ':', 0, "action", NULL, NULL, NULL, NULL, Nil},
+    {"NSActionCell", 32, '@', 0, "controlView", NULL, NULL, NULL, NULL, Nil},
+    {"NSTextFieldCell", 36, '@', KEPT, "backgroundColor", NULL, NULL, NULL, NULL, Nil},
+    {"NSTextFieldCell", 40, '@', KEPT, "textColor", NULL, NULL, NULL, NULL, Nil},
+    {"NSSliderCell", 60, 'd', 0, "doubleValue", NULL, NULL, NULL, NULL, Nil},
+    {"NSSliderCell", 68, 'd', 0, "maxValue", NULL, NULL, NULL, NULL, Nil},
+    {"NSSliderCell", 76, 'd', 0, "minValue", NULL, NULL, NULL, NULL, Nil},
+    {"NSWindow", 28, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil},
+    {"NSWindow", 32, '@', 0, "firstResponder", NULL, NULL, NULL, NULL, Nil},
+    {"NSImage", 8, 'z', 0, "size", NULL, NULL, NULL, NULL, Nil},
+    {"NSApplication", 8, '@', 0, "currentEvent", NULL, NULL, NULL, NULL, Nil},
+    {"NSApplication", 16, '@', 0, "keyWindow", NULL, NULL, NULL, NULL, Nil},
+    {"NSApplication", 20, '@', 0, "mainWindow", NULL, NULL, NULL, NULL, Nil},
+    {"NSApplication", 24, '@', 0, "delegate", "setDelegate:", NULL, NULL, NULL, Nil},
 };
 
 enum { COUNT = sizeof(variables) / sizeof(variables[0]) };
@@ -104,8 +104,16 @@ struct seen {
 };
 
 static struct variable_list none;
-static struct umap seen_at; /* block: what the host's variables were when they were last written there */
+static struct umap plain_lists; /* Cocoa's class: its list, for objects that are not the program's */
+static struct umap seen_at;     /* instance: what the host's variables were when they were last written there */
+static struct umap plain_seen;  /* the same for a handle, with the object it stood for */
 static __thread int filling;
+
+static int descends(Class cls, Class from)
+{
+    while (cls && cls != from) cls = class_getSuperclass(cls);
+    return cls != Nil;
+}
 
 int objc_has_variables(Class cls)
 {
@@ -124,36 +132,61 @@ static void watch_setter(const struct variable *v)
     SEL sel = v->set_sel;
     IMP imp = imp_implementationWithBlock(^(id self, id value) {
         original(self, sel, value);
-        struct gclass *g = filling ? NULL : gclass_for_host_class(object_getClass(self));
+        if (filling) return;
+        struct gclass *g = gclass_for_host_class(object_getClass(self));
+        uint32_t handle;
         if (g && !g->meta) twin_refresh(twin_guest(self));
+        else if ((handle = handle_existing(self))) objc_fill_plain(self, handle);
     });
     class_replaceMethod(v->native, sel, imp, method_getTypeEncoding(method));
+}
+
+/* the variables of cls that lie below limit; asks nothing of classes the program does not use, whose start may have effects */
+static struct variable_list *new_list(Class cls, uint32_t limit, int plain)
+{
+    struct variable_list *list = calloc(1, sizeof(*list) + COUNT * sizeof(list->items[0]));
+    for (unsigned k = 0; k < COUNT; ++k) {
+        struct variable *v = &variables[k];
+        const uint32_t size = v->kind == 'r' ? 16 : v->kind == 'z' || v->kind == 'd' ? 8 : 4;
+        Class native = objc_getClass(v->cls);
+        if (!native || v->offset + size > limit || !descends(cls, native) || (plain && (v->flags & KEPT))) continue;
+        if (!v->native) {
+            SEL sel = sel_registerName(v->get);
+            if (!class_getInstanceMethod(native, sel)) continue;
+            v->native = native;
+            v->sel = sel;
+            v->imp = class_getMethodImplementation(native, sel);
+            if (v->set) {
+                v->set_sel = sel_registerName(v->set);
+                watch_setter(v);
+            }
+        }
+        list->items[list->count++] = v;
+    }
+    if (list->count) return list;
+    free(list);
+    return &none;
+}
+
+/* where the variables of the program's classes begin */
+static uint32_t cocoa_size(const struct gclass *g)
+{
+    uint32_t limit = 0;
+    for (; g && g->shadow; g = g->super) {
+        limit = g->instance_size;
+        for (uint32_t k = 0, count = g->ivars ? gr32(g->ivars) : 0; k < count; ++k)
+            if (gr32(g->ivars + 12 + 12 * k) < limit) limit = gr32(g->ivars + 12 + 12 * k);
+        if (!g->super || !g->super->addr) break;
+    }
+    return limit;
 }
 
 static struct variable_list *list_for(struct gclass *g)
 {
     struct variable_list *list = __atomic_load_n(&g->variables, __ATOMIC_ACQUIRE);
-    if (list) return list;
-    if (!g->shadow) return &none;
-    list = calloc(1, sizeof(*list) + COUNT * sizeof(list->items[0]));
+    if (list || !g->shadow) return list ? list : &none;
     s32_rlock_lock(&objc_lock);
-    for (unsigned k = 0; k < COUNT; ++k) {
-        struct variable *v = &variables[k];
-        if (!v->native) {
-            v->native = objc_getClass(v->cls);
-            v->sel = sel_registerName(v->get);
-            if (v->set) v->set_sel = sel_registerName(v->set);
-            v->imp = class_getMethodImplementation(v->native, v->sel);
-        }
-        if (v->offset >= g->instance_size || ![g->shadow isSubclassOfClass:v->native] || !class_getInstanceMethod(v->native, v->sel)) continue;
-        list->items[list->count++] = v;
-        if (v->set && !v->watched) {
-            v->watched = 1;
-            watch_setter(v);
-        }
-    }
-    if (g->variables) free(list);
-    else __atomic_store_n(&g->variables, list->count ? list : &none, __ATOMIC_RELEASE);
+    if (!g->variables) __atomic_store_n(&g->variables, new_list(g->shadow, cocoa_size(g), 0), __ATOMIC_RELEASE);
     s32_rlock_unlock(&objc_lock);
     return g->variables;
 }
@@ -197,24 +230,13 @@ static void write_guest(const struct variable *v, uint32_t at, const uint64_t wo
     }
 }
 
-/* called: what the host sends the object, NULL after a message of the program */
-void objc_fill_variables(id object, uint32_t block, struct gclass *g, SEL called)
+static void fill(id object, uint32_t at, const struct variable_list *list, struct seen *seen)
 {
-    if (filling || g->meta) return;
-    struct variable_list *list = list_for(g);
-    if (!list->count) return;
-    const char *name = called ? sel_getName(called) : "";
-    if (!strncmp(name, "init", 4) || !strcmp(name, "dealloc") || !strcmp(name, "retain") || !strcmp(name, "release") || !strcmp(name, "autorelease")) return;
-    s32_rlock_lock(&objc_lock);
-    uint64_t found = 0;
-    struct seen *seen = umap_get(&seen_at, block, &found) ? (struct seen *)(uintptr_t)found : NULL;
-    if (!seen) umap_put(&seen_at, block, (uintptr_t)(seen = calloc(list->count, sizeof(*seen))));
-    s32_rlock_unlock(&objc_lock);
     filling = 1;
     @autoreleasepool {
         for (unsigned k = 0; k < list->count; ++k) {
             const struct variable *v = list->items[k];
-            const uint32_t at = block + v->offset;
+            const uint32_t place = at + v->offset;
             uint64_t words[4];
             read_host(v, object, words);
             if (memcmp(words, seen[k].words, sizeof(words))) {
@@ -223,11 +245,11 @@ void objc_fill_variables(id object, uint32_t block, struct gclass *g, SEL called
                     [(id)(uintptr_t)seen[k].words[0] autorelease];
                 }
                 memcpy(seen[k].words, words, sizeof(words));
-                write_guest(v, at, words);
-                seen[k].guest = gr32(at);
-            } else if (v->set_sel && gr32(at) != seen[k].guest) {
+                write_guest(v, place, words);
+                seen[k].guest = gr32(place);
+            } else if (v->set_sel && gr32(place) != seen[k].guest) {
                 /* the program wrote it itself */
-                seen[k].guest = gr32(at);
+                seen[k].guest = gr32(place);
                 id value = objc_from_guest(seen[k].guest);
                 ((void (*)(id, SEL, id))class_getMethodImplementation(v->native, v->set_sel))(object, v->set_sel, value);
                 seen[k].words[0] = (uintptr_t)value;
@@ -235,6 +257,53 @@ void objc_fill_variables(id object, uint32_t block, struct gclass *g, SEL called
         }
     }
     filling = 0;
+}
+
+static int begins_or_ends(SEL called)
+{
+    const char *name = sel_getName(called);
+    return !strncmp(name, "init", 4) || !strcmp(name, "dealloc") || !strcmp(name, "retain") || !strcmp(name, "release") || !strcmp(name, "autorelease");
+}
+
+/* called: what the host sends the object, NULL after a message of the program */
+void objc_fill_variables(id object, uint32_t block, struct gclass *g, SEL called)
+{
+    if (filling || g->meta) return;
+    struct variable_list *list = list_for(g);
+    if (!list->count || (called && begins_or_ends(called))) return;
+    s32_rlock_lock(&objc_lock);
+    uint64_t found = 0;
+    struct seen *seen = umap_get(&seen_at, block, &found) ? (struct seen *)(uintptr_t)found : NULL;
+    if (!seen) umap_put(&seen_at, block, (uintptr_t)(seen = calloc(list->count, sizeof(*seen))));
+    s32_rlock_unlock(&objc_lock);
+    fill(object, block, list, seen);
+}
+
+/* an object of Cocoa's class, whose variables only the program's categories read */
+void objc_fill_plain(id object, uint32_t handle)
+{
+    struct plain { id object; const struct variable_list *list; struct seen seen[]; };
+    if (filling || !objc_host_categories_exist() || !handle_is(handle)) return;
+    Class cls = object_getClass(object);
+    s32_rlock_lock(&objc_lock);
+    uint64_t found = 0;
+    if (!umap_get(&plain_lists, (uintptr_t)cls, &found)) {
+        uint32_t size = 0;
+        objc_isa_and_size(object, &size);
+        umap_put(&plain_lists, (uintptr_t)cls, found = (uintptr_t)new_list(cls, size, 1));
+    }
+    const struct variable_list *list = (const struct variable_list *)(uintptr_t)found;
+    struct plain *plain = list->count && umap_get(&plain_seen, handle, &found) ? (struct plain *)(uintptr_t)found : NULL;
+    if (list->count && (!plain || plain->object != object || plain->list != list)) {
+        free(plain);
+        plain = calloc(1, sizeof(*plain) + list->count * sizeof(plain->seen[0]));
+        plain->object = object;
+        plain->list = list;
+        for (unsigned k = 0; k < list->count; ++k) plain->seen[k].guest = gr32(handle + list->items[k]->offset);
+        umap_put(&plain_seen, handle, (uintptr_t)plain);
+    }
+    s32_rlock_unlock(&objc_lock);
+    if (list->count) fill(object, handle, list, plain->seen);
 }
 
 void objc_forget_variables(struct gclass *g, uint32_t block)

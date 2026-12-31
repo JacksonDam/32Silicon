@@ -674,7 +674,7 @@ static void *identity_for_guest(uint32_t guest)
     return NULL;
 }
 
-static uint32_t isa_for_handle(const void *host, uint32_t *size)
+uint32_t objc_isa_and_size(const void *host, uint32_t *size)
 {
     uint64_t v;
     Class cls = object_getClass((id)host);
@@ -682,6 +682,7 @@ static uint32_t isa_for_handle(const void *host, uint32_t *size)
     s32_rlock_lock(&objc_lock);
     *size = umap_get(&class_by_shadow, (uintptr_t)cls, &v) ? 0 : gr32(isa + GC_KNOWN);
     s32_rlock_unlock(&objc_lock);
+    if (!*size && !strncmp(class_getName(cls), "NSKVONotifying_", 15)) *size = gr32(objc_mirror(class_getSuperclass(cls)) + GC_KNOWN);
     return isa;
 }
 
@@ -2160,7 +2161,7 @@ void bridge_objc_register(void)
 void objc_runtime_register(void)
 {
     bridge_register(objc_runtime_bridges, sizeof(objc_runtime_bridges) / sizeof(objc_runtime_bridges[0]));
-    handle_set_isa_provider(isa_for_handle);
+    handle_set_isa_provider(objc_isa_and_size);
     handle_set_object_hooks(identity_for_host, identity_for_guest);
     loader_add_image_observer(observe_image);
 }

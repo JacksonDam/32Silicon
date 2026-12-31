@@ -10,6 +10,7 @@
 - (NSInteger)numberOfRowsInTableView:(NSTableView *)table { return 3; }
 - (id)tableView:(NSTableView *)table objectValueForTableColumn:(NSTableColumn *)column row:(NSInteger)row { return @"x"; }
 - (void)act:(id)sender {}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {}
 @end
 
 @interface Table : NSTableView
@@ -85,6 +86,24 @@
 }
 @end
 
+/* and categories, for objects of Cocoa's class */
+@interface NSTableView (Telling)
+- (void)tell:(id)sender;
+@end
+@implementation NSTableView (Telling)
+- (void)tell:(id)sender
+{
+    printf("plain table: source %s, delegate %s, row %g\n", _dataSource ? ((Source *)_dataSource)->name : "none", _delegate ? ((Source *)_delegate)->name : "none", _rowHeight);
+}
+@end
+
+@interface NSView (Telling)
+- (void)place:(id)sender;
+@end
+@implementation NSView (Telling)
+- (void)place:(id)sender { printf("plain view: %g %g %g %g window %d\n", _frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height, _window == [self window] && _window); }
+@end
+
 int main(void)
 {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
@@ -150,6 +169,22 @@ int main(void)
     [grid show:"set"];
     [grid addRow];
     [grid show:"longer"];
+
+    NSTableView *plain = [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 200, 100)];
+    [plain setDataSource:one];
+    [plain tell:nil];
+    [plain setDelegate:(id)two];
+    [plain setRowHeight:29];
+    [NSApp sendAction:@selector(tell:) to:plain from:nil];
+    [plain addObserver:one forKeyPath:@"rowHeight" options:0 context:NULL];
+    [plain setDataSource:two];
+    [NSApp sendAction:@selector(tell:) to:plain from:nil];
+    [plain removeObserver:one forKeyPath:@"rowHeight"];
+    NSView *box = [[NSView alloc] initWithFrame:NSMakeRect(3, 4, 5, 6)];
+    [NSApp sendAction:@selector(place:) to:box from:nil];
+    [[window contentView] addSubview:box];
+    [box setFrameOrigin:NSMakePoint(7, 8)];
+    [NSApp sendAction:@selector(place:) to:box from:nil];
     [pool drain];
     return 0;
 }

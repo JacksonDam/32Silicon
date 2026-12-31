@@ -20,3 +20,8 @@ cell set: tag 42 target 1 action act:
 text: colours 1 1
 grid set: 3 by 2, cells 31 17 apart 2 3, selected 2 1 1, target 1
 grid longer: 4 by 2, cells 31 17 apart 2 3, selected 2 1 1, target 1
+plain table: source one, delegate none, row 17
+plain table: source one, delegate two, row 29
+plain table: source two, delegate two, row 29
+plain view: 3 4 5 6 window 0
+plain view: 7 8 5 6 window 1

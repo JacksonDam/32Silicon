@@ -192,7 +192,9 @@ static int changed(const void *host, const void *isa)
 {
     const void *now = class_of(host);
     if (now == isa) return 0;
-    return !now || (!malloc_size(now) && !mapped_by_an_image(now)) || !related((Class)now, (Class)isa);
+    /* no class lies in the program's 4 GB, which on Intel count as part of our image */
+    if ((uintptr_t)now < 0x100000000ull) return 1;
+    return (!malloc_size(now) && !mapped_by_an_image(now)) || !related((Class)now, (Class)isa);
 }
 
 static int object_was_there(const void *host, const struct slot *s)

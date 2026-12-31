@@ -3742,6 +3742,7 @@ static struct gmethod *guest_method_for(id self, SEL sel, uint32_t *gself)
     }
     struct gmethod *m = objc_host_category_find(self, gsel, 0);
     if (m) *gself = objc_to_guest(self);
+    if (m && !block) objc_fill_plain(self, *gself);
     return m;
 }
 
