@@ -595,6 +595,7 @@ static uint64_t resolve_or_miss(struct x64_image *image, const char *name, int o
 {
     uint64_t found = x64_swift_symbol(image->path, name);
     if (found) return found;
+    if (!strcmp(name, "_vm_remap") || !strcmp(name, "_mach_vm_remap")) image->remaps = 1;
     found = resolve(image, name, ordinal);
     if (found || weak) return found;
     if (!strcmp(name, "_dyld_stub_binder") || !strcmp(name, "dyld_stub_binder")) return x64_missing(name);
@@ -1143,6 +1144,7 @@ struct x64_image *x64_load(const char *name, struct x64_image *loader, void **sy
         failed = fix(new);
         if (!failed && new->info) failed = bind(new, new->info->weak_bind_off, new->info->weak_bind_size, 0, 1);
         x64_swift_image(new);
+        if (new->remaps) x64_double_buffers(new);
         announce_code(new, 1); /* a resolver of one image may be needed for the next */
     }
     if (failed) {

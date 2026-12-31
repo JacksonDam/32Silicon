@@ -2,13 +2,11 @@
 #import <objc/runtime.h>
 
 #include "call.h"
-#include "cpu.h"
 #include "load.h"
 #include "objc.h"
 #include "../log.h"
 
 #include <string.h>
-#include <sys/mman.h>
 
 /* Programs up to 2019 bring the libraries of Swift. Those stop from macOS 10.14.4 on, which has its own, and know Intel's
    tagged pointers only. */
@@ -48,7 +46,7 @@ uint64_t x64_swift_symbol(const char *path, const char *name)
 }
 
 /* It takes a string that is a tagged pointer for one of Intel's, which are short, when the lowest bit is set. So the
-   function that takes over strings gets others: its beginning goes here, and rest has that beginning and a jump behind it. */
+   function that takes over strings gets others. */
 static uint64_t rest;
 
 static int run_bridge(struct x64_cpu *c)
@@ -60,41 +58,12 @@ static int run_bridge(struct x64_cpu *c)
 
 const struct x64_replacement x64_swift_functions[] = {{"x64 takes over a string", run_bridge}, {NULL, NULL}};
 
-static void jump(uint64_t at, uint64_t to)
-{
-    static const uint8_t code[6] = {0xff, 0x25};
-    memcpy((void *)at, code, 6);
-    memcpy((void *)(at + 6), &to, 8);
-}
-
-/* the same instruction does the same elsewhere */
-static int can_move(const struct xinsn *i)
-{
-    int op = i->op, jumps = (op >= 0x70 && op <= 0x7f) || (op >= 0x180 && op <= 0x18f) || (op >= 0xe0 && op <= 0xe3) || (op >= 0xe8 && op <= 0xeb) || op == 0xc2 || op == 0xc3 || op == 0xff;
-    return !jumps && !(i->has_modrm && i->mod == 0 && (i->modrm & 7) == 5);
-}
-
 void x64_swift_image(struct x64_image *image)
 {
-    enum { JUMP = 14, PAGE = 0x4000 };
     if (strcmp(strrchr(image->path, '/') + 1, "libswiftCore.dylib")) return;
-    uint64_t function = x64_export(image, "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF"), size = 0;
-    struct xinsn i;
-    while (function && size < JUMP) {
-        if (x64_decode(function + size, &i) && can_move(&i)) size += i.len;
-        else function = 0;
-    }
-    if (!function) {
-        s32_warn("%s: strings may come out wrong", image->path);
-        return;
-    }
-    void *memory = mmap(NULL, PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-    if (memory == MAP_FAILED) return;
-    rest = (uint64_t)memory;
-    memcpy(memory, (const void *)function, size);
-    jump(rest + size, function + size);
-    x64_code(rest, PAGE, X64_CODE);
-    jump(function, x64_replaced("x64 takes over a string"));
+    uint64_t function = x64_export(image, "_$ss18_bridgeCocoaStringys01_C4GutsVyXlF");
+    if (function) rest = x64_before(function, NULL, 0, x64_replaced("x64 takes over a string"));
+    if (!rest) s32_warn("%s: strings may come out wrong", image->path);
 }
 
 uint64_t x64_tagged_class(uint64_t object)

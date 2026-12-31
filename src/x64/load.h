@@ -41,7 +41,7 @@ struct x64_image {
     uint32_t sdk, least; /* versions of macOS */
     unsigned long thread_key;
     uint64_t thread_start, thread_size, thread_filled;
-    int has_threads, bound, objc, initialised, users;
+    int has_threads, bound, objc, initialised, users, remaps;
     uint64_t device, inode;
 };
 
@@ -77,6 +77,10 @@ extern const struct x64_replacement x64_module_functions[]; /* modules.c */
 void x64_bundles_start(void);
 void x64_bundle_of(const char *path);
 extern const struct x64_replacement x64_bundle_functions[];
+
+/* before.c */
+uint64_t x64_before(uint64_t function, const void *code, size_t count, uint64_t ours); /* 0: it cannot be done */
+void x64_double_buffers(struct x64_image *image);
 
 /* swift.m */
 uint64_t x64_swift_symbol(const char *path, const char *name); /* what a library of Swift gets instead, or 0 */
