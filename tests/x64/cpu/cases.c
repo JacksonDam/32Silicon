@@ -74,6 +74,10 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
     abort();
 }
 void x64_wanted(struct x64_cpu *c) { c->wanted = 0; }
+int x64_direct(uint64_t function) { return X64_BY_DISPATCHER; }
+int x64_takes_result(uint64_t return_address) { return 0; }
+void x64_caught(struct x64_cpu *c, void *exception) { abort(); }
+void x64_system_call(struct x64_cpu *c) { abort(); }
 void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
 {
     fprintf(stderr, "signal %d at %#llx\n", number, c->rip);
@@ -90,11 +94,12 @@ static void case_run(void)
     struct x64_cpu *c = x64_this_thread();
     memcpy(c->r, in_state.r, 128);
     c->rip = case_code;
+    x64_flags(c);
     c->flags = in_state.flags;
     x64_fxrstor(c, in_state.fx, 1);
     x64_run(c);
     memcpy(out_state.r, c->r, 128);
-    out_state.flags = c->flags;
+    out_state.flags = x64_flags(c);
     x64_fxsave(c, out_state.fx, 1);
 }
 #endif

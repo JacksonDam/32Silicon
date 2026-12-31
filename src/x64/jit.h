@@ -21,7 +21,11 @@ extern const uint8_t x64_host_reg[16];
 #define G(n) ((unsigned)x64_host_reg[n])
 #define VX(n) ((unsigned)(n) < 8 ? (unsigned)(n) : (unsigned)(n) + 8)
 
-enum { JS_NZCV, JS_PF, JS_AF, JS_FPCR, JS_SHADOW };
+enum {
+    JS_NZCV, JS_PF, JS_AF, JS_FPCR, JS_SHADOW,
+    JS_TAKES,  /* the return address of a call whose result is taken over, see x64_takes_result */
+    JS_DIRECT, /* in a function of the system that translated code has called: comes back to a stub and looks at wanted */
+};
 #define AT_R(n) ((unsigned)(offsetof(struct x64_cpu, r) + 8 * (n)))
 #define AT_X(n) ((unsigned)(offsetof(struct x64_cpu, x) + 16 * (n)))
 #define AT_J(n) ((unsigned)(offsetof(struct x64_cpu, translated) + 8 * (n)))
@@ -155,6 +159,7 @@ void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b));
 struct jblock *x64_jit_find(uint64_t rip);
 void x64_jit_link(uint32_t *data, const struct jblock *b);
 void x64_jit_forget_targets(void);
+void x64_jit_set_method(uint64_t code, uint64_t selector, const uint32_t *to, int how);
 int x64_jit_split(uint64_t pc);   /* an ordered access across 16 bytes gets another form; 0: this one cannot */
 
 void x64_jit_init(void);
@@ -162,12 +167,15 @@ void x64_jit_run(struct x64_cpu *c, const uint32_t *code);
 int x64_jit_has(uint64_t pc);
 int x64_jit_state(struct x64_cpu *c, void *context); /* 1: stopped in translated code; everything of the program is now in c */
 void x64_jit_enter_level(struct x64_cpu *c);
-int x64_jit_returns(struct x64_cpu *c); /* 1: rip is where the last call returns to, and the program has run from there */
+const uint32_t *x64_jit_returns(struct x64_cpu *c); /* rip is where the last call returns to: takes it from the stack. 0: it is not, or not translated */
+void x64_jit_ready(struct x64_cpu *c); /* flags and rounding as translated code finds them */
+void x64_jit_target_host(uint64_t function);
 void x64_jit_forget_returns(uint64_t *from, uint64_t *to);
 
 /* cpu.c */
 extern int x64_jit;
 const uint32_t *x64_jit_goes_to(uint64_t rip, uint32_t *data); /* the translation of what is there, and links an exit to it */
+const uint32_t *x64_jit_host(struct x64_cpu *c); /* calls the system at rip. 0: the dispatcher goes on */
 int x64_may_change(uint64_t address); /* the program can write to the code there */
 
 #endif

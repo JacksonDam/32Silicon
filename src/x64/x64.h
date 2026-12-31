@@ -30,13 +30,14 @@ struct x64_cpu {
     volatile uint32_t wanted; /* not 0: a signal waits, and the engine calls x64_wanted before the next block */
     uint64_t handed_over; /* objc.m: an object on its way from one method to the next */
     uint64_t passing; /* throw.m: an exception of the program that is not an object, on its way through the system's frames */
-    uint64_t translated[5]; /* the engine's: what translated code hands to it and gets from it */
+    uint64_t translated[8]; /* the engine's: what translated code hands to it and gets from it */
 };
 
 /* What an Intel function sees and returns, for both directions of a call. */
 struct x64_cpu *x64_this_thread(void); /* call.c: with a stack of the program's for each thread */
 
 /* cpu.c */
+uint64_t x64_flags(struct x64_cpu *c); /* brings c->flags up to date */
 void x64_run(struct x64_cpu *c); /* from c->rip until the program returns to X64_RETURN; a longjmp may leave it for good */
 void x64_engine_end(struct x64_cpu *c); /* the thread is over */
 enum { X64_NO_CODE, X64_CODE, X64_CODE_WRITABLE /* by the program itself */ };
@@ -48,6 +49,7 @@ void x64_push_st0(struct x64_cpu *c, double value);
 int x64_engine_fault(struct x64_cpu *c, void *context); /* 1: a fault that the engine made for itself: go back and try again */
 int x64_at_fault(struct x64_cpu *c, void *context); /* in the handler of a fault: 1, an instruction of the program caused it, and c is as before it */
 __attribute__((noreturn)) void x64_resume(struct x64_cpu *c); /* gives up the native code of the running engine and goes on at c->rip */
+__attribute__((noreturn)) void x64_resume_at(struct x64_cpu *c, uint64_t rsp); /* the same in the x64_run that began with this rsp */
 extern const char x64_return[]; /* the address the program returns to when a call from the system is over */
 #define X64_RETURN ((uint64_t)x64_return)
 
@@ -56,6 +58,11 @@ extern const char x64_return[]; /* the address the program returns to when a cal
 void x64_call_host(struct x64_cpu *c, uint64_t function);
 struct x64_signature;
 void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
+enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_GIVE, X64_TAKE };
+int x64_direct(uint64_t function); /* how translated code may call it: right away, with the words on the stack as well, without a change of FPCR, or
+                                      as one of the functions of the runtime that it does itself */
+int x64_keeps_mode(uint64_t function); /* math.c */
+int x64_direct_as(const struct x64_signature *how);
 void x64_wanted(struct x64_cpu *c); /* between two instructions, everything written back to c; may change rip and registers */
 
 /* signals.c: a signal for the instruction at c->rip. Comes back when a handler of the program has returned, with what it left
@@ -85,6 +92,10 @@ uint64_t x64_symbol(const char *name, int *weak); /* in the program and its libr
 uint64_t x64_missing(const char *name); /* an address for a function that is not there: a call of it ends the program with its name */
 
 const char *x64_image_path(const void *header); /* the file of a loaded image, NULL when it is not the program's */
+
+void x64_jit_method(uint64_t code, uint64_t selector, uint64_t program, int how); /* what a message found: a function of the program, or how to call it */
+int x64_runtime_function(uint64_t function); /* objc.m: X64_MESSAGE to X64_TAKE, or 0 */
+void x64_caught(struct x64_cpu *c, void *exception); /* throw.m: a native exception came to the translated code that called the system */
 
 /* objc.m */
 int x64_objc_image(const void *header, intptr_t slide); /* registers the classes, categories and protocols of a loaded image */

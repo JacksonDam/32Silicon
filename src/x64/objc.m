@@ -329,7 +329,15 @@ struct plan {
     uint64_t selector;
     uint64_t program; /* when the code is the program's, without an entry */
     const struct x64_signature *how;
+    int direct;
 };
+
+/* a block on the stack may be the receiver: see send */
+static int copies_block(uint64_t code, uint64_t selector)
+{
+    const char *name = sel_getName((SEL)selector);
+    return (strstr(name, "opy") || strstr(name, "erform")) && (uint64_t)class_getMethodImplementation((Class)&_NSConcreteStackBlock, (SEL)selector) == code;
+}
 
 enum { PLANS = 1 << 14 };
 static _Atomic(struct plan *) plans[PLANS];
@@ -343,7 +351,8 @@ static const struct plan *plan_for(Class class, uint64_t selector, uint64_t code
     Method method = class_getInstanceMethod(class, (SEL)selector);
     struct plan *p = malloc(sizeof(*p));
     *p = (struct plan){first, code, selector, x64_is_code(code) ? code : 0,
-                       x64_signature_method(sel_getName((SEL)selector), method ? method_getTypeEncoding(method) : NULL)};
+                       x64_signature_method(sel_getName((SEL)selector), method ? method_getTypeEncoding(method) : NULL), 0};
+    if (!p->program && !copies_block(code, selector)) p->direct = x64_direct_as(p->how);
     while (!atomic_compare_exchange_weak(place, &p->next, p)) {}
     return p;
 }
@@ -436,12 +445,16 @@ static int send(struct x64_cpu *c, int kind)
     }
 
     uint64_t program = x64_entry_target((const void *)s.code);
-    if (program) return x64_go(c, program);
+    if (program) {
+        x64_jit_method(s.code, s.selector, program, 0);
+        return x64_go(c, program);
+    }
     if (nobody_has(s.code)) {
         s.code = (uint64_t)_objc_msgForward;
     } else {
         Class class = kind & SUPER2 ? class_getSuperclass(s.super->super_class) : s.super ? s.super->super_class : object_getClass((id)s.object);
         const struct plan *plan = plan_for(class, s.selector, s.code);
+        x64_jit_method(s.code, s.selector, plan->program, plan->direct);
         if (plan->program) return x64_go(c, plan->program);
         s.how = plan->how;
         if ((int64_t)s.object > 0 && *(void **)s.object == _NSConcreteStackBlock) x64_block_out(s.object, NULL);
@@ -602,6 +615,14 @@ static int run_class_names(struct x64_cpu *c)
 
 static int run_take_result(struct x64_cpu *c);
 static int run_claim_result(struct x64_cpu *c);
+static int run_give_result(struct x64_cpu *c);
+
+int x64_runtime_function(uint64_t function)
+{
+    if (function == (uint64_t)run_send) return X64_MESSAGE;
+    if (function == (uint64_t)run_give_result) return X64_GIVE;
+    return function == (uint64_t)run_take_result ? X64_TAKE : 0;
+}
 
 void x64_give_result(struct x64_cpu *c, uint64_t object) { c->handed_over = object; }
 
@@ -658,8 +679,10 @@ static int run_take_result(struct x64_cpu *c)
 
 static int run_claim_result(struct x64_cpu *c)
 {
+    uint64_t object = c->r[X_RDI], rsp = c->r[X_RSP];
     if (!take(c)) return 0;
     x64_call_host_as(c, (uint64_t)objc_release, NULL); /* may run a dealloc of the program */
+    if (c->r[X_RSP] == rsp + 8) c->r[X_RAX] = object;
     return 1;
 }
 

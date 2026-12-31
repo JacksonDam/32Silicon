@@ -703,11 +703,24 @@ static struct callee *learn(struct x64_cpu *c, uint64_t function)
     struct callee new = {.address = function, .kind = K_PLAIN};
     const struct x64_signature *how = x64_signature_of(function);
     if (!how) how = x64_block_signature(c, function);
-    if (how && !how->plain_out) {
-        new.kind = K_DESCRIBED;
-        new.how = how;
-    }
+    if (how && !how->plain_out) new.kind = K_DESCRIBED;
+    new.how = how;
     return remember(new);
+}
+
+int x64_direct_as(const struct x64_signature *how)
+{
+    if (how && !how->plain_out) return X64_BY_DISPATCHER;
+    return how && !how->guest_stack ? X64_DIRECT : X64_DIRECT_STACK;
+}
+
+int x64_direct(uint64_t function)
+{
+    const struct callee *k = find(function);
+    if (!k) return X64_BY_DISPATCHER;
+    if (k->kind == K_REPLACED) return x64_runtime_function(function);
+    if (k->kind != K_PLAIN) return X64_BY_DISPATCHER;
+    return x64_keeps_mode(function) ? X64_DIRECT_MODE : x64_direct_as(k->how);
 }
 
 static void leave_call(struct x64_cpu *c, uint64_t rsp)
@@ -757,7 +770,10 @@ void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_sig
 void x64_enter(struct x64_cpu *c, uint64_t function, uint64_t rsp)
 {
     struct x64_thread *t = X64_THREAD(c);
-    struct x64_frame f = {.outer = t->frame, .serial = ++t->frames, .depth = c->depth + 1};
+    struct x64_frame f;
+    f.outer = t->frame;
+    f.serial = ++t->frames;
+    f.depth = ++c->depth;
     uint32_t in_system = t->in_system;
     uint64_t rounding = __arm_rsr64("fpcr");
     rsp -= 8;
@@ -765,15 +781,14 @@ void x64_enter(struct x64_cpu *c, uint64_t function, uint64_t rsp)
     c->r[X_RSP] = rsp;
     c->rip = function;
     c->flags &= ~(uint64_t)0x400;
+    f.rsp = rsp;
     t->frame = &f;
-    _setjmp(f.buffer); /* a longjmp of the program comes back here, with everything in c */
-    c->depth = f.depth;
     t->in_system = 0;
     x64_run(c);
     t->frame = f.outer;
     t->in_system = in_system;
     c->depth = f.depth - 1;
-    __arm_wsr64("fpcr", rounding);
+    if (__arm_rsr64("fpcr") != rounding) __arm_wsr64("fpcr", rounding);
 }
 
 static uint64_t below(const struct x64_cpu *c, size_t size) { return (c->r[X_RSP] - RED_ZONE - size) & ~(uint64_t)15; }

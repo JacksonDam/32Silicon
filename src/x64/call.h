@@ -3,7 +3,6 @@
 
 #include "x64.h"
 
-#include <setjmp.h>
 #include <signal.h>
 
 /* The registers of a native call. */
@@ -87,7 +86,7 @@ int x64_sigaltstack(struct x64_cpu *c);
 
 /* A run of the engine that a longjmp of the program can come back to. */
 struct x64_frame {
-    jmp_buf buffer;
+    uint64_t rsp;
     struct x64_frame *outer;
     uint64_t serial;
     uint32_t depth;

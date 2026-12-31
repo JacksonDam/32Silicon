@@ -121,6 +121,7 @@ static void deliver(struct x64_cpu *c, const siginfo_t *info, const sigset_t *ma
     c->wanted = wanted;
     for (unsigned k = 0; k < 16; ++k) c->r[order[k]] = (&s.rax)[k];
     c->rip = s.rip;
+    x64_flags(c);
     c->flags = s.rflags;
     c->mxcsr = s.mxcsr;
     memcpy(c->x, s.x, sizeof(s.x));

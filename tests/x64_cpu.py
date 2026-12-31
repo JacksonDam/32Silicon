@@ -34,7 +34,7 @@ def build(folder, reference):
     engine = os.path.join(ROOT, 'src', 'x64')
     parts = [os.path.join(engine, name) for name in sorted(os.listdir(engine)) if re.fullmatch(r'(cpu|jit)\w*\.[cS]', name)]
     ours = os.path.join(folder, 'cases-arm64')
-    subprocess.run(common + ['-arch', 'arm64', '-mmacosx-version-min=11.0', SOURCE] + parts + ['-o', ours], check=True)
+    subprocess.run(common + ['-arch', 'arm64', '-mmacosx-version-min=11.0', SOURCE] + parts + ['-lobjc', '-o', ours], check=True)
     if not reference:
         return ours, None
     theirs = os.path.join(folder, 'cases-x86_64')

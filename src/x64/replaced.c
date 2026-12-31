@@ -77,7 +77,9 @@ static int go_to_place(struct x64_cpu *c, int restore_mask)
     while (f && (f != p.frame || f->serial != p.serial)) f = f->outer;
     if (f && f != t->frame) {
         t->frame = f;
-        _longjmp(f->buffer, 1);
+        t->in_system = 0;
+        c->depth = f->depth;
+        x64_resume_at(c, f->rsp);
     }
     return 1;
 }

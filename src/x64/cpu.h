@@ -69,6 +69,8 @@ struct xlevel {
     uint64_t rsp;
     int held; /* the run below was stopped inside a block, which must not go away */
     uint64_t returns;
+    uint64_t direct, seen;
+    uint32_t depth;
     uint64_t at[21];
 };
 
@@ -109,6 +111,7 @@ struct xengine {
     struct xinsn one;
     uint8_t alone;    /* the interpreter carries out the next instruction, whatever is translated */
     uint8_t changed;  /* the instruction being carried out has written to code */
+    uint32_t thread;
     uint64_t seen; /* no block dropped before this generation is in use here */
     uint64_t near_gen;
     struct xblock *near[1 << NEAR_BITS];
@@ -119,7 +122,6 @@ struct xengine {
 
 int x64_decode(uint64_t rip, struct xinsn *i);
 void x64_exec(struct x64_cpu *c, const struct xinsn *i);
-uint64_t x64_flags(struct x64_cpu *c); /* brings c->flags up to date */
 uint64_t x64_raw_flags(struct x64_cpu *c);
 __attribute__((noreturn)) void x64_raise(struct x64_cpu *c, int kind);
 

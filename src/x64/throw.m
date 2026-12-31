@@ -114,6 +114,14 @@ int x64_guarded(struct x64_cpu *c, void (*call)(void *), void *context)
     }
 }
 
+static void raise_again(void *exception)
+{
+    objc_begin_catch(exception);
+    objc_exception_rethrow();
+}
+
+void x64_caught(struct x64_cpu *c, void *exception) { x64_guarded(c, raise_again, exception); }
+
 static void throw_natively(void *object) { objc_exception_throw((id)object); }
 
 int x64_run_throw(struct x64_cpu *c) { return x64_guarded(c, throw_natively, (void *)c->r[X_RDI]); }

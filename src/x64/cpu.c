@@ -1,6 +1,8 @@
 #include "jit.h"
 
+#include <mach/mach.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
@@ -23,6 +25,7 @@ static struct xblock *_Atomic table[1 << TABLE_BITS], *near_page[1 << 12];
 static _Atomic uint64_t generation = 1;
 static struct xengine *engines;
 static struct xblock *dropped;
+static unsigned drops, drops_allowed = 4096;
 int x64_jit;
 static unsigned threshold = 12; /* runs of a block until it is translated */
 
@@ -96,6 +99,7 @@ static void drop(uint64_t start, uint64_t end)
             b->dropped = now;
             b->next_dropped = dropped;
             dropped = b;
+            ++drops;
             any = 1;
         }
     }
@@ -105,12 +109,25 @@ static void drop(uint64_t start, uint64_t end)
     if (x64_jit) call_all();
 }
 
-static uint64_t oldest(void)
+/* A thread in a function of the system that translated code has called goes back to the dispatcher when wanted is set.
+   sure: such threads count as being nowhere, which takes a look at each while it stands still. */
+static int in_direct_call(const struct xengine *e)
+{
+    if (!e->cpu->translated[JS_DIRECT] || e->thread == pthread_mach_thread_np(pthread_self()) || thread_suspend(e->thread)) return 0;
+    arm_thread_state64_t state;
+    mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+    int there = !thread_get_state(e->thread, ARM_THREAD_STATE64, (thread_state_t)&state, &count) && e->cpu->translated[JS_DIRECT];
+    thread_resume(e->thread);
+    return there;
+}
+
+static uint64_t oldest(int sure)
 {
     uint64_t all = generation;
+    if (sure) call_all();
     for (struct xengine *e = engines; e; e = e->next_engine) {
         uint64_t seen = __atomic_load_n(&e->seen, __ATOMIC_SEQ_CST);
-        if (seen < all) all = seen;
+        if (seen < all && !(sure && in_direct_call(e))) all = seen;
     }
     return all;
 }
@@ -119,16 +136,19 @@ static uint64_t oldest(void)
 static void sweep(void)
 {
     if (!dropped) return;
-    uint64_t in_use = oldest();
+    int many = drops > drops_allowed;
+    uint64_t in_use = oldest(many);
     for (struct xblock **p = &dropped, *b; (b = *p);) {
         if (b->dropped > in_use) {
             p = &b->next_dropped;
             continue;
         }
         *p = b->next_dropped;
+        --drops;
         free(b->copy);
         free(b);
     }
+    if (many) drops_allowed = 2 * drops + 4096;
 }
 
 /* A signal must not find the lock taken by its thread: the program's handler may run right there. */
@@ -292,7 +312,7 @@ static void translate(struct x64_cpu *c, struct xblock *b)
         if (x64_jit_full()) {
             /* the other half is free when everybody has been in the dispatcher since it was left */
             static uint64_t left;
-            if (x64_jit_other_half(oldest() >= left)) {
+            if (x64_jit_other_half(oldest(1) >= left)) {
                 for (unsigned k = 0; k < 1u << TABLE_BITS; ++k) {
                     for (struct xblock *other = table[k]; other; other = other->next) {
                         other->translation = NULL;
@@ -321,6 +341,42 @@ const uint32_t *x64_jit_goes_to(uint64_t rip, uint32_t *data)
     if (b && data) x64_jit_link(data, b);
     pthread_mutex_unlock(&lock);
     return b ? b->entry : NULL;
+}
+
+/* From translated code to the system and back without the way through run. */
+const uint32_t *x64_jit_host(struct x64_cpu *c)
+{
+    struct xengine *e = E(c);
+    struct xlevel *l = e->level;
+    uint64_t rip = c->rip;
+    e->lf_op = LF_RAW;
+    e->at = NULL;
+    if (c->wanted || rip == X64_RETURN || x64_is_code(rip)) return NULL;
+    c->translated[JS_DIRECT] = 1;
+    x64_call_host(c, rip);
+    e->level = l;
+    x64_jit_target_host(rip);
+    c->translated[JS_DIRECT] = 0;
+    atomic_signal_fence(memory_order_seq_cst);
+    if (generation != e->near_gen || c->wanted) return NULL;
+    const uint32_t *to = x64_jit_returns(c);
+    if (!to) {
+        struct xblock *b = e->near[slot(c->rip, NEAR_BITS)];
+        struct jblock *t = b && b->start == c->rip ? __atomic_load_n(&b->translation, __ATOMIC_ACQUIRE) : NULL;
+        if (!t) return NULL;
+        to = t->entry;
+    }
+    x64_jit_ready(c);
+    return to;
+}
+
+void x64_jit_method(uint64_t method, uint64_t selector, uint64_t program, int how)
+{
+    if (!x64_jit || (!program && !how)) return;
+    sigset_t mask = take();
+    struct jblock *b = program ? x64_jit_find(program) : NULL;
+    if (b || !program) x64_jit_set_method(method, selector, b ? b->entry : NULL, how);
+    give(mask);
 }
 
 static void engine_free(void *at)
@@ -352,6 +408,7 @@ static struct xengine *engine_new(struct x64_cpu *c)
     x87_reset(e);
     e->seen = ~0ull;
     e->cpu = c;
+    e->thread = pthread_mach_thread_np(pthread_self());
     c->engine = e;
     c->flags |= F_FIXED;
     if (!c->mxcsr) c->mxcsr = 0x1f80;
@@ -420,6 +477,12 @@ int x64_at_fault(struct x64_cpu *c, void *context)
     return 1;
 }
 
+void x64_resume_at(struct x64_cpu *c, uint64_t rsp)
+{
+    while (E(c)->level->rsp != rsp) E(c)->level = E(c)->level->outer;
+    x64_resume(c);
+}
+
 void x64_resume(struct x64_cpu *c)
 {
     E(c)->at = NULL;
@@ -449,8 +512,10 @@ static void forget_returns(struct x64_cpu *c, const struct xlevel *l)
     if (lowest) x64_jit_forget_returns((uint64_t *)lowest, (uint64_t *)(E(c)->returns + RETURNS));
 }
 
-static void run(struct x64_cpu *c, struct xlevel *l)
+static __attribute__((noinline)) void run(struct x64_cpu *c, struct xlevel *l)
 {
+    c->translated[JS_DIRECT] = 0;
+    atomic_signal_fence(memory_order_seq_cst);
     struct xengine *e = E(c);
     int returned = 0;
     for (;;) {
@@ -474,16 +539,20 @@ static void run(struct x64_cpu *c, struct xlevel *l)
         }
         if (returned) {
             returned = 0;
-            if (x64_jit_returns(c)) continue;
+            const uint32_t *to = x64_jit_returns(c);
+            if (to) {
+                x64_jit_run(c, to);
+                continue;
+            }
         }
         struct xblock *b = e->near[slot(rip, NEAR_BITS)];
         if (!b || b->start != rip) {
             b = find(e, rip);
             if (!b) {
-                if (e->lf_op != LF_RAW || rip == X64_RETURN) x64_flags(c);
+                if (rip == X64_RETURN) return;
+                if (e->lf_op != LF_RAW) x64_flags(c);
                 e->at = NULL;
                 if (!l->held) __atomic_store_n(&e->seen, ~0ull, __ATOMIC_RELEASE);
-                if (rip == X64_RETURN) return;
                 x64_call_host(c, rip);
                 e->level = l; /* a longjmp may have left other levels behind */
                 returned = x64_jit;
@@ -515,16 +584,42 @@ static void run(struct x64_cpu *c, struct xlevel *l)
     }
 }
 
+/* callbacks, most of the time */
+static int quick_run(struct x64_cpu *c, const struct xlevel *l)
+{
+    struct xengine *e = E(c);
+    c->translated[JS_DIRECT] = 0;
+    atomic_signal_fence(memory_order_seq_cst);
+    if (!l->direct || e->alone || c->wanted || e->near_gen != generation || e->seen != e->near_gen) return 0;
+    struct xblock *b = e->near[slot(c->rip, NEAR_BITS)];
+    struct jblock *t = b && b->start == c->rip ? __atomic_load_n(&b->translation, __ATOMIC_ACQUIRE) : NULL;
+    if (!t) return 0;
+    x64_jit_run(c, t->entry);
+    return c->rip == X64_RETURN && !c->wanted;
+}
+
 void x64_run(struct x64_cpu *c)
 {
     struct xengine *e = c->engine ? E(c) : engine_new(c);
     const struct xinsn *at = e->at;
-    struct xlevel l = {.outer = e->level, .rsp = c->r[X_RSP], .held = at || (e->level && e->level->held), .returns = c->translated[JS_SHADOW]};
+    struct xlevel l;
+    l.outer = e->level;
+    l.rsp = c->r[X_RSP];
+    l.held = at || (l.outer && l.outer->held);
+    l.returns = c->translated[JS_SHADOW];
+    l.direct = c->translated[JS_DIRECT];
+    l.seen = e->seen;
+    l.depth = c->depth;
     e->level = &l;
     if (x64_jit) x64_jit_enter_level(c);
-    x64_place_save(l.at);
-    run(c, &l);
+    if (x64_place_save(l.at) || !quick_run(c, &l)) run(c, &l);
     c->translated[JS_SHADOW] = l.returns;
+    if (l.direct) {
+        if (e->seen != l.seen) c->wanted = 1; /* the caller's code may be gone */
+        c->translated[JS_DIRECT] = 1;
+    } else if (!l.held) {
+        __atomic_store_n(&e->seen, ~0ull, __ATOMIC_RELEASE);
+    }
     e->level = l.outer;
     e->at = at;
 }
