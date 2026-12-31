@@ -57,7 +57,7 @@ const char *mgl_vertex_text(struct mgl_ctx *ctx, struct mgl_program *p)
     if (!c->text) {
         @autoreleasepool {
             NSString *s = clipping(p->sl.msl[MGL_VERTEX], clip_source(p), form == 1 ? 1 : MGL_LEGACY_CLIP_PLANES);
-            if (!s) mgl_log("program %u cannot be clipped", p->name);
+            if (!s) mgl_log("%s cannot be clipped", p->title);
             c->text = strdup(s ? s.UTF8String : p->sl.msl[MGL_VERTEX]);
         }
     }
@@ -73,7 +73,7 @@ static void begin_all(struct mgl_ctx *ctx, int form)
         struct mgl_program *p = all->keys[k] ? all->values[k] : NULL;
         if (!p || !p->functions[MGL_VERTEX] || mgl_clip_form(ctx, p) != form) continue;
         struct mgl_clipped *c = &p->clipped[form - 1];
-        if (!c->function && !c->build) c->build = mgl_build_begin(ctx->device, mgl_vertex_text(ctx, p), MGL_VERTEX, p->name);
+        if (!c->function && !c->build) c->build = mgl_build_begin(ctx->device, mgl_vertex_text(ctx, p), MGL_VERTEX, p->title);
     }
     pthread_mutex_unlock(&ctx->share->lock);
 }
@@ -88,7 +88,7 @@ id<MTLFunction> mgl_clipped_function(struct mgl_ctx *ctx, struct mgl_program *p)
         ctx->share->clip_begun[form - 1] = 1;
         begin_all(ctx, form);
     }
-    struct mgl_build *build = c->build ? c->build : mgl_build_begin(ctx->device, mgl_vertex_text(ctx, p), MGL_VERTEX, p->name);
+    struct mgl_build *build = c->build ? c->build : mgl_build_begin(ctx->device, mgl_vertex_text(ctx, p), MGL_VERTEX, p->title);
     c->build = NULL;
     id<MTLLibrary> library = mgl_build_finish(build, NULL);
     c->function = [library newFunctionWithName:@"main0"];

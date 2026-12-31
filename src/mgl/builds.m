@@ -13,8 +13,7 @@ enum { WAITING, RUNNING, DONE };
 struct mgl_build {
     id<MTLDevice> device;
     char *msl, *log;
-    int stage;
-    GLuint program;
+    char name[80];
     id<MTLLibrary> library;
     _Atomic int state, owners;
 };
@@ -22,14 +21,16 @@ struct mgl_build {
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t built = PTHREAD_COND_INITIALIZER;
 
-id<MTLLibrary> mgl_library(id<MTLDevice> device, const char *msl, char **log)
+id<MTLLibrary> mgl_library(id<MTLDevice> device, const char *msl, const char *name, char **log)
 {
     MTLCompileOptions *options = [MTLCompileOptions new];
     options.languageVersion = MTLLanguageVersion2_3;
     if (@available(macOS 11.0, *)) options.preserveInvariance = YES;
     NSError *error = nil;
     NSString *source = [[NSString alloc] initWithUTF8String:msl];
+    int work = mgl_work_begin("Metal's compiler for %s, %zu bytes", name, strlen(msl));
     id<MTLLibrary> library = [device newLibraryWithSource:source options:options error:&error];
+    mgl_work_end(work, MGL_WORK_METAL);
     [source release];
     [options release];
     if (library) return library;
@@ -43,16 +44,10 @@ static void build(struct mgl_build *b)
 {
     int waiting = WAITING;
     if (!atomic_compare_exchange_strong(&b->state, &waiting, RUNNING)) return;
-    char name[64];
-    const char *stage = b->stage == MGL_VERTEX ? "vertex" : "fragment";
-    if (b->program) snprintf(name, sizeof(name), "the %s shader of program %u", stage, b->program);
-    else snprintf(name, sizeof(name), "a %s shader of the fixed function", stage);
-    int work = mgl_work_begin("Metal's compiler for %s, %zu bytes", name, strlen(b->msl));
     @autoreleasepool {
-        b->library = mgl_library(b->device, b->msl, &b->log);
+        b->library = mgl_library(b->device, b->msl, b->name, &b->log);
     }
-    mgl_work_end(work);
-    if (!b->library) mgl_refused(b->log, b->msl, "Metal refuses %s", name);
+    if (!b->library) mgl_refused(b->log, b->msl, "Metal refuses %s", b->name);
     pthread_mutex_lock(&lock);
     atomic_store(&b->state, DONE);
     pthread_cond_broadcast(&built);
@@ -84,13 +79,12 @@ static NSOperationQueue *builders(void)
     return queue;
 }
 
-struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, GLuint program)
+struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, const char *program)
 {
     struct mgl_build *b = calloc(1, sizeof(*b));
     b->device = [device retain];
     b->msl = strdup(msl);
-    b->stage = stage;
-    b->program = program;
+    snprintf(b->name, sizeof(b->name), "the %s shader of %s", stage == MGL_VERTEX ? "vertex" : "fragment", program);
     atomic_init(&b->owners, 1);
     NSOperationQueue *queue = builders();
     if (!queue) {

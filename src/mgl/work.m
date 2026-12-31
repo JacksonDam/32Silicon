@@ -8,15 +8,15 @@
 
 /* What shaders cost and which ones are refused, for the log: a program that waits for one of them shows nothing else. */
 
-enum { MOST = 64, SLOW = 5, SHOWN = 20 };
+enum { MOST = 64, SHOWN = 20 };
 
 static struct work {
     char name[128];
     double since;
 } works[MOST];
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-static unsigned done, refused;
-static double slowest;
+static unsigned done[MGL_WORK_KINDS], refused;
+static double slowest, slow = -1;
 static char slowest_name[128];
 
 int mgl_work_begin(const char *format, ...)
@@ -36,20 +36,24 @@ int mgl_work_begin(const char *format, ...)
     return found;
 }
 
-void mgl_work_end(int k)
+void mgl_work_end(int k, int kind)
 {
     char name[128] = "";
     double took = 0;
     pthread_mutex_lock(&lock);
-    ++done;
+    if (kind >= 0) ++done[kind];
+    if (slow < 0) {
+        const char *text = getenv("S32_SLOW_SHADERS");
+        slow = text ? MAX(atof(text), 0) : 5;
+    }
     if (k >= 0) {
         took = CACurrentMediaTime() - works[k].since;
         works[k].since = 0;
         if (took > slowest) slowest = took, strcpy(slowest_name, works[k].name);
-        if (took >= SLOW) strcpy(name, works[k].name);
+        if (took >= slow) strcpy(name, works[k].name);
     }
     pthread_mutex_unlock(&lock);
-    if (name[0]) mgl_log("%s took %.0f s", name, took);
+    if (name[0]) mgl_log("%s took %.1f s", name, took);
 }
 
 /* the first complaint of a compiler, with the line it is about */
@@ -131,8 +135,10 @@ void mgl_work_describe(char *out, size_t size)
         ++running;
         if (now - works[k].since >= longest) longest = now - works[k].since, name = works[k].name;
     }
-    int n = snprintf(out, size, "%u shader compilations so far, %u refused", done, refused);
-    if (slowest >= 0.5 && n < (int)size) n += snprintf(out + n, size - (size_t)n, ", the slowest %.1f s (%s)", slowest, slowest_name);
+    int n = snprintf(out, size, "%u shaders and %u programs so far, %u refused (%u links, %u runs of Metal's compiler, %u pipelines)",
+                     done[MGL_WORK_SHADER], done[MGL_WORK_PROGRAM], refused, done[MGL_WORK_PROGRAM] + done[MGL_WORK_RELINK], done[MGL_WORK_METAL],
+                     done[MGL_WORK_PIPELINE]);
+    if (slowest >= 0.5 && n < (int)size) n += snprintf(out + n, size - (size_t)n, ", the slowest step %.1f s (%s)", slowest, slowest_name);
     if (name && n < (int)size) snprintf(out + n, size - (size_t)n, "; %d at work, the oldest for %.1f s (%s)", running, longest, name);
     pthread_mutex_unlock(&lock);
 }

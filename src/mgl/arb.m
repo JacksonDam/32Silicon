@@ -242,10 +242,13 @@ void mgl_glProgramStringARB(GLenum target, GLenum format, GLsizei length, const 
     char *error = NULL;
     struct mgl_arb_info info;
     mgl_dump_source(s == MGL_VERTEX ? "arbvp" : "arbfp", p->name, "arb", string, (size_t)length);
+    const char *kind = s == MGL_VERTEX ? "vertex" : "fragment";
+    int work = mgl_work_begin("the check of ARB %s program %u, %d bytes", kind, p->name, (int)length);
     char *glsl = mgl_arb_translate(s, string, (size_t)length, &info, &error);
+    mgl_work_end(work, MGL_WORK_SHADER);
     if (!glsl) {
         set_error(a, info.error_position >= 0 ? info.error_position : 0, error);
-        mgl_log("ARB %s program %u did not load: %s", s == MGL_VERTEX ? "vertex" : "fragment", p->name, error ? error : "");
+        mgl_refused(error, NULL, "ARB %s program %u did not load", kind, p->name);
         free(error);
         mgl_error(ctx, GL_INVALID_OPERATION);
         return;
@@ -453,11 +456,17 @@ static struct mgl_program *build(struct mgl_ctx *ctx, struct arb_combo *c)
     for (int s = 0; s < MGL_STAGES; ++s)
         if (c->stage[s]) glsl[s] = c->stage[s]->glsl;
     struct mgl_program *p = calloc(1, sizeof(*p));
-    if (!mgl_program_link_sources(ctx, p, glsl[MGL_VERTEX], glsl[MGL_FRAGMENT])) {
-        mgl_log("ARB program pair %u/%u did not link: %s", c->stage[0] ? c->stage[0]->name : 0,
-                c->stage[1] ? c->stage[1]->name : 0, p->log ? p->log : "");
-        for (int s = 0; s < MGL_STAGES; ++s)
-            if (glsl[s]) mgl_log("%s", glsl[s]);
+    if (c->stage[MGL_VERTEX] && c->stage[MGL_FRAGMENT])
+        snprintf(p->title, sizeof(p->title), "ARB programs %u and %u", c->stage[MGL_VERTEX]->name, c->stage[MGL_FRAGMENT]->name);
+    else
+        snprintf(p->title, sizeof(p->title), "ARB %s program %u", c->stage[MGL_VERTEX] ? "vertex" : "fragment",
+                 c->stage[c->stage[MGL_VERTEX] ? MGL_VERTEX : MGL_FRAGMENT]->name);
+    int work = mgl_work_begin("the translation of %s", p->title);
+    int linked = mgl_program_link_sources(ctx, p, glsl[MGL_VERTEX], glsl[MGL_FRAGMENT]);
+    mgl_work_end(work, MGL_WORK_PROGRAM);
+    if (!linked) {
+        mgl_refused(p->log, NULL, "%s did not link", p->title);
+        for (int s = 0; s < MGL_STAGES; ++s) mgl_dump_failed(glsl[s], "glsl", p->log);
         mgl_program_release(ctx, p);
         return NULL;
     }

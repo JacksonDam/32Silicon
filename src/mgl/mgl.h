@@ -227,7 +227,7 @@ struct mgl_shader {
     uint32_t name;
     GLenum type;
     char *source;
-    int compiled;
+    int compiled, counted;
     char *log;
     int deleted, attached;
 };
@@ -268,9 +268,10 @@ enum { MGL_CLIP_NONE = 1, MGL_CLIP_VERTEX, MGL_CLIP_POSITION, MGL_CLIP_EYE };
 
 struct mgl_program {
     uint32_t name;
+    char title[48]; /* for the log */
     struct mgl_shader *shaders[4];
     int nshaders;
-    int linked;
+    int linked, counted;
     int made[MGL_STAGES], shadows;
     unsigned varyings;
     char *log;
@@ -880,10 +881,10 @@ void mgl_transform_bind(struct mgl_ctx *ctx, GLuint index, struct mgl_buffer *b,
 int mgl_transform_get(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, GLint *out);
 int mgl_transform_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *indices, GLsizei instances);
 id<MTLFunction> mgl_compile_msl(struct mgl_ctx *ctx, const char *msl);
-struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, GLuint program);
+struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, const char *program);
 id<MTLLibrary> mgl_build_finish(struct mgl_build *b, char **log);
 void mgl_build_drop(struct mgl_build *b);
-id<MTLLibrary> mgl_library(id<MTLDevice> device, const char *msl, char **log);
+id<MTLLibrary> mgl_library(id<MTLDevice> device, const char *msl, const char *name, char **log);
 void mgl_program_finish(struct mgl_program *p);
 uint8_t *mgl_read_texels(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w, GLsizei h, size_t *row);
 int mgl_texel_bytes(MTLPixelFormat f);
@@ -964,8 +965,9 @@ struct mgl_program *mgl_arb_stage_program(struct mgl_ctx *ctx, int stage);
 
 void mgl_watch_memory(struct mgl_share *share, int leaves);
 void mgl_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
+enum { MGL_WORK_AGAIN = -1, MGL_WORK_SHADER, MGL_WORK_PROGRAM, MGL_WORK_RELINK, MGL_WORK_METAL, MGL_WORK_PIPELINE, MGL_WORK_KINDS };
 int mgl_work_begin(const char *format, ...) __attribute__((format(printf, 1, 2)));
-void mgl_work_end(int work);
+void mgl_work_end(int work, int kind);
 void mgl_work_describe(char *out, size_t size);
 void mgl_refused(const char *log, const char *text, const char *format, ...) __attribute__((format(printf, 3, 4)));
 void mgl_lost(const char *name); /* notes the first call that has no context */

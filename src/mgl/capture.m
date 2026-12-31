@@ -104,7 +104,7 @@ const struct mgl_capture *mgl_program_capture(struct mgl_ctx *ctx, struct mgl_pr
     @autoreleasepool {
         NSString *source = capturing(c, p->sl.msl[MGL_VERTEX]);
         if (source) c->function = mgl_compile_msl(ctx, source.UTF8String);
-        if (!c->function) mgl_log("program %u cannot return its vertices", p->name);
+        if (!c->function) mgl_log("%s cannot return its vertices", p->title);
     }
     return c->function ? c : NULL;
 }

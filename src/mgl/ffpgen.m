@@ -648,6 +648,7 @@ char *s32_gl_invariant_position(const char *text);
 static struct mgl_program *link_sources(struct mgl_ctx *ctx, const char *vs, const char *fs, const uint8_t *rect_units)
 {
     struct mgl_program *p = calloc(1, sizeof(*p));
+    strcpy(p->title, "the fixed function");
     char *invariant = vs ? s32_gl_invariant_position(vs) : NULL;
     const char *sources[MGL_STAGES] = {invariant ? invariant : vs, fs};
     int ok;
@@ -663,7 +664,7 @@ static struct mgl_program *link_sources(struct mgl_ctx *ctx, const char *vs, con
         }
         p->linked = 1;
         for (int s = 0; s < MGL_STAGES; ++s)
-            if (p->sl.msl[s]) p->builds[s] = mgl_build_begin(ctx->device, p->sl.msl[s], s, 0), p->building = 1;
+            if (p->sl.msl[s]) p->builds[s] = mgl_build_begin(ctx->device, p->sl.msl[s], s, p->title), p->building = 1;
         mgl_program_finish(p);
         ok = p->linked;
     }

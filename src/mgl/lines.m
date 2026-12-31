@@ -219,7 +219,7 @@ const struct mgl_lines *mgl_program_lines(struct mgl_ctx *ctx, struct mgl_progra
     @autoreleasepool {
         NSString *source = line_source(l, mgl_vertex_text(ctx, p));
         if (source) l->function = mgl_compile_msl(ctx, source.UTF8String);
-        if (!l->function) mgl_log("program %u cannot draw wide or dashed lines:\n%s", p->name, source ? source.UTF8String : p->sl.msl[MGL_VERTEX]);
+        if (!l->function) mgl_log("%s cannot draw wide or dashed lines:\n%s", p->title, source ? source.UTF8String : p->sl.msl[MGL_VERTEX]);
     }
     return l->function ? l : NULL;
 }

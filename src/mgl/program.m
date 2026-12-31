@@ -78,6 +78,7 @@ void mgl_shader_source(GLuint name, GLsizei count, const char *const *strings, c
     *at = 0;
     free(s->source);
     s->source = text;
+    s->counted = 0;
 }
 
 void mgl_glCompileShader(GLuint name)
@@ -99,7 +100,8 @@ void mgl_glCompileShader(GLuint name)
     const char *source = s->source ? s->source : "", *kind = s->type == GL_VERTEX_SHADER ? "vertex" : "fragment";
     int work = mgl_work_begin("the check of %s shader %u, %zu bytes", kind, name, strlen(source));
     s->compiled = mgl_sl_compile_check(s->type == GL_VERTEX_SHADER ? MGL_VERTEX : MGL_FRAGMENT, source, &s->log);
-    mgl_work_end(work);
+    mgl_work_end(work, s->counted ? MGL_WORK_AGAIN : MGL_WORK_SHADER);
+    s->counted = 1;
     if (s->compiled) return;
     mgl_refused(s->log, source, "%s shader %u of %zu bytes did not compile", kind, name, strlen(source));
     mgl_dump_failed(s->source, "glsl", s->log);
@@ -317,6 +319,7 @@ GLuint mgl_glCreateProgram(void)
     struct mgl_program *p = calloc(1, sizeof(*p));
     pthread_mutex_lock(&ctx->share->lock);
     p->name = new_object_name(ctx->share);
+    snprintf(p->title, sizeof(p->title), "program %u", p->name);
     mgl_names_put(&ctx->share->programs, p->name, p);
     pthread_mutex_unlock(&ctx->share->lock);
     return p->name;
@@ -541,9 +544,10 @@ static id<MTLFunction> broadcast_function(struct mgl_ctx *ctx, struct mgl_progra
     }
     if (msl) {
         @autoreleasepool {
-            char *log = NULL;
-            id<MTLLibrary> library = mgl_library(ctx->device, msl, &log);
-            if (log) mgl_log("program %u broadcasting its colour: %s", p->name, log);
+            char *log = NULL, name[96];
+            snprintf(name, sizeof(name), "another form of the fragment shader of %s", p->title);
+            id<MTLLibrary> library = mgl_library(ctx->device, msl, name, &log);
+            if (log) mgl_refused(log, msl, "Metal refuses %s", name);
             free(log);
             if (library) f = p->sl.alpha_test ? specialized(library, alpha_test, NULL) : [library newFunctionWithName:@"main0"];
             [library release];
@@ -573,9 +577,10 @@ id<MTLFunction> mgl_program_fragment(struct mgl_ctx *ctx, struct mgl_program *p,
         id<MTLFunction> *f = &p->no_depth_functions[alpha_test];
         if (!*f) {
             @autoreleasepool {
-                char *log = NULL;
-                if (!p->no_depth_library) p->no_depth_library = mgl_library(ctx->device, p->sl.msl_no_depth, &log);
-                if (log) mgl_log("program %u without depth output: %s", p->name, log);
+                char *log = NULL, name[96];
+                snprintf(name, sizeof(name), "the fragment shader without depth of %s", p->title);
+                if (!p->no_depth_library) p->no_depth_library = mgl_library(ctx->device, p->sl.msl_no_depth, name, &log);
+                if (log) mgl_refused(log, p->sl.msl_no_depth, "Metal refuses %s", name);
                 free(log);
                 if (p->no_depth_library)
                     *f = p->sl.alpha_test ? specialized(p->no_depth_library, alpha_test, NULL)
@@ -595,7 +600,7 @@ id<MTLFunction> mgl_program_fragment(struct mgl_ctx *ctx, struct mgl_program *p,
 
 id<MTLFunction> mgl_compile_msl(struct mgl_ctx *ctx, const char *msl)
 {
-    id<MTLLibrary> library = mgl_library(ctx->device, msl, NULL);
+    id<MTLLibrary> library = mgl_library(ctx->device, msl, "a helper shader", NULL);
     id<MTLFunction> f = [library newFunctionWithName:@"main0"];
     [library release];
     return f;
@@ -613,7 +618,7 @@ void mgl_program_finish(struct mgl_program *p)
         p->builds[s] = NULL;
         if (s == MGL_FRAGMENT && p->sl.alpha_test && library) {
             p->functions[s] = specialized(library, 0, &log);
-            if (!p->functions[s]) mgl_refused(log, NULL, "Metal refuses to specialize the fragment shader of program %u", p->name);
+            if (!p->functions[s]) mgl_refused(log, NULL, "Metal refuses to specialize the fragment shader of %s", p->title);
             p->fragment_library = [library retain];
         } else {
             p->functions[s] = [library newFunctionWithName:@"main0"];
@@ -662,7 +667,7 @@ int mgl_program_link_sources(struct mgl_ctx *ctx, struct mgl_program *p, const c
             goto done;
         }
         for (int s = 0; s < MGL_STAGES; ++s)
-            if (p->sl.msl[s]) p->builds[s] = mgl_build_begin(ctx->device, p->sl.msl[s], s, p->name), p->building = 1;
+            if (p->sl.msl[s]) p->builds[s] = mgl_build_begin(ctx->device, p->sl.msl[s], s, p->title), p->building = 1;
     }
     for (int s = 0; s < MGL_STAGES; ++s) {
         if (p->sl.default_size[s] > 0) {
@@ -738,7 +743,8 @@ void mgl_glLinkProgram(GLuint program)
     size_t bytes = (sources[MGL_VERTEX] ? strlen(sources[MGL_VERTEX]) : 0) + (sources[MGL_FRAGMENT] ? strlen(sources[MGL_FRAGMENT]) : 0);
     int work = mgl_work_begin("the translation of program %u, %zu bytes", program, bytes);
     int linked = mgl_program_link_sources(ctx, p, sources[MGL_VERTEX], sources[MGL_FRAGMENT]);
-    mgl_work_end(work);
+    mgl_work_end(work, p->counted ? MGL_WORK_RELINK : MGL_WORK_PROGRAM);
+    p->counted = 1;
     if (!linked) mgl_refused(p->log, NULL, "program %u of %zu bytes did not link", program, bytes);
 }
 

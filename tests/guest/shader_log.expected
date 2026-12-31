@@ -1,7 +1,20 @@
 child: 0
-warning: mgl: fragment shader 4 of 97 bytes did not compile: 'Temporary7' : undeclared identifier; line 4 is: gl_FragData[0] = Temporary7 * PConstFloat[1];
-warning: mgl: vertex shader 5 of 63 bytes did not compile: 'wrong' : no matching overloaded function found; line 4 is: gl_Position = wrong(gl_Vertex);
-warning: mgl: fragment shader 6 of 815 bytes did not compile: 'absent' : undeclared identifier; line 5 is: ... PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + absent;
-warning: mgl: program 7 of 250 bytes did not link: Linking fragment stage: No function definition (body) found:  half_of(vf4;
-no new picture: 1, after 1, shaders: 1, refused: 4
+warning: mgl: fragment shader 7 of 97 bytes did not compile: 'Temporary7' : undeclared identifier; line 4 is: gl_FragData[0] = Temporary7 * PConstFloat[1];
+warning: mgl: vertex shader 8 of 63 bytes did not compile: 'wrong' : no matching overloaded function found; line 4 is: gl_Position = wrong(gl_Vertex);
+warning: mgl: fragment shader 9 of 815 bytes did not compile: 'absent' : undeclared identifier; line 5 is: ... PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + absent;
+warning: mgl: program 10 of 250 bytes did not link: Linking fragment stage: No function definition (body) found:  half_of(vf4;
+no new picture: 1, after 1, shaders: 9, programs: 3, refused: 4, links: 4, runs: 1, pipelines: 0
 threads: 2
+child: 0
+warning: mgl: ARB fragment program 9 did not load: Error on line 2: undefined source identifier (hint: 'absent')
+shaders: 3, programs: 2, refused: 1, links: 2
+the check of ARB vertex program 7: 1
+the check of ARB fragment program 8: 1
+the translation of ARB programs 7 and 8: 1
+the translation of ARB vertex program 7: 1
+the vertex shader of ARB programs 7 and 8: 1
+the fragment shader of ARB programs 7 and 8: 1
+Metal's pipeline for ARB programs 7 and 8: 1
+the vertex shader of ARB vertex program 7: 1
+Metal's pipeline for ARB vertex program 7: 1
+program 0: 0
