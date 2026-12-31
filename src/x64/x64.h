@@ -38,11 +38,13 @@ struct x64_cpu *x64_this_thread(void); /* call.c: with a stack of the program's 
 
 /* cpu.c */
 void x64_run(struct x64_cpu *c); /* from c->rip until the program returns to X64_RETURN; a longjmp may leave it for good */
+void x64_engine_keep(struct x64_cpu *c, void *kept[2], int back); /* back: a longjmp has left what ran since, x64_run comes again */
 void x64_engine_end(struct x64_cpu *c); /* the thread is over */
 enum { X64_NO_CODE, X64_CODE, X64_CODE_WRITABLE /* by the program itself */ };
 void x64_code(uint64_t start, uint64_t size, int kind); /* where the program's code is */
 int x64_is_code(uint64_t address);
 void x64_code_changed(uint64_t start, uint64_t size);
+void x64_kernel_writes(uint64_t start, uint64_t size); /* before a system call writes there, which may be a page of code */
 long double x64_st0(struct x64_cpu *c); /* pops */
 void x64_push_st0(struct x64_cpu *c, double value);
 int x64_engine_fault(struct x64_cpu *c, void *context); /* 1: a fault that the engine made for itself: go back and try again */
@@ -57,6 +59,8 @@ void x64_call_host(struct x64_cpu *c, uint64_t function);
 struct x64_signature;
 void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
 void x64_wanted(struct x64_cpu *c); /* between two instructions, everything written back to c; may change rip and registers */
+
+void x64_system_call(struct x64_cpu *c); /* replaced.c: the instruction syscall */
 
 /* signals.c: a signal for the instruction at c->rip. Comes back when a handler of the program has returned, with what it left
    in c; without a handler the program ends. */

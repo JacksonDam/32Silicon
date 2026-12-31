@@ -72,7 +72,7 @@ struct xlevel {
     uint64_t at[21];
 };
 
-enum { X_EXC_DE, X_EXC_DB, X_EXC_BP, X_EXC_UD, X_EXC_GP, X_EXC_MF, X_EXC_XM, X_EXC_SYSCALL };
+enum { X_EXC_DE, X_EXC_DB, X_EXC_BP, X_EXC_UD, X_EXC_GP, X_EXC_MF, X_EXC_XM };
 
 /* decoded instructions up to a jump */
 struct xblock {

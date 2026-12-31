@@ -73,6 +73,7 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
     fprintf(stderr, "the program left its code: %#llx\n", function);
     abort();
 }
+void x64_system_call(struct x64_cpu *c) {}
 void x64_wanted(struct x64_cpu *c) { c->wanted = 0; }
 void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
 {
