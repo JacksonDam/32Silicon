@@ -87,9 +87,10 @@ h1, h2, h3, h4 { font-weight: 700; line-height: 1.04; letter-spacing: -.022em; t
 .film { padding-bottom: 0; }
 .film > div { position: relative; max-width: min(80rem, 140svh); margin: 0 auto; }
 .film video { width: 100%; border-radius: clamp(.8rem, 2vw, 1.6rem); background: #fff; }
-.film .button { position: absolute; left: 50%; top: 32%; translate: -50% -50%; gap: .7rem; white-space: nowrap; background: #fff; color: #12153c; }
-.film .button:hover { background: #12153c; color: #fff; }
-.film .button svg { width: .95rem; fill: currentColor; } .film .button small { font-size: .9em; font-weight: 500; opacity: .7; }
+.film .play { position: absolute; inset: 0; margin: auto; width: clamp(3rem, 8vw, 6rem); aspect-ratio: 1; padding: 0; border: 0; border-radius: 50%; background: #12153c; color: #fff; cursor: pointer; transition: scale .2s; }
+.film .play:focus-visible { border-radius: 50%; }
+.film > div:hover .play { scale: 1.08; }
+.film .play svg { display: block; width: 58%; margin: auto; fill: currentColor; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; }
 
 /* speed */
 .measure { display: inline-flex; margin-top: 2.2rem; padding: .3rem; border-radius: 1rem; background: color-mix(in srgb, var(--ink) 7%, transparent); position: relative; max-width: 100%; }
