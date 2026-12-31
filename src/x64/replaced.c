@@ -396,6 +396,12 @@ static void note_code(uint64_t start, uint64_t size, int protection)
     x64_code(start, size, !(protection & PROT_EXEC) ? X64_NO_CODE : protection & PROT_WRITE ? X64_CODE_WRITABLE : X64_CODE);
 }
 
+static void note_new(uint64_t start, uint64_t size, int protection, int flags)
+{
+    x64_aliased(start, size, flags & MAP_SHARED);
+    note_code(start, size, protection);
+}
+
 static int do_mmap(struct x64_cpu *c)
 {
     uint64_t address = argument(c, 0), size = argument(c, 1), offset = argument(c, 5);
@@ -408,12 +414,12 @@ static int do_mmap(struct x64_cpu *c)
     if (!(flags & MAP_FIXED)) {
         uint8_t *at = mmap((void *)(address & ~(uint64_t)(PAGE - 1)), size + skip, native, flags, fd, (off_t)(offset - skip));
         if (at == MAP_FAILED) return give(c, (uint64_t)at);
-        note_code((uint64_t)at + skip, size, protection);
+        note_new((uint64_t)at + skip, size, protection, flags);
         return give(c, (uint64_t)at + skip);
     }
     if (!(address & (PAGE - 1)) && !skip && !((size + INTEL_PAGE - 1) & ~(uint64_t)(INTEL_PAGE - 1) & (PAGE - 1))) {
         void *at = mmap((void *)address, size, native, flags, fd, (off_t)offset);
-        if (at != MAP_FAILED) note_code(address, size, protection);
+        if (at != MAP_FAILED) note_new(address, size, protection, flags);
         return give(c, (uint64_t)at);
     }
     /* part of a page: what is around it stays, so the contents are copied */
@@ -546,6 +552,9 @@ static int do_vm_remap(struct x64_cpu *c)
     kern_return_t result = mach_vm_remap((mach_port_t)argument(c, 0), at, size, argument(c, 3), (int)argument(c, 4), (mach_port_t)argument(c, 5), from, (boolean_t)more[1],
                                          (vm_prot_t *)more[2], (vm_prot_t *)more[3], (vm_inherit_t)more[4]);
     if (!result && argument(c, 0) == mach_task_self()) {
+        int alias = code && !more[1] && x64_may_change(from);
+        if (alias) x64_aliased(from, size, 1);
+        x64_aliased(*at, size, alias);
         x64_code(*at, size, code ? X64_CODE : X64_NO_CODE);
         if (code) *(vm_prot_t *)more[2] |= VM_PROT_EXECUTE;
         if (code) *(vm_prot_t *)more[3] |= VM_PROT_EXECUTE;

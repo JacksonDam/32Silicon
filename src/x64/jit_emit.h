@@ -166,6 +166,9 @@ A a_vzero(unsigned d) { return 0x6f00e400u | d; }
 /* lanes: size in bytes */
 A a_ins(unsigned sz, unsigned d, unsigned to, unsigned n, unsigned from) { return 0x6e000400u | ((to * 2 + 1) << a_log2(sz)) << 16 | (from << a_log2(sz)) << 11 | n << 5 | d; }
 A a_insr(unsigned sz, unsigned d, unsigned to, unsigned n) { return 0x4e001c00u | ((to * 2 + 1) << a_log2(sz)) << 16 | n << 5 | d; }
+A a_veor(unsigned d, unsigned n, unsigned m) { return 0x6e201c00u | m << 16 | n << 5 | d; }
+A a_vorr(unsigned d, unsigned n, unsigned m) { return 0x4ea01c00u | m << 16 | n << 5 | d; }
+A a_umaxv(unsigned d, unsigned n) { return 0x6eb0a800u | n << 5 | d; } /* of the four words */
 A a_umov(unsigned sz, unsigned d, unsigned n, unsigned from) { return (sz == 8 ? 0x4e003c00u : 0x0e003c00u) | ((from * 2 + 1) << a_log2(sz)) << 16 | n << 5 | d; }
 A a_dupe(unsigned sz, unsigned d, unsigned n, unsigned from) { return 0x4e000400u | ((from * 2 + 1) << a_log2(sz)) << 16 | n << 5 | d; }
 A a_dupg(unsigned sz, unsigned d, unsigned n) { return 0x4e000c00u | (1u << a_log2(sz)) << 16 | n << 5 | d; }

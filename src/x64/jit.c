@@ -7,6 +7,7 @@
 #include <mach/mach.h>
 #include <mach/mach_vm.h>
 #include <pthread.h>
+#include <pthread/introspection.h>
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -52,7 +53,7 @@ static struct half {
     struct xinsn *kept;
     unsigned kept_count;
 } half[2], *now;
-static struct jblock *known[1 << 14], *near_page[1 << 12]; /* the second one without the dead ones */
+static struct jblock *known[1 << 16], *near_page[1 << 12], *gone_from[1 << 14]; /* the last one has the dead ones */
 static uint32_t *stub_enter, *stub_leave, *stub_out, *stub_link, *stub_miss, *stub_exec, *stub_exec_out, *stub_ret_miss, *stub_host, *stub_caught, *stub_direct[X64_THREAD_VARIABLE + 1], *direct_end;
 static struct jit work;
 static FILE *dump;
@@ -819,6 +820,14 @@ static unsigned read_block(struct jit *j, uint64_t rip, unsigned most)
         if (at - rip > MOST_BYTES || at > j->limit) break;
         if (ends(&j->in[n++])) break;
     }
+    if (j->compare) { /* what changes the code behind it ends the block, and so does a loop, which may do so */
+        for (unsigned k = 0; k + 1 < n; ++k) {
+            const struct xinsn *i = &j->in[k];
+            int jump = (i->op >= 0x70 && i->op < 0x80) || (i->op >= 0x180 && i->op < 0x190) || (i->op >= 0xe0 && i->op < 0xe4);
+            if (jump && (int64_t)i->imm < 0) n = k + 1;
+            else if (i->has_modrm && i->mod != 3 && i->base == 0xff && i->index == 0xff && !i->seg && (uint64_t)i->disp + 64 > rip && (uint64_t)i->disp < at) n = k + 1;
+        }
+    }
     return n;
 }
 
@@ -841,6 +850,44 @@ static void one(struct jit *j, const struct xinsn *i)
         struct jea *e = &j->ea[k];
         if ((e->base != 0xff && j->written >> e->base & 1) || (e->index != 0xff && j->written >> e->index & 1)) e->valid = 0;
     }
+}
+
+/* the smaller parts overlap */
+static void same_code(struct jit *j)
+{
+    unsigned size = (unsigned)(j->in[j->count - 1].next - j->start), changed = j_label(j), step = 16;
+    struct xinsn i = {.rip = j->start, .next = j->start, .op = OP_CHANGED, .len = 1, .imm = size, .base = 0xff, .index = 0xff};
+    while (step > size) step /= 2;
+    j_const(j, T0, j->start);
+    for (unsigned at = 0, last = size - step;; at = at + step < last ? at + step : last) {
+        uint64_t v[2] = {0, 0};
+        memcpy(v, j->text + at, step);
+        if (step == 16) {
+            unsigned base = T0, first = at ? V2 : V0;
+            if (at > 255 && at & 15) j_add(j, base = T1, T0, at);
+            o(j, at & 15 ? a_vldur(16, first, base, base == T1 ? 0 : (int)at) : a_vldr(16, first, T0, at));
+            j_vconst(j, V1, v[0], v[1]);
+            o(j, a_veor(first, first, V1));
+            if (at) o(j, a_vorr(V0, V0, V2));
+        } else {
+            o(j, a_ldur(step, at ? T2 : T1, T0, (int)at));
+            j_const(j, T3, v[0]);
+            o(j, a_logic(1, L_EOR, 0, at ? T2 : T1, at ? T2 : T1, T3, LSL, 0));
+            if (at) o(j, a_logic(1, L_ORR, 0, T1, T1, T2, LSL, 0));
+        }
+        if (at == last) break;
+    }
+    if (step == 16) {
+        o(j, a_umaxv(V0, V0));
+        o(j, a_fmov_from(0, T1, V0));
+    }
+    j_branch(j, a_cbz(1, 1, T1, 0), changed);
+    j->k = 0;
+    j_cold(j);
+    j_place(j, changed);
+    j_const(j, T5, (uint64_t)keep(&i));
+    call_stub(j, stub_exec_out, 0);
+    j_hot(j);
 }
 
 static int emit(struct jit *j)
@@ -869,6 +916,7 @@ static int emit(struct jit *j)
     checked = (int)j->code[0].n;
     j->start_label = (uint16_t)j_label(j);
     j_place(j, j->start_label);
+    if (j->compare) same_code(j);
     int polled = 0;
     for (j->k = 0; j->k < j->count && !j->ended && !j->bad; ++j->k) {
         const struct xinsn *i = &j->in[j->k];
@@ -928,6 +976,7 @@ int x64_jit_other_half(int free_now)
     now = h;
     ++turns;
     memset(known, 0, sizeof(known));
+    memset(gone_from, 0, sizeof(gone_from));
     memset(near_page, 0, sizeof(near_page));
     x64_jit_forget_targets();
     return 1;
@@ -1015,12 +1064,13 @@ static void show(const struct jit *j, const struct jblock *b)
     fflush(dump);
 }
 
-static struct jblock **known_at(uint64_t rip) { return &known[(rip * 0x9e3779b97f4a7c15ull) >> 50]; }
+static struct jblock **known_at(uint64_t rip) { return &known[(rip * 0x9e3779b97f4a7c15ull) >> 48]; }
+static struct jblock **gone_at(uint64_t rip) { return &gone_from[(rip * 0x9e3779b97f4a7c15ull) >> 50]; }
 
 struct jblock *x64_jit_find(uint64_t rip)
 {
     struct jblock *b = *known_at(rip);
-    while (b && (b->start != rip || b->dead)) b = b->next;
+    while (b && b->start != rip) b = b->next;
     return b;
 }
 
@@ -1039,13 +1089,15 @@ static void *bigger(void *old, unsigned count, unsigned *room, size_t size)
     return new; /* the old one stays for readers without the lock */
 }
 
-struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit)
+struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit, int compare)
 {
     struct jit *j = &work;
     struct half *h = now;
     j->c = c;
     j->start = rip;
     j->limit = limit;
+    j->compare = compare;
+    if (compare) memcpy(j->text, (const void *)rip, limit - rip < sizeof(j->text) ? limit - rip : sizeof(j->text));
     page_asked = 0;
     for (unsigned most = JIT_INSNS; most; most /= 2) {
         unsigned kept = h->kept_count;
@@ -1056,7 +1108,8 @@ struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit)
         struct jblock *b = malloc(sizeof(*b) + 3 * (JIT_INSNS + 1) * sizeof(struct jspot));
         *b = (struct jblock){.start = rip, .end = j->in[j->count - 1].next, .hot = (uint32_t *)j->code[0].base, .cold = (uint32_t *)j->code[1].base};
         int checked = emit(j);
-        if (checked >= 0) hand_over(j, b);
+        if (compare && memcmp(j->text, (const void *)rip, b->end - rip)) j->bad = 1;
+        if (checked >= 0 && !j->bad) hand_over(j, b);
         if (checked < 0 || j->bad) {
             h->kept_count = kept;
             free(b);
@@ -1076,7 +1129,7 @@ struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit)
         __atomic_store_n(&h->count, h->count + 1, __ATOMIC_RELEASE);
         /* jumps to a block that has changed go straight to the new one */
         allow_writing(1);
-        for (struct jblock *old = *known_at(rip); old; old = old->next) {
+        for (struct jblock *old = *gone_at(rip); old; old = old->next) {
             if (old->start != rip) continue;
             change(old->entry, a_b(b->entry - old->entry));
             if (old->checked != old->entry) change(old->checked, a_b(b->checked - old->checked));
@@ -1206,7 +1259,13 @@ void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b))
             }
             *p = b->next_near;
             if (!any++) allow_writing(1);
-            b->dead = 1;
+            for (struct jblock **k = known_at(b->start); *k; k = &(*k)->next) {
+                if (*k != b) continue;
+                *k = b->next;
+                break;
+            }
+            b->next = *gone_at(b->start);
+            *gone_at(b->start) = b;
             change(b->entry, a_b(b->stale - b->entry));
             if (b->checked != b->entry) change(b->checked, a_b(b->stale - b->checked));
             set_target(b->start, NULL);
@@ -1844,6 +1903,28 @@ int x64_jit_state(struct x64_cpu *c, void *context)
     return 1;
 }
 
+/* Also a thread that never runs the program's code may write to the program's memory. */
+static pthread_introspection_hook_t earlier_hook;
+static pid_t process;
+
+static void on_thread(unsigned event, pthread_t thread, void *at, size_t size)
+{
+    int child = event == PTHREAD_INTROSPECTION_THREAD_START && getpid() != process; /* after fork, its only thread */
+    if (child) process = getpid();
+    else if (event == PTHREAD_INTROSPECTION_THREAD_CREATE || event == PTHREAD_INTROSPECTION_THREAD_START) x64_shared();
+    if (earlier_hook) earlier_hook(event, thread, at, size);
+}
+
+static int has_threads(void)
+{
+    thread_act_array_t list;
+    mach_msg_type_number_t count = 0;
+    if (task_threads(mach_task_self(), &list, &count)) return 1;
+    for (unsigned k = 0; k < count; ++k) mach_port_deallocate(mach_task_self(), list[k]);
+    vm_deallocate(mach_task_self(), (vm_address_t)list, count * sizeof(*list));
+    return count > 1;
+}
+
 static int has(const char *name)
 {
     int v = 0;
@@ -1899,7 +1980,9 @@ void x64_jit_init(void)
     now = half;
     if (x64_ordered && !(getenv("X64_ORDER") && !strcmp(getenv("X64_ORDER"), "1"))) {
         soft_map = mmap(NULL, CODE / 32, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
-        x64_solo = soft_map != MAP_FAILED;
+        x64_solo = soft_map != MAP_FAILED && !has_threads();
+        process = getpid();
+        if (x64_solo) earlier_hook = pthread_introspection_hook_install(on_thread);
     }
     threads_direct = threads_as_known();
     j->code[0].base = (uint64_t)code;

@@ -22,14 +22,17 @@ static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER; /* for changes of code,
 static struct xblock *_Atomic table[1 << TABLE_BITS], *near_page[1 << 12];
 static _Atomic uint64_t generation = 1;
 static struct xengine *engines;
-static struct xblock *dropped;
+static struct xblock *dropped, **dropped_end = &dropped; /* the oldest first */
 static unsigned drops, drops_allowed = 4096;
 int x64_jit;
 static unsigned threshold = 12; /* runs of a block until it is translated */
 
-/* Pages with translated code that the program may write to are closed: the first write opens them again and what was
-   translated is forgotten. A page that is written too often stays with the interpreter. */
+/* Pages with translated code that the program may write to are closed: the first write opens them again, and what was
+   translated is forgotten. From then on the page stays open, and what is translated from it compares the program's code
+   each time it runs. */
 static struct page { uint64_t at; uint32_t opened; uint32_t closed; } pages[PAGES];
+static uint32_t openings = 1; /* X64_CLOSE */
+enum { ALIASED = 4 }; /* in parts, next to the kind */
 
 static inline unsigned slot(uint64_t rip, unsigned bits)
 {
@@ -39,15 +42,22 @@ static inline unsigned slot(uint64_t rip, unsigned bits)
 static sigset_t take(void);
 static void give(sigset_t before);
 
-static int kind_of(uint64_t address)
+static int all_of(uint64_t address)
 {
     uint64_t page = address >> 12;
     const uint8_t *part = page >> PART_BITS < PARTS ? atomic_load_explicit(&parts[page >> PART_BITS], memory_order_acquire) : NULL;
     return part ? part[page & ((1 << PART_BITS) - 1)] : X64_NO_CODE;
 }
 
+static int kind_of(uint64_t address) { return all_of(address) & 3; }
+
 int x64_is_code(uint64_t address) { return kind_of(address) != X64_NO_CODE; }
-int x64_may_change(uint64_t address) { return kind_of(address) == X64_CODE_WRITABLE; }
+
+int x64_may_change(uint64_t address)
+{
+    int all = all_of(address);
+    return all == X64_CODE_WRITABLE || all > ALIASED;
+}
 
 static struct xblock *in_table(uint64_t rip)
 {
@@ -92,8 +102,9 @@ static void drop(uint64_t start, uint64_t end)
             }
             b->dead = 1;
             b->dropped = now;
-            b->next_dropped = dropped;
-            dropped = b;
+            b->next_dropped = NULL;
+            *dropped_end = b;
+            dropped_end = &b->next_dropped;
             ++drops;
             any = 1;
         }
@@ -148,12 +159,8 @@ static void sweep(void)
     if (!dropped) return;
     int many = drops > drops_allowed;
     uint64_t in_use = oldest(many);
-    for (struct xblock **p = &dropped, *b; (b = *p);) {
-        if (b->dropped > in_use) {
-            p = &b->next_dropped;
-            continue;
-        }
-        *p = b->next_dropped;
+    for (struct xblock *b; (b = dropped) && b->dropped <= in_use;) {
+        if (!(dropped = b->next_dropped)) dropped_end = &dropped;
         --drops;
         free(b->copy);
         free(b);
@@ -192,6 +199,29 @@ static uint64_t next_code(uint64_t at, uint64_t end)
     return at < end ? at : end;
 }
 
+static uint8_t *part_for(uint64_t at)
+{
+    uint8_t *part = parts[at >> 30];
+    if (!part) {
+        if (!(part = calloc(1 << PART_BITS, 1))) abort();
+        atomic_store_explicit(&parts[at >> 30], part, memory_order_release);
+    }
+    return &part[at >> 12 & ((1 << PART_BITS) - 1)];
+}
+
+void x64_aliased(uint64_t start, uint64_t size, int yes)
+{
+    uint64_t end = (start + size + 4095) & ~4095ull;
+    if (end >> 30 >= PARTS) return;
+    sigset_t mask = take();
+    for (uint64_t at = start & ~4095ull; at < end; at += 4096) {
+        if (yes) *part_for(at) |= ALIASED;
+        else if (parts[at >> 30]) *part_for(at) &= ~ALIASED;
+    }
+    if (yes) drop(start & ~4095ull, end);
+    give(mask);
+}
+
 void x64_code(uint64_t start, uint64_t size, int kind)
 {
     uint64_t end = (start + size + 4095) & ~4095ull;
@@ -199,12 +229,8 @@ void x64_code(uint64_t start, uint64_t size, int kind)
     if (!size || end >> 30 >= PARTS || (kind == X64_NO_CODE && next_code(start, end) == end)) return;
     sigset_t mask = take();
     for (uint64_t at = start; at < end; at += 4096) {
-        uint8_t *part = parts[at >> 30];
-        if (!part) {
-            if (!(part = calloc(1 << PART_BITS, 1))) abort();
-            atomic_store_explicit(&parts[at >> 30], part, memory_order_release);
-        }
-        part[at >> 12 & ((1 << PART_BITS) - 1)] = (uint8_t)kind;
+        uint8_t *place = part_for(at);
+        *place = (uint8_t)(kind | (*place & ALIASED));
     }
     drop(start, end);
     for (unsigned k = 0; k < PAGES; ++k) if (pages[k].at + PAGE > start && pages[k].at < end) pages[k].closed = pages[k].opened = 0;
@@ -224,11 +250,12 @@ static _Atomic int any_closed;
 /* 0: nothing there is to be translated */
 static int close_pages(uint64_t start, uint64_t end)
 {
+    if (all_of(start) > ALIASED || all_of(end - 1) > ALIASED) return 0;
     for (uint64_t at = start & ~(uint64_t)(PAGE - 1); at < end; at += PAGE) {
         struct page *p = page_of(at);
         if (!p) return 0;
         if (p->at && p->closed) continue;
-        if (p->opened > 200) return 0;
+        if (p->opened >= openings) return 0;
         p->at = at;
         p->closed = 1;
         any_closed = 1;
@@ -350,7 +377,7 @@ static void translate(struct x64_cpu *c, struct xblock *b)
             /* pages are closed before the code is read */
             uint64_t end = (b->start + b->size + PAGE - 1) & ~(uint64_t)(PAGE - 1);
             if (!b->copy && !x64_may_change(end)) end += PAGE;
-            struct jblock *t = !b->copy || close_pages(b->start, end) ? x64_translate(c, b->start, end) : NULL;
+            struct jblock *t = x64_translate(c, b->start, end, b->copy && !close_pages(b->start, end));
             __atomic_store_n(&b->translation, t, __ATOMIC_RELEASE);
         }
     }
@@ -437,7 +464,8 @@ static void engine_free(void *at)
 
 static void start(void)
 {
-    const char *runs = getenv("X64_JIT_AFTER");
+    const char *runs = getenv("X64_JIT_AFTER"), *close = getenv("X64_CLOSE");
+    if (close) openings = (uint32_t)atoi(close);
     if (runs && *runs) threshold = (unsigned)atoi(runs);
     x64_jit_init();
 }

@@ -625,6 +625,7 @@ void x64_exec(struct x64_cpu *c, const struct xinsn *i)
     if (__builtin_expect(i->pfx & PFX_LOCK, 0) && !may_lock(i)) x64_raise(c, X_EXC_UD);
     if (op >= 0x100) {
         if (op == OP_THREAD_VARIABLE) x64_thread_variable(c);
+        else if (op == OP_CHANGED) x64_code_changed(i->rip, (uint64_t)i->imm);
         else two_byte(c, i);
         return;
     }

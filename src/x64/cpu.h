@@ -45,7 +45,8 @@ typedef union __attribute__((may_alias)) {
     double fd[2];
 } xvec;
 
-enum { OP_THREAD_VARIABLE = 0x3ff }; /* made by the translator: the call for a variable of the thread */
+/* made by the translator: the call for a variable of the thread, and code that is not what was translated (imm bytes) */
+enum { OP_THREAD_VARIABLE = 0x3ff, OP_CHANGED = 0x3fe };
 
 /* an x87 register as it lies in memory */
 struct f80 {

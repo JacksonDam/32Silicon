@@ -44,10 +44,13 @@ static void ahead(void)
     static const uint8_t code[] = {0xc7, 0x05, 1, 0, 0, 0, 1, 2, 3, 4,  /* movl $0x04030201, 1(%rip) */
                                    0xb8, 9, 9, 9, 9,                    /* mov $0x09090909, %eax */
                                    0xc3};
-    for (int k = 0; k < 3; ++k) {
+    uint64_t sum = 0;
+    for (int k = 0; k < 60; ++k) {
         memcpy(page + 100, code, sizeof(code));
-        printf("ahead %llx\n", ((function *)(page + 100))(0, 0));
+        page[106 + k % 4] = (uint8_t)k;
+        sum = sum * 3 + ((function *)(page + 100))(0, 0);
     }
+    printf("ahead %llx\n", sum);
 }
 
 /* A loop counts in its immediate. */
@@ -122,6 +125,26 @@ static void protected(void)
     printf("%llu\n", ((function *)again)(0, 0));
 }
 
+/* Code longer than a few words, of which one byte changes. */
+static void every_byte(void)
+{
+    uint8_t *at = page + 0x5000, *p;
+    for (unsigned length = 1; length < 70; ++length) {
+        uint64_t sum = 0, right = 0;
+        p = put(at, "\x31\xc0", 2);
+        for (unsigned k = 0; k < length; ++k) p = put(p, "\x83\xc0\x01", 3); /* add $1, %eax */
+        *p = 0xc3;
+        for (unsigned k = 0; k < 20; ++k) sum += ((function *)at)(0, 0);
+        for (unsigned k = 0; k < length; ++k) {
+            at[2 + 3 * k + 2] = 3;
+            for (unsigned n = 0; n < 14; ++n) sum += ((function *)at)(0, 0);
+            right += 14 * (length + 2 * k + 2);
+        }
+        if (sum != right + 20 * length) printf("length %u: %llu, not %llu\n", length, sum, right + 20 * length);
+    }
+    printf("every byte\n");
+}
+
 int main(void)
 {
     page = mmap(NULL, 65536, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE, -1, 0);
@@ -132,5 +155,6 @@ int main(void)
     call_site();
     between_threads();
     protected();
+    every_byte();
     return 0;
 }

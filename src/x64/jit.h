@@ -58,7 +58,6 @@ struct jblock {
     uint32_t hot_words, cold_words;
     uint32_t *stale;           /* leaves for the dispatcher with rip at the start */
     uint16_t spots, cold_spots;
-    uint8_t dead;
     struct jspot spot[];
 };
 
@@ -81,6 +80,8 @@ struct jit {
     unsigned spots, cold_spots;
 
     struct xinsn in[JIT_INSNS];
+    uint8_t text[15 * JIT_INSNS]; /* what compare is about */
+    int compare;
     uint8_t live[JIT_INSNS]; /* flags that somebody reads after it */
     uint8_t alone[JIT_INSNS]; /* its operand is a stack slot that no other thread knows */
     unsigned count, k;       /* k: the current one */
@@ -157,7 +158,7 @@ int x64_uses_fp(const struct xinsn *i);
 void x64_flag_effects(const struct xinsn *i, unsigned *reads, unsigned *kills);
 
 /* jit.c. The lock is the one of cpu.c, and who calls the first group holds it. */
-struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit); /* nothing from limit on is read */
+struct jblock *x64_translate(struct x64_cpu *c, uint64_t rip, uint64_t limit, int compare); /* nothing from limit on is read; compare: nobody tells when the code changes */
 int x64_jit_full(void);           /* no room for another block */
 int x64_jit_other_half(int free); /* go on in the other half, which is empty now when free is 1; 0: it is still in use */
 void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b));
@@ -192,6 +193,4 @@ void x64_private_drop(uint64_t start, uint64_t end);
 extern int x64_jit;
 const uint32_t *x64_jit_goes_to(uint64_t rip, uint32_t *data); /* the translation of what is there, and links an exit to it */
 const uint32_t *x64_jit_host(struct x64_cpu *c); /* calls the system at rip. 0: the dispatcher goes on */
-int x64_may_change(uint64_t address); /* the program can write to the code there */
-
 #endif

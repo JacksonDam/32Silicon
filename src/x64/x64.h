@@ -46,7 +46,9 @@ void x64_engine_end(struct x64_cpu *c); /* the thread is over */
 enum { X64_NO_CODE, X64_CODE, X64_CODE_WRITABLE /* by the program itself */ };
 void x64_code(uint64_t start, uint64_t size, int kind); /* where the program's code is */
 int x64_is_code(uint64_t address);
+int x64_may_change(uint64_t address); /* code that the program can write to */
 void x64_code_changed(uint64_t start, uint64_t size);
+void x64_aliased(uint64_t start, uint64_t size, int yes); /* its contents may change through another address */
 void x64_shared(void); /* before another thread or process sees the memory of the program */
 void x64_kernel_writes(uint64_t start, uint64_t size); /* before a system call writes there, which may be a page of code */
 long double x64_st0(struct x64_cpu *c); /* pops */
