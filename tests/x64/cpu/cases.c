@@ -74,6 +74,7 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
     abort();
 }
 void x64_wanted(struct x64_cpu *c) { c->wanted = 0; }
+uint64_t x64_function_start(uint64_t address) { return 0; }
 int x64_direct(uint64_t function) { return X64_BY_DISPATCHER; }
 int x64_takes_result(uint64_t return_address) { return 0; }
 void x64_caught(struct x64_cpu *c, void *exception) { abort(); }

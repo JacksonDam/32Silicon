@@ -27,7 +27,9 @@ struct x64_image {
     const struct symtab_command *symtab;
     const struct dysymtab_command *dysymtab;
     const struct dyld_info_command *info;
-    const struct linkedit_data_command *fixups, *trie;
+    const struct linkedit_data_command *fixups, *trie, *functions;
+    uint32_t *function_starts; /* distances from start */
+    uint32_t nfunctions;
     const struct nlist_64 *symbols;
     const char *strings;
     uint32_t *names; /* the external symbols by hash, for an image without a list of exports */

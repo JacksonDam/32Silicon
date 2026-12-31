@@ -81,6 +81,7 @@ struct jit {
 
     struct xinsn in[JIT_INSNS];
     uint8_t live[JIT_INSNS]; /* flags that somebody reads after it */
+    uint8_t alone[JIT_INSNS]; /* its operand is a stack slot that no other thread knows */
     unsigned count, k;       /* k: the current one */
     uint64_t start, limit;
     uint16_t start_label, entry_label;
@@ -125,6 +126,7 @@ struct jmem { unsigned reg; int disp; };
 struct jmem j_mem(struct jit *j, const struct xinsn *i, unsigned size);
 void j_load(struct jit *j, unsigned sz, unsigned t, struct jmem m);
 void j_store(struct jit *j, unsigned sz, unsigned t, struct jmem m);
+static inline uint32_t j_order(const struct jit *j) { return x64_ordered && !j->alone[j->k] ? 0 : A_PLAIN; } /* for an ordered form, by xor */
 unsigned j_address(struct jit *j, struct jmem m, unsigned temp); /* in a register */
 void j_vload(struct jit *j, unsigned sz, unsigned t, const struct xinsn *i);
 void j_vstore(struct jit *j, unsigned sz, unsigned t, const struct xinsn *i);
@@ -172,6 +174,12 @@ const uint32_t *x64_jit_returns(struct x64_cpu *c); /* rip is where the last cal
 void x64_jit_ready(struct x64_cpu *c); /* flags and rounding as translated code finds them */
 void x64_jit_target_host(uint64_t function);
 void x64_jit_forget_returns(uint64_t *from, uint64_t *to);
+
+/* jit_private.c, with the lock as well */
+void x64_private_entry(uint64_t rip);
+void x64_private_read(uint64_t rip);
+int x64_private(uint64_t rip); /* the instruction's operand is such a slot */
+void x64_private_drop(uint64_t start, uint64_t end);
 
 /* cpu.c */
 extern int x64_jit;

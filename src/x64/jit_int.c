@@ -941,7 +941,7 @@ static int two_byte(struct jit *j, const struct xinsn *i)
             o(j, a_sbfx(osz == 8, d, G(h ? n - 4 : n), h ? 8 : 0, 8 * from));
         } else {
             struct jmem m = j_mem(j, i, from);
-            o(j, a_loads_ordered(from, osz == 8, d, m.reg, m.disp) ^ (x64_ordered ? 0 : A_PLAIN));
+            o(j, a_loads_ordered(from, osz == 8, d, m.reg, m.disp) ^ j_order(j));
         }
         if (osz == 2) put(j, i, i->reg, 2, T0);
         return 1;
@@ -1023,7 +1023,7 @@ int j_int(struct jit *j, const struct xinsn *i)
             o(j, a_sbfx(1, rw(j, i->reg), G(i->rm), 0, 32));
         } else {
             struct jmem m = j_mem(j, i, 4);
-            o(j, a_loads_ordered(4, 1, rw(j, i->reg), m.reg, m.disp) ^ (x64_ordered ? 0 : A_PLAIN));
+            o(j, a_loads_ordered(4, 1, rw(j, i->reg), m.reg, m.disp) ^ j_order(j));
         }
         return 1;
     case 0x68: case 0x6a:

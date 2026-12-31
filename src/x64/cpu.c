@@ -297,6 +297,8 @@ static struct xblock *find(struct xengine *e, uint64_t rip)
             table[slot(rip, TABLE_BITS)] = b;
             b->next_near = near_page[rip >> 14 & 4095];
             near_page[rip >> 14 & 4095] = b;
+            const struct xinsn *last = &b->in[b->count - 1];
+            if (x64_jit && last->op == 0xe8 && last->imm) x64_private_entry(last->next + last->imm);
         }
         sweep();
         pthread_mutex_unlock(&lock);

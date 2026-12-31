@@ -61,6 +61,7 @@ void x64_call_host(struct x64_cpu *c, uint64_t function);
 struct x64_signature;
 void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
 enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_GIVE, X64_TAKE };
+uint64_t x64_function_start(uint64_t address); /* load.c */
 int x64_direct(uint64_t function); /* how translated code may call it: right away, with the words on the stack as well, without a change of FPCR, or
                                       as one of the functions of the runtime that it does itself */
 int x64_keeps_mode(uint64_t function); /* math.c */

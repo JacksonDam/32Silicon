@@ -157,6 +157,7 @@ static void read_commands(struct x64_image *image, const struct mach_header_64 *
             case LC_DYLD_INFO: case LC_DYLD_INFO_ONLY: image->info = (const void *)command; break;
             case LC_DYLD_CHAINED_FIXUPS: image->fixups = (const void *)command; break;
             case LC_DYLD_EXPORTS_TRIE: image->trie = (const void *)command; break;
+            case LC_FUNCTION_STARTS: image->functions = (const void *)command; break;
             case LC_MAIN:
                 image->entry_offset = ((const struct entry_point_command *)command)->entryoff;
                 image->stack_size = ((const struct entry_point_command *)command)->stacksize;
@@ -306,6 +307,41 @@ struct x64_image *x64_image_at(uint64_t address)
             if (!is_guard(image->segment[k]) && address - (uint64_t)image->slide - image->segment[k]->vmaddr < image->segment[k]->vmsize) return image;
     }
     return NULL;
+}
+
+/* the start of the function there, 0 when the image does not say */
+uint64_t x64_function_start(uint64_t address)
+{
+    static pthread_mutex_t starts_lock = PTHREAD_MUTEX_INITIALIZER;
+    struct x64_image *image = x64_image_at(address);
+    const uint64_t text = image ? (uint64_t)image->header : 0;
+    if (!image || !image->functions || address < text) return 0;
+    if (!__atomic_load_n(&image->function_starts, __ATOMIC_ACQUIRE)) {
+        pthread_mutex_lock(&starts_lock);
+        const uint8_t *p = linkedit(image, image->functions->dataoff), *end = p + image->functions->datasize;
+        uint32_t *starts = image->function_starts ? NULL : malloc((image->functions->datasize + 1) * sizeof(*starts)), n = 0;
+        for (uint64_t at = 0; starts && p && p < end;) {
+            uint64_t by = 0;
+            for (unsigned shift = 0; p < end; shift += 7) {
+                by |= (uint64_t)(*p & 0x7f) << shift;
+                if (!(*p++ & 0x80)) break;
+            }
+            if (!by) break;
+            starts[n++] = (uint32_t)(at += by);
+        }
+        if (starts) {
+            image->nfunctions = n;
+            __atomic_store_n(&image->function_starts, starts, __ATOMIC_RELEASE);
+        }
+        pthread_mutex_unlock(&starts_lock);
+    }
+    uint32_t low = 0, high = image->nfunctions;
+    while (low < high) {
+        uint32_t k = (low + high) / 2;
+        if (text + image->function_starts[k] <= address) low = k + 1;
+        else high = k;
+    }
+    return low ? text + image->function_starts[low - 1] : 0;
 }
 
 /* Exports */
@@ -1011,6 +1047,7 @@ static void give_up(struct x64_image *before) /* everything behind it is taken o
         if (image->bound) announce_code(image, 0);
         if (image->end) mach_vm_deallocate(mach_task_self(), start, ((image->end + PAGE - 1) & ~(uint64_t)(PAGE - 1)) - start);
         free(image->path);
+        free(image->function_starts);
         free(image);
     }
     *link = NULL;

@@ -29,6 +29,7 @@ struct target { uint64_t rip, code; };
 struct method { uint64_t code, selector, to, sum; }; /* sum: the three with xor, as they are not written at once. to: bit 0: natively, bit 1: with the stack */
 
 int x64_jit, x64_afp, x64_ordered;
+static int private = 1; /* X64_PRIVATE=0: ordered accesses to the stack as well */
 static uint32_t room = HALF; /* X64_JIT_ROOM: MB, for tests */
 static unsigned turns; /* how often the other half was taken */
 static int all_flags; /* for the tests. 1: flags count as read when it is not known who comes next; 2: a signal handler may read them anywhere */
@@ -255,8 +256,8 @@ struct jmem j_mem(struct jit *j, const struct xinsn *i, unsigned size)
     return (struct jmem){EA0 + k, (int)(i->disp - off)};
 }
 
-void j_load(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_load_ordered(sz, t, m.reg, m.disp) ^ (x64_ordered ? 0 : A_PLAIN)); }
-void j_store(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_store_ordered(sz, t, m.reg, m.disp) ^ (x64_ordered ? 0 : A_PLAIN)); }
+void j_load(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_load_ordered(sz, t, m.reg, m.disp) ^ j_order(j)); }
+void j_store(struct jit *j, unsigned sz, unsigned t, struct jmem m) { o(j, a_store_ordered(sz, t, m.reg, m.disp) ^ j_order(j)); }
 
 unsigned j_address(struct jit *j, struct jmem m, unsigned temp)
 {
@@ -808,6 +809,8 @@ static int emit(struct jit *j)
     j->next_ea = 0;
     forget_addresses(j);
     find_live(j);
+    if (x64_ordered) x64_private_read(j->start);
+    for (unsigned k = 0; k < j->count; ++k) j->alone[k] = (uint8_t)(private && x64_ordered && x64_private(j->in[k].rip));
     for (unsigned k = 0; k < j->count; ++k) {
         unsigned op = j->in[k].op;
         if (backward(j, k) == 2) loop = 1; /* looks at the start instead */
@@ -1146,6 +1149,7 @@ void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b))
     }
     if (any) allow_writing(0);
     memset(live_known, 0, sizeof(live_known));
+    x64_private_drop(start, end);
 }
 
 /* ---- the ways between translated code and the rest ---- */
@@ -1770,6 +1774,7 @@ void x64_jit_init(void)
     x64_ordered = has("hw.optional.arm.FEAT_LRCPC2") && !off("X64_ORDER");
     host_mark = x64_afp ? 1 : 19; /* AH, or a bit that only numbers of 16 bits mind */
     all_flags = getenv("X64_ALL_FLAGS") ? atoi(getenv("X64_ALL_FLAGS")) : 0;
+    if (off("X64_PRIVATE")) private = 0;
     if (getenv("X64_JIT_ROOM")) room = (uint32_t)atoi(getenv("X64_JIT_ROOM")) * PIECE;
     const char *name = getenv("X64_JIT_DUMP");
     if (name && *name) dump = fopen(name, "w");

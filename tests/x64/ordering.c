@@ -82,6 +82,37 @@ static void *crossing(void *argument)
     return NULL;
 }
 
+/* the same with variables on the stack of one of them */
+struct shared { volatile uint64_t data, more[40], number; };
+
+static void *fills(void *argument)
+{
+    struct shared *s = argument;
+    for (uint64_t k = 1; k <= ROUNDS; ++k) {
+        while (s->number != 0) {}
+        s->data = k;
+        s->more[31] = k * 5;
+        s->number = k;
+    }
+    return NULL;
+}
+
+static __attribute__((noinline)) uint64_t on_the_stack(void)
+{
+    struct shared s = {0};
+    uint64_t wrong = 0, got;
+    pthread_t thread;
+    pthread_create(&thread, NULL, fills, &s);
+    for (uint64_t k = 1; k <= ROUNDS; ++k) {
+        while ((got = s.number) == 0) {}
+        wrong += got != k || s.data != k || s.more[31] != k * 5;
+        s.more[31] = s.data = 0;
+        s.number = 0;
+    }
+    pthread_join(thread, NULL);
+    return wrong;
+}
+
 int main(void)
 {
     pthread_t a, b;
@@ -117,5 +148,6 @@ int main(void)
     }
     pthread_join(a, NULL);
     printf("crossing: %d\n", both);
+    printf("on the stack: %llu wrong\n", on_the_stack());
     return 0;
 }
