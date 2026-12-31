@@ -689,6 +689,18 @@ static int raw_fork(struct x64_cpu *c)
     return give(c, (uint64_t)(int64_t)(child ? child : getppid()));
 }
 
+/* a signal is delivered at once meanwhile, as in a function of the system */
+static uint64_t interruptible(struct x64_cpu *c, int64_t number, const uint64_t a[8], uint64_t *second, int *failed)
+{
+    struct x64_thread *t = X64_THREAD(c);
+    uint32_t outer = t->in_system;
+    t->in_system = 1;
+    if (t->signals) x64_signals_in_system(c);
+    uint64_t result = kernel(number, a, second, failed);
+    t->in_system = outer;
+    return result;
+}
+
 void x64_system_call(struct x64_cpu *c)
 {
     static const struct { int number; int (*run)(struct x64_cpu *c); } calls[] = {
@@ -701,7 +713,7 @@ void x64_system_call(struct x64_cpu *c)
     int failed = 0;
     if (class == 1 || number == SYS_shmat) x64_shared();
     if (class == 1) {
-        c->r[X_RAX] = kernel(-(int64_t)number, a, &second, &failed);
+        c->r[X_RAX] = interruptible(c, -(int64_t)number, a, &second, &failed);
         failed = 0;
     } else if (class == 2) {
         unsigned k = 0;
@@ -715,7 +727,7 @@ void x64_system_call(struct x64_cpu *c)
             if (failed) c->r[X_RAX] = (uint64_t)errno;
         } else {
             for (unsigned m = 0; m < 6; ++m) x64_kernel_writes(a[m], m < 5 && a[m + 1] < 1u << 30 ? a[m + 1] : 1);
-            c->r[X_RAX] = kernel(number, a, &second, &failed);
+            c->r[X_RAX] = interruptible(c, number, a, &second, &failed);
             if (!failed) c->r[X_RDX] = second;
         }
     } else if (class == 3 && number == 3) {
@@ -727,7 +739,7 @@ void x64_system_call(struct x64_cpu *c)
     }
     c->r[X_RCX] = back;
     c->r[X_R11] = flags;
-    c->flags = (flags & ~1ull) | (failed != 0);
+    x64_set_flags(c, (flags & ~1ull) | (failed != 0));
 }
 
 const struct x64_replacement x64_functions[] = {
