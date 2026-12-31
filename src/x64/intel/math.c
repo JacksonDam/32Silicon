@@ -616,6 +616,7 @@ double significand(double x)
     return isfinite(x) && x ? 2 * frexp(x, &e) : x;
 }
 int matherr(void) { return 0; }
+int finite(double x) { return isfinite(x); }
 double __inf(void) { return INFINITY; }
 float __inff(void) { return INFINITY; }
 wide __infl(void) { return INFINITY; }

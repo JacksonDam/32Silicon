@@ -10,6 +10,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/fat.h>
 #include <mach-o/fixup-chains.h>
+#include <mach-o/getsect.h>
 #include <mach-o/nlist.h>
 #include <mach-o/reloc.h>
 #include <mach-o/x86_64/reloc.h>
@@ -439,11 +440,32 @@ static uint64_t replaced(const char *name)
     return found ? found : x64_replaced_data(name);
 }
 
+/* What a library in DYLD_INSERT_LIBRARIES puts in the place of a function; dlsym still gives the function. */
+static uint64_t inserted(uint64_t function)
+{
+    static const struct { uint64_t mine, theirs; } *lists[8];
+    static unsigned long counts[8];
+    static int nlists = -1;
+    if (nlists < 0) {
+        nlists = 0;
+        for (uint32_t k = 0; getenv("DYLD_INSERT_LIBRARIES") && k < _dyld_image_count() && nlists < 8; ++k) {
+            unsigned long size = 0;
+            const struct mach_header_64 *header = (const struct mach_header_64 *)_dyld_get_image_header(k);
+            if (header->flags & MH_DYLIB_IN_CACHE || !(lists[nlists] = (const void *)getsectiondata(header, "__DATA", "__interpose", &size))) continue;
+            counts[nlists++] = size / 16;
+        }
+    }
+    for (int n = 0; n < nlists; ++n)
+        for (unsigned long k = 0; k < counts[n]; ++k)
+            if (lists[n][k].theirs == function) return lists[n][k].mine;
+    return function;
+}
+
 static uint64_t from_system(void *library, const char *name)
 {
     uint64_t found = library ? (uint64_t)dlsym(library, name + 1) : 0;
     if (!found) found = (uint64_t)dlsym(RTLD_DEFAULT, name + 1);
-    return found ? x64_by_name(name + 1, found) : 0;
+    return found ? x64_by_name(name + 1, inserted(found)) : 0;
 }
 
 uint64_t x64_system_symbol(void *library, const char *name)
