@@ -24,7 +24,7 @@ The `mxcsr` family (`S32_FUZZ=mxcsr`, only when named) runs the floating-point S
 
 ## 64-bit Intel code
 
-`x64/` holds the same for the 64-bit side (`src/x64`), recorded on 2026-12-31 under Rosetta 2 on macOS 27.2: 1,330,000 cases in eleven families, one file each. `tests/x64_cpu.py` builds `tests/x64/cpu_cases.c` with the engine, runs the cases natively and compares; `--live` runs both sides now, `--record` writes the files anew. The cases come from fixed seeds, so a change to the generator needs a new recording.
+`x64/` holds the same for the 64-bit side (`src/x64`), recorded on 2026-12-31 under Rosetta 2 on macOS 27.2: 1,330,000 cases in eleven families, one file each. `tests/x64_cpu.py` builds `tests/x64/cpu/cases.c` with the engine, runs the cases natively and compares; `--live` runs both sides now, `--record` writes the files anew. The cases come from fixed seeds, so a change to the generator needs a new recording.
 
 | Family | Cases |
 |---|---|

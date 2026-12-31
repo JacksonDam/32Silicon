@@ -263,23 +263,16 @@ static void comis(struct x64_cpu *c, double x, double y)
     set_arith(c, f);
 }
 
-static uint64_t ea_chk(struct x64_cpu *c, const struct xinsn *i, unsigned align)
-{
-    uint64_t a = x64_ea(c, i);
-    if (a & (align - 1)) x64_raise(c, X_EXC_GP);
-    return a;
-}
-
-static void load(struct x64_cpu *c, const struct xinsn *i, xvec *v, unsigned align)
+static void load(struct x64_cpu *c, const struct xinsn *i, xvec *v)
 {
     if (i->mod == 3) *v = (*XMM(c, i->rm));
-    else ld128(ea_chk(c, i, align), v);
+    else ld128(x64_ea(c, i), v);
 }
 
-static void store(struct x64_cpu *c, const struct xinsn *i, const xvec *v, unsigned align)
+static void store(struct x64_cpu *c, const struct xinsn *i, const xvec *v)
 {
     if (i->mod == 3) (*XMM(c, i->rm)) = *v;
-    else st128(ea_chk(c, i, align), v);
+    else st128(x64_ea(c, i), v);
 }
 
 static uint64_t ld64x(struct x64_cpu *c, const struct xinsn *i)
@@ -651,7 +644,7 @@ static int vint(struct x64_cpu *c, const struct xinsn *i, int p, vop_fn *f, int 
         return 1;
     }
     if (p != P_66) return 0;
-    load(c, i, &s, 16);
+    load(c, i, &s);
     f(XMM(c, i->reg), &s, 16);
     return 1;
 }
@@ -672,7 +665,7 @@ static int palignr(struct x64_cpu *c, const struct xinsn *i, int p)
     }
     if (p != P_66) return 0;
     xvec s, r;
-    load(c, i, &s, 16);
+    load(c, i, &s);
     memcpy(t, &s, 16);
     memcpy(t + 16, XMM(c, i->reg), 16);
     for (unsigned k = 0; k < 16; k++) r.b[k] = imm + k < 32 ? t[imm + k] : 0;
@@ -768,7 +761,7 @@ static int exec_0f38(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
     case 0x14:
     case 0x15: {
         xvec m = (*XMM(c, 0));
-        load(c, i, &s, 16);
+        load(c, i, &s);
         r = *d;
         if (b == 0x10) {
             for (int k = 0; k < 16; k++) if (m.b[k] & 0x80) r.b[k] = s.b[k];
@@ -781,7 +774,7 @@ static int exec_0f38(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
         return 1;
     }
     case 0x17: {
-        load(c, i, &s, 16);
+        load(c, i, &s);
         uint64_t z = (s.q[0] & d->q[0]) | (s.q[1] & d->q[1]);
         uint64_t cf = (s.q[0] & ~d->q[0]) | (s.q[1] & ~d->q[1]);
         set_arith(c, (z ? 0 : F_ZF) | (cf ? 0 : F_CF));
@@ -793,7 +786,7 @@ static int exec_0f38(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
         return 1;
     case 0x2a:
         if (reg) return 0;
-        ld128(ea_chk(c, i, 16), d);
+        ld128(x64_ea(c, i), d);
         return 1;
     }
     return 0;
@@ -878,11 +871,11 @@ static int exec_0f3a(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
     int reg = i->mod == 3;
     switch (b) {
     case 0x08:
-        load(c, i, &s, 16);
+        load(c, i, &s);
         for (int k = 0; k < 4; k++) d->d[k] = f32_round(s.d[k], imm, mx);
         return 1;
     case 0x09:
-        load(c, i, &s, 16);
+        load(c, i, &s);
         for (int k = 0; k < 2; k++) d->q[k] = f64_round(s.q[k], imm, mx);
         return 1;
     case 0x0a:
@@ -892,15 +885,15 @@ static int exec_0f3a(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
         d->q[0] = f64_round(ld64x(c, i), imm, mx);
         return 1;
     case 0x0c:
-        load(c, i, &s, 16);
+        load(c, i, &s);
         for (int k = 0; k < 4; k++) if ((imm >> k) & 1) d->d[k] = s.d[k];
         return 1;
     case 0x0d:
-        load(c, i, &s, 16);
+        load(c, i, &s);
         for (int k = 0; k < 2; k++) if ((imm >> k) & 1) d->q[k] = s.q[k];
         return 1;
     case 0x0e:
-        load(c, i, &s, 16);
+        load(c, i, &s);
         for (int k = 0; k < 8; k++) if ((imm >> k) & 1) d->w[k] = s.w[k];
         return 1;
     case 0x14:
@@ -932,7 +925,7 @@ static int exec_0f3a(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
         return 1;
     case 0x40: {
         uint32_t t[4];
-        load(c, i, &s, 16);
+        load(c, i, &s);
         rc = rc_enter(mx);
         for (int k = 0; k < 4; k++) t[k] = (imm >> (4 + k)) & 1 ? f32_bin(OP_MUL, d->d[k], s.d[k], mx) : 0;
         v = f32_bin(OP_ADD, f32_bin(OP_ADD, t[0], t[1], mx), f32_bin(OP_ADD, t[2], t[3], mx), mx);
@@ -941,7 +934,7 @@ static int exec_0f3a(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
         return 1;
     }
     case 0x41: {
-        load(c, i, &s, 16);
+        load(c, i, &s);
         rc = rc_enter(mx);
         uint64_t t0 = imm & 0x10 ? f64_bin(OP_MUL, d->q[0], s.q[0], mx) : 0;
         uint64_t t1 = imm & 0x20 ? f64_bin(OP_MUL, d->q[1], s.q[1], mx) : 0;
@@ -956,7 +949,7 @@ static int exec_0f3a(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p
         return 1;
     case 0x42: {
         unsigned so = (imm & 3) * 4, o = imm & 4;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         for (unsigned k = 0; k < 8; k++) {
             unsigned sum = 0;
             for (unsigned j = 0; j < 4; j++) {
@@ -977,7 +970,7 @@ static int farith(struct x64_cpu *c, const struct xinsn *i, int p, int op)
     xvec s, *d = XMM(c, i->reg);
     uint32_t mx = c->mxcsr;
     if ((p == P_66 || p == P_F2) && op >= OP_RSQRT) return 0;
-    if (p == P_NONE || p == P_66) load(c, i, &s, 16);
+    if (p == P_NONE || p == P_66) load(c, i, &s);
     else if (p == P_F3) s.d[0] = ld32x(c, i);
     else s.q[0] = ld64x(c, i);
     unsigned rc = rc_enter(mx);
@@ -1124,7 +1117,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
 
     case 0x10:
         if (p <= P_66) {
-            load(c, i, &s, 1);
+            load(c, i, &s);
             *d = s;
         } else if (p == P_F3) {
             if (reg) d->d[0] = XMM(c, i->rm)->d[0];
@@ -1136,7 +1129,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
         return 1;
 
     case 0x11:
-        if (p <= P_66) store(c, i, d, 1);
+        if (p <= P_66) store(c, i, d);
         else if (p == P_F3) { if (reg) XMM(c, i->rm)->d[0] = d->d[0]; else st32(x64_ea(c, i), d->d[0]); }
         else { if (reg) XMM(c, i->rm)->q[0] = d->q[0]; else st64(x64_ea(c, i), d->q[0]); }
         return 1;
@@ -1147,7 +1140,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
         case P_66: if (reg) return 0; d->q[0] = ld64(x64_ea(c, i)); return 1;
         case P_F2: { uint64_t v = ld64x(c, i); d->q[0] = d->q[1] = v; return 1; }
         default:
-            load(c, i, &s, 16);
+            load(c, i, &s);
             r.d[0] = r.d[1] = s.d[0];
             r.d[2] = r.d[3] = s.d[2];
             *d = r;
@@ -1163,7 +1156,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
     case 0x14:
     case 0x15:
         if (p > P_66) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         if (p == P_NONE) {
             int h = b == 0x15 ? 2 : 0;
             r.d[0] = d->d[h]; r.d[1] = s.d[h]; r.d[2] = d->d[h + 1]; r.d[3] = s.d[h + 1];
@@ -1179,7 +1172,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
         case P_NONE: d->q[1] = reg ? XMM(c, i->rm)->q[0] : ld64(x64_ea(c, i)); return 1;
         case P_66: if (reg) return 0; d->q[1] = ld64(x64_ea(c, i)); return 1;
         case P_F3:
-            load(c, i, &s, 16);
+            load(c, i, &s);
             r.d[0] = r.d[1] = s.d[1];
             r.d[2] = r.d[3] = s.d[3];
             *d = r;
@@ -1189,13 +1182,13 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
 
     case 0x28:
         if (p > P_66) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         *d = s;
         return 1;
 
     case 0x29:
         if (p > P_66) return 0;
-        store(c, i, d, 16);
+        store(c, i, d);
         return 1;
 
     case 0x2a:
@@ -1223,7 +1216,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
 
     case 0x2b:
         if (reg || p > P_66) return 0;
-        st128(ea_chk(c, i, 16), d);
+        st128(x64_ea(c, i), d);
         return 1;
 
     case 0x2c:
@@ -1242,7 +1235,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
             return 1;
         }
         case P_66:
-            load(c, i, &s, 16);
+            load(c, i, &s);
             rc = t ? 0 : rc_enter(mx);
             lo = cvt_f64_i32(s.q[0], mx, t);
             hi = cvt_f64_i32(s.q[1], mx, t);
@@ -1305,7 +1298,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
     case 0x56:
     case 0x57:
         if (p > P_66) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         for (int k = 0; k < 2; k++) {
             uint64_t x = d->q[k], y = s.q[k];
             d->q[k] = b == 0x54 ? x & y : b == 0x55 ? ~x & y : b == 0x56 ? x | y : x ^ y;
@@ -1322,7 +1315,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
             return 1;
         }
         case P_66:
-            load(c, i, &s, 16);
+            load(c, i, &s);
             rc = rc_enter(mx);
             r.d[0] = cvt_f64_f32(s.q[0], mx);
             r.d[1] = cvt_f64_f32(s.q[1], mx);
@@ -1344,7 +1337,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
 
     case 0x5b:
         if (p == P_F2) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         rc = p == P_F3 ? 0 : rc_enter(mx);
         for (int k = 0; k < 4; k++)
             r.d[k] = p == P_NONE ? cvt_i32_f32(s.d[k]) : cvt_f32_i32(s.d[k], mx, p == P_F3);
@@ -1375,7 +1368,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
             return 1;
         }
         if (p == P_F2) return 0;
-        load(c, i, &s, p == P_66 ? 16 : 1);
+        load(c, i, &s);
         *d = s;
         return 1;
 
@@ -1387,7 +1380,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
             mm_set(c, i->reg, o);
             return 1;
         }
-        load(c, i, &s, 16);
+        load(c, i, &s);
         r = s;
         if (p == P_66) for (unsigned k = 0; k < 4; k++) r.d[k] = s.d[(imm >> (2 * k)) & 3];
         else if (p == P_F2) for (unsigned k = 0; k < 4; k++) r.w[k] = s.w[(imm >> (2 * k)) & 3];
@@ -1409,7 +1402,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
     case 0x7d: {
         int op = b == 0x7c ? OP_ADD : OP_SUB;
         if (p != P_66 && p != P_F2) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         rc = rc_enter(mx);
         if (p == P_66) {
             r.q[0] = f64_bin(op, d->q[0], d->q[1], mx);
@@ -1458,7 +1451,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
             return 1;
         }
         if (p == P_F2) return 0;
-        store(c, i, d, p == P_66 ? 16 : 1);
+        store(c, i, d);
         return 1;
 
     case 0xae:
@@ -1468,12 +1461,12 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
         unsigned pr = imm & 7;
         switch (p) {
         case P_NONE:
-            load(c, i, &s, 16);
+            load(c, i, &s);
             for (int k = 0; k < 4; k++)
                 d->d[k] = fcmp(pr, u2f(daz32(d->d[k], mx)), u2f(daz32(s.d[k], mx))) ? ~0u : 0;
             return 1;
         case P_66:
-            load(c, i, &s, 16);
+            load(c, i, &s);
             for (int k = 0; k < 2; k++)
                 d->q[k] = fcmp(pr, u2d(daz64(d->q[k], mx)), u2d(daz64(s.q[k], mx))) ? ~0ull : 0;
             return 1;
@@ -1522,7 +1515,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
 
     case 0xc6:
         if (p > P_66) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         if (p == P_NONE) {
             r.d[0] = d->d[imm & 3];
             r.d[1] = d->d[(imm >> 2) & 3];
@@ -1537,7 +1530,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
 
     case 0xd0:
         if (p != P_66 && p != P_F2) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         rc = rc_enter(mx);
         if (p == P_66) {
             d->q[0] = f64_bin(OP_SUB, d->q[0], s.q[0], mx);
@@ -1593,7 +1586,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
             return 1;
         }
         if (p == P_NONE) return 0;
-        load(c, i, &s, 16);
+        load(c, i, &s);
         t = p == P_66;
         rc = t ? 0 : rc_enter(mx);
         r.d[0] = cvt_f64_i32(s.q[0], mx, t);
@@ -1611,7 +1604,7 @@ static int exec_0f(struct x64_cpu *c, const struct xinsn *i, unsigned b, int p)
             return 1;
         }
         if (p != P_66) return 0;
-        st128(ea_chk(c, i, 16), d);
+        st128(x64_ea(c, i), d);
         return 1;
 
     case 0xf0:
