@@ -586,7 +586,7 @@ BRIDGE(b_SetControlVisibility)
 BRIDGE(b_IsControlVisible)
 {
     struct hiobject *v = control(c, 0);
-    R32(c, v ? (uint32_t)ctl_eff_visible(v) : 0);
+    R32(c, v ? (uint32_t)(ctl_window(v) ? ctl_on_screen(v) : ctl_eff_visible(v)) : 0);
 }
 
 static void state_call(struct gcall *c, int which, int on)

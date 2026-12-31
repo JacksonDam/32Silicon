@@ -1445,6 +1445,8 @@ static int command_of(struct cevent *e, uint32_t command[4])
 
 int32_t carbon_click_modality(uint32_t event);
 int32_t carbon_select_window_command(uint32_t window);
+int32_t carbon_window_menu_command(uint32_t command);
+void carbon_menu_bar_group(void);
 uint32_t carbon_menu_item_window(uint32_t menu, uint16_t index);
 int carbon_menu_bar_hit(double h, double v);
 void carbon_menu_select_at(double h, double v);
@@ -1514,7 +1516,7 @@ static int32_t application_builtin(uint32_t target, uint32_t event, void *data)
             if (!s32_headless()) [NSApp unhideAllApplications:nil];
             return noErr;
         default:
-            return eventNotHandledErr;
+            return carbon_window_menu_command(command[1]);
         }
     }
     if (app_standard && e->cls == kEventClassApplication && e->kind == kEventAppQuit) {
@@ -1707,6 +1709,7 @@ static int told_active, told_open;
 void carbon_app_activated(void)
 {
     told_active = 1;
+    carbon_menu_bar_group();
     carbon_post_application_event(kEventAppActivated);
 }
 

@@ -234,7 +234,7 @@ kern_return_t s32_claim(uint32_t address, uint32_t size, int prot, int replace)
         return gmem_map_failed(gmem_map(address, size, prot, 1), address, 1) ? KERN_INVALID_ADDRESS : KERN_SUCCESS;
     }
     int taken = gmem_claim(address, size, prot, !beside_a_file(address, end));
-    return taken < 0 ? KERN_INVALID_ADDRESS : taken ? KERN_NO_SPACE : KERN_SUCCESS;
+    return taken < 0 && address ? KERN_INVALID_ADDRESS : taken ? KERN_NO_SPACE : KERN_SUCCESS;
 }
 
 static int open_to_write(int fd) { return (fcntl(fd, F_GETFL) & O_ACCMODE) == O_RDWR; }

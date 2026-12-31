@@ -57,9 +57,9 @@ static int custom_part(struct cwindow *w, double h, double v);
 int carbon_window_region(struct cwindow *w, uint32_t code, struct qrgn *out);
 static uint32_t next_cg_id = 1;
 static struct cgroup *root_group;
-static struct cgroup *class_groups[8];
-
 enum { GROUP_OVERLAY, GROUP_HELP, GROUP_MENU_BAR, GROUP_UTILITY, GROUP_MODAL, GROUP_FLOATING, GROUP_TOOLBAR, GROUP_DOCUMENT, GROUP_COUNT };
+static struct cgroup *class_groups[GROUP_COUNT];
+
 enum { SCOPE_NONE = kWindowActivationScopeNone, SCOPE_INDEPENDENT = kWindowActivationScopeIndependent,
        SCOPE_ALL = kWindowActivationScopeAll };
 
@@ -479,27 +479,37 @@ static void group_remove(struct cgroup *g, void *p)
 
 static void ensure_groups(void)
 {
-    if (root_group) return;
-    root_group = group_new(1);
-    static const CGWindowLevelKey keys[GROUP_COUNT] = {kCGOverlayWindowLevelKey,  kCGHelpWindowLevelKey,
-                                                       kCGMainMenuWindowLevelKey, kCGUtilityWindowLevelKey,
-                                                       kCGModalPanelWindowLevelKey, kCGFloatingWindowLevelKey,
-                                                       kCGFloatingWindowLevelKey, kCGNormalWindowLevelKey};
-    for (int k = 0; k < GROUP_COUNT; ++k) {
-        struct cgroup *g = group_new(1);
-        g->parent = root_group;
-        int32_t level = (int32_t)CGWindowLevelForKey(keys[k]);
-        g->level[0] = g->level[1] = g->level[2] = level;
-        if (keys[k] == kCGModalPanelWindowLevelKey || keys[k] == kCGFloatingWindowLevelKey) g->level[1] = 0;
-        group_insert(root_group, -1, 1, g);
-        class_groups[k] = g;
-    }
+    if (!root_group) root_group = group_new(1);
+}
+
+static struct cgroup *new_class_group(int which)
+{
+    static const CGWindowLevelKey keys[GROUP_COUNT] = {kCGOverlayWindowLevelKey, kCGHelpWindowLevelKey, kCGMainMenuWindowLevelKey, kCGUtilityWindowLevelKey, kCGModalPanelWindowLevelKey,
+                                                       kCGFloatingWindowLevelKey, kCGFloatingWindowLevelKey, kCGNormalWindowLevelKey};
+    struct cgroup *g = group_new(1);
+    int32_t level = (int32_t)CGWindowLevelForKey(keys[which]);
+    int index = 0;
+    g->parent = root_group;
+    g->level[0] = g->level[1] = g->level[2] = level;
+    if (keys[which] == kCGModalPanelWindowLevelKey || keys[which] == kCGFloatingWindowLevelKey) g->level[1] = 0;
+    for (int k = which - 1; k >= 0 && !index; --k)
+        if (class_groups[k]) index = group_index_of(root_group, class_groups[k]) + 1;
+    group_insert(root_group, index, 1, g);
+    return class_groups[which] = g;
 }
 
 struct cgroup *carbon_class_group(uint32_t window_class)
 {
     ensure_groups();
-    return class_groups[class_group_index(window_class)];
+    int which = class_group_index(window_class);
+    return class_groups[which] ? class_groups[which] : new_class_group(which);
+}
+
+/* The menu bar has a group from the moment that the program first comes to the front. */
+void carbon_menu_bar_group(void)
+{
+    ensure_groups();
+    if (!class_groups[GROUP_MENU_BAR]) new_class_group(GROUP_MENU_BAR);
 }
 
 static void list_walk(struct cgroup *g, struct cwindow **out, int *n, int max)
@@ -1633,6 +1643,7 @@ static void hide_window(struct cwindow *w)
 
 static int32_t window_basic(struct cwindow *w, uint32_t event);
 static int32_t window_standard(struct cwindow *w, uint32_t event);
+static int32_t window_command(struct cwindow *w, uint32_t command);
 
 static int32_t window_builtin(uint32_t target, uint32_t event, void *data)
 {
@@ -1754,13 +1765,18 @@ static int32_t standard_mouse_down(struct cwindow *w, uint32_t event)
 
 
 int32_t carbon_standard_key(struct cwindow *w, uint32_t event);
-int32_t carbon_basic_zoom(struct cwindow *w, uint32_t event);
+int32_t carbon_basic_zoom(struct cwindow *w);
 
 static int32_t window_standard(struct cwindow *w, uint32_t event)
 {
     uint32_t cls = carbon_event_class(event), kind = carbon_event_kind(event);
     if (cls == kEventClassMouse && kind == kEventMouseDown) return standard_mouse_down(w, event);
     if (cls == kEventClassKeyboard) return carbon_standard_key(w, event);
+    if (cls == kEventClassCommand && kind == kEventCommandProcess) {
+        uint32_t command[4] = {0};
+        carbon_event_get_param(event, kEventParamDirectObject, typeHICommand, sizeof(command), command);
+        return window_command(w, command[1]);
+    }
     if (cls != kEventClassWindow) return eventNotHandledErr;
     switch (kind) {
     case kEventWindowUpdate: {
@@ -1828,7 +1844,7 @@ static int32_t window_basic(struct cwindow *w, uint32_t event)
         return noErr;
     }
     case kEventWindowZoom:
-        return carbon_basic_zoom(w, event);
+        return carbon_basic_zoom(w);
     case kEventWindowCollapse:
     case kEventWindowExpand: {
         uint32_t collapse = bridge_lookup("_CollapseWindow");
@@ -2869,10 +2885,10 @@ static void standard_state(struct cwindow *w, int16_t out[4])
     int16_t a[4], wd[4];
     available_bounds(a);
     structure_widths(w, wd);
-    out[0] = (int16_t)(a[0] + 3 + wd[0]);
-    out[1] = (int16_t)(a[1] + 3 + wd[1]);
-    out[2] = (int16_t)(a[2] - 3 - wd[2]);
-    out[3] = (int16_t)(a[3] - 3 - wd[3]);
+    out[0] = (int16_t)(a[0] + wd[0]);
+    out[1] = (int16_t)(a[1] + wd[1]);
+    out[2] = (int16_t)(a[2] - wd[2]);
+    out[3] = (int16_t)(a[3] - wd[3]);
 }
 
 static int in_standard_state(struct cwindow *w)
@@ -3088,8 +3104,7 @@ static struct cgroup *new_custom_group(uint32_t attributes)
     struct cgroup *g = group_new(0);
     g->attributes = attributes;
     g->parent = root_group;
-    int index = group_index_of(root_group, class_groups[GROUP_MENU_BAR]);
-    group_insert(root_group, index, 1, g);
+    group_insert(root_group, 0, 1, g);
     custom_groups = realloc(custom_groups, (size_t)(ncustom_groups + 1) * sizeof(*custom_groups));
     custom_groups[ncustom_groups++] = g;
     return g;
@@ -8124,13 +8139,13 @@ static void ideal_standard(struct cwindow *w, int width, int height, int16_t out
     int16_t a[4], wd[4];
     available_bounds(a);
     structure_widths(w, wd);
-    int max_w = (a[3] - a[1]) - wd[1] - wd[3] - 6, max_h = (a[2] - a[0]) - wd[0] - wd[2] - 6;
+    int max_w = (a[3] - a[1]) - wd[1] - wd[3], max_h = (a[2] - a[0]) - wd[0] - wd[2];
     if (width > max_w) width = max_w;
     if (height > max_h) height = max_h;
     int top = w->guest[0], left = w->guest[1];
-    int min_top = a[0] + 3 + wd[0], min_left = a[1] + 3 + wd[1];
-    if (top + height + wd[2] > a[2] - 3) top = a[2] - 3 - wd[2] - height;
-    if (left + width + wd[3] > a[3] - 3) left = a[3] - 3 - wd[3] - width;
+    int min_top = a[0] + wd[0], min_left = a[1] + wd[1];
+    if (top + height + wd[2] > a[2]) top = a[2] - wd[2] - height;
+    if (left + width + wd[3] > a[3]) left = a[3] - wd[3] - width;
     if (top < min_top) top = min_top;
     if (left < min_left) left = min_left;
     out[0] = (int16_t)top;
@@ -8139,33 +8154,28 @@ static void ideal_standard(struct cwindow *w, int width, int height, int16_t out
     out[3] = (int16_t)(left + width);
 }
 
-static void ideal_state(struct cwindow *w, uint32_t ideal, int16_t out[4])
+static void ideal_state(struct cwindow *w, int width, int height, int16_t out[4])
 {
-    int width = (int16_t)gr16(ideal + 2), height = (int16_t)gr16(ideal);
     uint32_t event = carbon_event_create(kEventClassWindow, kEventWindowGetIdealStandardState, nil);
+    float size[2] = {width, height}, rect[4];
     carbon_event_set_param(event, kEventParamDirectObject, typeWindowRef, 4, &w->ref);
-    int16_t q[2] = {(int16_t)height, (int16_t)width};
-    carbon_event_set_param(event, kEventParamDimensions, typeQDPoint, 4, q);
-    if (carbon_send(event, w->target, 0) == noErr &&
-        carbon_event_get_param(event, kEventParamDimensions, typeQDPoint, 4, q)) {
-        height = q[0];
-        width = q[1];
+    carbon_event_set_param(event, kEventParamDimensions, typeHISize, sizeof(size), size);
+    if (carbon_send(event, w->target, 0) == noErr && carbon_event_get_param(event, kEventParamBounds, typeHIRect, sizeof(rect), rect)) {
+        out[0] = (int16_t)lroundf(rect[1]);
+        out[1] = (int16_t)lroundf(rect[0]);
+        out[2] = (int16_t)lroundf(rect[1] + rect[3]);
+        out[3] = (int16_t)lroundf(rect[0] + rect[2]);
+    } else {
+        ideal_standard(w, width, height, out);
     }
     carbon_event_release(event);
-    ideal_standard(w, width, height, out);
 }
 
-BRIDGE(b_ZoomWindowIdeal)
+static void zoom_ideal(struct cwindow *w, int part, int width, int height)
 {
-    struct cwindow *w = carbon_window(A(c, 0));
-    if (!w) {
-        R32(c, (uint32_t)errInvalidWindowRef);
-        return;
-    }
-    int part = (int16_t)A(c, 1);
     if (part == inZoomOut) {
         int16_t standard[4];
-        ideal_state(w, A(c, 2), standard);
+        ideal_state(w, width, height, standard);
         memcpy(w->ideal_user_state, w->guest, 8);
         w->has_ideal_user_state = 1;
         memcpy(w->standard_state, standard, 8);
@@ -8175,7 +8185,13 @@ BRIDGE(b_ZoomWindowIdeal)
         if (w->has_ideal_user_state) memcpy(w->user_state, w->ideal_user_state, 8);
         zoom_to(w, part, 0, NULL);
     }
-    R32(c, noErr);
+}
+
+BRIDGE(b_ZoomWindowIdeal)
+{
+    struct cwindow *w = carbon_window(A(c, 0));
+    if (w) zoom_ideal(w, (int16_t)A(c, 1), (int16_t)gr16(A(c, 2) + 2), (int16_t)gr16(A(c, 2)));
+    R32(c, w ? noErr : (uint32_t)errInvalidWindowRef);
 }
 
 BRIDGE(b_GetWindowStandardState)
@@ -8285,7 +8301,7 @@ BRIDGE(b_IsWindowInStandardState)
         return;
     }
     int16_t r[4];
-    if (A(c, 1)) ideal_state(w, A(c, 1), r);
+    if (A(c, 1)) ideal_state(w, (int16_t)gr16(A(c, 1) + 2), (int16_t)gr16(A(c, 1)), r);
     else standard_state(w, r);
     if (A(c, 2)) write_rect(A(c, 2), r);
     R32(c, !memcmp(r, w->guest, 8));
@@ -8302,11 +8318,7 @@ BRIDGE(b_HIWindowIsInStandardState)
     if (A(c, 1)) {
         float f[2];
         memcpy(f, AP(c, 1), 8);
-        uint32_t ideal = gcalloc(1, 4);
-        gw16(ideal, (uint16_t)(int16_t)lround(f[1]));
-        gw16(ideal + 2, (uint16_t)(int16_t)lround(f[0]));
-        ideal_state(w, ideal, r);
-        gfree(ideal);
+        ideal_state(w, (int16_t)lround(f[0]), (int16_t)lround(f[1]), r);
     } else {
         standard_state(w, r);
     }
@@ -8921,15 +8933,14 @@ BRIDGE(b_IsWindowLatentVisible)
     R32(c, w && w->visible && !w->collapsed);
 }
 
-BRIDGE(b_CollapseAllWindows)
+static void collapse_all(int collapse, uint64_t having)
 {
-    int collapse = (uint8_t)A(c, 0) != 0;
     struct cwindow **order;
     int n = window_order(&order), kept = 0;
     uint32_t *refs = calloc((size_t)n + 1, sizeof(*refs));
     for (int k = n - 1; k >= 0; --k) {
         struct cwindow *w = order[k];
-        if (w->visible && w->collapsed != collapse && w->window_class == kDocumentWindowClass) refs[kept++] = w->ref;
+        if (w->visible && w->collapsed != collapse && w->window_class == kDocumentWindowClass && (w->attributes & having) == having) refs[kept++] = w->ref;
     }
     free(order);
     for (int k = 0; k < kept; ++k) {
@@ -8947,7 +8958,100 @@ BRIDGE(b_CollapseAllWindows)
     struct cwindow *active = carbon_window(active_window);
     if (active && active->collapsed) collapsed_inactive(active);
     free(refs);
+}
+
+BRIDGE(b_CollapseAllWindows)
+{
+    collapse_all((uint8_t)A(c, 0) != 0, 0);
     R32(c, noErr);
+}
+
+static void zoom_by_command(struct cwindow *w)
+{
+    uint32_t event = carbon_event_create(kEventClassWindow, kEventWindowZoom, nil);
+    int16_t code = in_standard_state(w) ? inZoomIn : inZoomOut;
+    carbon_event_set_param(event, kEventParamDirectObject, typeWindowRef, 4, &w->ref);
+    carbon_event_set_param(event, kEventParamWindowPartCode, typeWindowPartCode, 2, &code);
+    carbon_send(event, w->target, 0);
+    carbon_event_release(event);
+}
+
+static void rotate_windows(struct cwindow *from, int back)
+{
+    struct cwindow *before = NULL, *first = NULL, *last = NULL, *after = NULL;
+    int passed = 0;
+    for (struct cwindow *w = window_list; w; w = w->next) {
+        if (w == from) {
+            passed = 1;
+            continue;
+        }
+        if (w->disposed || !activatable(w)) continue;
+        if (!first) first = w;
+        if (!passed) before = w;
+        else if (!after) after = w;
+        last = w;
+    }
+    struct cwindow *to = back ? before ? before : last : after ? after : first;
+    if (to) carbon_window_select(to);
+}
+
+static void arrange_windows(void)
+{
+    struct cwindow **order;
+    int16_t area[4];
+    int n = window_order(&order), at = 0;
+    uint32_t *refs = calloc((size_t)n + 1, sizeof(*refs));
+    available_bounds(area);
+    for (int k = n - 1; k >= 0; --k)
+        if (order[k]->visible && order[k]->window_class == kDocumentWindowClass) refs[at++] = order[k]->ref;
+    free(order);
+    for (int k = 0; k < at; ++k) {
+        struct cwindow *w = carbon_window(refs[k]);
+        if (!w) continue;
+        int16_t left = (int16_t)(area[1] + 10 * k), top = (int16_t)(area[0] + 22 + 32 * k);
+        int16_t r[4] = {top, left, (int16_t)(top + w->guest[2] - w->guest[0]), (int16_t)(left + w->guest[3] - w->guest[1])};
+        move_content_bounds(w, r, 0, 0);
+    }
+    free(refs);
+}
+
+/* The commands of the standard Window menu that go to one window. */
+static int32_t window_command(struct cwindow *w, uint32_t command)
+{
+    if (!w) return eventNotHandledErr;
+    switch (command) {
+    case kHICommandZoomWindow:
+        if (!(w->attributes & kWindowFullZoomAttribute)) return eventNotHandledErr;
+        zoom_by_command(w);
+        return noErr;
+    case kHICommandMinimizeWindow:
+        if (!(w->attributes & kWindowCollapseBoxAttribute)) return eventNotHandledErr;
+        carbon_send_window_event(w->ref, kEventWindowCollapse);
+        return noErr;
+    case kHICommandRotateWindowsForward:
+    case kHICommandRotateWindowsBackward:
+        rotate_windows(w, command == kHICommandRotateWindowsBackward);
+        return noErr;
+    default:
+        return eventNotHandledErr;
+    }
+}
+
+int32_t carbon_window_menu_command(uint32_t command)
+{
+    switch (command) {
+    case kHICommandMinimizeAll:
+        collapse_all(1, kWindowCollapseBoxAttribute);
+        return noErr;
+    case kHICommandArrangeInFront:
+        arrange_windows();
+        return noErr;
+    case kHICommandBringAllToFront:
+        if (!s32_headless()) [NSApp arrangeInFront:nil];
+        return noErr;
+    default:
+        return window_command(carbon_window(active_window), command);
+    }
 }
 
 static int32_t send_three(uint32_t kind, struct cwindow *sheet, struct cwindow *parent)
@@ -9452,12 +9556,20 @@ int32_t carbon_standard_click(struct cwindow *w, uint32_t click, uint32_t kind)
     }
 }
 
-int32_t carbon_basic_zoom(struct cwindow *w, uint32_t event)
+int32_t carbon_basic_zoom(struct cwindow *w)
 {
-    int16_t part = 0;
-    if (!carbon_event_get_param(event, kEventParamWindowPartCode, typeWindowPartCode, 2, &part))
-        part = in_standard_state(w) ? inZoomIn : inZoomOut;
-    zoom_to(w, part, 0, NULL);
+    int16_t size[2], area[4], ideal[4];
+    uint32_t ref = w->ref, event = carbon_event_create(kEventClassWindow, kEventWindowGetIdealSize, nil);
+    carbon_event_set_param(event, kEventParamDirectObject, typeWindowRef, 4, &ref);
+    if (carbon_send(event, w->target, 0) != noErr || !carbon_event_get_param(event, kEventParamDimensions, typeQDPoint, 4, size)) {
+        available_bounds(area);
+        size[0] = (int16_t)(area[2] - area[0]);
+        size[1] = (int16_t)(area[3] - area[1]);
+    }
+    carbon_event_release(event);
+    if (!carbon_window(ref)) return noErr;
+    ideal_state(w, size[1], size[0], ideal);
+    if (carbon_window(ref)) zoom_ideal(w, memcmp(ideal, w->guest, 8) ? inZoomOut : inZoomIn, size[1], size[0]);
     return noErr;
 }
 

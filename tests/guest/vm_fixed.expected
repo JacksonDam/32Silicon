@@ -11,7 +11,7 @@ mmap over 1, now 0
 closed pages stay taken 3
 free 0, and again 0
 all of it 0
-at 0 1, past the end 1 1
+at 0 3, past the end 1 1
 the stack 3, the program 3
 entry 0, at its place 0 42, at its place 0 43, at its place 0 44, where it is 3 45
 mmap past the end 1

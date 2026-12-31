@@ -2,7 +2,7 @@ register: 0
 receive: 0
 suspend: 0
 read: 0, 4096 bytes, "from the child"
-read of nothing: 1
+read of nothing: 2
 number: 0, 7 of 4 bytes
 write: 0
 region: 0, from its start 1, 4000 bytes, protection 1

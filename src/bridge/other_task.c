@@ -111,7 +111,7 @@ static kern_return_t check_range(uint32_t task, const struct card *card, uint32_
         if (r) return r;
         for (uint32_t k = 0; k < n; ++k) {
             int prot = prot_of(states[k]);
-            if (prot < 0) return KERN_INVALID_ADDRESS;
+            if (prot < 0) return page + k ? KERN_INVALID_ADDRESS : KERN_PROTECTION_FAILURE;
             if ((prot & need) != need) result = KERN_PROTECTION_FAILURE;
         }
         page += n;
