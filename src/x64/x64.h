@@ -31,15 +31,18 @@ struct x64_cpu {
 };
 
 /* What an Intel function sees and returns, for both directions of a call. */
-struct x64_cpu *x64_this_thread(void);
+struct x64_cpu *x64_this_thread(void); /* call.c: with a stack of the program's for each thread */
 
 /* cpu.c */
 void x64_run(struct x64_cpu *c); /* from c->rip until the program returns to X64_RETURN; a longjmp may leave it for good */
+void x64_engine_end(struct x64_cpu *c); /* the thread is over */
 void x64_code(uint64_t start, uint64_t size, int add); /* where the program's code is */
 int x64_is_code(uint64_t address);
 void x64_code_changed(uint64_t start, uint64_t size);
 long double x64_st0(struct x64_cpu *c); /* pops */
 void x64_push_st0(struct x64_cpu *c, double value);
+int x64_at_fault(struct x64_cpu *c); /* in the handler of a fault: 1, an instruction of the program caused it, and c is as before it */
+__attribute__((noreturn)) void x64_resume(struct x64_cpu *c); /* gives up the native code of the running engine and goes on at c->rip */
 extern const char x64_return[]; /* the address the program returns to when a call from the system is over */
 #define X64_RETURN ((uint64_t)x64_return)
 
@@ -49,6 +52,10 @@ void x64_call_host(struct x64_cpu *c, uint64_t function);
 struct x64_signature;
 void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
 void x64_wanted(struct x64_cpu *c); /* between two instructions, everything written back to c; may change rip and registers */
+
+/* signals.c: a signal for the instruction at c->rip. Comes back when a handler of the program has returned, with what it left
+   in c; without a handler the program ends. */
+void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address);
 
 /* Functions that an Intel program needs in another form than the system's. x64_symbol gives the address of run, and
    x64_call_host calls it: 0, the result is in place and the return address is popped as usual; 1, rip and rsp are set. */

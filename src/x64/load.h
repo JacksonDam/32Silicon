@@ -1,0 +1,65 @@
+#ifndef S32_X64_LOAD_H
+#define S32_X64_LOAD_H
+
+#include "x64.h"
+
+#include <mach-o/loader.h>
+
+struct x64_image;
+
+struct x64_library {
+    char *name;
+    struct x64_image *image; /* one of the program's */
+    void *system; /* or what dlopen gave */
+    int weak, reexport, upward;
+};
+
+struct x64_image {
+    struct x64_image *next;
+    char *path, *install_name;
+    const struct mach_header_64 *header;
+    intptr_t slide;
+    uint64_t start, end; /* in memory */
+    unsigned nlibraries, nrpaths, nsegments;
+    struct x64_library *library;
+    char **rpath;
+    const struct segment_command_64 **segment;
+    const struct symtab_command *symtab;
+    const struct dysymtab_command *dysymtab;
+    const struct dyld_info_command *info;
+    const struct linkedit_data_command *fixups, *trie;
+    const struct nlist_64 *symbols;
+    const char *strings;
+    uint32_t *names; /* the external symbols by hash, for an image without a list of exports */
+    uint32_t names_size;
+    struct x64_image *loader; /* the image that wanted this one */
+    uint64_t entry; /* from LC_UNIXTHREAD */
+    uint64_t entry_offset, stack_size;
+    uint32_t sdk, least; /* versions of macOS */
+    unsigned long thread_key;
+    uint64_t thread_start, thread_size, thread_filled;
+    int has_threads, bound, objc, initialised, users;
+    uint64_t device, inode;
+};
+
+extern struct x64_image *x64_images, *x64_program;
+extern char x64_load_error[1024];
+
+struct x64_image *x64_load(const char *path, struct x64_image *loader); /* with its libraries, ready to run; NULL: x64_load_error says why */
+struct x64_image *x64_open_library(const char *name, struct x64_image *loader, void **system); /* as dlopen */
+void x64_initialise(struct x64_image *image);
+uint64_t x64_export(struct x64_image *image, const char *name); /* 0: none */
+uint64_t x64_export_linked(struct x64_image *image, const char *name); /* in its libraries as well */
+uint64_t x64_system_symbol(void *library, const char *name); /* library NULL: any */
+struct x64_image *x64_image_at(uint64_t address);
+const char *x64_symbol_at(uint64_t address, uint64_t *start, struct x64_image **image);
+const struct section_64 *x64_section(const struct x64_image *image, const char *segment, const char *section);
+void x64_loader_lock(int take);
+extern void (*x64_image_added)(struct x64_image *image);
+
+/* replaced.c */
+extern const struct x64_replacement x64_functions[];
+uint64_t x64_replaced_data(const char *name); /* variables that an Intel program sees with other values */
+int x64_thread_variable(struct x64_cpu *c);
+
+#endif

@@ -85,13 +85,14 @@ X86_LAYOUT := -Wl,-no_pie,-pagezero_size,0x1000,-segaddr,__TEXT,0x100000000,-seg
 export ZERO_AR_DATE := 1
 RELATIVE := -Wl,-oso_prefix,"$(CURDIR)/"
 
-.PHONY: all x86_64 arm64 both clean guests test check test-all app unit unit-live fuzz fuzz-live reference runtime games
+.PHONY: all x86_64 arm64 x64 both clean guests test check test-all app unit unit-live fuzz fuzz-live reference runtime games
 
 all: arm64
 both: x86_64 arm64
 
 x86_64: $(BUILD)/x86_64/32silicon
 arm64: $(BUILD)/arm64/32silicon
+x64: $(BUILD)/arm64/x64silicon
 
 objects = $(patsubst src/%,$(BUILD)/$(1)/objects/%.o,$(2))
 X86_64 := $(CLANG) -arch x86_64 -mmacosx-version-min=10.15 -isysroot $(SDK)
@@ -155,6 +156,18 @@ endif
 	codesign --force --sign - $(LINK)/32silicon $(LINK)/libs32host.dylib
 	mv -f $(LINK)/libs32host.dylib $(LINK)/32silicon $(BUILD)/arm64/
 	$(NEXT_SECOND)
+
+# 64-bit Intel programs: many need the addresses from 0x100000000 on for themselves
+X64_SOURCES := src/log.c $(wildcard src/x64/*.c src/x64/*.S src/x64/*.m)
+X64_PLACE := 0x300000000
+X64_LAYOUT := -Wl,-segaddr,__TEXT,$(X64_PLACE),-segaddr,__DATA_CONST,0x308000000,-segaddr,__DATA,0x310000000,-segaddr,__LINKEDIT,0x320000000
+X64_OBJECTS := $(call objects,arm64,$(X64_SOURCES))
+$(call objects,arm64,src/x64/main.c): COMMON += -DX64_PLACE=$(X64_PLACE)
+-include $(patsubst %.o,%.d,$(X64_OBJECTS))
+
+$(BUILD)/arm64/x64silicon: $(X64_OBJECTS) Makefile
+	$(ARM64) $(RELATIVE) $(X64_LAYOUT) $(X64_OBJECTS) -lobjc -framework CoreFoundation -framework Foundation -o $@
+	codesign --force --sign - $@
 
 vendor/shader-tools.mk: tools/fetch_shader_tools.py
 	python3 tools/fetch_shader_tools.py

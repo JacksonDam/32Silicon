@@ -1,0 +1,272 @@
+#include "call.h"
+#include "load.h"
+#include "../log.h"
+
+#include <errno.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ucontext.h>
+#include <unistd.h>
+
+enum { SIGNALS = 32, X_ONSTACK = 1, X_RESTART = 2, X_RESETHAND = 4, X_NODEFER = 16 };
+
+/* What the kernel shows an Intel handler. */
+struct intel_state {
+    uint16_t trap, cpu;
+    uint32_t error;
+    uint64_t address;
+    uint64_t rax, rbx, rcx, rdx, rdi, rsi, rbp, rsp, r8, r9, r10, r11, r12, r13, r14, r15, rip, rflags, cs, fs, gs;
+    uint32_t reserved[2];
+    uint16_t control, status;
+    uint8_t tag, none;
+    uint16_t opcode;
+    uint32_t ip;
+    uint16_t ip_segment, none2;
+    uint32_t data;
+    uint16_t data_segment, none3;
+    uint32_t mxcsr, mxcsr_mask;
+    uint8_t st[8][16];
+    x64_xmm x[16];
+    uint8_t rest[96 + 4];
+};
+
+struct intel_context {
+    int32_t on_stack;
+    uint32_t mask;
+    stack_t stack;
+    struct intel_context *link;
+    uint64_t size;
+    struct intel_state *state;
+};
+
+static struct sigaction handlers[SIGNALS];
+static struct sigaction before[SIGNALS]; /* what macOS has for faults */
+static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int handled(int number)
+{
+    return number > 0 && number < SIGNALS && handlers[number].sa_handler != SIG_DFL && handlers[number].sa_handler != SIG_IGN;
+}
+
+static void show(struct x64_cpu *c, int number, uint64_t address)
+{
+    static const char *const names[] = {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"};
+    char text[128];
+    fprintf(stderr, "x64silicon: %s at 0x%llx (address 0x%llx)\n", strsignal(number), c->rip, address);
+    for (unsigned k = 0; k < 16; ++k) fprintf(stderr, "%s%-3s %016llx%s", k % 4 ? "  " : "    ", names[k], c->r[k], k % 4 == 3 ? "\n" : "");
+    uint64_t at = c->rip, frame = c->r[X_RBP];
+    for (unsigned k = 0; k < 40 && at; ++k) {
+        uint64_t start = 0, next[2];
+        struct x64_image *image;
+        const char *name = x64_symbol_at(at, &start, &image);
+        snprintf(text, sizeof(text), "0x%llx", at);
+        fprintf(stderr, "    %-18s %s", text, name ? name : image ? "?" : "not the program's code");
+        if (name) fprintf(stderr, " + %llu", at - start);
+        if (image) fprintf(stderr, "  %s", strrchr(image->path, '/') + 1);
+        fputc('\n', stderr);
+        mach_vm_size_t got = 0;
+        if (mach_vm_read_overwrite(mach_task_self(), frame, sizeof(next), (mach_vm_address_t)next, &got) != KERN_SUCCESS || next[0] <= frame) break;
+        frame = next[0];
+        at = next[1];
+    }
+}
+
+static void die(struct x64_cpu *c, int number, uint64_t address)
+{
+    if (handlers[number].sa_handler == SIG_DFL || number == SIGSEGV || number == SIGBUS || number == SIGILL) show(c, number, address);
+    signal(number, SIG_DFL);
+    sigset_t only;
+    sigemptyset(&only);
+    sigaddset(&only, number);
+    raise(number);
+    pthread_sigmask(SIG_UNBLOCK, &only, NULL);
+    _exit(128 + number);
+}
+
+/* Runs the program's handler; what it changes in the context goes into c. */
+static void deliver(struct x64_cpu *c, const siginfo_t *info, const sigset_t *mask)
+{
+    int number = info->si_signo;
+    stack_t *other = &X64_THREAD(c)->other_stack;
+    struct sigaction how = handlers[number];
+    struct intel_state s = {.address = (uint64_t)info->si_addr, .trap = number == SIGSEGV || number == SIGBUS ? 14 : number == SIGFPE ? 0 : 6,
+                            .rflags = c->flags, .cs = 0x2b, .control = 0x37f, .mxcsr = c->mxcsr, .mxcsr_mask = 0xffff};
+    static const uint8_t order[] = {X_RAX, X_RBX, X_RCX, X_RDX, X_RDI, X_RSI, X_RBP, X_RSP, X_R8, X_R9, X_R10, X_R11, X_R12, X_R13, X_R14, X_R15};
+    struct x64_cpu saved = *c;
+    siginfo_t copy = *info;
+    int use_other = how.sa_flags & X_ONSTACK && !(other->ss_flags & (SS_DISABLE | SS_ONSTACK));
+    struct intel_context context = {use_other, *mask, *other, NULL, sizeof(s), &s};
+    for (unsigned k = 0; k < 16; ++k) (&s.rax)[k] = c->r[order[k]];
+    s.rip = c->rip;
+    memcpy(s.x, c->x, sizeof(s.x));
+    uint64_t rsp = c->r[X_RSP] - 128;
+    if (use_other) {
+        rsp = (uint64_t)other->ss_sp + other->ss_size;
+        other->ss_flags |= SS_ONSTACK;
+    }
+    if (how.sa_flags & X_RESETHAND) handlers[number].sa_handler = SIG_DFL;
+    c->r[X_RDI] = (uint64_t)number;
+    c->r[X_RSI] = (uint64_t)&copy;
+    c->r[X_RDX] = (uint64_t)&context;
+    x64_enter(c, (uint64_t)how.sa_handler, rsp & ~(uint64_t)15);
+    if (use_other) other->ss_flags &= ~SS_ONSTACK;
+    void *engine = c->engine;
+    uint32_t wanted = c->wanted;
+    *c = saved;
+    c->engine = engine;
+    c->wanted = wanted;
+    for (unsigned k = 0; k < 16; ++k) c->r[order[k]] = (&s.rax)[k];
+    c->rip = s.rip;
+    c->flags = s.rflags;
+    c->mxcsr = s.mxcsr;
+    memcpy(c->x, s.x, sizeof(s.x));
+}
+
+void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
+{
+    siginfo_t info = {.si_signo = number, .si_code = code, .si_addr = (void *)address};
+    if (!handled(number)) die(c, number, address);
+    sigset_t mask, more = handlers[number].sa_mask;
+    if (!(handlers[number].sa_flags & X_NODEFER)) sigaddset(&more, number);
+    pthread_sigmask(SIG_BLOCK, &more, &mask);
+    deliver(c, &info, &mask);
+    pthread_sigmask(SIG_SETMASK, &mask, NULL);
+}
+
+void x64_wanted(struct x64_cpu *c)
+{
+    struct x64_thread *t = X64_THREAD(c);
+    c->wanted = 0;
+    uint32_t signals = __atomic_exchange_n(&t->signals, 0, __ATOMIC_ACQ_REL);
+    for (int number = 1; number < SIGNALS; ++number) {
+        if (!(signals >> number & 1) || !handled(number)) continue;
+        siginfo_t info = t->waiting[number];
+        sigset_t mask, more = handlers[number].sa_mask;
+        if (!(handlers[number].sa_flags & X_NODEFER)) sigaddset(&more, number);
+        pthread_sigmask(SIG_BLOCK, &more, &mask);
+        deliver(c, &info, &mask);
+        pthread_sigmask(SIG_SETMASK, &mask, NULL);
+    }
+}
+
+/* A signal from outside. In a function of the system the program's handler runs at once, as that function may be waiting for it. */
+static void from_outside(int number, siginfo_t *info, void *context)
+{
+    struct x64_cpu *c = x64_this_thread();
+    struct x64_thread *t = X64_THREAD(c);
+    int error = errno;
+    if (!handled(number)) return;
+    if (t->in_system || !t->frame) {
+        t->in_system = 0;
+        deliver(c, info, &((ucontext_t *)context)->uc_sigmask);
+        t->in_system = 1;
+    } else {
+        t->waiting[number] = *info;
+        __atomic_or_fetch(&t->signals, 1u << number, __ATOMIC_ACQ_REL);
+        c->wanted = 1;
+    }
+    errno = error;
+}
+
+static void fault(int number, siginfo_t *info, void *context)
+{
+    ucontext_t *u = context;
+    uint64_t pc = u->uc_mcontext->__ss.__pc, address = u->uc_mcontext->__es.__far;
+    if (pc == address && x64_is_code(pc)) { /* the system jumped into the program */
+        s32_debug("a call from the system to 0x%llx without an entry", pc);
+        u->uc_mcontext->__ss.__pc = (uint64_t)x64_entry(pc, NULL);
+        return;
+    }
+    struct x64_cpu *c = x64_this_thread();
+    struct x64_thread *t = X64_THREAD(c);
+    if (!t->in_system && x64_at_fault(c)) {
+        if (!handled(number)) die(c, number, address);
+        deliver(c, info, &u->uc_sigmask);
+        pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
+        x64_resume(c);
+    }
+    if (handled(number) && t->in_system) {
+        t->in_system = 0;
+        deliver(c, info, &u->uc_sigmask);
+        t->in_system = 1;
+        return;
+    }
+    fprintf(stderr, "x64silicon: %s in native code at 0x%llx (address 0x%llx)\n", strsignal(number), pc, address);
+    show(c, number, address);
+    sigaction(number, &before[number], NULL);
+}
+
+static int install(int number, const struct sigaction *new, struct sigaction *old)
+{
+    if (number < 1 || number >= SIGNALS || (new && (number == SIGKILL || number == SIGSTOP))) {
+        errno = EINVAL;
+        return -1;
+    }
+    pthread_mutex_lock(&lock);
+    if (old) *old = handlers[number];
+    int result = 0;
+    if (new) {
+        handlers[number] = *new;
+        if (number != SIGSEGV && number != SIGBUS) {
+            struct sigaction host = {.sa_mask = new->sa_mask, .sa_flags = new->sa_flags & ~(X_ONSTACK | X_RESETHAND)};
+            if (handled(number)) {
+                host.sa_sigaction = from_outside;
+                host.sa_flags |= SA_SIGINFO;
+            } else {
+                host.sa_handler = new->sa_handler;
+            }
+            result = sigaction(number, &host, NULL);
+        }
+    }
+    pthread_mutex_unlock(&lock);
+    return result;
+}
+
+static uint64_t argument(const struct x64_cpu *c, unsigned n)
+{
+    static const uint8_t order[] = {X_RDI, X_RSI, X_RDX, X_RCX, X_R8, X_R9};
+    return c->r[order[n]];
+}
+
+int x64_sigaction(struct x64_cpu *c)
+{
+    c->r[X_RAX] = (uint64_t)install((int)argument(c, 0), (const void *)argument(c, 1), (void *)argument(c, 2));
+    return 0;
+}
+
+int x64_set_signal(struct x64_cpu *c)
+{
+    struct sigaction new = {.sa_handler = (void (*)(int))argument(c, 1), .sa_flags = SA_RESTART}, old;
+    c->r[X_RAX] = install((int)argument(c, 0), &new, &old) ? (uint64_t)SIG_ERR : (uint64_t)old.sa_handler;
+    return 0;
+}
+
+int x64_sigaltstack(struct x64_cpu *c)
+{
+    const stack_t *new = (const void *)argument(c, 0);
+    stack_t *old = (void *)argument(c, 1), *other = &X64_THREAD(c)->other_stack, was = *other;
+    int result = 0;
+    if (new && other->ss_flags & SS_ONSTACK) {
+        errno = EPERM;
+        result = -1;
+    } else if (new && !(new->ss_flags & SS_DISABLE) && new->ss_size < MINSIGSTKSZ) {
+        errno = ENOMEM;
+        result = -1;
+    } else if (new) {
+        *other = *new;
+    }
+    if (old && !result) *old = was;
+    c->r[X_RAX] = (uint64_t)result;
+    return 0;
+}
+
+void x64_signals_start(void)
+{
+    struct sigaction host = {.sa_sigaction = fault, .sa_flags = SA_SIGINFO | SA_NODEFER};
+    sigaction(SIGSEGV, &host, &before[SIGSEGV]);
+    sigaction(SIGBUS, &host, &before[SIGBUS]);
+}
