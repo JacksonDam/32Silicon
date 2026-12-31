@@ -5,4 +5,4 @@ in a window again: drawable 1 view 1 viewport 0 0 320 240 complete 1 error 0
 drawn: 0000ff 0000ff 0000ff ff0000 error 0
 off screen format 1
 off screen: drawable 1 view 0 viewport 0 0 64 32 complete 1 error 0
-memory: ff0000ff ff0000ff ff0000ff ffff0000
+memory: ff0000ff ffff0000 ff0000ff ff0000ff

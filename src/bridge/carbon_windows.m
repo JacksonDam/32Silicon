@@ -2420,7 +2420,8 @@ BRIDGE(b_BringToFront)
     struct cwindow *w = carbon_window(A(c, 0));
     if (!w) return;
     move_to_front(w);
-    host_order_front(w, 0);
+    if (layer_of(w)) host_order_front(w, 0);
+    else host_order_shown(w, 0); /* still behind the windows of the groups in front of its own */
 }
 
 /* Behind a window of another group is as close to it as the item's group allows. */

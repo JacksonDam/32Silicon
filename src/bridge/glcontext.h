@@ -95,6 +95,7 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program); /* program: 
 int s32_cgl_is_fullscreen(CGLContextObj host);
 void s32_cgl_leave_fullscreen(CGLContextObj host, NSView *view);
 void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowbytes, uint32_t base);
+int s32_cgl_has_buffer(struct cgl_ctx *ctx);
 void s32_cgl_detach(struct cgl_ctx *ctx);
 void s32_cgl_update(struct cgl_ctx *ctx);
 void s32_cgl_flush(struct cgl_ctx *ctx);

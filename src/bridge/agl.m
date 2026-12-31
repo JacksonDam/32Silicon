@@ -665,7 +665,7 @@ BRIDGE(b_aglSetDrawable)
         s32_cgl_attach_fullscreen(ctx->cgl, NULL);
     } else if (window) {
         attach_window(ctx);
-    } else {
+    } else if (!s32_cgl_has_buffer(ctx->cgl)) { /* no window leaves a context that draws into memory as it is */
         s32_cgl_detach(ctx->cgl);
     }
     R32(c, GL_TRUE);

@@ -111,7 +111,7 @@ int main(void)
     unsigned char rgba[4] = {0};
     glReadPixels(2, 2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     printf("read back %02x%02x%02x%02x\n", rgba[0], rgba[1], rgba[2], rgba[3]);
-    printf("flush drawable %d %08x\n", CGLFlushDrawable(ctx), at(2, 2));
+    printf("flush drawable %d %08x\n", CGLFlushDrawable(ctx), at(2, H - 3));
     printf("error %x\n", glGetError());
 
     GLsizei w = 0, h = 0;
