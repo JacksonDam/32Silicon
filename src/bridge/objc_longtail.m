@@ -3,6 +3,7 @@
 
 #import <AppKit/AppKit.h>
 
+#include "game_center.h"
 #include "longtail.h"
 #include "window.h"
 
@@ -751,6 +752,7 @@ static void make_class(const char *name, const char *super_name, void (^fill)(Cl
 static void late_classes(void)
 {
     static int webkit, capture, imagekit;
+    s32_game_center_install();
     if (!webkit && objc_lookUpClass("DOMNode")) {
         webkit = 1;
         Class file = objc_lookUpClass("DOMFile");

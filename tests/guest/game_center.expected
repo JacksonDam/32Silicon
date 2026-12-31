@@ -1,0 +1,10 @@
+answered before the call returns: 0
+main thread 1, GKErrorDomain 15
+on the main thread: answered
+signed in: 0
+answered before the call returns: 0
+main thread 1, GKErrorDomain 15
+for another thread: answered
+signed in: 0
+controller 0, GKErrorDomain 15
+the newer handler: answered
