@@ -45,6 +45,9 @@ static void show_name(const char *label, ConstStr255Param name)
     printf("%s %.*s\n", label, name[0], (const char *)name + 1);
 }
 
+/* The disk of these files is shown as the startup disk, so that the answers are the same wherever the temporary folder is. */
+static int shown(short volume, short of_files) { return volume == of_files ? -100 : volume; }
+
 static long directory_id(const char *path)
 {
     FSRef ref;
@@ -76,7 +79,7 @@ int main(void)
 
     FSVolumeRefNum vref = 0;
     OSErr err = GetVRefNum(ref, &vref);
-    printf("get vrefnum %d %d\n", err, vref);
+    printf("get vrefnum %d %d\n", err, shown(vref, spec.vRefNum));
     printf("get vrefnum of a closed file %d\n", GetVRefNum(31000, &vref));
     SInt32 count = 1000;
     err = AllocContig(ref, &count);
@@ -123,8 +126,8 @@ int main(void)
     short hv = 0;
     long hdir = 0;
     HGetVol(NULL, &hv, &hdir);
-    printf("pb hget vol %d vref %d wdvref %d dir matches hgetvol %d proc %d name length %d\n", err, wd.ioVRefNum,
-           wd.ioWDVRefNum, wd.ioWDDirID == hdir, (int)wd.ioWDProcID, volume[0] > 0);
+    printf("pb hget vol %d vref %d wdvref %d dir matches hgetvol %d proc %d name length %d\n", err, shown(wd.ioVRefNum, hv),
+           shown(wd.ioWDVRefNum, hv), wd.ioWDDirID == hdir, (int)wd.ioWDProcID, volume[0] > 0);
     memset(&wd, 0, sizeof(wd));
     wd.ioVRefNum = -100;
     wd.ioWDDirID = inner;

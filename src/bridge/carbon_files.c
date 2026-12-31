@@ -71,7 +71,7 @@ static char **paths;
 static uint32_t *chain, *heads;
 static uint32_t path_count, path_capacity, head_count;
 
-static uint32_t path_hash(const char *s)
+uint32_t s32_path_hash(const char *s)
 {
     uint32_t h = 2166136261u;
     for (; *s; ++s) h = (h ^ (uint8_t)*s) * 16777619u;
@@ -80,14 +80,14 @@ static uint32_t path_hash(const char *s)
 
 static void chain_insert(uint32_t index)
 {
-    uint32_t slot = path_hash(paths[index]) & (head_count - 1);
+    uint32_t slot = s32_path_hash(paths[index]) & (head_count - 1);
     chain[index] = heads[slot];
     heads[slot] = index + 1;
 }
 
 static void chain_remove(uint32_t index)
 {
-    uint32_t *link = &heads[path_hash(paths[index]) & (head_count - 1)];
+    uint32_t *link = &heads[s32_path_hash(paths[index]) & (head_count - 1)];
     while (*link && *link != index + 1) link = &chain[*link - 1];
     if (*link) *link = chain[index];
 }
@@ -105,7 +105,7 @@ static void rehash(void)
 static uint32_t lookup_locked(const char *path)
 {
     if (!head_count) return 0;
-    for (uint32_t i = heads[path_hash(path) & (head_count - 1)]; i; i = chain[i - 1]) {
+    for (uint32_t i = heads[s32_path_hash(path) & (head_count - 1)]; i; i = chain[i - 1]) {
         if (!strcmp(paths[i - 1], path)) return i;
     }
     return 0;
@@ -227,6 +227,150 @@ uint32_t s32_parent_node(const char *path)
     char parent[PATH_MAX];
     s32_parent_path(path, parent, sizeof(parent));
     return s32_node_id(parent);
+}
+
+static const char *volumes[256];
+static uint32_t volume_count;
+static pthread_mutex_t volumes_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Where macOS mounts other disks. Folders of a test take their place there, because a test cannot mount a disk. */
+static char volumes_folder[PATH_MAX] = "/Volumes/";
+static int volumes_are_folders;
+static pthread_once_t volumes_folder_once = PTHREAD_ONCE_INIT;
+
+static void volumes_folder_init(void)
+{
+    const char *test = getenv("S32_TEST_VOLUMES"), *home = getenv("HOME");
+    char path[PATH_MAX];
+    if (!test || !*test || !home || !realpath(home, path)) return;
+    snprintf(volumes_folder, sizeof(volumes_folder), "%s/%s/", path, test);
+    volumes_are_folders = 1;
+}
+
+const char *s32_volumes_folder(void)
+{
+    pthread_once(&volumes_folder_once, volumes_folder_init);
+    return volumes_folder;
+}
+
+/* what follows the folder of other disks in the path, or NULL */
+static const char *below_volumes(const char *path)
+{
+    size_t n = strlen(s32_volumes_folder());
+    return !strncmp(path, volumes_folder, n) && path[n] ? path + n : NULL;
+}
+
+static int is_mounted(const char *path)
+{
+    struct statfs fs;
+    struct stat st;
+    if (volumes_are_folders) return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
+    return statfs(path, &fs) == 0 && !strcmp(fs.f_mntonname, path);
+}
+
+/* A volume keeps its number while the program runs. */
+static int16_t volume_number(const char *root, size_t length)
+{
+    int16_t found = 0;
+    pthread_mutex_lock(&volumes_lock);
+    for (uint32_t k = 0; k < volume_count && !found; ++k) {
+        if (!strncmp(volumes[k], root, length) && !volumes[k][length]) found = (int16_t)(S32_VOLUME_REFNUM - 1 - (int)k);
+    }
+    pthread_mutex_unlock(&volumes_lock);
+    if (found) return found;
+    char path[PATH_MAX];
+    if (length >= sizeof(path)) return S32_VOLUME_REFNUM;
+    memcpy(path, root, length);
+    path[length] = 0;
+    if (!is_mounted(path)) return S32_VOLUME_REFNUM;
+    pthread_mutex_lock(&volumes_lock);
+    for (uint32_t k = 0; k < volume_count && !found; ++k) {
+        if (!strcmp(volumes[k], path)) found = (int16_t)(S32_VOLUME_REFNUM - 1 - (int)k);
+    }
+    if (!found && volume_count < sizeof(volumes) / sizeof(volumes[0])) {
+        volumes[volume_count] = strdup(path);
+        found = (int16_t)(S32_VOLUME_REFNUM - 1 - (int)volume_count++);
+    }
+    pthread_mutex_unlock(&volumes_lock);
+    return found ? found : S32_VOLUME_REFNUM;
+}
+
+int16_t s32_volume_of(const char *path)
+{
+    const char *name = below_volumes(path);
+    return name ? volume_number(path, (size_t)(name - path) + strcspn(name, "/")) : S32_VOLUME_REFNUM;
+}
+
+const char *s32_volume_path(int16_t vref)
+{
+    if (!vref) vref = s32_default_volume();
+    if (vref == S32_VOLUME_REFNUM) return "/";
+    int k = S32_VOLUME_REFNUM - 1 - vref;
+    pthread_mutex_lock(&volumes_lock);
+    const char *path = k >= 0 && k < (int)volume_count ? volumes[k] : NULL;
+    pthread_mutex_unlock(&volumes_lock);
+    return path && is_mounted(path) ? path : NULL;
+}
+
+static int16_t test_volume(uint32_t index)
+{
+    DIR *d = opendir(s32_volumes_folder());
+    int16_t found = 0;
+    for (struct dirent *e; d && !found && (e = readdir(d));) {
+        char path[PATH_MAX];
+        if (e->d_name[0] == '.' || e->d_type != DT_DIR || --index) continue;
+        snprintf(path, sizeof(path), "%s%s", volumes_folder, e->d_name);
+        found = s32_volume_of(path);
+    }
+    if (d) closedir(d);
+    return found;
+}
+
+int16_t s32_other_volume(uint32_t index, int hidden)
+{
+    s32_volumes_folder();
+    if (volumes_are_folders) return test_volume(index);
+    int count = getfsstat(NULL, 0, MNT_NOWAIT);
+    struct statfs *all = count > 0 ? calloc((size_t)count, sizeof(*all)) : NULL;
+    if (!all) return 0;
+    count = getfsstat(all, count * (int)sizeof(*all), MNT_NOWAIT);
+    int16_t found = 0;
+    for (int k = 0; k < count && !found; ++k) {
+        const char *path = all[k].f_mntonname, *name = below_volumes(path);
+        if (!name || strchr(name, '/') || (!hidden && (all[k].f_flags & MNT_DONTBROWSE))) continue;
+        if (--index == 0) found = s32_volume_of(path);
+    }
+    free(all);
+    return found == S32_VOLUME_REFNUM ? 0 : found;
+}
+
+int16_t s32_volume_at(uint32_t index)
+{
+    if (index <= 1) return index ? S32_VOLUME_REFNUM : 0;
+    return s32_other_volume(index - 1, 0);
+}
+
+int s32_is_volume_root(const char *path)
+{
+    const char *name = below_volumes(path);
+    return !strcmp(path, "/") || (name && !strchr(name, '/') && s32_volume_of(path) != S32_VOLUME_REFNUM);
+}
+
+uint32_t s32_dir_id(const char *path) { return s32_is_volume_root(path) ? S32_ROOT_ID : s32_node_id(path); }
+
+uint32_t s32_parent_dir_id(const char *path)
+{
+    if (s32_is_volume_root(path)) return S32_ROOT_PARENT_ID;
+    char parent[PATH_MAX];
+    s32_parent_path(path, parent, sizeof(parent));
+    return s32_dir_id(parent);
+}
+
+uint32_t s32_dir_id_on(int16_t vref, const char *path) { return s32_volume_of(path) == vref ? s32_dir_id(path) : s32_node_id(path); }
+
+uint32_t s32_parent_dir_id_on(int16_t vref, const char *path)
+{
+    return s32_volume_of(path) == vref ? s32_parent_dir_id(path) : s32_parent_node(path);
 }
 
 static void store_ref(uint32_t ref, const char *path)
@@ -598,9 +742,10 @@ static void fill_catalog(uint32_t info, uint32_t which, const char *path, const 
                                 (open_forks & 1 ? kFSNodeDataOpenMask : 0) | (open_forks & 2 ? kFSNodeResOpenMask : 0) |
                                 (open_forks ? kFSNodeForkOpenMask : 0));
     memcpy(p + 0, &flags, 2);
-    int16_t volume = S32_VOLUME_REFNUM;
+    int16_t volume = s32_volume_of(path);
     memcpy(p + 2, &volume, 2);
-    uint32_t parent_id = s32_parent_node(path);
+    uint32_t parent_id = s32_parent_dir_id(path);
+    if (directory) node_id = s32_dir_id(path);
     memcpy(p + 4, &parent_id, 4);
     memcpy(p + 8, &node_id, 4);
     s32_utc_store(p + 16, st->st_birthtimespec);
@@ -698,7 +843,7 @@ void s32_unicode_name_store(uint32_t out, const char *path)
         s = CFStringCreateWithFileSystemRepresentation(NULL, base);
     } else {
         struct s32_volume v;
-        s32_volume_get(&v);
+        s32_volume_get(S32_VOLUME_REFNUM, &v);
         s = CFStringCreateWithPascalString(NULL, v.mac_name, kCFStringEncodingMacRoman);
     }
     CFIndex length = s ? CFStringGetLength(s) : 0;
@@ -733,7 +878,7 @@ BRIDGE(b_FSGetCatalogInfo)
     if (A(c, 5)) {
         char parent[PATH_MAX];
         s32_parent_path(path, parent, sizeof(parent));
-        if (strcmp(path, "/")) store_ref(A(c, 5), parent);
+        if (!s32_is_volume_root(path)) store_ref(A(c, 5), parent);
         else memset(g2h(A(c, 5)), 0, 80);
     }
     R32(c, noErr);
@@ -1227,31 +1372,40 @@ static void volume_name_init(void)
     memcpy(volume_name + 1, text, volume_name[0]);
 }
 
-void s32_volume_get(struct s32_volume *v)
+int s32_volume_get(int16_t vref, struct s32_volume *v)
 {
-    pthread_once(&volume_once, volume_name_init);
+    const char *root = s32_volume_path(vref);
+    if (!root) return 0;
     memset(v, 0, sizeof(*v));
-    memcpy(v->mac_name, volume_name, sizeof(volume_name));
+    if (!strcmp(root, "/")) {
+        pthread_once(&volume_once, volume_name_init);
+        memcpy(v->mac_name, volume_name, sizeof(volume_name));
+    } else {
+        s32_volume_name(root, v->mac_name);
+    }
     struct statfs fs;
-    if (statfs("/", &fs) == 0) {
+    if (statfs(root, &fs) == 0) {
+        v->locked = strcmp(root, "/") && (fs.f_flags & MNT_RDONLY);
+        v->hfs = !strcmp(fs.f_fstypename, "hfs") || !strcmp(fs.f_fstypename, "apfs");
         v->total_bytes = (uint64_t)fs.f_blocks * fs.f_bsize;
         v->free_bytes = (uint64_t)fs.f_bavail * fs.f_bsize;
         v->block_size = fs.f_bsize;
         v->files = fs.f_files - fs.f_ffree;
     }
     struct stat st;
-    if (stat("/", &st) == 0) {
+    if (stat(root, &st) == 0) {
         v->created = st.st_birthtimespec.tv_sec;
         v->modified = st.st_mtimespec.tv_sec;
     }
+    return 1;
 }
 
 int s32_volume_ok(int16_t vref)
 {
-    return vref == S32_VOLUME_REFNUM || vref == 0;
+    return s32_volume_path(vref) != NULL;
 }
 
-static void fill_volume_info(uint32_t info, const struct s32_volume *v)
+static void fill_volume_info(uint32_t info, int16_t vref, const struct s32_volume *v)
 {
     if (!info) return;
     uint8_t *p = g2h(info);
@@ -1272,7 +1426,8 @@ static void fill_volume_info(uint32_t info, const struct s32_volume *v)
     memcpy(p + 36, &folders, 4);
     memcpy(p + 72, &clump, 4);
     memcpy(p + 76, &clump, 4);
-    uint16_t flags = 0x4020, signature = 0x482B, drive = 1;
+    uint16_t flags = (uint16_t)((v->hfs ? 0x4000 : 0) | (vref == S32_VOLUME_REFNUM ? 0x20 : 0) | (v->locked ? 0x8000 : 0));
+    uint16_t signature = v->hfs ? 0x482B : 0, drive = (uint16_t)(S32_VOLUME_REFNUM + 1 - vref);
     memcpy(p + 116, &flags, 2);
     memcpy(p + 120, &signature, 2);
     memcpy(p + 122, &drive, 2);
@@ -1280,13 +1435,15 @@ static void fill_volume_info(uint32_t info, const struct s32_volume *v)
 
 static int16_t volume_info(int16_t volume, uint32_t index, uint32_t actual, uint32_t info, uint32_t name, uint32_t root)
 {
-    if (index > 1 || (!index && volume != S32_VOLUME_REFNUM)) return nsvErr;
+    if (index) volume = s32_volume_at(index);
     struct s32_volume v;
-    s32_volume_get(&v);
-    if (actual) gw16(actual, (uint16_t)S32_VOLUME_REFNUM);
-    fill_volume_info(info, &v);
-    store_name(name, "/");
-    store_ref(root, "/");
+    if (!volume || !s32_volume_get(volume, &v)) return nsvErr;
+    const char *path = s32_volume_path(volume);
+    if (!path) return nsvErr;
+    if (actual) gw16(actual, (uint16_t)volume);
+    fill_volume_info(info, volume, &v);
+    store_name(name, path);
+    store_ref(root, path);
     return noErr;
 }
 

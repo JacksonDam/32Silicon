@@ -247,4 +247,6 @@ void objc_layouts_register(void);
 void cocoa_functions_register(void);
 void otype_old_struct_names(const char *from, char *out, size_t size);
 
+void carbon_cocoa_event(id event, void (^send)(void));
+
 #endif

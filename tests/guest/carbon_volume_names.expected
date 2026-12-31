@@ -1,0 +1,63 @@
+Plain
+  path: walked 1 made 0 leads back 1, name of the disk fits 1
+  alias 0: disk 1 1, startup disk 0
+  information 0 1, name fits 1, by name 0 1, root 0 1
+  default: 0, volume 1 1 1, folder 2 2, written behind the name 0
+  set again by name: 0, volume 1 folder 1
+  volume 0: 0 1, folder in it 0 1, startup disk 0 1
+  comment: 0, 0 0 good, its disk 0 1
+  root folder 0 1 2, icons 0 1 0, none -35
+Dysk zewnętrzny
+  path: walked 1 made 0 leads back 1, name of the disk fits 1
+  alias 0: disk 1 1, startup disk 0
+  information 0 1, name fits 1, by name 0 1, root 0 1
+  default: 0, volume 1 1 1, folder 2 2, written behind the name 0
+  set again by name: 0, volume 1 folder 1
+  volume 0: 0 1, folder in it 0 1, startup disk 0 1
+  comment: 0, 0 0 good, its disk 0 1
+  root folder 0 1 2, icons 0 1 0, none -35
+Игры
+  path: walked 1 made 0 leads back 1, name of the disk fits 1
+  alias 0: disk 1 1, startup disk 0
+  information 0 1, name fits 1, by name 0 1, root 0 1
+  default: 0, volume 1 1 1, folder 2 2, written behind the name 0
+  set again by name: 0, volume 1 folder 1
+  volume 0: 0 1, folder in it 0 1, startup disk 0 1
+  comment: 0, 0 0 good, its disk 0 1
+  root folder 0 1 2, icons 0 1 0, none -35
+Игры 2
+  path: walked 1 made 0 leads back 1, name of the disk fits 1
+  alias 0: disk 1 1, startup disk 0
+  information 0 1, name fits 1, by name 0 1, root 0 1
+  default: 0, volume 1 1 1, folder 2 2, written behind the name 0
+  set again by name: 0, volume 1 folder 1
+  volume 0: 0 1, folder in it 0 1, startup disk 0 1
+  comment: 0, 0 0 good, its disk 0 1
+  root folder 0 1 2, icons 0 1 0, none -35
+Portable External Drive T7 Shield Games Disk
+  path: walked 1 made 0 leads back 1, name of the disk fits 1
+  alias 0: disk 1 1, startup disk 0
+  information 0 1, name fits 1, by name 0 1, root 0 1
+  default: 0, volume 1 1 1, folder 2 2, written behind the name 0
+  set again by name: 0, volume 1 folder 1
+  volume 0: 0 1, folder in it 0 1, startup disk 0 1
+  comment: 0, 0 0 good, its disk 0 1
+  root folder 0 1 2, icons 0 1 0, none -35
+Portable External Drive T7 Shield Second Disk
+  path: walked 1 made 0 leads back 1, name of the disk fits 1
+  alias 0: disk 1 1, startup disk 0
+  information 0 1, name fits 1, by name 0 1, root 0 1
+  default: 0, volume 1 1 1, folder 2 2, written behind the name 0
+  set again by name: 0, volume 1 folder 1
+  volume 0: 0 1, folder in it 0 1, startup disk 0 1
+  comment: 0, 0 0 good, its disk 0 1
+  root folder 0 1 2, icons 0 1 0, none -35
+Disc 1:2
+  path: walked 1 made 0 leads back 1, name of the disk fits 1
+  alias 0: disk 1 1, startup disk 0
+  information 0 1, name fits 1, by name 0 1, root 0 1
+  default: 0, volume 1 1 1, folder 2 2, written behind the name 0
+  set again by name: 0, volume 1 folder 1
+  volume 0: 0 1, folder in it 0 1, startup disk 0 1
+  comment: 0, 0 0 good, its disk 0 1
+  root folder 0 1 2, icons 0 1 0, none -35

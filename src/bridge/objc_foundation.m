@@ -2280,8 +2280,10 @@ static void app_send_event(id self, SEL _cmd, NSEvent *event)
 {
     NSEventType type = [event type];
     int plain = type == NSEventTypeKeyUp || (type == NSEventTypeKeyDown && !([event modifierFlags] & NSEventModifierFlagCommand));
-    if (plain && headless_key) [headless_key sendEvent:event];
-    else ((void (*)(id, SEL, id))original_app_send_event)(self, _cmd, event);
+    carbon_cocoa_event(event, ^{
+        if (plain && headless_key) [headless_key sendEvent:event];
+        else ((void (*)(id, SEL, id))original_app_send_event)(self, _cmd, event);
+    });
 }
 
 static const char guest_alpha_key = 0, guest_ignores_key = 0;
@@ -2660,7 +2662,7 @@ static void send_event(id self, SEL _cmd, NSEvent *event)
             return;
         }
     }
-    ((void (*)(id, SEL, NSEvent *))original_send_event)(self, _cmd, event);
+    carbon_cocoa_event(event, ^{ ((void (*)(id, SEL, NSEvent *))original_send_event)(self, _cmd, event); });
 }
 
 static void quiet_no_responder(id self, SEL _cmd, SEL event)

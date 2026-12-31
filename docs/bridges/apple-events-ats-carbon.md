@@ -93,7 +93,7 @@ File: `src/bridge/text_utils.c`. Test: `text_utils.c`, expected output from the 
 
 Files: `src/bridge/fs_more.c`, `src/bridge/ls_more.c`, two small exports in `carbon_files.c` (the iterator's folder and the catalog-info filler) and one (`s32_fsref_store_exact`, an `FSRef` for a path whose last component is not resolved). Test: `fs_more.c`; lines not marked `doc` are what the host returns natively.
 
-The model is `docs/specs/file-manager.md`'s: one volume (-100), the node table behind `FSRef`s, forks as the data fork and the `com.apple.ResourceFork` attribute.
+The model is `docs/specs/file-manager.md`'s: the mounted volumes from -100 down, the node table behind `FSRef`s, forks as the data fork and the `com.apple.ResourceFork` attribute.
 
 | Functions | Form | Notes |
 |---|---|---|
@@ -103,7 +103,7 @@ The model is `docs/specs/file-manager.md`'s: one volume (-100), the node table b
 | `FSMoveObject`, `FSExchangeObjects`, `FSUnlinkObject`, `FSReplaceObject`, `FSGetTemporaryDirectoryForReplaceObject`, `FSCreateFileAndOpenForkUnicode`, `FSPathMakeRefWithOptions`, `FSIsFSRefValid`, `FSResolveNodeID`, `FSCreateStringFromHFSUniStr`, `FSGetHFSUniStrFromString` | emulated | Moves keep node IDs (`s32_rename`); moving into itself is `badMovErr`, onto an existing name `dupFNErr`, into a file `errFSNotAFolder`. Exchange is `FSpExchangeFiles`. Unlink deletes without the open-fork check. Replacement exchanges the two objects when the name stays (so the original keeps its node ID), copies the original's Finder info, creation date and mode unless `kFSReplaceObjectReplaceMetadata`, keeps the original as the backup with `kFSReplaceObjectSaveOriginalAsABackup`, and deletes the leftover; the temporary directory is the original's parent ("or the parent directory of the original object", Files.h). `kFSPathMakeRefDoNotFollowLeafSymlink` makes an `FSRef` to the link itself. |
 | `FSMoveObjectSync` | emulated | Replaces the earlier bridge, which had `FSMoveObject`'s signature (it wrote the new `FSRef` over the `destName` argument). |
 | `FSCatalogSearch` | emulated | Walks the iterator's folder and everything below it on the same device (`fts`), resuming across calls, honouring `searchTime` per call; matches partial and full names (case-insensitive), the directory bit of `fsSBFlAttrib`, and `fsSBNegate`; other criteria match everything. |
-| `FSGetVolumeParms`, `FSFlushVolume`, `FSSetVolumeInfo`, `FSCopyURLForVolume`, `FSCopyDiskIDForVolume`, `FSCopyDADiskForVolume`, `FSGetVolumeForDiskID`, `FSGetVolumeForDADisk` | emulated | For -100 only (`nsvErr` otherwise): the parameters are `PBHGetVolParms`'s; flushing is `sync()`; setting volume info is `paramErr`, as `PBSetVInfo` is; the URL is `file:///`; the disk ID is the root file system's BSD name, and the DiskArbitration disk is made from it (a read-only query). |
+| `FSGetVolumeParms`, `FSFlushVolume`, `FSSetVolumeInfo`, `FSCopyURLForVolume`, `FSCopyDiskIDForVolume`, `FSCopyDADiskForVolume`, `FSGetVolumeForDiskID`, `FSGetVolumeForDADisk` | emulated | For every mounted volume (`nsvErr` otherwise): the parameters are `PBHGetVolParms`'s; flushing is `sync()`; setting volume info is `paramErr`, as `PBSetVInfo` is; the URL is that of the volume's root; the disk ID is its BSD name, and the DiskArbitration disk is made from it (a read-only query). |
 | `FSGetVolumeMountInfoSize`, `FSGetVolumeMountInfo`, `FSVolumeMount` | emulated | `paramErr`, as `file-manager.md` gives their PB forms: the local volume has no mount information and nothing can be mounted. |
 | `FSUnmountVolumeSync`, `FSUnmountVolumeAsync`, `FSEjectVolumeSync`, `FSEjectVolumeAsync`, `FSMountLocalVolumeSync`, `FSMountServerVolumeSync` | documented failure | Below. |
 | `FSGetAsyncMountStatus`, `FSGetAsyncUnmountStatus`, `FSGetAsyncEjectStatus` | forwarded | The volume operation is a host object behind a handle (made by the generated `FSCreateVolumeOperation`); outputs narrowed. |
@@ -255,8 +255,8 @@ File: `src/bridge/speech_recognition.c`. Test: `speech_recognition.c`, expected 
 
 | Function | Result | Reason |
 |---|---|---|
-| `FSMountLocalVolumeSync`, `FSMountServerVolumeSync` | `errFSOperationNotSupported` (-1426), nothing mounted | Mounting changes machine-wide state, and the one-volume model has no way to present a second volume. |
-| `FSUnmountVolumeSync`, `FSUnmountVolumeAsync`, `FSEjectVolumeSync`, `FSEjectVolumeAsync` | `fBsyErr` (-47) for -100, `nsvErr` otherwise; dissenter 0; no callback | The only volume is the startup volume, which can't be unmounted (the rule `file-manager.md` gives `UnmountVol`); disks are never ejected. |
+| `FSMountLocalVolumeSync`, `FSMountServerVolumeSync` | `errFSOperationNotSupported` (-1426), nothing mounted | Mounting changes machine-wide state. |
+| `FSUnmountVolumeSync`, `FSUnmountVolumeAsync`, `FSEjectVolumeSync`, `FSEjectVolumeAsync` | `fBsyErr` (-47) for a mounted volume, `nsvErr` otherwise; dissenter 0; no callback | Volumes are never unmounted (the rule `file-manager.md` gives `UnmountVol`) and disks never ejected. |
 | `AXMakeProcessTrusted` | `kAXErrorAPIDisabled` (-25211), nothing changed | It changes the machine's accessibility trust and needs root (AXUIElement.h); the error is the one an untrusted process gets from the accessibility API. |
 | `SetLocalDateTime`, `SetUTCDateTime` | `clkWrErr` (-86), clock unchanged | Setting the clock changes machine-wide state and needs root (UTCUtils.h: "Setting the time requires root privileges"); `clkWrErr` is what the host returns to a normal user and what `SetDateTime` already returns. |
 

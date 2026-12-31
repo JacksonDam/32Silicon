@@ -370,6 +370,7 @@ void carbon_ui_ensure_app(void)
     if (!delegate) delegate = [[S32CarbonDelegate alloc] init];
     if (![NSApp delegate]) [NSApp setDelegate:delegate];
     if (!command_target) command_target = [[S32CommandTarget alloc] init];
+    carbon_watch_sleep();
 }
 
 struct cwindow *carbon_windows(void) { return window_list; }

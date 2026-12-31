@@ -1721,7 +1721,7 @@ BRIDGE(b_CMGetColorSyncFolderSpec)
     }
     char canonical[PATH_MAX];
     s32_canonical(path, canonical, sizeof(canonical));
-    if (A(c, 2)) gw16(A(c, 2), (uint16_t)(int16_t)S32_VOLUME_REFNUM);
+    if (A(c, 2)) gw16(A(c, 2), (uint16_t)s32_volume_of(canonical));
     if (A(c, 3)) gw32(A(c, 3), s32_path_node(canonical));
     R32(c, 0);
 }

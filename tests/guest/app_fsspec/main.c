@@ -20,6 +20,9 @@ static const char *tail(const FSSpec *spec, char *buffer)
     return last ? last + 1 : buffer;
 }
 
+/* The disk of these files is shown as the startup disk, so that the answers are the same wherever the temporary folder is. */
+static int shown(short volume, short of_files) { return volume == of_files ? -100 : volume; }
+
 int main(void)
 {
     char base[1024], path[1024];
@@ -32,7 +35,7 @@ int main(void)
     OSErr err = FSPathMakeRef((const UInt8 *)base, &dir_ref, NULL);
     err = err ? err : FSGetCatalogInfo(&dir_ref, kFSCatInfoNodeID | kFSCatInfoVolume, &info, NULL, &dir_spec, NULL);
     long dir_id = (long)info.nodeID;
-    printf("catalog %d volume %d dir id ok %d\n", err, info.volume, dir_id >= 16);
+    printf("catalog %d volume %d dir id ok %d\n", err, shown(info.volume, dir_spec.vRefNum), dir_id >= 16);
     name_line("dir spec name", dir_spec.name);
 
     FSSpec note;
@@ -121,7 +124,7 @@ int main(void)
     err = FindFolder(kUserDomain, kPreferencesFolderType, kDontCreateFolder, &found_volume, &found_dir);
     FSSpec prefs;
     OSErr made = FSMakeFSSpec(found_volume, found_dir, "\000", &prefs);
-    printf("find folder %d volume %d spec %d\n", err, found_volume, made);
+    printf("find folder %d volume %d spec %d\n", err, shown(found_volume, prefs.vRefNum), made);
     name_line("preferences", prefs.name);
 
     FSRef memo_ref;

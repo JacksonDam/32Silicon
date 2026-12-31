@@ -100,7 +100,15 @@ BRIDGE(b_IOPSGetPowerSourceDescription)
     R32(c, blob && source ? s32_cf_to_guest(IOPSGetPowerSourceDescription(blob, source)) : 0);
 }
 
+BRIDGE(b_IOPSGetProvidingPowerSourceType)
+{
+    CFTypeRef blob = s32_cf_from_guest(A(c, 0));
+    CFStringRef type = blob ? IOPSGetProvidingPowerSourceType(blob) : NULL;
+    R32(c, type ? s32_cf_to_guest(type) : 0);
+}
+
 static const struct bridge_def ps_defs[] = {
+    BFN("_IOPSGetProvidingPowerSourceType", b_IOPSGetProvidingPowerSourceType),
     BFN("_IOPSCopyPowerSourcesInfo", b_IOPSCopyPowerSourcesInfo),
     BFN("_IOPSCopyPowerSourcesList", b_IOPSCopyPowerSourcesList),
     BFN("_IOPSGetPowerSourceDescription", b_IOPSGetPowerSourceDescription),
