@@ -189,8 +189,23 @@ static unsigned arithmetic(struct jit *j, unsigned op, unsigned sz, unsigned d, 
         return T0;
     }
     if (op == O_ADC || op == O_SBB) {
-        carry_is(j, op == O_SBB);
-        o(j, a_adc(0, op == O_SBB, 0, T0, a, to_reg(j, b, T0)));
+        int sbb = op == O_SBB;
+        carry_is(j, sbb);
+        if (nzcv) {
+            struct value high = b.constant ? constant(b.v << shift) : b, low = b.constant ? constant((uint32_t)((int32_t)high.v >> shift)) : b;
+            o(j, a_sbfx(0, T1, a, 0, 8 * sz));
+            if (!b.constant) o(j, a_sbfx(0, T0, b.reg, 0, 8 * sz));
+            o(j, a_adc(0, sbb, 0, T1, T1, b.constant ? to_reg(j, low, T0) : T0));
+            /* the carry comes in through the bits below */
+            o(j, a_lsli(0, T5, a, shift));
+            if (!sbb) o(j, a_logici(0, L_ORR, T5, T5, a_bitmask(0, (1u << shift) - 1)));
+            if (!b.constant) o(j, a_lsli(0, T0, b.reg, shift));
+            o(j, a_adc(0, sbb, 1, ZR, T5, b.constant ? to_reg(j, high, T0) : T0));
+            o(j, a_setf(sz == 2, T1));
+            o(j, a_mov(0, T0, T1));
+        } else {
+            o(j, a_adc(0, sbb, 0, T0, a, to_reg(j, b, T0)));
+        }
         if (live & LV_A) {
             o(j, a_logic(1, L_EOR, 0, T2, T2, T0, LSL, 0));
             keep_af(j, T2);
@@ -230,7 +245,6 @@ static int alu_rm(struct jit *j, const struct xinsn *i, unsigned op, unsigned sz
 {
     unsigned live = j_live(j), a, d;
     int with_carry = op == O_ADC || op == O_SBB;
-    if (with_carry && sz < 4 && (live & LV_NZCV)) return 0;
     if (i->mod == 3) {
         a = low_bits(j, i, i->rm, sz, T3);
         d = op == O_CMP || op == O_TEST ? ZR : target(j, i->rm, sz, T0);
@@ -279,7 +293,6 @@ static int alu_rm(struct jit *j, const struct xinsn *i, unsigned op, unsigned sz
 static int alu_reg(struct jit *j, const struct xinsn *i, unsigned op, unsigned sz)
 {
     unsigned a, b;
-    if ((op == O_ADC || op == O_SBB) && sz < 4 && (j_live(j) & LV_NZCV)) return 0;
     if (i->mod == 3) {
         b = low_bits(j, i, i->rm, sz, T4);
     } else {

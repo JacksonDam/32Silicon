@@ -103,6 +103,8 @@ A a_cset(unsigned d, unsigned cond) { return a_csel(0, CSINC, d, ZR, ZR, cond ^ 
 #define A_DMB_ISHLD 0xd50339bfu
 /* bits of n, turned right by r, to NZCV as far as mask says */
 A a_rmif(unsigned n, unsigned r, unsigned mask) { return 0xba000400u | (r & 63) << 15 | n << 5 | mask; }
+/* N, Z and V as an operation of 8 or 16 bits has them that was done with 32: V is the bit above the sign xor the sign */
+A a_setf(int halfword, unsigned n) { return (halfword ? 0x3a00480du : 0x3a00080du) | n << 5; }
 A a_mrs_nzcv(unsigned d) { return 0xd53b4200u | d; }
 A a_msr_nzcv(unsigned n) { return 0xd51b4200u | n; }
 A a_mrs_threads(unsigned d) { return 0xd53bd060u | d; } /* tpidrro_el0 */
