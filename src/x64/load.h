@@ -45,8 +45,11 @@ struct x64_image {
 extern struct x64_image *x64_images, *x64_program;
 extern char x64_load_error[1024];
 
-struct x64_image *x64_load(const char *path, struct x64_image *loader); /* with its libraries, ready to run; NULL: x64_load_error says why */
-struct x64_image *x64_open_library(const char *name, struct x64_image *loader, void **system); /* as dlopen */
+/* With its libraries, ready to run. system NULL: name is a path; otherwise as dlopen, and *system is set for one of the system's.
+   NULL: x64_load_error says why. */
+struct x64_image *x64_load(const char *name, struct x64_image *loader, void **system);
+struct x64_image *x64_loaded(const char *name, struct x64_image *loader, int *there); /* only looks; *there: the file is */
+struct x64_image *x64_open_library(const char *name, struct x64_image *loader, void **system); /* not bound yet */
 void x64_initialise(struct x64_image *image);
 uint64_t x64_export(struct x64_image *image, const char *name); /* 0: none */
 uint64_t x64_export_linked(struct x64_image *image, const char *name); /* in its libraries as well */

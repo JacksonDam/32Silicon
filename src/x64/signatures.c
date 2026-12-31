@@ -545,8 +545,8 @@ static struct x64_signature *build(const char *text)
         else if (s->back.count == 1 && (t.kind == 'i' || t.kind == 'u' || t.kind == 'F'))
             s->back.move[0].size = s->give.move[0].size = 8;
         if (t.kind == 'F') {
-            s->give.move[0].kind = M_FUNCTION;
-            s->give.move[0].more = t.more;
+            s->give.move[0].kind = s->back.move[0].kind = M_FUNCTION;
+            s->give.move[0].more = s->back.move[0].more = t.more;
         }
     }
     if (s->result == R_MEMORY || s->result == R_MEMORY_HERE) i.integers = 1;
