@@ -27,13 +27,14 @@ struct x64_cpu {
     uint32_t depth; /* calls from the system into the program that have not returned */
     uint64_t gs; /* what gs:0 stands for */
     void *engine; /* the engine's part of this thread, the x87 registers among it */
+    volatile uint32_t wanted; /* not 0: a signal waits, and the engine calls x64_wanted before the next block */
 };
 
 /* What an Intel function sees and returns, for both directions of a call. */
 struct x64_cpu *x64_this_thread(void);
 
 /* cpu.c */
-void x64_run(struct x64_cpu *c); /* from c->rip until the program returns to X64_RETURN */
+void x64_run(struct x64_cpu *c); /* from c->rip until the program returns to X64_RETURN; a longjmp may leave it for good */
 void x64_code(uint64_t start, uint64_t size, int add); /* where the program's code is */
 int x64_is_code(uint64_t address);
 void x64_code_changed(uint64_t start, uint64_t size);
@@ -45,12 +46,14 @@ extern const char x64_return[]; /* the address the program returns to when a cal
 /* call.c: the program has called or jumped to an address that is not its code. The return address is at [rsp]; on return
    it is popped, rip is there and the result is in place. */
 void x64_call_host(struct x64_cpu *c, uint64_t function);
+void x64_wanted(struct x64_cpu *c); /* between two instructions, everything written back to c; may change rip and registers */
 
 /* call.c: the system calls the program. What a function pointer's type says decides where the arguments are; without a
    description every register is passed on as it is. */
 struct x64_signature;
 const struct x64_signature *x64_signature_of(uint64_t host_function);
 const struct x64_signature *x64_signature_objc(const char *types); /* a method's type encoding */
+const struct x64_signature *x64_signature_method(const char *selector, const char *types); /* also for what types leave out */
 void *x64_entry(uint64_t guest_function, const struct x64_signature *how); /* an address that the system can call */
 uint64_t x64_entry_target(const void *entry); /* 0: not one of ours */
 uint64_t x64_call(uint64_t guest_function, int count, const uint64_t *arguments); /* integers only */
