@@ -1,0 +1,33 @@
+  translated 0, path 1, MARK set, X64 0, first renamed: child a b
+execv(path, arguments): 0, status 7
+  translated 0, path 1, MARK given, X64 0, first renamed: child a b
+execve(path, arguments, environment): 0, status 7
+  translated 0, path 1, MARK set, X64 0, first renamed: child a b
+execvp(name, arguments): 0, status 7
+  translated 0, path 1, MARK set, X64 0, first renamed: child a b
+execvP(name, folder, arguments): 0, status 7
+  translated 0, path 1, MARK set, X64 0, first children: child 1 2 3 4 5 6 7
+execl(path, path, "child", "1", "2", "3", "4", "5", "6", "7", NULL): 0, status 7
+  translated 0, path 1, MARK given, X64 0, first children: child 1 2 3 4 5 6 7
+execle(path, path, "child", "1", "2", "3", "4", "5", "6", "7", NULL, environment): 0, status 7
+  translated 0, path 1, MARK set, X64 0, first children: child
+execlp(name, name, "child", NULL): 0, status 7
+  native
+execv("/bin/echo", echo): 0, status 0
+  native
+execvp("echo", echo): 0, status 0
+  error 2
+execv("/nowhere/at/all", arguments): 0, status 1
+  translated 0, path 1, MARK given, X64 0, first renamed: child a b
+posix_spawn: 0, status 7
+  translated 0, path 1, MARK set, X64 0, first renamed: child a b
+posix_spawnp: 0, status 7
+0
+posix_spawn native, asked for Intel: 0, status 0
+  native
+posix_spawnp native: 0, status 0
+posix_spawnp nothing: 2, status 0
+  translated 0, path 1, MARK set, X64 0, first children: child task
+task: 7
+  translated 0, path 1, MARK set, X64 0, first a link: child path more
+script: 0

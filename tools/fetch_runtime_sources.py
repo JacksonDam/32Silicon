@@ -23,6 +23,10 @@ PROJECTS = [
     ('libstdcxx', APPLE % 'libstdcxx', 'libstdcxx-104.1', None),
     ('libunwind', APPLE % 'libunwind', 'libunwind-35.4', None),
     ('llvm', 'https://github.com/llvm/llvm-project.git', 'llvmorg-8.0.1', ['libcxx', 'libcxxabi']),
+    ('llvm-22', 'https://github.com/llvm/llvm-project.git', 'llvmorg-22.1.8',
+     ['libcxx/include', 'libcxx/src', 'libcxx/vendor', 'libcxxabi/include', 'libcxxabi/src', 'libunwind/include', 'libunwind/src', 'libc',
+      'compiler-rt/lib/builtins']),
+    ('libffi', 'https://github.com/libffi/libffi.git', 'v3.8.3', None),
 ]
 OPENSSL = 'https://github.com/openssl/openssl/releases/download/%s/%s.tar.gz'
 ARCHIVES = [
@@ -68,6 +72,8 @@ def main():
     for name, url, tag, folders in PROJECTS:
         target = os.path.join(VENDOR, name)
         if os.path.isdir(os.path.join(target, '.git')):
+            if folders and not all(os.path.isdir(os.path.join(target, f)) for f in folders):
+                subprocess.run(['git', '-C', target, 'sparse-checkout', 'set'] + folders, check=True)
             continue
         print('fetching %s (%s)' % (name, tag))
         part = ['--filter=blob:none', '--sparse'] if folders else []
