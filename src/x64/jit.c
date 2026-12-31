@@ -478,6 +478,7 @@ static const struct xinsn *keep(const struct xinsn *i)
 
 static void after_interpreter(struct jit *j)
 {
+    j->mmx = 0;
     forget_addresses(j);
     j->fk = FK_SUB;
 }
@@ -618,7 +619,7 @@ static void after_call(struct jit *j, unsigned back)
 {
     j_place(j, back);
     j->fk = FK_SUB;
-    j->fp = 0;
+    j->fp = j->mmx = 0;
     forget_addresses(j);
 }
 
@@ -788,7 +789,7 @@ static int emit(struct jit *j)
     j->labels = j->fixes = j->lits = j->exits = j->spots = j->cold_spots = 0;
     j->code[0].n = j->code[1].n = 0;
     j->fk = FK_SUB;
-    j->fp = 0;
+    j->fp = j->mmx = 0;
     j->next_ea = 0;
     forget_addresses(j);
     find_live(j);
@@ -1135,10 +1136,22 @@ static uint64_t fpcr_for(uint32_t mxcsr)
     return v;
 }
 
+/* X64_JIT_COUNTS: how often the interpreter carried out which instruction */
+static uint64_t (*counts)[4][16];
+
+static void show_counts(void)
+{
+    for (unsigned op = 0; op < 0x400; ++op)
+        for (unsigned p = 0; p < 4; ++p)
+            for (unsigned g = 0; g < 16; ++g)
+                if (counts[op][p][g]) fprintf(stderr, "%llu %03x prefix %u /%u%s\n", counts[op][p][g], op, p, g & 7, g & 8 ? " memory" : "");
+}
+
 /* 1: it has changed code, and what follows may be old */
 static int carry_out(struct x64_cpu *c, const struct xinsn *i)
 {
     struct xengine *e = E(c);
+    if (counts) ++counts[i->op & 0x3ff][i->pfx & PFX_F3 ? 2 : i->pfx & PFX_F2 ? 3 : i->pfx & PFX_66 ? 1 : 0][(i->reg & 7) | (i->has_modrm && i->mod != 3) << 3];
     e->lf_op = LF_RAW;
     e->at = i;
     c->rip = i->next;
@@ -1424,6 +1437,10 @@ void x64_jit_init(void)
     all_flags = getenv("X64_ALL_FLAGS") ? atoi(getenv("X64_ALL_FLAGS")) : 0;
     const char *name = getenv("X64_JIT_DUMP");
     if (name && *name) dump = fopen(name, "w");
+    if (getenv("X64_JIT_COUNTS")) {
+        counts = calloc(0x400, sizeof(*counts));
+        atexit(show_counts);
+    }
     void *at = mmap((void *)0x340000000, ARENA + PIECE, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (at == MAP_FAILED) return;
     uint8_t *start = (uint8_t *)(((uint64_t)at + PIECE - 1) & ~(uint64_t)(PIECE - 1)), *code = start + TABLE_BYTES, *kept = code + CODE;
