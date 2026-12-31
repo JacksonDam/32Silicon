@@ -456,12 +456,14 @@ static void begin_encoder(struct mgl_ctx *ctx)
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) flush_mismatched(ctx, &t->color[k]);
     flush_mismatched(ctx, &t->depth);
     flush_mismatched(ctx, &t->stencil);
-    if (ctx->flush_soon && ctx->cmd && !ctx->enc) {
+    int record = mgl_ahead_starts(ctx) && !ctx->enc;
+    if (record || (ctx->flush_soon && ctx->cmd && !ctx->enc)) {
         ctx->flush_soon = 0;
         int pending = ctx->load.pending;
         ctx->load.pending = 0;
         mgl_flush(ctx);
         ctx->load.pending = pending;
+        if (record) mgl_ahead_frame(ctx);
     }
     mgl_command_buffer(ctx);
     ctx->pass_depth = ctx->pass_stencil = 0;
@@ -1610,6 +1612,7 @@ static int prepare(struct mgl_ctx *ctx)
     }
     int colors = !(ctx->srgb_late || ctx->pass_dirty) || writes_color(ctx);
     settle(ctx, colors);
+    if (__builtin_expect(ctx->ahead_wanted, 0) && ctx->pass_open && mgl_ahead_starts(ctx)) mgl_end_pass(ctx);
     refresh_twins(ctx, p);
     if (split) refresh_twins(ctx, fp);
     ensure_pass(ctx, colors);

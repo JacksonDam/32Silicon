@@ -905,6 +905,7 @@ id<MTLRenderPipelineState> mgl_ahead_state(id cached);
 void mgl_ahead_created(struct mgl_ctx *ctx);
 void mgl_ahead_others(struct mgl_ctx *ctx);
 void mgl_ahead_leave(struct mgl_ctx *ctx);
+int mgl_ahead_starts(struct mgl_ctx *ctx);
 void mgl_ahead_frame(struct mgl_ctx *ctx);
 void mgl_program_finish(struct mgl_program *p);
 uint8_t *mgl_read_texels(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w, GLsizei h, size_t *row);

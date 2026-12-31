@@ -186,11 +186,15 @@ void mgl_ahead_others(struct mgl_ctx *ctx)
     pthread_mutex_unlock(&s->ahead_lock);
 }
 
-/* Between two frames: nothing is half recorded then. The first new pipeline is still waited for. */
+/* A new pipeline was needed and the context doesn't record yet: it does from the next pass on. A game can draw its whole scene for the
+   first time in one frame, so this can't wait for the next one. */
+int mgl_ahead_starts(struct mgl_ctx *ctx) { return ctx->ahead_wanted && !ctx->exec && !ctx->tied && allowed(); }
+
+/* Between two frames or passes, with everything handed over: nothing is half recorded then. The first new pipeline is still waited for. */
 void mgl_ahead_frame(struct mgl_ctx *ctx)
 {
     if ((!ctx->ahead_wanted && !ctx->ahead_exec) || ctx->cmd || ctx->upload_cmd) return;
-    if (ctx->ahead_wanted && !ctx->exec && !ctx->tied && allowed()) {
+    if (mgl_ahead_starts(ctx)) {
         ctx->ahead_last = ctx->frames;
         (void)join(ctx);
     } else if (ctx->ahead_exec && ctx->exec == ctx->ahead_exec && allowed() != 2 && ctx->frames - ctx->ahead_last > QUIET) {
