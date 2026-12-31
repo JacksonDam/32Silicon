@@ -482,6 +482,7 @@ void s32_record_note(const char *format, ...)
     va_start(arguments, format);
     vsnprintf(text, sizeof(text), format, arguments);
     va_end(arguments);
+    s32_debug("note: the program %s", text);
     pthread_mutex_lock(&lock);
     unsigned kept = r.nnotes < MAX_NOTES ? r.nnotes : MAX_NOTES, k = 0;
     while (k < kept && strcmp(r.notes[k], text)) ++k;
@@ -521,8 +522,8 @@ void s32_record_frame(void)
 
 void s32_record_window(const char *title, int width, int height)
 {
-    if (!r.active) return;
-    if (r.windows++) return;
+    s32_debug("window shown: \"%s\", %d x %d", title ? title : "", width, height);
+    if (!r.active || r.windows++) return;
     r.first_window = now() - r.started;
     char line[512];
     snprintf(line, sizeof(line), "32silicon: first window after %.1f s: \"%s\", %d x %d\n", r.first_window, title ? title : "", width, height);
