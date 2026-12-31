@@ -255,7 +255,7 @@ static char **child_environment(char **envp, char *cpu, char *program)
         "S32_GUEST_LIBRARIES", "S32_OS_VERSION", "S32_GPU_VENDOR", "S32_HOST_TIMEBASE",
         "S32_JIT", "S32_MGL", "S32_GAME_FIXES", "S32_HEADLESS", "S32_MUTE", "S32_NO_NETWORK",
         "S32_NO_IPC", "S32_STEAM_REMOTE_DIR", "S32_CAPTURE_TEST_DEVICES", "S32_NO_LOG_FILE",
-        "S32_NO_WINDOW_SERVER",
+        "S32_NO_WINDOW_SERVER", "S32_GUEST_FOLDER", "S32_SHOWN_FOLDER",
     };
     size_t n = 0;
     while (envp[n]) ++n;

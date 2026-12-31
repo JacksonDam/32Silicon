@@ -1,5 +1,6 @@
 #include "loader.h"
 #include "../bridge/bridge.h"
+#include "../bridge/shown_folder.h"
 #include "../cpu/cpu.h"
 #include "../gmem.h"
 #include "../log.h"
@@ -1989,7 +1990,12 @@ int loader_load_main(const char *path)
         s32_error("%s: %s", path, strerror(errno));
         return -1;
     }
-    if (!loader_process.executable_path) loader_process.executable_path = strdup(resolved);
+    if (!loader_process.executable_path) {
+        char shown[PATH_MAX];
+        strlcpy(shown, resolved, sizeof(shown));
+        s32_show_folder(shown, sizeof(shown));
+        loader_process.executable_path = strdup(shown);
+    }
     struct gimage *image = open_image(resolved, NULL, 1);
     if (!image) return -1;
     if (image->filetype != MH_EXECUTE) return fail(resolved, "not an executable");

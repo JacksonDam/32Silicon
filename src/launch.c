@@ -1,14 +1,19 @@
 #include "launch.h"
 #include "log.h"
+#include "bridge/shown_folder.h"
 
 #include <CoreFoundation/CoreFoundation.h>
+#include <errno.h>
 #include <limits.h>
 #include <mach-o/dyld.h>
+#include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#define SHARED "/Users/Shared"
 
 char *launch_bundle_executable(const char *path)
 {
@@ -105,36 +110,96 @@ static CFStringRef wrapped_image(CFDictionaryRef info, char *name, size_t size)
     return image && CFGetTypeID(image) == CFStringGetTypeID() ? image : NULL;
 }
 
-/* An exported app sits inside another .app. Some programs cut their own path at the first ".app", and Halo refuses to start in
-   a folder with a dot in its path. A link gives each a path with only its own; carbon_files.c shows it to old file functions. */
-static char *path_without_wrapper(char *program)
+/* A folder for links that nobody else can change. Halo refuses to start in a folder with a dot in its path. */
+static int link_place(const char *directory, const char *name, char place[PATH_MAX])
 {
-    const char *home = getenv("HOME"), *name = strrchr(program, '/');
-    if (!home || !name) return program;
-    char folder[PATH_MAX], real[PATH_MAX], base[PATH_MAX], link_path[PATH_MAX], now[PATH_MAX];
-    snprintf(folder, sizeof(folder), "%.*s", (int)(name - program), program);
-    if (!strchr(home, '.') || !confstr(_CS_DARWIN_USER_DIR, base, sizeof(base))) snprintf(base, sizeof(base), "%s", home);
-    static const char *const parts[] = {"/Library", "/Library/Application Support", "/Library/Application Support/32Silicon",
-                                        "/Library/Application Support/32Silicon/Apps"};
-    for (size_t k = 0; k < sizeof(parts) / sizeof(parts[0]); ++k) {
-        snprintf(link_path, sizeof(link_path), "%s%s", base, parts[k]);
-        mkdir(link_path, 0755);
+    char real[PATH_MAX];
+    struct stat st;
+    if (!realpath(directory, real) || snprintf(place, PATH_MAX, "%s/%s", real, name) >= PATH_MAX || strchr(place, '.')) return 0;
+    if (mkdir(place, 0700) == 0 && !strcmp(directory, SHARED)) chflags(place, UF_HIDDEN);
+    return lstat(place, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() && !(st.st_mode & (S_IWGRP | S_IWOTH)) &&
+           access(place, W_OK | X_OK) == 0;
+}
+
+/* Old games copy paths into small buffers: Democracy has room for 127 characters, and the names of its files take up to 91.
+   /Users/Shared is short whatever the user is called. A home that is not the user's keeps its links itself. */
+static int shared_place(char place[PATH_MAX])
+{
+    const char *home = getenv("HOME"), *shared = getenv("S32_SHARED_FOLDER");
+    struct passwd *user = getpwuid(geteuid());
+    struct stat st;
+    char name[32];
+    if (!shared) {
+        if (!home || !user || strcmp(home, user->pw_dir) || stat(SHARED, &st) != 0 || st.st_uid != 0 ||
+            (!(st.st_mode & S_ISVTX) && (st.st_mode & (S_IWGRP | S_IWOTH))))
+            return 0;
+        shared = SHARED;
     }
-    if (!realpath(link_path, base) || !realpath(folder, real)) return program;
+    snprintf(name, sizeof(name), "32Silicon-%u", (unsigned)geteuid());
+    return link_place(shared, name, place);
+}
+
+static int link_in(const char *place, const char *folder, char link_path[PATH_MAX])
+{
     uint32_t hash = 2166136261u;
     for (const char *p = folder; *p; ++p) hash = (hash ^ (uint8_t)*p) * 16777619u;
-    snprintf(link_path, sizeof(link_path), "%s/%08x", base, hash);
-    ssize_t n = readlink(link_path, now, sizeof(now) - 1);
-    if (n >= 0) now[n] = '\0';
-    if (n < 0 || strcmp(now, folder)) {
-        if (n >= 0) unlink(link_path);
-        if (symlink(folder, link_path) != 0) return program;
+    hash ^= hash >> 20;
+    for (uint32_t k = 0; k < 16; ++k) {
+        char now[PATH_MAX];
+        if (snprintf(link_path, PATH_MAX, "%s/%05x", place, (hash + k) & 0xfffff) >= PATH_MAX) return 0;
+        if (symlink(folder, link_path) == 0) return 1;
+        ssize_t n = errno == EEXIST ? readlink(link_path, now, sizeof(now) - 1) : -1;
+        if (n < 0 && errno != EINVAL) return 0;
+        now[n < 0 ? 0 : n] = '\0';
+        if (!strcmp(now, folder)) return 1;
     }
-    char *result = NULL;
-    if (asprintf(&result, "%s%s", link_path, name) < 0) return program;
-    setenv("S32_GUEST_FOLDER", real, 1);
+    return 0;
+}
+
+/* An exported app sits inside another .app, and some programs cut their path at the first ".app". A link gives each a short
+   path with that one alone; shown_folder.h shows it to them. Links that earlier versions made in Application Support stay:
+   saved settings may name them. */
+static int show_by_link(const char *folder)
+{
+    char place[PATH_MAX], link_path[PATH_MAX], library[PATH_MAX];
+    const char *home = getenv("HOME"), *before = getenv("S32_GUEST_FOLDER"), *shown = getenv("S32_SHOWN_FOLDER");
+    if (before && shown && !strcmp(before, folder) && realpath(shown, place) && !strcmp(place, folder)) return 1;
+    int found = shared_place(place) && link_in(place, folder, link_path);
+    if (!found && home) {
+        snprintf(library, sizeof(library), "%s/Library", home);
+        mkdir(library, 0700);
+        found = link_place(library, "32Silicon", place) && link_in(place, folder, link_path);
+    }
+    if (!found && confstr(_CS_DARWIN_USER_DIR, library, sizeof(library)))
+        found = link_place(library, "32Silicon", place) && link_in(place, folder, link_path);
+    if (!found) return 0;
+    setenv("S32_GUEST_FOLDER", folder, 1);
     setenv("S32_SHOWN_FOLDER", link_path, 1);
-    return result;
+    return 1;
+}
+
+static char *path_without_wrapper(char *program)
+{
+    char folder[PATH_MAX], real[PATH_MAX], *result = NULL;
+    const char *name = strrchr(program, '/');
+    if (!name) return program;
+    snprintf(folder, sizeof(folder), "%.*s", (int)(name - program), program);
+    if (!realpath(folder, real) || !show_by_link(real)) return program;
+    return asprintf(&result, "%s%s", getenv("S32_SHOWN_FOLDER"), name) < 0 ? program : result;
+}
+
+/* Launch Services starts the programs inside an exported app by their real path, and without the app's environment. */
+static char *helper_path(const char *bundle)
+{
+    static const char guest[] = "/Contents/SharedSupport/32Silicon/Guest";
+    char real[PATH_MAX], folder[PATH_MAX];
+    if (!realpath(bundle, real)) return strdup(bundle);
+    char *found = strstr(real, guest);
+    if (!found || found[sizeof(guest) - 1] != '/') return strdup(bundle);
+    snprintf(folder, sizeof(folder), "%.*s", (int)(found - real + (long)sizeof(guest) - 1), real);
+    if (!show_by_link(folder)) return strdup(bundle);
+    s32_show_folder(real, sizeof(real));
+    return strdup(real);
 }
 
 /* -1 when the runtime is not inside an app that was made to start another program */
@@ -164,11 +229,11 @@ int launch_from_bundle(struct launch *out)
     launch_default_record(title);
     if (wrapped) {
         char relative[PATH_MAX];
+        out->bundle = helper_path(bundle);
         if (!CFStringGetFileSystemRepresentation(wrapped, relative, sizeof(relative)) ||
             asprintf(&out->program, "%s/%s", contents, relative) < 0 ||
-            asprintf(&out->logical, "%s/MacOS/%s", contents, wrapped_name) < 0)
+            asprintf(&out->logical, "%s/Contents/MacOS/%s", out->bundle, wrapped_name) < 0)
             return 0;
-        out->bundle = strdup(bundle);
         return 1;
     }
     out->program = info_path(info, CFSTR("S32GuestImage"), contents);
@@ -178,8 +243,8 @@ int launch_from_bundle(struct launch *out)
         if (!executable || CFGetTypeID(executable) != CFStringGetTypeID() ||
             !CFStringGetCString(executable, name, sizeof(name), kCFStringEncodingUTF8))
             return 0;
-        if (asprintf(&out->logical, "%s/MacOS/%s", contents, name) < 0) return 0;
-        out->bundle = strdup(bundle);
+        out->bundle = helper_path(bundle);
+        if (asprintf(&out->logical, "%s/Contents/MacOS/%s", out->bundle, name) < 0) return 0;
     } else {
         out->program = info_path(info, CFSTR("S32GuestApp"), contents);
         if (out->program) out->program = path_without_wrapper(out->program);

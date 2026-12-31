@@ -1,5 +1,6 @@
 #include "bridge/bridge.h"
 #include "bridge/ls_open.h"
+#include "bridge/shown_folder.h"
 #include "bridge/window.h"
 #include "cpu/cpu.h"
 #include "gmem.h"
@@ -122,6 +123,7 @@ int launch_bare(struct launch *out)
     s32_log_init();
     launch_default_record(title);
     out->program = strdup(guest);
+    s32_show_folder(executable, sizeof(executable));
     out->logical = strdup(executable);
     return 1;
 }
@@ -382,6 +384,17 @@ static int run_other(const char *program, char *name, char **argv)
     return error == ENOENT ? 127 : 126;
 }
 
+/* dyld makes the path of a program that was started by a relative one absolute */
+static char *whole_path(const char *program)
+{
+    char path[PATH_MAX], folder[PATH_MAX];
+    while (!strncmp(program, "./", 2)) program += strspn(program + 1, "/") + 1;
+    if (program[0] == '/' || !getcwd(folder, sizeof(folder))) strlcpy(path, program, sizeof(path));
+    else snprintf(path, sizeof(path), "%s/%s", strcmp(folder, "/") ? folder : "", program);
+    s32_show_folder(path, sizeof(path));
+    return strdup(path);
+}
+
 int main(int argc, char **argv)
 {
     find_home();
@@ -450,7 +463,7 @@ int main(int argc, char **argv)
     }
     char image[PATH_MAX];
     if (child && launch_wrapped_image(program, image)) {
-        loader_process.executable_path = strdup(program);
+        loader_process.executable_path = whole_path(program);
         program = image;
     } else if (child && child_name && !s32_is_guest_program(program)) {
         return run_other(program, child_name, argv);
@@ -493,6 +506,7 @@ int main(int argc, char **argv)
     char *guest_argv[argc - index + 2];
     guest_argv[0] = child && child_name ? child_name : (char *)argv[index];
     if (from_bundle && !launch.helper && (!launched || has_own_name(argv[0]))) guest_argv[0] = from_bundle;
+    else if (getenv("S32_SHOWN_FOLDER") && guest_argv[0][0] == '/') guest_argv[0] = whole_path(guest_argv[0]);
     for (int k = index + 1; k < argc; ++k) guest_argv[k - index] = argv[k];
     int guest_argc = argc - index;
     char number[32];
