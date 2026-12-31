@@ -663,6 +663,22 @@ def check_capitals(shop):
     print('program names in other capitals passed')
 
 
+def check_colon_paths(shop):
+    """a game of the Mac OS 9 days names the folder beside it as :Old Files:level"""
+    program = shop.build('colons', 'int puts(const char *);\nint main(void) { return puts(":Old Files:level") < 0; }\n')
+    shelf = shop.app('Old Game', program).parent.parent.rename(shop.common / 'Shelf')
+    for name in ('Old Files', 'Other Files'):
+        (shelf / name).mkdir()
+        (shelf / name / 'level').write_text('1')
+    exported = shop.root / 'Exported Old Game.app'
+    shop.run(TOOL, '--export', shelf / 'Old Game.app', exported)
+    beside = sorted(path.name for path in (exported / 'Contents/SharedSupport/32Silicon/Guest').iterdir())
+    if beside != ['Old Files', 'Old Game.app']:
+        raise SystemExit(f'in the exported app: {beside}')
+    shutil.rmtree(exported)
+    print('folders named with colons passed')
+
+
 ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
 #include <mach/mach.h>
 #include <signal.h>
@@ -1391,7 +1407,7 @@ def check_installer(shop):
 
 
 def main():
-    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_capitals, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_launch_folder, check_language_files, check_restore, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

@@ -918,7 +918,7 @@ static void do_cpuid(struct icpu *c)
 
 static uint64_t tsc_now(void)
 {
-    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * (INTERP_CLOCK_HZ / 1000000000);
 }
 
 static void bcd_adjust(struct icpu *c, uint8_t op)

@@ -323,13 +323,14 @@ enum Guest {
 
     /// Files kept beside an app that its program names, such as a game's data folder.
     static func neighbors(of bundle: URL, image: Data) -> [String] {
-        filesBeside(bundle).filter { name in
+        let separators: [UInt8] = [0, UInt8(ascii: "/"), UInt8(ascii: ":")]
+        return filesBeside(bundle).filter { name in
             let word = Data(name.utf8)
             var from = image.startIndex
             while let found = image.range(of: word, in: from..<image.endIndex) {
                 let before = found.lowerBound > image.startIndex ? image[found.lowerBound - 1] : 0
                 let after = found.upperBound < image.endIndex ? image[found.upperBound] : 0
-                if before == 0 || before == UInt8(ascii: "/"), after == 0 || after == UInt8(ascii: "/") { return true }
+                if separators.contains(before), separators.contains(after) { return true }
                 from = found.upperBound
             }
             return false

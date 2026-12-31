@@ -69,6 +69,9 @@ struct gthread {
 
 int cpu_init(enum cpu_kind kind);
 enum cpu_kind cpu_current_kind(void);
+
+/* what rdtsc counts in a second where instructions are translated: 2 GHz, as Gestalt says */
+#define INTERP_CLOCK_HZ 2000000000u
 const char *cpu_name(void);
 int cpu_available(enum cpu_kind kind);
 

@@ -2328,11 +2328,27 @@ static const struct {
     const char *name;
     uint64_t value;
 } x86_wide_numbers[] = {
-    {"hw.cpufrequency", 1000000000}, {"hw.cpufrequency_max", 1000000000}, {"hw.cpufrequency_min", 1000000000},
-    {"hw.tbfrequency", 1000000000},  {"hw.busfrequency", 1066000000},     {"hw.busfrequency_max", 1066000000},
-    {"hw.busfrequency_min", 1066000000}, {"hw.pagesize", GMEM_PAGE},      {"hw.cachelinesize", 64},
-    {"machdep.tsc.frequency", 1000000000},
+    {"hw.tbfrequency", 1000000000},   {"hw.busfrequency", 1066000000}, {"hw.busfrequency_max", 1066000000},
+    {"hw.busfrequency_min", 1066000000}, {"hw.pagesize", GMEM_PAGE},   {"hw.cachelinesize", 64},
 };
+
+/* what rdtsc counts in a second */
+static uint64_t clock_rate(void)
+{
+    uint64_t hz = INTERP_CLOCK_HZ;
+    size_t size = sizeof(hz);
+    if (cpu_current_kind() == CPU_COMPAT32 && sysctlbyname("machdep.tsc.frequency", &hz, &size, NULL, 0)) hz = 1000000000;
+    return hz;
+}
+
+static int put_wide(void *out, size_t *length, uint64_t value)
+{
+    if (!out || *length < 4 || *length >= 8) return put_override(out, length, &value, 8);
+    uint32_t narrow = value > UINT32_MAX ? UINT32_MAX : (uint32_t)value;
+    memcpy(out, &narrow, 4);
+    *length = 4;
+    return 1;
+}
 
 static int put_text(void *out, size_t *length, const char *text)
 {
@@ -2350,15 +2366,9 @@ static int sysctl_override(const char *name, void *out, size_t *length)
     if (!strcmp(name, "hw.usermem")) return put_override(out, length, &user, 4);
     for (size_t k = 0; k < sizeof(x86_wide_numbers) / sizeof(x86_wide_numbers[0]); ++k) {
         if (strcmp(name, x86_wide_numbers[k].name)) continue;
-        uint64_t value = x86_wide_numbers[k].value;
-        if (out && *length >= 4 && *length < 8) {
-            uint32_t narrow = (uint32_t)value;
-            memcpy(out, &narrow, 4);
-            *length = 4;
-            return 1;
-        }
-        return put_override(out, length, &value, 8);
+        return put_wide(out, length, x86_wide_numbers[k].value);
     }
+    if (!strncmp(name, "hw.cpufrequency", 15) || !strcmp(name, "machdep.tsc.frequency")) return put_wide(out, length, clock_rate());
     for (size_t k = 0; k < sizeof(x86_numbers) / sizeof(x86_numbers[0]); ++k) {
         if (!strcmp(name, x86_numbers[k].name)) return put_override(out, length, &x86_numbers[k].value, 4);
     }
