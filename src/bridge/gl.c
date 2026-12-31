@@ -3331,7 +3331,9 @@ BRIDGE(b_glProgramStringARB)
             free(guarded);
             free(plain);
             if (wrong == -1) return;
-            glGetError();
+            GLenum error = glGetError();
+            if (error == GL_INVALID_ENUM) glEnable(0); /* one that waited before stays */
+            if (error == GL_INVALID_VALUE) glClear(1);
         }
     }
     glProgramStringARB(target, format, size, source);

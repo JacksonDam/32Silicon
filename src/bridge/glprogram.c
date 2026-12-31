@@ -1,5 +1,6 @@
 #include "glcontext.h"
 
+#include <ctype.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -101,6 +102,15 @@ static size_t header_size(const char *source, size_t size)
     }
 }
 
+static const char *label_end(const char *start, const char *end)
+{
+    const char *p = start;
+    while (p < end && (isalnum((unsigned char)*p) || *p == '_' || *p == '$')) ++p;
+    if (p == start) return NULL;
+    p = skip_blank(p, end);
+    return p < end && *p == ':' ? p + 1 : NULL;
+}
+
 char *s32_arb_guard_math(const char *source, size_t size, size_t *out_size)
 {
     if (!source || !is_arb_program(source, size)) return NULL;
@@ -113,9 +123,10 @@ char *s32_arb_guard_math(const char *source, size_t size, size_t *out_size)
     static const char declarations[] = "\nPARAM s32_math_guard = { 1e-20, -2, 1, 0 };\nTEMP s32_math_scratch;\n";
     append(&t, declarations, sizeof(declarations) - 1);
     for (const char *p = source + head; p < end;) {
-        const char *start = skip_blank(p, end), *next = start;
+        const char *start = skip_blank(p, end), *next = start, *label = label_end(start, end);
         append(&t, p, (size_t)(start - p));
         if (start < end && *start == '#') next = line_end(start, end);
+        else if (label) next = label;
         else {
             while (next < end && *next != ';' && *next != '#') ++next;
             if (next < end && *next == ';') ++next;

@@ -30,6 +30,8 @@ static const struct {
     {"old line ends", "!!ARBfp1.0\r# note\rOPTION ARB_draw_buffers;\rTEMP r;\rMOV r, 1;\rRCP r.x, program.local[0].x;\r"
                       "MOV result.color, r;\rEND\r"},
     {"every parameter", full},
+    {"after a label", VP "OPTION NV_vertex_program2;\nTEMP r;\nMOV r, 1;\nBRA there;\nthere: RCP r.x, program.local[0].x;\nMOV result.color, r;\n"
+                      "MOV result.position, vertex.position;\nEND"},
 };
 
 int main(void)
