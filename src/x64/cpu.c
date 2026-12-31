@@ -241,55 +241,40 @@ static struct xengine *engine_new(struct x64_cpu *c)
     return e;
 }
 
-static pthread_key_t thread_key;
-
-static void thread_free(void *at)
+void x64_engine_end(struct x64_cpu *c)
 {
-    struct x64_cpu *c = at;
     if (c->engine) engine_free(c->engine);
-    free(c);
+    c->engine = NULL;
 }
 
-static void thread_key_make(void)
+int x64_at_fault(struct x64_cpu *c)
 {
-    pthread_key_create(&thread_key, thread_free);
+    struct xengine *e = c->engine ? E(c) : NULL;
+    if (!e || !e->at) return 0;
+    c->rip = e->at->rip;
+    x64_flags(c);
+    return 1;
 }
 
-struct x64_cpu *x64_this_thread(void)
+void x64_resume(struct x64_cpu *c)
 {
-    static pthread_once_t once = PTHREAD_ONCE_INIT;
-    static _Thread_local struct x64_cpu *mine;
-    if (mine) return mine;
-    pthread_once(&once, thread_key_make);
-    struct x64_cpu *c = NULL;
-    if (posix_memalign((void **)&c, 64, sizeof(*c))) abort();
-    memset(c, 0, sizeof(*c));
-    engine_new(c);
-    pthread_setspecific(thread_key, c);
-    return mine = c;
-}
-
-static const char *kind_name(int kind)
-{
-    static const char *const names[] = {"divide error", "single step", "breakpoint", "invalid instruction",
-                                        "general protection fault", "x87 exception", "SSE exception", "system call"};
-    return names[kind];
+    E(c)->at = NULL;
+    x64_place_jump(E(c)->level->at);
 }
 
 /* ends the instruction being carried out, which has changed nothing */
 void x64_raise(struct x64_cpu *c, int kind)
 {
-    static const uint8_t signals[] = {SIGFPE, SIGTRAP, SIGTRAP, SIGILL, SIGSEGV, SIGFPE, SIGFPE, SIGSYS};
+    static const struct {
+        uint8_t number, code;
+    } signals[] = {{SIGFPE, FPE_INTDIV}, {SIGTRAP, TRAP_TRACE}, {SIGTRAP, TRAP_BRKPT}, {SIGILL, ILL_ILLOPC}, {SIGSEGV, SEGV_MAPERR},
+                   {SIGFPE, FPE_FLTINV}, {SIGFPE, FPE_FLTINV}, {SIGSYS, 0}};
     struct xengine *e = E(c);
-    c->rip = kind == X_EXC_BP ? e->at->next : e->at->rip;
+    uint64_t rip = e->at->rip;
+    c->rip = kind == X_EXC_BP ? e->at->next : rip;
     x64_flags(c);
-    fprintf(stderr, "x64: %s at %#llx:", kind_name(kind), e->at->rip);
-    for (unsigned k = 0; k < (e->at->len ? e->at->len : 8); ++k) fprintf(stderr, " %02x", ((const uint8_t *)e->at->rip)[k]);
-    fprintf(stderr, "\n");
-    e->at = NULL;
-    signal(signals[kind], SIG_DFL);
-    raise(signals[kind]);
-    abort();
+    x64_signal(c, signals[kind].number, signals[kind].code, kind == X_EXC_GP ? 0 : rip);
+    x64_resume(c);
 }
 
 static void run(struct x64_cpu *c, struct xlevel *l)

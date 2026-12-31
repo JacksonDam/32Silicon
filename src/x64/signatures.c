@@ -12,9 +12,11 @@
      &                 a va_list
      @?<...>           a block with that signature, itself included
      W16               a vector of 16 bytes
+     jD                a complex long double
      {#12,2,I0,*4}     a structure of 12 bytes, aligned to 2, with an int at 0 and a pointer at 4
-     ~w1 ~p2 ~a2 ~l2 ~s1 ~z ~   variable arguments: one word; the format is argument 2, counted from 0, a C string, an object
-                       or wide characters; a scanf format; pointers up to an empty one; not known */
+     ~w1 ~p2 ~a2 ~l2 ~s1 ~t1 ~z1 ~d ~   variable arguments: one word; the format is argument 2, counted from 0, a C string, an
+                       object or wide characters; a scanf format, the same of wide characters; pointers up to an empty one and one
+                       more; doubles; not known */
 
 enum { LEAVES = 32, PIECES = 8, ARGUMENTS = 64 };
 
@@ -98,6 +100,7 @@ static const char *exact_structure(const char *p, const char *end, struct type *
     while (p < end && *p == ',') {
         struct type part;
         p = parse(p + 1, end, &part);
+        if (p < end && *p == '.') ++p;
         join(t, &part, number(&p, end));
     }
     return p < end ? p + 1 : end;
@@ -201,7 +204,7 @@ static const char *parse(const char *p, const char *end, struct type *t)
     case 'j': {
         struct type part;
         p = parse(p, end, &part);
-        *t = (struct type){.kind = '{', .size = 2 * part.size, .align = part.align};
+        *t = (struct type){.kind = part.kind == 'D' ? 'J' : '{', .size = 2 * part.size, .align = part.align};
         join(t, &part, 0);
         join(t, &part, part.size);
         break;
@@ -347,9 +350,9 @@ static void native_place(struct native *s, const struct type *t, struct place *w
     *w = (struct place){0};
     unsigned floats = same_floats(t), size = t->kind == 'D' ? 8 : t->size;
     if (!size) return;
-    if (floats || t->kind == 'D') {
-        unsigned each = t->kind == 'D' ? 8 : t->leaf[0].size;
-        if (!floats) floats = 1;
+    if (floats || t->kind == 'D' || t->kind == 'J') {
+        unsigned each = floats ? t->leaf[0].size : 8;
+        if (!floats) floats = t->kind == 'D' ? 1 : 2;
         if (s->vectors + floats <= 8) {
             for (unsigned k = 0; k < floats; ++k) piece(w, 0, HOST_VECTOR(s->vectors++), k * each, each);
         } else {
@@ -406,8 +409,17 @@ static void one_argument(struct x64_signature *s, const struct type *t, const st
     const struct piece *i = &intel->piece[0], *n = &native->piece[0];
     struct x64_move out = {M_COPY, i->stack, n->stack, i->at, n->at, 8, t->more};
     struct x64_move in = {M_COPY, n->stack, i->stack, n->at, i->at, 8, t->more};
-    if (t->kind == 'D') {
+    if (t->kind == 'D' || t->kind == 'J') {
         out.kind = in.kind = M_LONG_DOUBLE;
+        if (t->kind == 'J') {
+            struct x64_move second = out, back = in;
+            second.from += 16;
+            second.to += n->stack ? 8 : 16;
+            back.to += 16;
+            back.from += n->stack ? 8 : 16;
+            add(&s->out, second);
+            add(&s->in, back);
+        }
     } else if (native->memory) {
         out.kind = M_ADDRESS;
         in.kind = M_CONTENTS;
@@ -438,8 +450,8 @@ static void result_places(struct x64_signature *s, const struct type *t, struct 
     s->result = R_REGISTERS;
     s->result_size = (uint16_t)t->size;
     if (t->kind == 'v' || !t->size) return;
-    if (t->kind == 'D') {
-        s->result = R_LONG_DOUBLE;
+    if (t->kind == 'D' || t->kind == 'J') {
+        s->result = t->kind == 'D' ? R_LONG_DOUBLE : R_LONG_DOUBLES;
         return;
     }
     unsigned floats = same_floats(t);
@@ -504,8 +516,9 @@ static void variable(struct x64_signature *s, const char *p, const char *end)
 {
     char how = p < end ? *p++ : 0;
     s->format = (uint16_t)number(&p, end);
-    s->text_format = how == 'a' ? 1 : how == 'l' ? 2 : 0;
-    s->varies = how == 'w' ? V_WORDS : how == 'p' || how == 'a' || how == 'l' ? V_PRINTF : how == 's' ? V_SCANF : how == 'z' ? V_SENTINEL : V_UNKNOWN;
+    s->text_format = how == 'a' ? 1 : how == 'l' || how == 't' ? 2 : 0;
+    s->varies = how == 'w' ? V_WORDS : how == 'p' || how == 'a' || how == 'l' ? V_PRINTF : how == 's' || how == 't' ? V_SCANF :
+                how == 'z' ? V_SENTINEL : how == 'd' ? V_DOUBLES : V_UNKNOWN;
 }
 
 static struct x64_signature *build(const char *text)

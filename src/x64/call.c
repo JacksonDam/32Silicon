@@ -32,6 +32,9 @@ static void thread_ends(void *value)
         pthread_setspecific(thread_key, t);
         return;
     }
+    x64_engine_end(&t->cpu);
+    free(t->dl_error);
+    free(t->dl_error_given);
     munmap(t->stack - PAGE, t->stack_size + PAGE);
     free(t);
 }
@@ -52,6 +55,7 @@ static struct x64_thread *new_thread(void)
     uint64_t base;
     __asm__("mrs %0, tpidrro_el0" : "=r"(base));
     t->cpu.gs = base & ~(uint64_t)7; /* the thread's variables lie in the same order on both */
+    t->other_stack.ss_flags = SS_DISABLE;
     pthread_setspecific(thread_key, t);
     return t;
 }
@@ -471,8 +475,12 @@ static void collect(const struct x64_signature *s, uint64_t format, struct intel
             value = next_integer(l);
             word(w, value);
         } while (value);
+        for (unsigned k = 0; k < s->format; ++k) word(w, next_integer(l));
         break;
     }
+    case V_DOUBLES:
+        for (unsigned k = 0; k < 16; ++k) word(w, next_double(l));
+        break;
     case V_PRINTF:
     case V_SCANF: {
         int allocated;
@@ -632,6 +640,7 @@ static int call_described(struct x64_cpu *c, uint64_t function, const struct x64
             x64_to_long_double(number, (void *)w.at[k]);
         }
         switch (s->result) {
+        case R_LONG_DOUBLES: x64_push_st0(c, h.q[1].fd[0]); __attribute__((fallthrough));
         case R_LONG_DOUBLE: x64_push_st0(c, h.q[0].fd[0]); break;
         case R_MEMORY:
         case R_MEMORY_HERE:
@@ -818,8 +827,9 @@ void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *hos
         if (s->result == R_MEMORY) c->r[X_RDI] = h->x[8];
         else if (s->result == R_MEMORY_HERE) c->r[X_RDI] = (uint64_t)memory;
         x64_enter(c, e->function, at);
-        if (s->result == R_LONG_DOUBLE) {
+        if (s->result == R_LONG_DOUBLE || s->result == R_LONG_DOUBLES) {
             h->q[0].fd[0] = (double)x64_st0(c);
+            if (s->result == R_LONG_DOUBLES) h->q[1].fd[0] = (double)x64_st0(c);
         } else {
             for (const struct x64_move *m = s->give.move, *end = m + s->give.count; m < end; ++m) {
                 const uint8_t *from = (m->from_stack ? memory : (uint8_t *)c) + m->from;

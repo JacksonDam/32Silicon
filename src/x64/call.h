@@ -4,6 +4,7 @@
 #include "x64.h"
 
 #include <setjmp.h>
+#include <signal.h>
 
 /* The registers of a native call. */
 struct x64_host {
@@ -44,8 +45,8 @@ struct x64_callbacks {
     } at[];
 };
 
-enum x64_result { R_REGISTERS, R_LONG_DOUBLE, R_MEMORY, R_MEMORY_HERE }; /* the last: in memory for Intel, in registers natively */
-enum x64_varies { V_NONE, V_WORDS, V_PRINTF, V_SCANF, V_SENTINEL, V_UNKNOWN };
+enum x64_result { R_REGISTERS, R_LONG_DOUBLE, R_LONG_DOUBLES, R_MEMORY, R_MEMORY_HERE }; /* the last: in memory for Intel, in registers natively */
+enum x64_varies { V_NONE, V_WORDS, V_PRINTF, V_SCANF, V_SENTINEL, V_DOUBLES, V_UNKNOWN };
 
 struct x64_signature {
     const char *text;
@@ -53,7 +54,7 @@ struct x64_signature {
     uint8_t result, varies;
     uint8_t text_format; /* 1: the format is a string object, 2: wide characters */
     uint8_t integers, vectors; /* the Intel registers that the named arguments take */
-    uint16_t format; /* the argument that holds the format, or the number of words */
+    uint16_t format; /* the argument that holds the format, or the number of words, or of those behind the empty one */
     uint16_t format_at, format_stack;
     uint16_t host_stack, guest_stack;
     uint16_t result_size;
@@ -76,6 +77,12 @@ void x64_replace(const struct x64_replacement *list);
 uint64_t x64_replaced(const char *name); /* the address that stands for it, or 0 */
 void x64_enter(struct x64_cpu *c, uint64_t function, uint64_t rsp); /* with the arguments in place; rsp is that of the caller */
 
+/* signals.c */
+void x64_signals_start(void);
+int x64_sigaction(struct x64_cpu *c);
+int x64_set_signal(struct x64_cpu *c);
+int x64_sigaltstack(struct x64_cpu *c);
+
 /* A run of the engine that a longjmp of the program can come back to. */
 struct x64_frame {
     jmp_buf buffer;
@@ -91,8 +98,10 @@ struct x64_thread {
     uint8_t *stack;
     size_t stack_size; /* without the guard page below */
     int ending;
-    const void *context; /* of the signal that is being handled */
-    volatile uint32_t signals; /* that wait */
+    volatile uint32_t signals; /* that wait, with what is known about them */
+    siginfo_t waiting[32];
+    stack_t other_stack; /* sigaltstack */
+    char *dl_error, *dl_error_given;
     volatile uint32_t in_system; /* in a function of the system, everything of the program is in cpu */
 };
 #define X64_THREAD(c) ((struct x64_thread *)(c))
