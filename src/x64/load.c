@@ -313,9 +313,9 @@ static uint64_t in_library(const struct x64_library *library, const char *name, 
 static const uint8_t *walk_trie(const uint8_t *start, const uint8_t *end, const char *name)
 {
     const uint8_t *p = start;
-    while (p < end) {
+    for (int depth = 0; p < end && depth < 1000; ++depth) {
         uint64_t size = uleb(&p, end);
-        if (!*name) return size ? p : NULL;
+        if (!*name && size) return p;
         p += size;
         if (p >= end) return NULL;
         unsigned children = *p++;
@@ -325,7 +325,7 @@ static const uint8_t *walk_trie(const uint8_t *start, const uint8_t *end, const 
             size_t length = strnlen(edge, (size_t)(end - p));
             p += length + 1;
             uint64_t offset = uleb(&p, end);
-            if (!strncmp(edge, name, length)) {
+            if (!strncmp(edge, name, length)) { /* an edge can be empty */
                 name += length;
                 next = start + offset;
                 break;
