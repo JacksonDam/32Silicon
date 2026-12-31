@@ -50,9 +50,11 @@ cd 32Silicon
 
 Open 32Silicon:
 
-- **Steam Games** lists the 32-bit Mac games in your Steam library. Choose some and press **Patch**. Steam must be running when you play.
+- **Steam Games** shows the 32-bit Mac games in your Steam library as a carousel. Go to one and press **Patch**, or press **Patch All**. Steam must be running when you play.
 - **Apps** takes any 32-bit app, or a `.zip` or `.dmg` that contains one, tells you whether it uses functions that 32Silicon does not have, and makes a copy that opens like any other app.
 - **Installers** unpacks old installer packages that refuse to run on this Mac.
+
+After you get a new version of 32Silicon, press **Update All** to give it to the games and apps you already have.
 
 If a program does not work, choose **Save Diagnostics…** in the 32Silicon menu and attach the file to an issue. Nothing is sent by itself.
 
