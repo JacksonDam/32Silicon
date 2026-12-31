@@ -3074,10 +3074,13 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         return 1;
     case SP_GEOMETRY:
         finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4);
-        return 0;
+        return s32_mode_placed && (sel == @selector(setFrame:) || sel == @selector(setFrameSize:)) && [target isKindOfClass:[NSView class]] &&
+               s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
     case SP_PLACE:
     case SP_PLACE_ORDER:
         if (sel == @selector(setFrameOrigin:)) finite_geometry(target, args, 2);
+        if (sel == @selector(setFrameOrigin:) && s32_mode_placed && [target isKindOfClass:[NSView class]] &&
+            s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); })) return 1;
         if (!(p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) || !pthread_main_np() || !is_window(target)) return 0;
         call_in_mode(c, p, target, start, sel, args, hidden, stret);
         return 1;

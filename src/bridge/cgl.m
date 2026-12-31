@@ -227,6 +227,7 @@ struct cgl_ctx {
     int scaled, want_backing, backing_off, scale_pending;
     GLint want_size[2], shown_size[2];
     int view_size[2];
+    GLint mode_size[2]; /* of a view in a window shown larger than the program made it, or 0 */
     struct s32_vdf vdf;
     struct gmem_watch memory; /* that the program lets it draw into */
     NSOpenGLContext *ns;
@@ -765,16 +766,32 @@ static void update_scaled(struct cgl_ctx *ctx)
         return;
     }
     if (ctx->scaled) vdf_release(ctx);
+    GLint now[2] = {0, 0}, enabled = 0;
+    if (ctx->backing_off || ctx->mode_size[0] > 0) {
+        CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled);
+        CGLGetParameter(ctx->host, kCGLCPSurfaceBackingSize, now);
+    }
+    if (!ctx->want_backing && ctx->mode_size[0] > 0) {
+        ctx->backing_off = 1;
+        memcpy(ctx->shown_size, ctx->mode_size, sizeof(ctx->shown_size));
+        if (enabled && !memcmp(now, ctx->mode_size, sizeof(now))) return;
+        CGLSetParameter(ctx->host, kCGLCPSurfaceBackingSize, ctx->mode_size);
+        CGLEnable(ctx->host, kCGLCESurfaceBackingSize);
+        CGLUpdateContext(ctx->host);
+        return;
+    }
     if (ctx->backing_off) {
         ctx->backing_off = 0;
         if (ctx->want_backing) {
             CGLSetParameter(ctx->host, kCGLCPSurfaceBackingSize, ctx->want_size);
-        } else {
+        } else if (!memcmp(now, ctx->shown_size, sizeof(now))) {
             CGLDisable(ctx->host, kCGLCESurfaceBackingSize);
         }
         CGLUpdateContext(ctx->host);
     }
 }
+
+static int sized_for_mode(const struct cgl_ctx *ctx) { return ctx->backing_off && !ctx->scaled && !ctx->want_backing; }
 
 int s32_gl_presents_scaled(CGLContextObj host)
 {
@@ -782,15 +799,33 @@ int s32_gl_presents_scaled(CGLContextObj host)
     return ctx && ctx->scaled;
 }
 
-void s32_gl_view_attached(CGLContextObj host, int width, int height)
+void s32_gl_view_attached(CGLContextObj host, int width, int height, int mode_width, int mode_height)
 {
     struct cgl_ctx *ctx = s32_cgl_from_host(host);
     if (!ctx) return;
     pthread_mutex_lock(&lock);
     ctx->view_size[0] = width;
     ctx->view_size[1] = height;
+    ctx->mode_size[0] = mode_width;
+    ctx->mode_size[1] = mode_height;
     ctx->scale_pending = 1;
     pthread_mutex_unlock(&lock);
+}
+
+static void settle_size(struct cgl_ctx *ctx)
+{
+    if (!ctx->scale_pending) return;
+    CGLLockContext(ctx->host);
+    pthread_mutex_lock(&lock);
+    with_current(ctx, ^{ update_scaled(ctx); });
+    pthread_mutex_unlock(&lock);
+    CGLUnlockContext(ctx->host);
+}
+
+void s32_gl_view_entered(CGLContextObj host)
+{
+    struct cgl_ctx *ctx = s32_cgl_from_host(host);
+    if (ctx && !ctx->mgl) settle_size(ctx);
 }
 
 static __thread int clearing_own_view;
@@ -1167,6 +1202,8 @@ static void place_view(struct cgl_ctx *ctx, NSView *parent, NSRect frame, int fi
     }
 #endif
     vdf_release(ctx);
+    ctx->backing_off = 0;
+    ctx->mode_size[0] = ctx->mode_size[1] = 0;
     ctx->kind = DRAWABLE_VIEW;
     forget_gone(ctx);
     if (!ctx->ns) ctx->ns = [[NSOpenGLContext alloc] initWithCGLContextObj:ctx->host];
@@ -2091,13 +2128,7 @@ static void show(struct cgl_ctx *ctx)
     s32_gl_changed();
     s32_gl_gpu_frame();
     if (ctx->fullscreen) with_current(ctx, ^{ follow_canvas(ctx); });
-    if (ctx->scale_pending) {
-        CGLLockContext(ctx->host);
-        pthread_mutex_lock(&lock);
-        with_current(ctx, ^{ update_scaled(ctx); });
-        pthread_mutex_unlock(&lock);
-        CGLUnlockContext(ctx->host);
-    }
+    settle_size(ctx);
     if (s32_surface_textures) show_surface(ctx);
     int scaled = ctx->scaled && ctx->kind != DRAWABLE_VDF;
     GLint guest_fb[2] = {0, 0}, *guest = guest_fb;
@@ -2816,9 +2847,9 @@ CGLError s32_cgl_set_parameter(struct cgl_ctx *ctx, CGLContextParameter pname, c
         ctx->want_size[0] = v[0];
         ctx->want_size[1] = v[1];
         update_scaled(ctx);
-        int scaled = ctx->scaled;
+        int kept = ctx->scaled || sized_for_mode(ctx);
         pthread_mutex_unlock(&lock);
-        if (scaled) return kCGLNoError;
+        if (kept) return kCGLNoError;
     }
     if (pname == kCGLCPSwapInterval && v) ctx->swap_interval = v[0];
 #ifdef S32_MGL
@@ -2836,6 +2867,10 @@ CGLError s32_cgl_get_parameter(struct cgl_ctx *ctx, CGLContextParameter pname, G
         v[1] = ctx->vdf.height;
         return kCGLNoError;
     }
+    if (v && pname == kCGLCPSurfaceBackingSize && sized_for_mode(ctx)) {
+        memcpy(v, ctx->want_size, sizeof(ctx->want_size));
+        return kCGLNoError;
+    }
     if (v && pname == kCGLCPHasDrawable && (ctx->kind == DRAWABLE_VDF || (ctx->mgl && ctx->kind == DRAWABLE_VIEW))) {
         *v = 1;
         return kCGLNoError;
@@ -2851,9 +2886,9 @@ CGLError s32_cgl_enable(struct cgl_ctx *ctx, CGLContextEnable which, int on)
         pthread_mutex_lock(&lock);
         ctx->want_backing = on;
         update_scaled(ctx);
-        int scaled = ctx->scaled;
+        int kept = on ? ctx->scaled : sized_for_mode(ctx);
         pthread_mutex_unlock(&lock);
-        if (on && scaled) return kCGLNoError;
+        if (kept) return kCGLNoError;
     }
 #ifdef S32_MGL
     if (on && which == kCGLCEMPEngine && ctx->mgl) s32_mgl_threads(ctx->mgl);
@@ -2869,8 +2904,8 @@ CGLError s32_cgl_enable(struct cgl_ctx *ctx, CGLContextEnable which, int on)
 
 CGLError s32_cgl_is_enabled(struct cgl_ctx *ctx, CGLContextEnable which, GLint *v)
 {
-    if (which == kCGLCESurfaceBackingSize && ctx->scaled && v) {
-        *v = 1;
+    if (which == kCGLCESurfaceBackingSize && v && (ctx->scaled || sized_for_mode(ctx))) {
+        *v = ctx->scaled;
         return kCGLNoError;
     }
     return CGLIsEnabled(ctx->host, which, v);

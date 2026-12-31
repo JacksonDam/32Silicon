@@ -11,6 +11,7 @@ void s32_mode_window_follow(NSWindow *window);
 void s32_mode_window_leave(NSWindow *window);
 void s32_mode_window_centered(NSWindow *window);
 void s32_mode_window_fill(NSWindow *window, NSView *view);
+int s32_mode_content_moves(NSView *view, SEL sel, const float *to, void (^call)(void)); /* 0: not the content of such a window */
 NSRect s32_mode_guest_frame(NSWindow *window);     /* the frame the program gave it */
 NSSize s32_mode_scale(NSWindow *window);           /* how much larger than that it is shown */
 int s32_mode_scaled(NSWindow *window);

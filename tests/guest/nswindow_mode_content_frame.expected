@@ -1,0 +1,6 @@
+shown: frame 0,0 1024x768 bounds 0,0 1024x768, 200,100 in the window 200,100
+setFrame:: frame 0,0 1024x768 bounds 0,0 1024x768, 200,100 in the window 200,100
+setFrame: in pixels: frame 0,0 1024x768 bounds 0,0 1024x768, 200,100 in the window 200,100
+setFrameSize:: frame 0,0 1024x768 bounds 0,0 1024x768, 200,100 in the window 200,100
+setFrameOrigin:: frame 0,0 1024x768 bounds 0,0 1024x768, 200,100 in the window 200,100
+the old mode: frame 0,0 1024x768 bounds 0,0 1024x768, 200,100 in the window 200,100

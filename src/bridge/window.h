@@ -21,6 +21,7 @@ int s32_cgl_fullscreen_contexts(void);
 void s32_gl_views_follow_mode(void);
 int s32_cgl_is_surface_view(NSView *view);
 int s32_nsopengl_draws_in(NSView *view);
+void s32_nsopengl_window_scaled(NSWindow *window); /* shown at another size than before */
 int s32_nsopengl_hold(id view, SEL sel);
 void s32_nsopengl_display(id target, const struct CGRect *area, int marked, void (^display)(void));
 void s32_nsopengl_window_appears(NSWindow *window);

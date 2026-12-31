@@ -21,7 +21,7 @@ IMP objc_native_imp(id self, SEL sel);
    of its code is told of it. */
 @interface S32ModeWindow : NSObject {
 @public
-    NSRect guest;
+    NSRect guest, space;
     NSSize scale;
     NSView *content;
     BOOL full;
@@ -167,7 +167,11 @@ void s32_mode_window_leave(NSWindow *window)
     --s32_mode_placed;
     [state release];
     s32_window_surface_resized(window);
+    s32_nsopengl_window_scaled(window);
 }
+
+/* AppKit gives such a window the size of the real display. */
+static BOOL in_space(NSWindow *window) { return ([window styleMask] & NSWindowStyleMaskFullScreen) && !carbon_window_for_ns(window); }
 
 static BOOL is_program_window(NSWindow *window)
 {
@@ -208,14 +212,45 @@ static void place(NSWindow *window, NSRect guest, BOOL full)
     s32_debug("display: window %p of %.0fx%.0f is shown at %.0fx%.0f", (void *)window, guest.size.width, guest.size.height,
               to.size.width, to.size.height);
     s32_window_surface_resized(window);
+    s32_nsopengl_window_scaled(window);
     s32_display_check_cover();
+}
+
+static void fill_space(NSWindow *window, NSRect real)
+{
+    s32_mode_window_fill(window, [window contentView]);
+    if (state_of(window)) state_of(window)->space = real;
 }
 
 void s32_mode_window_follow(NSWindow *window)
 {
-    if (busy || !pthread_main_np() || !s32_display_mode_switched() || state_of(window) || !is_program_window(window)) return;
+    if (busy || !pthread_main_np() || !s32_display_mode_switched() || state_of(window)) return;
+    if (in_space(window)) fill_space(window, s32_screen_area([window screen] ?: [[NSScreen screens] firstObject]));
+    if (!is_program_window(window)) return;
     NSRect frame = [window frame];
     if (covers_mode([window contentRectForFrameRect:frame])) place(window, frame, NO);
+}
+
+/* The program sets the frame of the content view, in the mode's points. */
+int s32_mode_content_moves(NSView *view, SEL sel, const float *to, void (^call)(void))
+{
+    NSWindow *window = [view window];
+    S32ModeWindow *state = state_of(window);
+    if (!state || state->content != view || moving || !pthread_main_np()) return 0;
+    NSSize size = [window contentRectForFrameRect:state->guest].size;
+    NSRect now = {NSZeroPoint, size}, next = now;
+    if (sel != @selector(setFrameSize:)) next.origin = NSMakePoint(to[0], to[1]);
+    if (sel == @selector(setFrame:)) next.size = NSMakeSize(to[2], to[3]);
+    else if (sel == @selector(setFrameSize:)) next.size = NSMakeSize(to[0], to[1]);
+    if (NSEqualRects(now, next)) return 1;
+    BOOL full = state->full, space = in_space(window);
+    NSRect real = state->space;
+    s32_mode_window_leave(window);
+    call();
+    if (space) fill_space(window, real);
+    else if (full) s32_mode_window_fill(window, view);
+    else s32_mode_window_follow(window);
+    return 1;
 }
 
 int s32_mode_window_spills(NSWindow *window)
@@ -271,8 +306,15 @@ static void mode_changed(void *unused)
     s32_gl_views_follow_mode();
     for (NSWindow *window in [NSApp windows]) {
         S32ModeWindow *state = state_of(window);
-        NSView *full = state && state->full ? state->content : nil;
+        BOOL space = in_space(window);
+        NSRect real = space && state ? state->space : [window frame];
+        NSView *full = !space && state && state->full ? state->content : nil;
         s32_mode_window_leave(window);
+        if (space) {
+            if (s32_display_mode_switched()) fill_space(window, real);
+            else if (state) set_frame(window, real);
+            continue;
+        }
         keep_top(window, before);
         if (full && s32_display_mode_switched()) s32_mode_window_fill(window, full);
         else if (full) set_frame(window, s32_screen_area([window screen] ?: [[NSScreen screens] firstObject]));
@@ -487,9 +529,25 @@ static NSRect constrain(NSWindow *self, SEL _cmd, NSRect frame, NSScreen *screen
     return original_constrain(self, _cmd, frame, screen);
 }
 
+static void space_changes(NSNotification *note)
+{
+    NSWindow *window = [note object];
+    S32ModeWindow *state = state_of(window);
+    if (!in_space(window)) return;
+    if ([[note name] isEqualToString:NSWindowDidEnterFullScreenNotification]) {
+        if (!state && s32_display_mode_switched()) fill_space(window, [window frame]);
+    } else if (state) {
+        NSRect real = state->space;
+        s32_mode_window_leave(window);
+        set_frame(window, real);
+    }
+}
+
 __attribute__((constructor)) static void install_mode_windows(void)
 {
     s32_display_add_observer(mode_changed, NULL);
+    for (NSNotificationName name in @[ NSWindowDidEnterFullScreenNotification, NSWindowWillExitFullScreenNotification ])
+        [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { space_changes(note); }];
     Method m = class_getInstanceMethod(objc_getClass("NSWindow"), @selector(constrainFrameRect:toScreen:));
     if (m) original_constrain = (NSRect(*)(id, SEL, NSRect, NSScreen *))method_setImplementation(m, (IMP)constrain);
 }

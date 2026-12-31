@@ -179,10 +179,14 @@ static char frame_observer;
 static char reshaped_size;
 #endif
 
+/* A window may be shown larger than the mode the program switched to. The AppKit of macOS 27 takes the size of a surface from the
+   bounds of its view, which stay the mode's; others may not, so the size is given. */
 static void note_view_size(NSOpenGLContext *context, NSView *view)
 {
-    NSSize size = view ? [view convertSizeToBacking:[view bounds].size] : NSZeroSize;
-    s32_gl_view_attached([context CGLContextObj], (int)lround(size.width), (int)lround(size.height));
+    NSSize size = view ? [view convertSizeToBacking:[view bounds].size] : NSZeroSize, mode = NSZeroSize;
+    NSWindow *window = [view window];
+    if (window && s32_mode_scaled(window)) mode = [view convertRect:[view bounds] toView:[window contentView]].size;
+    s32_gl_view_attached([context CGLContextObj], (int)lround(size.width), (int)lround(size.height), (int)lround(mode.width), (int)lround(mode.height));
 }
 
 
@@ -347,6 +351,18 @@ int s32_nsopengl_draws_in(NSView *view)
     return 0;
 }
 
+static void note_sizes(NSView *view)
+{
+    for (NSOpenGLContext *c in (NSHashTable *)objc_getAssociatedObject(view, &contexts_in_view))
+        if (!is_metal(c) && original_view(c, @selector(view)) == view) note_view_size(c, view);
+    for (NSView *inside in [view subviews]) note_sizes(inside);
+}
+
+void s32_nsopengl_window_scaled(NSWindow *window)
+{
+    if (!s32_headless()) note_sizes([window contentView]);
+}
+
 static void note_context(NSOpenGLContext *context, NSView *view)
 {
     if (!view) return;
@@ -494,6 +510,7 @@ static void replacement_make_current(id self, SEL _cmd)
     s32_cgl_entering([(NSOpenGLContext *)self CGLContextObj]);
     original_make_current(self, _cmd);
     s32_cgl_entered();
+    if (!s32_headless()) s32_gl_view_entered([(NSOpenGLContext *)self CGLContextObj]);
     if (!s32_gl_vdf_current() && s32_headless()) {
         attach_headless(self, objc_getAssociatedObject(self, &headless_view));
     }
@@ -687,11 +704,24 @@ static void replacement_set_values(id self, SEL _cmd, const GLint *values, NSOpe
     if (param == NSOpenGLContextParameterSwapInterval && values && is_metal(self))
         s32_cgl_set_swap_interval([(NSOpenGLContext *)self CGLContextObj], values[0]);
 #endif
+    if (param == NSOpenGLContextParameterSurfaceBackingSize && values && !is_metal(self) && record_of(self)) {
+        s32_cgl_set_parameter(record_of(self), kCGLCPSurfaceBackingSize, values);
+        return;
+    }
     original_set_values(self, _cmd, values, param);
 #ifdef S32_MGL
     if (param == NSOpenGLContextParameterSurfaceBackingSize && values && is_metal(self))
         s32_cgl_set_backing_size([(NSOpenGLContext *)self CGLContextObj], values[0], values[1]);
 #endif
+}
+
+static void (*original_get_values)(id, SEL, GLint *, NSOpenGLContextParameter);
+
+static void replacement_get_values(id self, SEL _cmd, GLint *values, NSOpenGLContextParameter param)
+{
+    if (param == NSOpenGLContextParameterSurfaceBackingSize && values && !is_metal(self) && record_of(self))
+        s32_cgl_get_parameter(record_of(self), kCGLCPSurfaceBackingSize, values);
+    else original_get_values(self, _cmd, values, param);
 }
 
 static id (*original_view_context)(id, SEL);
@@ -923,6 +953,7 @@ __attribute__((constructor)) static void install_nsopengl_hooks(void)
     swap_method(cls, @selector(view), (IMP)replacement_view, &original_view);
     swap_method(cls, @selector(update), (IMP)replacement_update, &original_update);
     swap_method(cls, @selector(setValues:forParameter:), (IMP)replacement_set_values, &original_set_values);
+    swap_method(cls, @selector(getValues:forParameter:), (IMP)replacement_get_values, &original_get_values);
     swap_method(cls, @selector(copyAttributesFromContext:withMask:), (IMP)replacement_copy, &original_copy);
     static const struct {
         const char *name;
