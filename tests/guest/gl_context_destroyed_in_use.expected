@@ -1,0 +1,8 @@
+aglDestroyContext destroyed 1, current here 0
+aglDestroyContext thread 0: current 1, for AGL 0, bound 1, texel 1, deleted 1, error 0, let go 1
+aglDestroyContext thread 1: current 1, for AGL 0, bound 1, texel 1, deleted 1, error 0, let go 0
+CGLDestroyContext destroyed 1, current here 0
+CGLDestroyContext thread 0: current 1, for AGL 0, bound 1, texel 1, deleted 1, error 0, let go 1
+CGLDestroyContext thread 1: current 1, for AGL 0, bound 1, texel 1, deleted 1, error 0, let go 0
+current here 1 destroyed 1 current 0 0
+done

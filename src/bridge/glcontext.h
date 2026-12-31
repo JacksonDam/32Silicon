@@ -78,6 +78,9 @@ GLint s32_cgl_describe(struct cgl_pf *pf, GLint screen, int32_t attribute, CGLEr
 
 struct cgl_ctx *s32_cgl_create(struct cgl_pf *pf, struct cgl_ctx *share, CGLError *error);
 void s32_cgl_release(struct cgl_ctx *ctx);
+void s32_cgl_destroy(struct cgl_ctx *ctx);
+void s32_cgl_entering(CGLContextObj host); /* before and after this thread gets another context, or none */
+void s32_cgl_entered(void);
 struct cgl_ctx *s32_cgl_from_guest(uint32_t guest);
 uint32_t s32_cgl_new_macro_record(struct cgl_ctx *ctx);
 struct cgl_ctx *s32_cgl_from_host(CGLContextObj host);

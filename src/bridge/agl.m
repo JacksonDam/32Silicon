@@ -369,13 +369,12 @@ BRIDGE(b_aglDestroyContext)
     }
     end_fullscreen(ctx);
     s32_cgl_set_user(ctx->cgl, NULL);
-    s32_cgl_release(ctx->cgl);
     pthread_mutex_lock(&contexts_lock);
     struct agl_ctx **at = &contexts;
     while (*at != ctx) at = &(*at)->next;
     *at = ctx->next;
     pthread_mutex_unlock(&contexts_lock);
-    gfree(ctx->handle);
+    s32_cgl_destroy(ctx->cgl);
     free(ctx);
     R32(c, GL_TRUE);
 }

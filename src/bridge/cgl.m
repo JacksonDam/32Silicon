@@ -210,10 +210,11 @@ struct guest_lock {
 };
 
 struct cgl_ctx {
-    uint32_t guest;
+    uint32_t guest, macros;
     CGLContextObj host;
     struct cgl_pf *pf;
     int refs;
+    int gone, leaving; /* destroyed, but still in use; its window is being let go */
     int external;
     enum drawable_kind kind;
     int fullscreen;
@@ -444,7 +445,7 @@ uint32_t s32_cgl_new_macro_record(struct cgl_ctx *ctx)
 {
     uint32_t size = 4 + 4 * s32_gl_dispatch_slots(), record = gcalloc(1, size + 4);
     memcpy(g2h(record), g2h(ctx->guest), size);
-    return record;
+    return ctx->macros = record;
 }
 
 static __thread struct {
@@ -519,6 +520,67 @@ uint32_t s32_cgl_guest(struct cgl_ctx *ctx) { return ctx ? ctx->guest : 0; }
 CGLContextObj s32_cgl_host(struct cgl_ctx *ctx) { return ctx ? ctx->host : NULL; }
 void *s32_cgl_user(struct cgl_ctx *ctx) { return ctx ? ctx->user : NULL; }
 void s32_cgl_set_user(struct cgl_ctx *ctx, void *user) { ctx->user = user; }
+
+/* Which context each thread has current. Apple's CGL frees one that a program destroys while another thread still has it, and
+   that thread's next call crashes. Mini Ninjas does so when it changes the resolution. Here such a context lives until the
+   last thread has let go of it. */
+struct user {
+    _Atomic(CGLContextObj) now, next; /* and the one it is about to have */
+    _Atomic int taken;
+    struct user *after;
+};
+
+static _Atomic(struct user *) users;
+static _Atomic int gone_contexts;
+static __thread struct user *me;
+static pthread_key_t thread_end;
+
+static void bury(void);
+
+static void thread_ends(void *user)
+{
+    struct user *u = user;
+    me = NULL;
+    if (gone_contexts && u->now) CGLSetCurrentContext(NULL);
+    u->now = NULL;
+    u->taken = 0;
+    bury();
+}
+
+static void new_thread_end(void) { pthread_key_create(&thread_end, thread_ends); }
+
+static struct user *this_user(void)
+{
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    if (me) return me;
+    pthread_once(&once, new_thread_end);
+    struct user *u = users;
+    for (int none = 0; u && !atomic_compare_exchange_strong(&u->taken, &none, 1); none = 0) u = u->after;
+    if (!u) {
+        u = calloc(1, sizeof(*u));
+        u->taken = 1;
+        u->after = users;
+        while (!atomic_compare_exchange_weak(&users, &u->after, u)) {}
+    }
+    u->now = CGLGetCurrentContext();
+    pthread_setspecific(thread_end, u);
+    return me = u;
+}
+
+void s32_cgl_entering(CGLContextObj host)
+{
+    this_user()->next = host;
+    s32_surface_texture_entering(host);
+}
+
+void s32_cgl_entered(void)
+{
+    struct user *u = this_user();
+    u->now = CGLGetCurrentContext();
+    u->next = NULL;
+    s32_surface_texture_entered();
+    bury();
+}
 
 static __thread CGLContextObj tls_host;
 static __thread struct cgl_ctx *tls_ctx;
@@ -2121,9 +2183,9 @@ void s32_gl_present(CGLContextObj host)
 CGLError s32_cgl_make_current(struct cgl_ctx *ctx)
 {
     s32_gl_forget_thread_bindings();
-    s32_surface_texture_entering(ctx ? ctx->host : NULL);
+    s32_cgl_entering(ctx ? ctx->host : NULL);
     CGLError error = CGLSetCurrentContext(ctx ? ctx->host : NULL);
-    s32_surface_texture_entered();
+    s32_cgl_entered();
     if (!error && ctx && ctx->vdf_pending) vdf_build(ctx);
     return error;
 }
@@ -2142,7 +2204,6 @@ static void destroy_record(struct cgl_ctx *ctx)
     pthread_mutex_unlock(&lock);
     s32_gl_context_dying(ctx->host, 1);
     s32_surface_texture_gone(ctx->host);
-    if (CGLGetCurrentContext() == ctx->host) s32_cgl_make_current(NULL);
 #ifdef S32_MGL
     if (ctx->mgl) {
         s32_mgl_destroy(ctx->mgl);
@@ -2156,6 +2217,7 @@ static void destroy_record(struct cgl_ctx *ctx)
     s32_gl_forget_context(ctx->host);
     gw32(ctx->guest + magic_offset(), 0);
     gfree(ctx->guest);
+    if (ctx->macros) gfree(ctx->macros);
     CGLReleaseContext(ctx->host);
     if (ctx->pf) s32_cgl_pf_release(ctx->pf);
     pthread_mutex_destroy(&ctx->lock.mutex);
@@ -2164,9 +2226,64 @@ static void destroy_record(struct cgl_ctx *ctx)
     free(ctx);
 }
 
+/* by a reference of the program, or by an NSOpenGLContext made of it */
+static int kept(const struct cgl_ctx *ctx)
+{
+    return __atomic_load_n(&ctx->refs, __ATOMIC_SEQ_CST) > 0 || CGLGetContextRetainCount(ctx->host) > 1u + (ctx->ns && !ctx->borrowed);
+}
+
+static int in_use(const struct cgl_ctx *ctx)
+{
+    for (struct user *u = users; u; u = u->after)
+        if (u->now == ctx->host || u->next == ctx->host) return 1;
+    return kept(ctx);
+}
+
+static void bury(void)
+{
+    while (gone_contexts) {
+        pthread_mutex_lock(&lock);
+        struct cgl_ctx *ctx = contexts;
+        while (ctx && (!ctx->gone || ctx->leaving || in_use(ctx))) ctx = ctx->next;
+        if (ctx) {
+            ctx->leaving = 1;
+            --gone_contexts;
+        }
+        pthread_mutex_unlock(&lock);
+        if (!ctx) return;
+        destroy_record(ctx);
+    }
+}
+
 void s32_cgl_release(struct cgl_ctx *ctx)
 {
-    if (ctx && --ctx->refs <= 0) destroy_record(ctx);
+    if (!ctx || __atomic_sub_fetch(&ctx->refs, 1, __ATOMIC_SEQ_CST)) return;
+    pthread_mutex_lock(&lock);
+    int first = !ctx->gone;
+    if (first) {
+        ctx->gone = ctx->leaving = 1;
+        ++gone_contexts;
+    }
+    pthread_mutex_unlock(&lock);
+    if (first) {
+        if (CGLGetCurrentContext() == ctx->host && !kept(ctx)) s32_cgl_make_current(NULL);
+        if (in_use(ctx)) {
+            s32_debug("gl: context %08x is destroyed while it is in use", ctx->guest);
+            leave_fullscreen(ctx);
+            if (ctx->kind != DRAWABLE_VDF) view_release(ctx);
+        }
+        pthread_mutex_lock(&lock);
+        ctx->leaving = 0;
+        pthread_mutex_unlock(&lock);
+    }
+    bury();
+}
+
+/* CGLDestroyContext and aglDestroyContext clear the drawable and let go of one reference. */
+void s32_cgl_destroy(struct cgl_ctx *ctx)
+{
+    if (__atomic_load_n(&ctx->refs, __ATOMIC_SEQ_CST) > 1) s32_cgl_detach(ctx);
+    s32_cgl_release(ctx);
 }
 
 struct cgl_pf *s32_cgl_pf_from_handle(uint32_t handle)
@@ -2526,14 +2643,14 @@ static struct cgl_ctx *context_arg(struct gcall *c, unsigned index)
 BRIDGE(b_CGLDestroyContext)
 {
     WITH_CONTEXT(ctx);
-    destroy_record(ctx);
+    s32_cgl_destroy(ctx);
     R32(c, kCGLNoError);
 }
 
 BRIDGE(b_CGLRetainContext)
 {
     struct cgl_ctx *ctx = context_arg(c, 0);
-    if (ctx) ++ctx->refs;
+    if (ctx) __atomic_add_fetch(&ctx->refs, 1, __ATOMIC_SEQ_CST);
     R32(c, A(c, 0));
 }
 
@@ -2828,8 +2945,14 @@ static uint32_t l_CGLSetCurrentContext(const uint32_t *a)
         CGLContextObj host = ctx ? ctx->host : NULL;
         if (now == host) return kCGLNoError;
         if (idle) {
+            struct user *u = this_user();
             s32_gl_forget_thread_bindings();
-            return (uint32_t)CGLSetCurrentContext(host);
+            u->next = host;
+            CGLError error = CGLSetCurrentContext(host);
+            u->now = CGLGetCurrentContext();
+            u->next = NULL;
+            bury();
+            return (uint32_t)error;
         }
     }
     static uint32_t id;
