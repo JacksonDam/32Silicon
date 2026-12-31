@@ -8,13 +8,15 @@ enum Settings {
         return URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/32Silicon/Preferences")
     }
 
-    /// How games that switch the display to a low resolution are shown. The runtime reads the file when a game starts.
-    struct FullScreen: Equatable {
+    /// How games that switch the display to a low resolution are shown, and whether Doom 3 and Prey are held at 60 frames
+    /// per second. The runtime reads the file when a game starts.
+    struct Games: Equatable {
         var enlarges = true
         var sharp = false
+        var steady = false
     }
 
-    private static let enlargesKey = "EnlargeFullScreen", sharpKey = "SharpPixels"
+    private static let enlargesKey = "EnlargeFullScreen", sharpKey = "SharpPixels", steadyKey = "SteadyFramesDoom3Prey"
     private static var file: URL { store.deletingLastPathComponent().appendingPathComponent("Settings.plist") }
 
     private static func saved() -> [String: Any] {
@@ -22,15 +24,17 @@ enum Settings {
         return (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any] ?? [:]
     }
 
-    static func fullScreen() -> FullScreen {
+    static func games() -> Games {
         let values = saved()
-        return FullScreen(enlarges: values[enlargesKey] as? Bool ?? true, sharp: values[sharpKey] as? Bool ?? false)
+        return Games(enlarges: values[enlargesKey] as? Bool ?? true, sharp: values[sharpKey] as? Bool ?? false,
+                     steady: values[steadyKey] as? Bool ?? false)
     }
 
-    static func save(_ fullScreen: FullScreen) throws {
+    static func save(_ games: Games) throws {
         var values = saved()
-        values[enlargesKey] = fullScreen.enlarges
-        values[sharpKey] = fullScreen.sharp
+        values[enlargesKey] = games.enlarges
+        values[sharpKey] = games.sharp
+        values[steadyKey] = games.steady
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try PropertyListSerialization.data(fromPropertyList: values, format: .xml, options: 0).write(to: file, options: .atomic)
     }

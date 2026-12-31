@@ -425,6 +425,10 @@ static void forward(struct mgl_exec *x, int target, NSInvocation *invocation)
 - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value { put_obj(x, OP_SIGNAL, event, (NSUInteger)slot, (NSUInteger)value); }
 - (void)commit { put_obj(x, OP_COMMIT, nil, (NSUInteger)slot, 0); }
 - (void)presentDrawable:(id<MTLDrawable>)drawable { put_obj(x, OP_PRESENT, drawable, (NSUInteger)slot, 0); }
+- (void)presentDrawable:(id<MTLDrawable>)drawable afterMinimumDuration:(CFTimeInterval)duration
+{
+    put_obj(x, OP_PRESENT, drawable, (NSUInteger)slot, (NSUInteger)(duration * 1e9));
+}
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)sel
 {
     NSMethodSignature *s = signature_from(@protocol(MTLCommandBuffer), sel);
@@ -537,7 +541,8 @@ static int execute(struct mgl_exec *x, const struct header *h)
         x->cmd[o->a] = nil;
         break;
     case OP_PRESENT:
-        [x->cmd[o->a] presentDrawable:(id<MTLDrawable>)o->obj];
+        if (o->b) [x->cmd[o->a] presentDrawable:(id<MTLDrawable>)o->obj afterMinimumDuration:o->b / 1e9];
+        else [x->cmd[o->a] presentDrawable:(id<MTLDrawable>)o->obj];
         [o->obj release];
         break;
     case OP_PIPE:

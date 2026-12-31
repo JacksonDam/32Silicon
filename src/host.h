@@ -31,6 +31,7 @@ struct s32_host {
     void (*display_native)(uint32_t *width, uint32_t *height);
     void (*display_switch)(uint32_t width, uint32_t height, uint32_t depth);
     void (*gl_drawn)(void);
+    int (*steady_frames)(void);
     void (*main_run_loop)(void (*work)(void));
     const struct bridge_leaf *gl_leaves;
     const unsigned *gl_leaf_count;

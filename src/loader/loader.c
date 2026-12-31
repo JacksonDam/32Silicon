@@ -2108,11 +2108,24 @@ static uint32_t program_variable(unsigned index, const char *name)
     return address && holds(loader_main, address) == 2 ? address : 0;
 }
 
+static const char *added[8];
+static int added_count;
+
+void loader_add_argument(const char *text)
+{
+    if (added_count < (int)(sizeof(added) / sizeof(added[0]))) added[added_count++] = text;
+}
+
 int loader_setup_process(int argc, char **argv, char **envp)
 {
-    (void)argc;
     uint32_t count = 0;
-    loader_process.argv = guest_string_array(argv, &count);
+    char *all[argc + added_count + 1];
+    /* Doom 3 takes none of its arguments if the first is the Finder's process serial number */
+    if (added_count && argc == 2 && !strncmp(argv[1], "-psn_", 5)) argc = 1;
+    memcpy(all, argv, (size_t)argc * sizeof(*all));
+    memcpy(all + argc, added, (size_t)added_count * sizeof(*all));
+    all[argc + added_count] = NULL;
+    loader_process.argv = guest_string_array(all, &count);
     loader_process.argc = count;
     loader_process.envp = guest_string_array(envp, NULL);
     char apple0[PATH_MAX + 32];

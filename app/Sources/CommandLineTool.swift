@@ -101,18 +101,20 @@ enum CommandLineTool {
                     print("saved \(path)")
                 }
             case "--settings":
-                var fullScreen = Settings.fullScreen()
+                var games = Settings.games()
                 for change in rest {
                     switch change {
-                    case "enlarge=on": fullScreen.enlarges = true
-                    case "enlarge=off": fullScreen.enlarges = false
-                    case "scaling=smooth": fullScreen.sharp = false
-                    case "scaling=sharp": fullScreen.sharp = true
+                    case "enlarge=on": games.enlarges = true
+                    case "enlarge=off": games.enlarges = false
+                    case "scaling=smooth": games.sharp = false
+                    case "scaling=sharp": games.sharp = true
+                    case "steady=on": games.steady = true
+                    case "steady=off": games.steady = false
                     default: return usage()
                     }
                 }
-                if !rest.isEmpty { try Settings.save(fullScreen) }
-                print("enlarge=\(fullScreen.enlarges ? "on" : "off")\nscaling=\(fullScreen.sharp ? "sharp" : "smooth")")
+                if !rest.isEmpty { try Settings.save(games) }
+                print("enlarge=\(games.enlarges ? "on" : "off")\nscaling=\(games.sharp ? "sharp" : "smooth")\nsteady=\(games.steady ? "on" : "off")")
             default:
                 return usage()
             }
@@ -129,7 +131,7 @@ enum CommandLineTool {
                32Silicon --export APP|ZIP|DMG OUTPUT.app [APP-INDEX]
                32Silicon --check-app APP|ZIP|DMG|PROGRAM | --open-archive ZIP|DMG|APP
                32Silicon --diagnostics [OUTPUT.zip]
-               32Silicon --settings [enlarge=on|off] [scaling=smooth|sharp]
+               32Silicon --settings [enlarge=on|off] [scaling=smooth|sharp] [steady=on|off]
                32Silicon --inspect-package PKG | --install-package PKG ROOT [SKIPPED-DESTINATION...]
 
         """.data(using: .utf8)!)

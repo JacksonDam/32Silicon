@@ -238,11 +238,38 @@ struct cgl_ctx {
     int metal_best;
     int surface_size[2], pixel_size[2], covers_screen;
     int whole[2], whole_on;
-    int swap_interval;
+    int swap_interval, refresh; /* the refresh rate of its screen, 0 while unknown */
     uint32_t surface_id;
     GLint depth_bits, stencil_bits, samples; /* what its pixel format asks for */
     struct cgl_ctx *next;
 };
+
+/* src/fixes/steady_frames.c: 60 frames a second on every display */
+static int steady;
+
+int s32_cgl_steady_frames(void)
+{
+    const char *text = getenv("S32_STEADY_FRAMES");
+    return steady = text && *text ? atoi(text) != 0 : s32_saved_setting("SteadyFramesDoom3Prey", 0);
+}
+
+/* How many refreshes of the display a steady frame stays, or 0 if 60 a second doesn't fit its rate */
+static int steady_refreshes(const struct cgl_ctx *ctx)
+{
+    if (!ctx->refresh) return 1;
+    int n = (ctx->refresh + 30) / 60;
+    return n && abs(ctx->refresh - 60 * n) <= n ? n : 0;
+}
+
+/* Where 60 fits, the display keeps the time and this only stops a game whose window isn't shown, so it lets go a little early. */
+static void wait_for_turn(const struct cgl_ctx *ctx)
+{
+    static uint64_t due;
+    if (!steady) return;
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), next = due + (steady_refreshes(ctx) ? 16333333 : 16666667);
+    due = next > now ? next : now;
+    if (due > now) s32_sleep(due - now, NULL);
+}
 
 #ifdef S32_MGL
 extern int s32_mgl_enabled;
@@ -843,10 +870,13 @@ static void metal_measure(struct cgl_ctx *ctx)
                            : [view convertSizeToBacking:points];
     NSScreen *screen = [window screen];
     int covers = screen && ([window styleMask] & NSWindowStyleMaskFullScreen || NSContainsRect([window frame], s32_screen_area(screen)));
+    int refresh = 0;
+    if (@available(macOS 12.0, *)) refresh = (int)[screen maximumFramesPerSecond];
     [window retain];
     [view release];
     pthread_mutex_lock(&lock);
     ctx->covers_screen = covers;
+    ctx->refresh = refresh;
     ctx->pixel_size[0] = (int)lround(pixels.width);
     ctx->pixel_size[1] = (int)lround(pixels.height);
     int best = ctx->metal_best && !s32_display_mode_switched();
@@ -933,7 +963,7 @@ static int swap_interval(const struct cgl_ctx *ctx)
         const char *text = getenv("S32_SWAP_INTERVAL");
         forced = text && *text ? atoi(text) : -1;
     }
-    return forced >= 0 ? forced : ctx->swap_interval;
+    return forced >= 0 ? forced : steady ? 1 : ctx->swap_interval;
 }
 
 void s32_cgl_set_swap_interval(CGLContextObj host, int interval)
@@ -1866,7 +1896,9 @@ static void present_mgl(struct cgl_ctx *ctx)
         follow_whole(ctx);
         metal_surface(ctx, &sw, &sh, &dw, &dh, &layer);
         if (!layer) return;
-        s32_mgl_present_layer(ctx->mgl, layer, dw, dh, sync ? 1 : ctx->covers_screen ? -1 : 0);
+        if (sync) sync = steady && steady_refreshes(ctx) > 1 ? 16333 : 1;
+        else sync = ctx->covers_screen ? -1 : 0;
+        s32_mgl_present_layer(ctx->mgl, layer, dw, dh, sync);
         [layer release];
         if (sw > 0 && sh > 0) s32_mgl_set_surface(ctx->mgl, sw, sh, ctx->depth_bits, ctx->stencil_bits, ctx->samples);
         return;
@@ -1879,6 +1911,7 @@ static void present_mgl(struct cgl_ctx *ctx)
 
 static void present(struct cgl_ctx *ctx)
 {
+    wait_for_turn(ctx);
 #ifdef S32_MGL
     if (ctx->mgl) {
         present_mgl(ctx);
@@ -1976,6 +2009,9 @@ static void present(struct cgl_ctx *ctx)
             copy_out(ctx);
         });
     } else {
+        GLint waits = 1;
+        if (steady && !CGLGetParameter(ctx->host, kCGLCPSwapInterval, &waits) && !waits)
+            CGLSetParameter(ctx->host, kCGLCPSwapInterval, (const GLint[]){1});
         CGLFlushDrawable(ctx->host);
         if (scaled) with_current(ctx, ^{ s32_gl_present_scaled_done(guest); });
     }

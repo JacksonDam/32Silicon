@@ -602,11 +602,15 @@ def check_settings(shop):
         if shop.run(game) != (ROOT / f'tests/guest/{name}.expected').read_text():
             raise SystemExit(f'with {settings} the game sees {shop.run(game)}')
 
-    expect('enlarge=on\nscaling=smooth\n', [], 'nswindow_switched_mode_points')
-    expect('enlarge=off\nscaling=smooth\n', ['enlarge=off'], 'nswindow_natural_points')
-    expect('enlarge=off\nscaling=sharp\n', ['scaling=sharp'], 'nswindow_natural_points')
-    expect('enlarge=on\nscaling=smooth\n', ['enlarge=on', 'scaling=smooth'], 'nswindow_switched_mode_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [], 'nswindow_switched_mode_points')
+    expect('enlarge=off\nscaling=smooth\nsteady=off\n', ['enlarge=off'], 'nswindow_natural_points')
+    expect('enlarge=off\nscaling=sharp\nsteady=off\n', ['scaling=sharp'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['enlarge=on', 'scaling=smooth'], 'nswindow_switched_mode_points')
     del shop.env['S32_HEADLESS_SCREEN']
+    game = shop.app('Steady', ROOT / 'build/guest/steady_frames.classic') / 'MacOS/Game'
+    shop.run(TOOL, '--patch', game.parents[2])
+    expect('enlarge=on\nscaling=smooth\nsteady=on\n', ['steady=on'], 'steady_frames')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['steady=off'], 'steady_frames_off')
     print('settings passed')
 
 

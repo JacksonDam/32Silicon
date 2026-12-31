@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+int s32_saved_setting(const char *name, int otherwise); /* what the 32Silicon app's settings say */
 void s32_display_mode(uint32_t *width, uint32_t *height, uint32_t *depth);
 int s32_display_mode_switched(void);
 int s32_display_pretended(void);

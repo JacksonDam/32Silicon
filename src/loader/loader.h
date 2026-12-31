@@ -137,6 +137,7 @@ void loader_run_inserted_initializers(void);
 struct gimage *loader_dlopen(const char *path, struct gimage *requester, int *created);
 int loader_dlclose(struct gimage *image);
 extern void (*loader_closing_hook)(struct gimage *image);
+void loader_add_argument(const char *text); /* after those the program is started with */
 int loader_setup_process(int argc, char **argv, char **envp);
 void loader_run_initializers(struct gimage *image);
 void loader_run_terminators(void);

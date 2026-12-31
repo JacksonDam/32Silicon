@@ -920,6 +920,7 @@ static int every_frame_off(void)
     return off;
 }
 
+/* sync: 1 waits for the display, more is how many microseconds a frame then stays at least, 0 and -1 (covering the screen) don't wait */
 void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int height, int sync)
 {
     ctx->showing = 1;
@@ -961,7 +962,8 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
             if (changed) commit_layer();
             if (drawable) {
                 mgl_present_texture(ctx, drawable.texture);
-                [mgl_command_buffer(ctx) presentDrawable:drawable];
+                if (sync > 1) [mgl_command_buffer(ctx) presentDrawable:drawable afterMinimumDuration:sync / 1e6];
+                else [mgl_command_buffer(ctx) presentDrawable:drawable];
             }
             mgl_flush(ctx);
         }

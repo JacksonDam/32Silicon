@@ -388,11 +388,18 @@ struct SettingsView: View {
                     Text("Sharp").tag(true)
                 }
                 .pickerStyle(RadioGroupPickerStyle())
-                .disabled(!model.fullScreen.enlarges)
+                .disabled(!model.games.enlarges)
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.08)))
+            .settingsGroup()
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Doom 3 and Prey").font(.headline)
+                Toggle("Keep the motion even, at 60 frames per second", isOn: model.binding(\.steady))
+                    .toggleStyle(CheckboxToggleStyle())
+                Text("Both games move in steps that don't match a display, which shows as a small stutter when you turn. With this they take one step per frame. Below 60 frames per second they run slower.")
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .settingsGroup()
             Text("A game follows these settings from its next start. If you patched or exported it with an older version of 32Silicon, do that again first.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -403,6 +410,14 @@ struct SettingsView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+}
+
+private extension View {
+    func settingsGroup() -> some View {
+        padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.08)))
     }
 }
 

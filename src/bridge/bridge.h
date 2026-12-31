@@ -82,6 +82,7 @@ extern const unsigned bridge_gl_leaf_count;
 extern uint64_t s32_gl_epoch;
 static inline void s32_gl_changed(void) { __atomic_fetch_add(&s32_gl_epoch, 1, __ATOMIC_RELAXED); }
 void s32_gl_drawn(void);
+int s32_cgl_steady_frames(void);
 void s32_gl_one_stage_program(struct gcall *c); /* glCreateShaderProgramv */
 
 typedef void (*bridge_check_fn)(const char *name, const char *library, int weak, int provided);

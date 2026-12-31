@@ -184,6 +184,18 @@ int s32_display_captured(void)
     return captured;
 }
 
+int s32_saved_setting(const char *name, int otherwise)
+{
+    const char *home = getenv("HOME");
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSDictionary *saved = home ? [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:
+        @"%s/Library/Application Support/32Silicon/Settings.plist", home]] : nil;
+    id value = [saved objectForKey:[NSString stringWithUTF8String:name]];
+    int on = [value isKindOfClass:[NSNumber class]] ? [value boolValue] : otherwise;
+    [pool release];
+    return on;
+}
+
 static int natural_size, sharp_pixels;
 
 /* The 32Silicon app's settings, unless S32_ENLARGE or S32_SCALING says otherwise */
@@ -191,14 +203,9 @@ static void read_scaling(void)
 {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        const char *home = getenv("HOME"), *enlarge = getenv("S32_ENLARGE"), *scaling = getenv("S32_SCALING");
-        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-        NSDictionary *saved = home ? [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:
-            @"%s/Library/Application Support/32Silicon/Settings.plist", home]] : nil;
-        id on = [saved objectForKey:@"EnlargeFullScreen"], pixels = [saved objectForKey:@"SharpPixels"];
-        natural_size = enlarge && *enlarge ? !atoi(enlarge) : [on isKindOfClass:[NSNumber class]] && ![on boolValue];
-        sharp_pixels = scaling && *scaling ? !strcmp(scaling, "sharp") : [pixels isKindOfClass:[NSNumber class]] && [pixels boolValue];
-        [pool release];
+        const char *enlarge = getenv("S32_ENLARGE"), *scaling = getenv("S32_SCALING");
+        natural_size = enlarge && *enlarge ? !atoi(enlarge) : !s32_saved_setting("EnlargeFullScreen", 1);
+        sharp_pixels = scaling && *scaling ? !strcmp(scaling, "sharp") : s32_saved_setting("SharpPixels", 0);
     });
 }
 

@@ -283,18 +283,18 @@ final class SteamModel: ObservableObject {
 }
 
 final class SettingsModel: ObservableObject {
-    @Published private(set) var fullScreen = Settings.fullScreen()
+    @Published private(set) var games = Settings.games()
     @Published private(set) var error: String?
 
-    func binding<Value>(_ key: WritableKeyPath<Settings.FullScreen, Value>) -> Binding<Value> {
+    func binding<Value>(_ key: WritableKeyPath<Settings.Games, Value>) -> Binding<Value> {
         Binding(
-            get: { self.fullScreen[keyPath: key] },
+            get: { self.games[keyPath: key] },
             set: { value in
-                var changed = self.fullScreen
+                var changed = self.games
                 changed[keyPath: key] = value
                 do {
                     try Settings.save(changed)
-                    self.fullScreen = changed
+                    self.games = changed
                     self.error = nil
                 } catch {
                     self.error = "The setting could not be saved: \(error.localizedDescription)"
