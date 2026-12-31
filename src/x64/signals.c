@@ -196,7 +196,7 @@ static void deliver_in_system(struct x64_cpu *c, const siginfo_t *info, const si
     uint64_t rip = c->rip;
     t->in_system = 0;
     deliver(c, info, mask);
-    if (c->rip != rip && t->frame) {
+    if (c->rip != rip && x64_inside(c)) {
         pthread_sigmask(SIG_SETMASK, mask, NULL);
         x64_resume(c);
     }
@@ -228,7 +228,7 @@ static void from_outside(int number, siginfo_t *info, void *context)
     struct x64_thread *t = X64_THREAD(c);
     int error = errno;
     if (!handled(number)) return;
-    if (t->in_system || !t->frame) {
+    if (t->in_system || !x64_inside(c)) {
         deliver_in_system(c, info, &((ucontext_t *)context)->uc_sigmask);
         x64_signals_in_system(c);
     } else {

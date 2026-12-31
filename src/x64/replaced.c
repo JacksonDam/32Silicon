@@ -43,25 +43,23 @@ struct place {
     uint64_t rbx, rbp, rsp, r12, r13, r14, r15, rip, flags;
     uint32_t mxcsr, control;
     uint32_t mask, mask_saved;
-    uint64_t serial;
-    struct x64_frame *frame;
+    uint64_t serial, level;
 };
 
 static int set_place(struct x64_cpu *c, int save_mask)
 {
     struct place *p = (struct place *)c->r[X_RDI];
-    struct x64_thread *t = X64_THREAD(c);
     sigset_t mask = 0;
+    uint64_t serial, level = x64_level(c, &serial);
     if (save_mask) pthread_sigmask(SIG_SETMASK, NULL, &mask);
     *p = (struct place){c->r[X_RBX], c->r[X_RBP], c->r[X_RSP] + 8, c->r[X_R12], c->r[X_R13], c->r[X_R14], c->r[X_R15], caller(c), c->flags,
-                        c->mxcsr, 0x37f, mask, (uint32_t)save_mask, t->frame ? t->frame->serial : 0, t->frame};
+                        c->mxcsr, 0x37f, mask, (uint32_t)save_mask, serial, level};
     return give(c, 0);
 }
 
 static int go_to_place(struct x64_cpu *c, int restore_mask)
 {
     const struct place p = *(const struct place *)c->r[X_RDI];
-    struct x64_thread *t = X64_THREAD(c);
     uint32_t value = (uint32_t)c->r[X_RSI];
     if (restore_mask && p.mask_saved) pthread_sigmask(SIG_SETMASK, &p.mask, NULL);
     c->r[X_RAX] = value ? value : 1;
@@ -74,14 +72,7 @@ static int go_to_place(struct x64_cpu *c, int restore_mask)
     c->r[X_R15] = p.r15;
     c->rip = p.rip;
     c->mxcsr = p.mxcsr;
-    struct x64_frame *f = t->frame;
-    while (f && (f != p.frame || f->serial != p.serial)) f = f->outer;
-    if (f && f != t->frame) {
-        t->frame = f;
-        t->in_system = 0;
-        c->depth = f->depth;
-        x64_resume_at(c, f->rsp);
-    }
+    x64_resume_at(c, p.level, p.serial);
     return 1;
 }
 

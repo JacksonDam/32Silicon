@@ -46,7 +46,8 @@ typedef union __attribute__((may_alias)) {
 } xvec;
 
 /* made by the translator: the call for a variable of the thread, and code that is not what was translated (imm bytes) */
-enum { OP_THREAD_VARIABLE = 0x3ff, OP_CHANGED = 0x3fe };
+enum { OP_THREAD_VARIABLE = 0x3ff, OP_CHANGED = 0x3fe, OP_FP_KIND = 0x3fd };
+void x64_jit_other_kind(struct x64_cpu *c, uint64_t start); /* the code of the block that starts there does not fit */
 
 /* an x87 register as it lies in memory */
 struct f80 {
@@ -69,12 +70,12 @@ struct xinsn {
 /* one x64_run and what is below it */
 struct xlevel {
     struct xlevel *outer;
-    uint64_t rsp;
-    int held; /* the run below was stopped inside a block, which must not go away */
-    uint64_t returns;
-    uint64_t direct, seen;
-    uint32_t depth;
-    uint64_t at[21];
+    uint64_t rsp; /* where the return address is */
+    uint64_t returns, seen, serial;
+    uint64_t caller_rsp, caller_rip;
+    uint64_t *at; /* for x64_resume; 0: the level is part of a frame that the translator made */
+    uint32_t held; /* the run below was stopped inside a block, which must not go away */
+    uint32_t direct, in_system, kind; /* kind: 0 in C, 1 + how the result is narrowed in a frame of the translator */
 };
 
 enum { X_EXC_DE, X_EXC_DB, X_EXC_BP, X_EXC_UD, X_EXC_GP, X_EXC_MF, X_EXC_XM };
@@ -108,6 +109,7 @@ struct xengine {
     uint64_t fip, fdp;
     const struct xinsn *at; /* the instruction being carried out; 0: the program is not running or has called the system */
     struct xlevel *level;
+    uint64_t serial; /* of the latest level */
     struct xengine *next_engine;
     struct x64_cpu *cpu;
     uint8_t *returns; /* the translator's stack of return addresses, RETURNS bytes with an inaccessible page at each end */

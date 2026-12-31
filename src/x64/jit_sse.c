@@ -1,7 +1,8 @@
 #include "jit.h"
 
 /* SSE to SSE4.2. FPCR follows Intel's rules in translated code (AH, NEP), so one arm64 instruction does what one of
-   these does, the rest of the register included. Without FEAT_AFP the interpreter does the arithmetic. */
+   these does, the rest of the register included. In light blocks, and without FEAT_AFP in all of them, it does not:
+   there the rest of the register is put back, and the interpreter does what has no number for a result. */
 
 enum { P_NONE, P_66, P_F3, P_F2 };
 
@@ -277,12 +278,67 @@ static int estimate(struct jit *j, const struct xinsn *i, unsigned p, unsigned d
     return 1;
 }
 
+#define V_BSL 0x6e601c00u
+#define V_BIF 0x6ee01c00u
+#define V_FCMGT 0x6ea0e400u
+#define V_FCMEQ 0x4e20e400u
+
+/* the rest of the register is 0, and so an arm64 instruction may clear it */
+static int alone(const struct jit *j, const struct xinsn *i, int dbl) { return (dbl ? j->only8 : j->only4) >> i->reg & 1; }
+
+/* to the interpreter when there is a NaN among the results in v, 1 or all; the operands are still what they were */
+static void only_numbers(struct jit *j, const struct xinsn *i, unsigned v, int dbl, int scalar, int whole)
+{
+    unsigned slow = j_label(j), back = j_label(j), one = v;
+    struct jea known[2];
+    if (j_live(j)) j_common(j, j_live(j));
+    if (!scalar && !x64_afp && !j_live(j)) o(j, (dbl ? 0x7e70f800u : 0x6e30f800u) | v << 5 | (one = V6)); /* fmaxp, fmaxv */
+    if ((scalar || one != v) && !j_live(j)) {
+        o(j, 0x1e202000u | (uint32_t)dbl << 22 | one << 16 | one << 5);
+        j_branch(j, a_bcond(C_VS, 0), slow);
+    } else {
+        o(j, V3(V_FCMEQ, dbl, V6, v, v));
+        if (!scalar) o(j, V2(0x6eb1a800u, 0, V6, V6)); /* uminv */
+        o(j, a_fmov_from(0, T0, V6));
+        j_branch(j, a_cbz(0, 0, T0, 0), slow);
+    }
+    memcpy(known, j->ea, sizeof(known));
+    j_interpret_cold(j, i, slow, back);
+    memcpy(j->ea, known, sizeof(known)); /* only stub_exec was there */
+    o(j, whole ? a_vmov(VX(i->reg), v) : a_ins(dbl ? 8 : 4, VX(i->reg), 0, v, 0));
+    j_place(j, back);
+}
+
+static int calculate_light(struct jit *j, const struct xinsn *i, unsigned p, unsigned d, uint32_t vector, uint32_t scalar)
+{
+    unsigned k = i->op & 15, s;
+    int dbl = p == P_66 || p == P_F2, one = p >= P_F3;
+    s = from(j, i, !one ? 16 : dbl ? 8 : 4, V0);
+    if (k == 13 || k == 15) {
+        o(j, V3(V_FCMGT, dbl, V1, k == 13 ? s : d, k == 13 ? d : s));
+        o(j, V3(V_BSL, 0, V1, d, s));
+        if (!j->light) { /* the modes may ask for zeros instead of the smallest numbers */
+            o(j, dbl ? 0x6f03f600u | V2 : 0x4f03f600u | V2); /* 1.0 */
+            o(j, V3(0x6e20dc00u, dbl, V2, V1, V2));
+            o(j, V3(V_FCMEQ, dbl, V3, V1, V1));
+            o(j, V3(V_BIT, 0, V1, V2, V3));
+        }
+        o(j, one ? a_ins(dbl ? 8 : 4, d, 0, V1, 0) : a_vmov(d, V1));
+        return 1;
+    }
+    if (one) o(j, k == 1 ? a_f1(scalar, dbl, V1, s) : a_f2(scalar, dbl, V1, d, s));
+    else o(j, k == 1 ? V2(vector, dbl, V1, s) : V3(vector, dbl, V1, d, s));
+    only_numbers(j, i, V1, dbl, one, !one || (alone(j, i, dbl) && (k != 1 || !x64_afp)));
+    return 1;
+}
+
 static int calculate(struct jit *j, const struct xinsn *i, unsigned p, unsigned d)
 {
     static const uint32_t vector[16] = {[1] = 0x6ea1f800, [8] = 0x4e20d400, [9] = 0x6e20dc00, [12] = 0x4ea0d400, [13] = 0x4ea0f400, [14] = 0x6e20fc00, [15] = 0x4e20f400};
     static const uint32_t scalar[16] = {[1] = 0x1e21c000, [8] = 0x1e202800, [9] = 0x1e200800, [12] = 0x1e203800, [13] = 0x1e205800, [14] = 0x1e201800, [15] = 0x1e204800};
     unsigned k = i->op & 15;
     int dbl = p == P_66 || p == P_F2;
+    if (!j_afp(j)) return calculate_light(j, i, p, d, vector[k], scalar[k]);
     if (p < P_F3) {
         unsigned s = from(j, i, 16, V0);
         o(j, k == 1 ? V2(vector[k], dbl, d, s) : V3(vector[k], dbl, d, d, s));
@@ -296,7 +352,7 @@ static int calculate(struct jit *j, const struct xinsn *i, unsigned p, unsigned 
 static int convert(struct jit *j, const struct xinsn *i, unsigned p, unsigned d)
 {
     unsigned op = i->op, s;
-    int x = i->osz == 8, dbl = p == P_F2, zero;
+    int x = i->osz == 8, dbl = p == P_F2, zero, direct;
     switch (op) {
     case 0x12a:
         if (p < P_F3) return 0;
@@ -306,7 +362,9 @@ static int convert(struct jit *j, const struct xinsn *i, unsigned p, unsigned d)
             j_load(j, x ? 8 : 4, T0, j_mem(j, i, 8));
             s = T0;
         }
-        o(j, 0x1e220000u | (uint32_t)x << 31 | (uint32_t)dbl << 22 | s << 5 | d);
+        direct = j_afp(j) || alone(j, i, dbl);
+        o(j, 0x1e220000u | (uint32_t)x << 31 | (uint32_t)dbl << 22 | s << 5 | (direct ? d : V1));
+        if (!direct) o(j, a_ins(dbl ? 8 : 4, d, 0, V1, 0));
         return 1;
     case 0x12c:
     case 0x12d:
@@ -317,9 +375,11 @@ static int convert(struct jit *j, const struct xinsn *i, unsigned p, unsigned d)
         o(j, a_f1(0x1e380000u | (uint32_t)x << 31, dbl, rw(j, i->reg), V1));
         return 1;
     case 0x15a:
+        direct = j_afp(j) || p < P_F3 || alone(j, i, p == P_F3);
         if (p == P_NONE) o(j, V2(0x0e217800u, 1, d, from(j, i, 8, V0)));
         else if (p == P_66) o(j, V2(0x0e216800u, 1, d, from(j, i, 16, V0)));
-        else o(j, (p == P_F3 ? 0x1e22c000u : 0x1e624000u) | from(j, i, p == P_F3 ? 4 : 8, V0) << 5 | d);
+        else o(j, (p == P_F3 ? 0x1e22c000u : 0x1e624000u) | from(j, i, p == P_F3 ? 4 : 8, V0) << 5 | (direct ? d : V1));
+        if (!direct) o(j, a_ins(p == P_F3 ? 8 : 4, d, 0, V1, 0));
         return 1;
     case 0x15b:
         if (p == P_F2) return 0;
@@ -650,16 +710,20 @@ static int later(struct jit *j, const struct xinsn *i, unsigned d)
     case 0x308 ... 0x30b: {
         static const uint32_t vector[4] = {0x4e218800, 0x4e219800, 0x4ea18800, 0x4ea19800}, scalar[4] = {0x1e244000, 0x1e254000, 0x1e24c000, 0x1e25c000};
         int dbl = op & 1;
-        if (!x64_afp) return 0;
         j_need_fp(j);
-        if (op < 0x30a) o(j, V2(imm & 4 ? 0x6ea19800u : vector[imm & 3], dbl, d, from(j, i, 16, V0)));
-        else o(j, a_f1(imm & 4 ? 0x1e27c000u : scalar[imm & 3], dbl, d, from(j, i, dbl ? 8 : 4, V0)));
+        if (op < 0x30a) {
+            o(j, V2(imm & 4 ? 0x6ea19800u : vector[imm & 3], dbl, d, from(j, i, 16, V0)));
+        } else {
+            int direct = j_afp(j) || alone(j, i, dbl);
+            o(j, a_f1(imm & 4 ? 0x1e27c000u : scalar[imm & 3], dbl, direct ? d : V1, from(j, i, dbl ? 8 : 4, V0)));
+            if (!direct) o(j, a_ins(dbl ? 8 : 4, d, 0, V1, 0));
+        }
         return 1;
     }
     case 0x340: case 0x341: {
         int dbl = op & 1;
         uint64_t v[2] = {0, 0};
-        if (!x64_afp) return 0;
+        if (!j_afp(j)) return 0;
         j_need_fp(j);
         s = from(j, i, 16, V0);
         o(j, V3(0x6e20dc00u, dbl, V1, d, s));
@@ -738,7 +802,6 @@ int j_sse(struct jit *j, const struct xinsn *i)
     unsigned op = i->op, p = prefix(i), d = VX(i->reg), s;
     int fp = x64_uses_fp(i), dbl;
     if (i->pfx & PFX_LOCK) return 0;
-    if (fp && !x64_afp) return 0;
     if (op >= 0x200 && p == P_66) return later(j, i, d);
     if (op >= 0x200) return p == P_NONE && (op < 0x220 || op == 0x30f) ? j_mmx(j, i) : 0;
     if ((p == P_NONE && ((op >= 0x160 && op <= 0x17f) || (op >= 0x1d1 && op != 0x1e6 && op != 0x1f7) || op == 0x1c4 || op == 0x1c5)) || (op == 0x1d6 && p != P_66))
@@ -793,7 +856,8 @@ int j_sse(struct jit *j, const struct xinsn *i)
     case 0x17c:
         if (p != P_66 && p != P_F2) return 0;
         s = from(j, i, 16, V0);
-        o(j, V3(0x6e20d400u, p == P_66, d, d, s));
+        o(j, V3(0x6e20d400u, p == P_66, j_afp(j) ? d : V1, d, s));
+        if (!j_afp(j)) only_numbers(j, i, V1, p == P_66, 0, 1);
         return 1;
     case 0x17d:
         if (p != P_66 && p != P_F2) return 0;
@@ -801,16 +865,19 @@ int j_sse(struct jit *j, const struct xinsn *i)
         dbl = p == P_66;
         o(j, V3(UZP1, dbl ? 3 : 2, V1, d, s));
         o(j, V3(UZP2, dbl ? 3 : 2, V2, d, s));
-        o(j, V3(0x4ea0d400u, dbl, d, V1, V2));
+        o(j, V3(0x4ea0d400u, dbl, j_afp(j) ? d : V1, V1, V2));
+        if (!j_afp(j)) only_numbers(j, i, V1, dbl, 0, 1);
         return 1;
     case 0x1d0:
         if (p != P_66 && p != P_F2) return 0;
         s = from(j, i, 16, V0);
         dbl = p == P_66;
         o(j, V3(0x4ea0d400u, dbl, V1, d, s));
-        o(j, V3(0x4e20d400u, dbl, d, d, s));
-        o(j, a_ins(dbl ? 8 : 4, d, 0, V1, 0));
-        if (!dbl) o(j, a_ins(4, d, 2, V1, 2));
+        o(j, V3(0x4e20d400u, dbl, V2, d, s));
+        o(j, a_ins(dbl ? 8 : 4, V2, 0, V1, 0));
+        if (!dbl) o(j, a_ins(4, V2, 2, V1, 2));
+        if (j_afp(j)) o(j, a_vmov(d, V2));
+        else only_numbers(j, i, V2, dbl, 0, 1);
         return 1;
     case 0x1c2: {
         unsigned how = (unsigned)i->imm & 7;
@@ -850,4 +917,66 @@ int j_sse(struct jit *j, const struct xinsn *i)
         return 1;
     }
     return p == P_66 ? integers(j, i, d) : 0;
+}
+
+void j_narrow(struct jit *j, const struct xinsn *i, uint32_t only8, uint32_t only4)
+{
+    unsigned op = i->op, p = prefix(i);
+    uint32_t reg = 1u << i->reg, rm = i->mod == 3 ? 1u << i->rm : 0, to = reg;
+    int one = p >= P_F3, keeps8 = 0, keeps4 = 0, new8 = 0, new4 = 0;
+    if ((p == P_NONE && op >= 0x160) || (p != P_66 && op == 0x1d6)) op = 0; /* MMX */
+    switch (op) {
+    case 0x110:
+        if (one) {
+            keeps8 = 1;
+            keeps4 = p == P_F3;
+            if (i->mod != 3) new8 = 1, new4 = keeps4;
+            break;
+        }
+        goto copy;
+    case 0x111:
+        if (i->mod != 3) return;
+        to = rm;
+        if (one) keeps8 = 1, keeps4 = p == P_F3;
+        break;
+    case 0x128: case 0x16f:
+    copy:
+        if (i->mod == 3) {
+            new8 = only8 >> i->rm & 1;
+            new4 = only4 >> i->rm & 1;
+        }
+        break;
+    case 0x113: case 0x117: case 0x129: case 0x12b: case 0x17f: case 0x1e7:
+        if (i->mod != 3) return;
+        to = rm;
+        break;
+    case 0x12c: case 0x12d: case 0x12e: case 0x12f: case 0x150: return;
+    case 0x12a: case 0x151: case 0x158: case 0x159: case 0x15c ... 0x15f:
+        keeps8 = one;
+        keeps4 = p == P_F3;
+        break;
+    case 0x15a:
+        keeps8 = one;
+        keeps4 = p == P_F2;
+        break;
+    case 0x30a: keeps8 = keeps4 = 1; break;
+    case 0x30b: case 0x154: case 0x1db: keeps8 = 1; break;
+    case 0x157: case 0x1ef: new8 = new4 = rm == reg && p < P_F3; break;
+    case 0x16e:
+        new8 = 1;
+        new4 = i->osz != 8;
+        break;
+    case 0x17e:
+        if (p != P_F3) return;
+        new8 = 1;
+        break;
+    case 0x1d6:
+        if (i->mod != 3) return;
+        to = rm;
+        new8 = 1;
+        break;
+    default: to = reg | rm;
+    }
+    j->only8 = (only8 & (keeps8 ? ~0u : ~to)) | (new8 ? to : 0);
+    j->only4 = (only4 & (keeps4 ? ~0u : ~to)) | (new4 ? to : 0);
 }

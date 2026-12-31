@@ -494,7 +494,7 @@ static int by_default(const struct x64_moves *list, int in)
 {
     for (unsigned k = 0; k < list->count; ++k) {
         const struct x64_move *m = &list->move[k];
-        if (m->kind != M_COPY && !(in && m->size == 4 && !m->from_stack && !m->to_stack && m->kind != M_CONTENTS)) return 0;
+        if (m->kind != M_COPY && !(in && m->size <= 4 && !m->from_stack && !m->to_stack && m->kind != M_CONTENTS)) return 0;
         unsigned guest = in ? m->to : m->from, host = in ? m->from : m->to;
         int guest_stack = in ? m->to_stack : m->from_stack, host_stack = in ? m->from_stack : m->to_stack;
         if (!guest_stack && !host_stack) {
@@ -585,7 +585,14 @@ static struct x64_signature *build(const char *text)
     s->host_stack = (uint16_t)((n.stack + 7) & ~7u);
     int simple = s->result == R_REGISTERS && !s->varies;
     s->plain_out = simple && by_default(&s->out, 0) && default_result(&s->back) && result_kind != 'F';
-    s->plain_in = simple && by_default(&s->in, 1) && default_result(&s->back) && !(s->give.count && s->give.move[0].kind != M_COPY);
+    s->plain_in = simple && by_default(&s->in, 1) && default_result(&s->back);
+    for (unsigned k = 0; k < s->in.count; ++k) s->widens |= s->in.move[k].kind != M_COPY && s->in.move[k].size < 4;
+    if (s->plain_in && s->give.count && s->give.move[0].kind != M_COPY) {
+        const struct x64_move *m = &s->give.move[0];
+        int narrow = (m->kind == M_SIGNED || m->kind == M_UNSIGNED) && m->size <= 2;
+        s->narrow = narrow ? (uint8_t)((m->size == 1 ? N_U8 : N_U16) + (m->kind == M_SIGNED)) : N_NOT;
+        s->plain_in = (uint8_t)narrow;
+    }
     return s;
 }
 

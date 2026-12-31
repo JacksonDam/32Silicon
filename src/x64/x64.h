@@ -24,13 +24,12 @@ struct x64_cpu {
     uint64_t flags; /* as pushfq shows them; the engine may keep them lazily and brings them up to date before it leaves */
     x64_xmm x[16] __attribute__((aligned(16)));
     uint32_t mxcsr;
-    uint32_t depth; /* calls from the system into the program that have not returned */
     uint64_t gs; /* what gs:0 stands for */
     void *engine; /* the engine's part of this thread, the x87 registers among it */
     volatile uint32_t wanted; /* not 0: a signal waits, and the engine calls x64_wanted before the next block */
     uint64_t handed_over; /* objc.m: an object on its way from one method to the next */
     uint64_t passing; /* throw.m: an exception of the program that is not an object, on its way through the system's frames */
-    uint64_t translated[8]; /* the engine's: what translated code hands to it and gets from it */
+    uint64_t translated[12]; /* the engine's: what translated code hands to it and gets from it */
 };
 
 /* What an Intel function sees and returns, for both directions of a call. */
@@ -38,6 +37,7 @@ struct x64_cpu *x64_this_thread(void); /* call.c: with a stack of the program's 
 
 /* cpu.c */
 enum { FORK_BEFORE, FORK_PARENT, FORK_CHILD };
+void x64_engine_start(void);
 void x64_engine_fork(int when);
 uint64_t x64_flags(struct x64_cpu *c); /* brings c->flags up to date */
 void x64_set_flags(struct x64_cpu *c, uint64_t flags);
@@ -58,7 +58,11 @@ int x64_at_fault(struct x64_cpu *c, void *context); /* in the handler of a fault
 int x64_read_class(struct x64_cpu *c); /* 1: the instruction was to read the class from the address of an object that is a tagged pointer, and has it now */
 uint64_t x64_tagged_class(uint64_t object); /* swift.m: 0, it is none */
 __attribute__((noreturn)) void x64_resume(struct x64_cpu *c); /* gives up the native code of the running engine and goes on at c->rip */
-__attribute__((noreturn)) void x64_resume_at(struct x64_cpu *c, uint64_t rsp); /* the same in the x64_run that began with this rsp */
+/* Each call from the system into the program is a level. */
+int x64_inside(struct x64_cpu *c); /* 0: this thread does not run the program */
+uint64_t x64_level(struct x64_cpu *c, uint64_t *serial); /* the current one, for x64_resume_at */
+void x64_resume_at(struct x64_cpu *c, uint64_t level, uint64_t serial); /* x64_resume in an outer level; comes back when it is the current one or over */
+void x64_leave_level(struct x64_cpu *c); /* an exception goes on to the function that made the call */
 extern const char x64_return[]; /* the address the program returns to when a call from the system is over */
 #define X64_RETURN ((uint64_t)x64_return)
 
@@ -67,7 +71,8 @@ extern const char x64_return[]; /* the address the program returns to when a cal
 void x64_call_host(struct x64_cpu *c, uint64_t function);
 struct x64_signature;
 void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how); /* the same without a search; NULL: registers as they are */
-enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_GIVE, X64_TAKE, X64_THREAD_VARIABLE };
+enum { X64_BY_DISPATCHER, X64_DIRECT, X64_DIRECT_STACK, X64_DIRECT_MODE, X64_MESSAGE, X64_MESSAGE_SUPER, X64_MESSAGE_STRUCTURE, X64_MESSAGE_SUPER_STRUCTURE, X64_GIVE, X64_TAKE, X64_THREAD_VARIABLE,
+       X64_NO_STACK_BLOCK = 16 /* with one of the first ones: but not when the receiver is a block on the stack */ };
 uint64_t x64_function_start(uint64_t address); /* load.c */
 int x64_direct(uint64_t function); /* how translated code may call it: right away, with the words on the stack as well, without a change of FPCR, or
                                       as one of the functions of the runtime that it does itself */

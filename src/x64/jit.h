@@ -25,6 +25,8 @@ enum {
     JS_NZCV, JS_PF, JS_AF, JS_FPCR, JS_SHADOW,
     JS_TAKES,  /* the return address of a call whose result is taken over, see x64_takes_result */
     JS_DIRECT, /* in a function of the system that translated code has called: comes back to a stub and looks at wanted */
+    JS_MODES,  /* MXCSR rounds or treats denormals in another way than usual */
+    JS_CHANGES, JS_CHANGED_AT, /* changes of FPCR until the next look at how often they come */
 };
 #define AT_R(n) ((unsigned)(offsetof(struct x64_cpu, r) + 8 * (n)))
 #define AT_X(n) ((unsigned)(offsetof(struct x64_cpu, x) + 16 * (n)))
@@ -53,11 +55,12 @@ struct jblock {
     uint64_t start, end; /* in the program */
     struct jblock *next; /* with the same place in the table, newest first */
     struct jblock *next_near; /* that starts in the same page */
-    uint32_t *entry, *checked; /* checked: behind the check that FPCR is the program's */
+    uint32_t *entry, *checked; /* checked: behind the check of FPCR or the modes */
     uint32_t *hot, *cold;
     uint32_t hot_words, cold_words;
     uint32_t *stale;           /* leaves for the dispatcher with rip at the start */
     uint16_t spots, cold_spots;
+    uint8_t light;
     struct jspot spot[];
 };
 
@@ -88,12 +91,14 @@ struct jit {
     uint64_t start, limit;
     uint16_t start_label, entry_label;
     int fk;
-    int fp;       /* FPCR is the program's here */
+    int light;    /* the block calculates in the usual modes only, and whether FPCR is the program's or 0 is all the same */
+    int fp;       /* that is so here, or in other blocks: FPCR is the program's */
     int ended;
     unsigned mmx; /* the MMX registers that are marked as such, and bit 8 when the x87 stack is in that state */
     struct jea ea[2];
     unsigned next_ea;
     uint32_t written;        /* registers that the current instruction changes */
+    uint32_t only8, only4;   /* vector registers of which only so many bytes are not 0 */
 };
 
 extern int x64_afp;     /* FEAT_AFP: arm64 can follow Intel's rules for NaN, denormals and the rest of the register */
@@ -119,6 +124,9 @@ void j_hot(struct jit *j);
 void j_add(struct jit *j, unsigned d, unsigned n, int64_t by); /* NZCV stays; d is no zero register */
 unsigned j_exit(struct jit *j, uint64_t rip); /* a label */
 void j_need_fp(struct jit *j);
+
+/* one instruction does what one of Intel's does, NaN and the rest of the register included */
+static inline int j_afp(const struct jit *j) { return x64_afp && !j->light; }
 
 /* registers of the program */
 static inline unsigned rr(unsigned n) { return G(n); }
@@ -146,6 +154,7 @@ void j_interpret_cold(struct jit *j, const struct xinsn *i, unsigned from, unsig
 
 int j_int(struct jit *j, const struct xinsn *i); /* 0: not here */
 int j_sse(struct jit *j, const struct xinsn *i);
+void j_narrow(struct jit *j, const struct xinsn *i, uint32_t only8, uint32_t only4); /* only8 and only4 after it */
 int j_mmx(struct jit *j, const struct xinsn *i);
 int j_x87(struct jit *j, const struct xinsn *i);
 
@@ -164,6 +173,7 @@ int x64_jit_other_half(int free); /* go on in the other half, which is empty now
 void x64_jit_drop(uint64_t start, uint64_t end, void (*gone)(struct jblock *b));
 struct jblock *x64_jit_find(uint64_t rip);
 void x64_jit_link(uint32_t *data, const struct jblock *b);
+int x64_jit_change_kind(struct x64_cpu *c, uint64_t start); /* 1: the block has to be translated again */
 void x64_jit_forget_targets(void);
 void x64_jit_in_child(void);
 void x64_jit_share(void); /* no other thread is in translated code */
@@ -173,6 +183,9 @@ int x64_jit_split(uint64_t pc);   /* an ordered access across 16 bytes gets anot
 void x64_jit_init(void);
 void x64_jit_run(struct x64_cpu *c, const uint32_t *code);
 int x64_jit_has(uint64_t pc);
+int x64_jit_is_stub(uint64_t pc);
+void x64_jit_level(struct x64_cpu *c, struct xlevel *l); /* cpu.c */
+__attribute__((noreturn)) void x64_jit_resume(struct x64_cpu *c, struct xlevel *l);
 int x64_jit_state(struct x64_cpu *c, void *context); /* 1: stopped in translated code; everything of the program is now in c */
 void x64_jit_enter_level(struct x64_cpu *c);
 const uint32_t *x64_jit_returns(struct x64_cpu *c); /* rip is where the last call returns to: takes it from the stack. 0: it is not, or not translated */

@@ -24,7 +24,12 @@ SOURCE = os.path.join(ROOT, 'tests', 'x64', 'cpu', 'cases.c')
 RUNS = [('int', 1, 200000), ('intseq', 2, 200000), ('sse', 3, 150000), ('later', 4, 100000), ('strings', 5, 40000),
         ('sseseq', 6, 150000), ('mxcsr', 7, 150000), ('mmx', 8, 60000), ('x87', 9, 200000), ('functions', 10, 20000),
         ('rare', 11, 60000)]
-MODES = [('interpreter', {'X64_JIT': '0'}), ('translator', {'X64_JIT_AFTER': '1', 'X64_ALL_FLAGS': '1'})]
+TRANSLATOR = {'X64_JIT_AFTER': '1', 'X64_ALL_FLAGS': '1'}
+FRACTIONS = ['sse', 'later', 'sseseq', 'mxcsr']
+# light: the code for blocks between which FPCR would change all the time. Without FEAT_AFP (M1, M2) there is no other
+# code, and one bit of FPCR stands for both of MXCSR's: where only one of them is set, some results are others.
+MODES = [('interpreter', {'X64_JIT': '0'}, None), ('translator', TRANSLATOR, None),
+         ('light', dict(TRANSLATOR, X64_LIGHT='1'), FRACTIONS), ('no AFP', dict(TRANSLATOR, X64_AFP='0'), FRACTIONS[:3])]
 
 
 def build(folder, reference):
@@ -145,9 +150,9 @@ def main():
             with open(path) as handle:
                 known = {(k['family'], k['case']): k['why'] for k in json.load(handle)}
         status = 0
-        for label, extra in MODES:
+        for label, extra, families in MODES:
             for family, seed, count in RUNS:
-                if options.family and family not in options.family:
+                if (options.family and family not in options.family) or (families and family not in families):
                     continue
                 seed = options.seed or seed
                 count = options.count or count

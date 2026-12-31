@@ -1,5 +1,7 @@
 #include "jit.h"
+#include "call.h"
 
+#include <arm_acle.h>
 #include <mach/mach.h>
 #include <pthread.h>
 #include <stdatomic.h>
@@ -238,6 +240,20 @@ void x64_code(uint64_t start, uint64_t size, int kind)
     give(mask);
 }
 
+static void untranslate_soon(struct jblock *t)
+{
+    struct xblock *b = in_table(t->start);
+    untranslate(t);
+    if (b && !b->translation) b->runs = threshold;
+}
+
+void x64_jit_other_kind(struct x64_cpu *c, uint64_t start)
+{
+    sigset_t mask = take();
+    if (x64_jit_change_kind(c, start)) x64_jit_drop(start, start + 1, untranslate_soon);
+    give(mask);
+}
+
 void x64_code_changed(uint64_t start, uint64_t size)
 {
     sigset_t mask = take();
@@ -470,10 +486,15 @@ static void start(void)
     x64_jit_init();
 }
 
-static struct xengine *engine_new(struct x64_cpu *c)
+void x64_engine_start(void)
 {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, start);
+}
+
+static struct xengine *engine_new(struct x64_cpu *c)
+{
+    x64_engine_start();
     struct xengine *e = calloc(1, sizeof(*e));
     x87_reset(e);
     e->seen = ~0ull;
@@ -517,7 +538,7 @@ int x64_engine_fault(struct x64_cpu *c, void *context)
         int done = x64_jit_split(pc);
         give(mask);
         if (done) return 1;
-    } else if (translated && address >= (uint64_t)e->returns - PAGE && address < (uint64_t)e->returns) {
+    } else if ((translated || x64_jit_is_stub(pc)) && address >= (uint64_t)e->returns - PAGE && address < (uint64_t)e->returns) {
         uint64_t *top = (uint64_t *)(e->returns + RETURNS);
         x64_jit_forget_returns((uint64_t *)e->returns, top);
         u->uc_mcontext->__ss.__x[R_SHADOW] = (uint64_t)(top - 64);
@@ -562,16 +583,30 @@ int x64_read_class(struct x64_cpu *c)
     return 1;
 }
 
-void x64_resume_at(struct x64_cpu *c, uint64_t rsp)
+int x64_inside(struct x64_cpu *c) { return c->engine && E(c)->level; }
+
+uint64_t x64_level(struct x64_cpu *c, uint64_t *serial)
 {
-    while (E(c)->level->rsp != rsp) E(c)->level = E(c)->level->outer;
+    *serial = E(c)->level->serial;
+    return (uint64_t)E(c)->level;
+}
+
+void x64_resume_at(struct x64_cpu *c, uint64_t level, uint64_t serial)
+{
+    struct xlevel *l = E(c)->level;
+    while (l && ((uint64_t)l != level || l->serial != serial)) l = l->outer;
+    if (!l || l == E(c)->level) return;
+    E(c)->level = l;
+    X64_THREAD(c)->in_system = 0;
     x64_resume(c);
 }
 
 void x64_resume(struct x64_cpu *c)
 {
+    struct xlevel *l = E(c)->level;
     E(c)->at = NULL;
-    x64_place_jump(E(c)->level->at);
+    if (l->at) x64_place_jump(l->at);
+    x64_jit_resume(c, l);
 }
 
 /* ends the instruction being carried out, which has changed nothing */
@@ -637,9 +672,16 @@ static __attribute__((noinline)) void run(struct x64_cpu *c, struct xlevel *l)
                 if (rip == X64_RETURN) return;
                 if (e->lf_op != LF_RAW) x64_flags(c);
                 e->at = NULL;
-                if (!l->held) __atomic_store_n(&e->seen, ~0ull, __ATOMIC_RELEASE);
+                if (x64_jit) {
+                    x64_jit_ready(c);
+                    c->translated[JS_DIRECT] = 1;
+                } else if (!l->held) {
+                    __atomic_store_n(&e->seen, ~0ull, __ATOMIC_RELEASE);
+                }
                 x64_call_host(c, rip);
-                e->level = l; /* a longjmp may have left other levels behind */
+                e->level = l;
+                c->translated[JS_DIRECT] = 0;
+                atomic_signal_fence(memory_order_seq_cst);
                 returned = x64_jit;
                 continue;
             }
@@ -683,31 +725,80 @@ static int quick_run(struct x64_cpu *c, const struct xlevel *l)
     return c->rip == X64_RETURN && !c->wanted;
 }
 
-void x64_run(struct x64_cpu *c)
+static void begin(struct x64_cpu *c, struct xlevel *l)
 {
     struct xengine *e = c->engine ? E(c) : engine_new(c);
     const struct xinsn *at = e->at;
-    struct xlevel l;
-    l.outer = e->level;
-    l.rsp = c->r[X_RSP];
-    l.held = at || (l.outer && l.outer->held);
-    l.returns = c->translated[JS_SHADOW];
-    l.direct = c->translated[JS_DIRECT];
-    l.seen = e->seen;
-    l.depth = c->depth;
-    e->level = &l;
+    uint64_t place[21];
+    l->outer = e->level;
+    l->rsp = c->r[X_RSP];
+    l->held = at || (l->outer && l->outer->held);
+    l->returns = c->translated[JS_SHADOW];
+    l->direct = c->translated[JS_DIRECT] != 0;
+    l->seen = e->seen;
+    l->serial = ++e->serial;
+    l->at = place;
+    l->kind = 0;
+    e->level = l;
     if (x64_jit) x64_jit_enter_level(c);
-    if (x64_place_save(l.at) || !quick_run(c, &l)) run(c, &l);
-    c->translated[JS_SHADOW] = l.returns;
-    if (l.direct) {
+    if (x64_place_save(place) || !quick_run(c, l)) run(c, l);
+    e->at = at;
+}
+
+static void end(struct x64_cpu *c, struct xlevel *l)
+{
+    struct xengine *e = E(c);
+    c->translated[JS_SHADOW] = l->returns;
+    if (l->direct) {
         e->lf_op = LF_RAW; /* as the translated code leaves them that goes on now */
-        if (e->seen != l.seen) c->wanted = 1; /* the caller's code may be gone */
+        if (e->seen != l->seen) c->wanted = 1; /* the caller's code may be gone */
         c->translated[JS_DIRECT] = 1;
-    } else if (!l.held) {
+    } else if (!l->held) {
         __atomic_store_n(&e->seen, ~0ull, __ATOMIC_RELEASE);
     }
-    e->level = l.outer;
-    e->at = at;
+    e->level = l->outer;
+}
+
+static void back_to_system(struct x64_cpu *c, struct xlevel *l)
+{
+    end(c, l);
+    c->r[X_RSP] = l->caller_rsp;
+    c->rip = l->caller_rip;
+    X64_THREAD(c)->in_system = l->in_system;
+    if (l->in_system && X64_THREAD(c)->signals) x64_signals_in_system(c);
+}
+
+void x64_run(struct x64_cpu *c)
+{
+    struct xlevel l;
+    begin(c, &l);
+    end(c, &l);
+}
+
+void x64_enter(struct x64_cpu *c, uint64_t function, uint64_t rsp)
+{
+    struct xlevel l = {.caller_rsp = c->r[X_RSP], .caller_rip = c->rip, .in_system = X64_THREAD(c)->in_system};
+    uint64_t rounding = __arm_rsr64("fpcr");
+    rsp -= 8;
+    *(uint64_t *)rsp = X64_RETURN;
+    c->r[X_RSP] = rsp;
+    c->rip = function;
+    c->flags &= ~(uint64_t)0x400;
+    X64_THREAD(c)->in_system = 0;
+    begin(c, &l);
+    back_to_system(c, &l);
+    if (__arm_rsr64("fpcr") != rounding) __arm_wsr64("fpcr", rounding);
+}
+
+void x64_leave_level(struct x64_cpu *c) { back_to_system(c, E(c)->level); }
+
+/* For a level in a frame of the translator, when its code does not go on: the rest of it. */
+void x64_jit_level(struct x64_cpu *c, struct xlevel *l)
+{
+    run(c, l);
+    E(c)->at = NULL;
+    back_to_system(c, l);
+    c->r[X_RAX] = x64_narrow(l->kind - 1, c->r[X_RAX]);
 }
 
 long double x64_st0(struct x64_cpu *c)
