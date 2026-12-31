@@ -368,6 +368,7 @@ uint32_t carbon_get_resource(uint32_t type, int16_t id);
 void carbon_post_control_command(uint32_t command, uint32_t control, uint32_t window);
 uint32_t carbon_control_window(uint32_t control);
 void s32_request_activation(void);
+int s32_never_active(void);
 void carbon_post_application_event(uint32_t kind);
 void carbon_app_activated(void);
 void carbon_show_application(int show);

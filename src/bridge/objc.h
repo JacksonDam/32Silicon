@@ -9,6 +9,7 @@
 
 void s32_app_ensure(void);
 void s32_request_activation(void);
+int s32_never_active(void);
 unsigned long s32_unlocked_presentation(unsigned long options);
 const char *s32_guest_bundle_path(void);
 

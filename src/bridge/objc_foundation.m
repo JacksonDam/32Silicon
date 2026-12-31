@@ -885,6 +885,8 @@ void objc_sync_app(void)
 
 static int app_was_active;
 
+int s32_never_active(void) { return !app_was_active && ![NSApp isActive]; }
+
 /* In front for macOS while AppKit has not heard of it: no click brings the news then, and the program waits in the background for good */
 static int in_front_unnoticed(void)
 {
@@ -2613,8 +2615,7 @@ static void make_key_front_on_screen(id self, SEL _cmd, id sender)
     if (is_in_front(self)) return;
     s32_nsopengl_window_appears(self);
     ((void (*)(id, SEL, id))original_make_key_front)(self, _cmd, sender);
-    if (app_was_active || [NSApp isActive]) return;
-    [self orderFrontRegardless];
+    if (s32_never_active()) [self orderFrontRegardless];
 }
 
 /* A view may answer AppKit's question which part of it does not move the window, as Firefox does for its tab strip.

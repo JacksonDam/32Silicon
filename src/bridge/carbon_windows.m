@@ -735,12 +735,43 @@ static NSWindow *host_before(struct cwindow *w)
     return before;
 }
 
+/* To the front while the program is not active yet. macOS leaves a window behind the key window of the active program then,
+   unless it is told not to, so the windows that come before this one are brought along. */
+static void host_bring_along(struct cwindow *w)
+{
+    struct cgroup *layer = layer_of(w);
+    struct cwindow **order;
+    int n = window_order(&order), last = 0;
+    NSWindow *above = nil;
+    for (int k = 0; k < n; ++k)
+        if (order[k] == w || (layer && layer_of(order[k]) == layer)) last = k;
+    for (int k = 0; k <= last; ++k) {
+        struct cwindow *o = order[k];
+        if (o != w && !(o->visible && o->ns && [o->ns isVisible] && [o->ns level] == [w->ns level])) continue;
+        if (above) [o->ns orderWindow:NSWindowBelow relativeTo:[above windowNumber]];
+        else [o->ns orderFrontRegardless];
+        above = o->ns;
+    }
+    free(order);
+}
+
 static void host_bring_front(struct cwindow *w, int key)
 {
+    static int brought;
     NSWindow *before = host_before(w);
-    if (layer_of(w)) host_order_layer(w, before, 0);
-    else if (before) [w->ns orderWindow:NSWindowBelow relativeTo:[before windowNumber]];
-    else [w->ns orderFront:nil];
+    if ((key || brought) && s32_never_active()) {
+        brought = 1;
+        host_bring_along(w);
+    } else if (layer_of(w)) {
+        host_order_layer(w, before, 0);
+    } else if (before) {
+        [w->ns orderWindow:NSWindowBelow relativeTo:[before windowNumber]];
+    } else if (key) {
+        [w->ns makeKeyAndOrderFront:nil];
+        return;
+    } else {
+        [w->ns orderFront:nil];
+    }
     if (key) [w->ns makeKeyWindow];
 }
 
