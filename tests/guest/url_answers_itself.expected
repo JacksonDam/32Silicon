@@ -1,0 +1,19 @@
+file:///usr/lib
+  filePathURL file:///usr/lib, equal 1
+  CFURLCreateFilePathURL file:///usr/lib, equal 1
+  URLByStandardizingPath /usr/lib, equal to one made from that path 1
+file:///usr/lib/
+  filePathURL file:///usr/lib/, equal 1
+  CFURLCreateFilePathURL file:///usr/lib/, equal 1
+  URLByStandardizingPath /usr/lib, equal to one made from that path 1
+file://localhost/usr/lib
+  filePathURL file://localhost/usr/lib, equal 1
+  CFURLCreateFilePathURL file://localhost/usr/lib, equal 1
+  URLByStandardizingPath /usr/lib, equal to one made from that path 1
+file://localhost/usr/lib/../bin/
+  filePathURL file://localhost/usr/lib/../bin/, equal 1
+  CFURLCreateFilePathURL file://localhost/usr/lib/../bin/, equal 1
+  URLByStandardizingPath /usr/bin, equal to one made from that path 1
+a reference: /usr/lib, equal 0
+a relative path: :lib:data.txt and lib/data.txt
+a path with a base: :sub:data.txt and sub/data.txt

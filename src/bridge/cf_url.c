@@ -58,6 +58,13 @@ CFURLRef cf_path_url(CFURLRef url)
     return local;
 }
 
+/* For a question that a URL can answer with itself: that answer stays as the program wrote it. */
+CFURLRef cf_path_url_for(CFURLRef asked, CFURLRef made)
+{
+    made = shown_url(made);
+    return made && CFEqual(made, asked) ? made : cf_path_url(made);
+}
+
 CFArrayRef cf_path_urls(CFArrayRef urls)
 {
     if (!urls) return NULL;
@@ -90,7 +97,7 @@ CFStringRef cf_copy_file_system_path(CFURLRef url, CFURLPathStyle style)
     char path[PATH_MAX];
     size_t length = shown ? strlen(shown) : 0;
     if (style == kCFURLPOSIXPathStyle) return cf_shown_path(CFURLCopyFileSystemPath(url, style));
-    if (style != kCFURLHFSPathStyle || !name || name == shown ||
+    if (style != kCFURLHFSPathStyle || !name || name == shown || CFURLGetBaseURL(url) ||
         !CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)))
         return CFURLCopyFileSystemPath(url, style);
     s32_show_folder(path, sizeof(path));
@@ -530,7 +537,7 @@ BRIDGE(b_CFURLCreateFilePathURL)
 {
     CFURLRef u = obj(c, 1);
     CFErrorRef error = NULL;
-    CFURLRef made = u ? cf_path_url(CFURLCreateFilePathURL(ALLOC(0), u, &error)) : NULL;
+    CFURLRef made = u ? cf_path_url_for(u, CFURLCreateFilePathURL(ALLOC(0), u, &error)) : NULL;
     if (A(c, 2)) gw32(A(c, 2), s32_cf_to_guest(error));
     else if (error) CFRelease(error);
     RGIVE(c, made);

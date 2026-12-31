@@ -204,7 +204,7 @@ URL_PATH_PART(pathExtension)
 }
 
 - (NSURL *)s32_URLByStandardizingPath { return path_url([self URLByStandardizingPath]); }
-- (NSURL *)s32_filePathURL { return path_url([self filePathURL]); }
+- (NSURL *)s32_filePathURL { return [(NSURL *)cf_path_url_for((CFURLRef)self, (CFURLRef)[[self filePathURL] retain]) autorelease]; }
 
 - (BOOL)s32_getResourceValue:(out id *)value forKey:(NSString *)key error:(out NSError **)error
 {
