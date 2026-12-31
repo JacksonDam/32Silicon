@@ -58,7 +58,7 @@ static struct {
     char notes[MAX_NOTES][TEXT];
     unsigned nnotes, told;
     char helper[128];
-    int opengl;
+    double opengl; /* when the first context came */
     unsigned looked, stalls;
     char crash[TEXT];
     char fatal[TEXT];
@@ -298,6 +298,7 @@ static void look_for_next_picture(double t)
     static double since;
     static unsigned told;
     static int first;
+    if (!r.opengl) return;
     if (!first) {
         const char *text = getenv("S32_STALL_SECONDS");
         first = text && atoi(text) > 0 ? atoi(text) : after[0];
@@ -305,12 +306,12 @@ static void look_for_next_picture(double t)
     unsigned long frames = __atomic_load_n(&r.frames, __ATOMIC_RELAXED);
     if (frames != seen || !since) {
         seen = frames;
-        since = frames ? t : r.started;
+        since = frames ? t : r.opengl;
         told = 0;
     }
     if (told == sizeof(after) / sizeof(after[0]) || t - since < (told ? after[told] : first) || r.stalls >= 10) return;
     ++told;
-    if (!r.opengl || frames > SETTLED || !s32_log_in_file() || r.pid != getpid()) return;
+    if (frames > SETTLED || !s32_log_in_file() || r.pid != getpid()) return;
     ++r.stalls;
     char line[1024], shaders[640];
     describe_shaders(shaders, sizeof(shaders));
@@ -489,7 +490,10 @@ void s32_record_note(const char *format, ...)
     errno = saved;
 }
 
-void s32_record_opengl(void) { r.opengl = 1; }
+void s32_record_opengl(void)
+{
+    if (!r.opengl) r.opengl = now();
+}
 
 /* exec: what comes next in the log is the other program's */
 void s32_record_exec(const char *path)
@@ -564,7 +568,7 @@ void s32_record_exit_from(const char *how, int status, const char *where)
     if (!r.started || r.exit_how[0]) return;
     copy(r.exit_how, sizeof(r.exit_how), how);
     r.exit_status = status;
-    char line[512], from[256] = "";
+    char line[700], from[256] = "", shaders[640] = "";
     double t = now() - r.started;
     int early = r.helper[0] ? status != 0 : (!r.windows && !r.frames) || t < 10 || status;
     if (early && where && *where) snprintf(from, sizeof(from), ", from %s", where);
@@ -574,9 +578,9 @@ void s32_record_exit_from(const char *how, int status, const char *where)
         snprintf(line, sizeof(line), "32silicon: ended (%s %d) after %.1f s with %u windows and %lu frames%s\n", how, status, t, r.windows,
                  r.frames, from);
     log_line(line);
-    if (!r.helper[0]) describe_shaders(from, sizeof(from));
-    if (!r.helper[0] && from[0]) {
-        snprintf(line, sizeof(line), "32silicon:   %s\n", from);
+    if (!r.helper[0]) describe_shaders(shaders, sizeof(shaders));
+    if (shaders[0]) {
+        snprintf(line, sizeof(line), "32silicon:   %s\n", shaders);
         log_line(line);
     }
     if (early) log_notes();
