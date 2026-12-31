@@ -14,6 +14,8 @@ https://github.com/user-attachments/assets/48f2bf1e-6b5d-4edc-9bb0-d7d4d61653d2
 
 </td></tr></table>
 
+<p align="center"><img src="docs/images/window.png" width="720" alt="32Silicon showing a Steam library as a carousel, with Portal 2 in the middle"></p>
+
 In 2019, macOS stopped running 32-bit programs, and a large part of Mac gaming history stopped with it. **32Silicon runs those programs again on today's Macs.** It takes the Intel Mac version you already own, from Steam or from an old disk, and runs it on Apple silicon without Rosetta, without Wine and without changing the program itself.
 
 Website and compatibility database: https://jacksondam.com/32Silicon/
