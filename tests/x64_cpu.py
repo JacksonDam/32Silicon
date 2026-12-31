@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The 64-bit engine (src/x64) against real x86_64 execution, one random case at a time.
 
-tests/x64/cpu_cases.c makes the cases from a seed, the same ones on both sides. By default the results of ours are
+tests/x64/cpu/cases.c makes the cases from a seed, the same ones on both sides. By default the results of ours are
 compared with the recording in tests/reference (4 bytes for each case, no Rosetta needed).
 
   --live    compare with the processor now (needs an Intel Mac or Rosetta)
@@ -20,7 +20,7 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RECORDING = os.path.join(ROOT, 'tests', 'reference', 'x64')
-SOURCE = os.path.join(ROOT, 'tests', 'x64', 'cpu_cases.c')
+SOURCE = os.path.join(ROOT, 'tests', 'x64', 'cpu', 'cases.c')
 RUNS = [('int', 1, 200000), ('intseq', 2, 200000), ('sse', 3, 150000), ('later', 4, 100000), ('strings', 5, 40000),
         ('sseseq', 6, 150000), ('mxcsr', 7, 150000), ('mmx', 8, 60000), ('x87', 9, 200000), ('functions', 10, 20000),
         ('rare', 11, 60000)]

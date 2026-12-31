@@ -317,6 +317,8 @@ static void run(struct x64_cpu *c, struct xlevel *l)
         }
         const struct xinsn *i = b->in, *end = i + b->count;
         do {
+            /* one of the instructions before may have written here */
+            if (b->copy && i > b->in && memcmp(b->copy + (i->rip - rip), (const void *)i->rip, i->next - i->rip)) break;
             e->at = i;
             c->rip = i->next;
             x64_exec(c, i);

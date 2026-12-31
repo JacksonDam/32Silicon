@@ -520,7 +520,7 @@ static void memory_form(struct x64_cpu *c, const struct xinsn *i)
         return;
     case 0x37:
         b = source(e, &v);
-        may_write(a + 9);
+        may_write_all(a, 10);
         st64(a, b.m);
         st16(a + 8, b.se);
         if (v.flags) stack_fault(e, 0);
@@ -537,7 +537,7 @@ static void memory_form(struct x64_cpu *c, const struct xinsn *i)
         load_environment(c, a, i->osz);
         return;
     case 0x56:
-        may_write(a + (i->osz == 2 ? 93 : 107));
+        may_write_all(a, i->osz == 2 ? 94 : 108);
         bytes = store_environment(c, a, i->osz);
         for (unsigned k = 0; k < 8; ++k) {
             st64(a + bytes + 10 * k, e->st[at(e, k)].m);

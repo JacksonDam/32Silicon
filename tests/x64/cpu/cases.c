@@ -66,7 +66,7 @@ __asm__(
 #define EXIT ((uint64_t)case_exit)
 static void code_ready(void) {}
 #else
-#include "../../src/x64/cpu.h"
+#include "../../../src/x64/cpu.h"
 #define EXIT X64_RETURN
 void x64_call_host(struct x64_cpu *c, uint64_t function)
 {
@@ -74,6 +74,16 @@ void x64_call_host(struct x64_cpu *c, uint64_t function)
     abort();
 }
 void x64_wanted(struct x64_cpu *c) {}
+void x64_signal(struct x64_cpu *c, int number, int code, uint64_t address)
+{
+    fprintf(stderr, "signal %d at %#llx\n", number, c->rip);
+    abort();
+}
+struct x64_cpu *x64_this_thread(void)
+{
+    static struct x64_cpu cpu __attribute__((aligned(64)));
+    return &cpu;
+}
 static void code_ready(void) { x64_code_changed(BASE, CODE_SIZE); }
 static void case_run(void)
 {
@@ -265,6 +275,7 @@ static struct operand rm_any(unsigned size, int written, int mem_only)
 
 static void int_op(unsigned op, unsigned size, unsigned r, struct operand o, unsigned after, uint32_t prefix)
 {
+    if (prefix == 0xf0 && size == 2 && (o.at & 15) == 15) prefix = 0; /* Rosetta loses some of these writes */
     encode(prefix | (size == 2 ? prefix ? 0x6600 : 0x66 : 0), size == 8, op, r, o, size == 1 ? 3 : 0, after);
 }
 
@@ -1570,6 +1581,8 @@ int main(int argc, char **argv)
     for (int s = 1; s < 32; ++s) if (s == SIGSEGV || s == SIGBUS || s == SIGILL || s == SIGFPE || s == SIGTRAP) sigaction(s, &action, NULL);
 #if !defined(__x86_64__)
     x64_code(BASE, CODE_SIZE, 1);
+    x64_this_thread()->rip = X64_RETURN;
+    x64_run(x64_this_thread()); /* the engine's part of it */
 #endif
     enum { BATCH = CODE_SIZE / CASE_SIZE };
     static uint32_t hashes[BATCH];

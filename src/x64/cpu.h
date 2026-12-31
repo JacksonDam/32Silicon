@@ -174,9 +174,16 @@ static inline void ld128(uint64_t a, xvec *v)
 /* faults when the program may not write there */
 static inline void may_write(uint64_t a) { __atomic_fetch_or((uint8_t *)a, 0, __ATOMIC_RELAXED); }
 
+/* the same for the page that it reaches into */
+static inline void may_write_all(uint64_t a, unsigned size)
+{
+    uint64_t next = (a + size - 1) & ~(uint64_t)0x3fff;
+    if (next > a) may_write(next);
+}
+
 static inline void st128(uint64_t a, const xvec *v)
 {
-    if (((a + 15) ^ a) & ~(uint64_t)0x3fff) may_write(a + 15);
+    may_write_all(a, 16);
     st64(a, v->q[0]);
     st64(a + 8, v->q[1]);
 }
