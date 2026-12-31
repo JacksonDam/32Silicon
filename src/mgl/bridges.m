@@ -928,12 +928,12 @@ void s32_mgl_threads(void *opaque)
 {
     struct mgl_ctx *ctx = opaque;
     const char *text = getenv("S32_MGL_THREADED");
-    if (ctx->tied || ctx->exec || ctx->worker || (text && atoi(text) == 0) || getenv("S32_MGL_PASS_DUMP")) return;
+    if (ctx->tied || (ctx->exec && ctx->exec != ctx->ahead_exec) || ctx->worker || (text && atoi(text) == 0) || getenv("S32_MGL_PASS_DUMP")) return;
     if (ctx->imm_pending) mgl_imm_flush(ctx);
     mgl_finish(ctx);
     if (text && atoi(text) == 1) ctx->exec = mgl_exec_create(ctx->share->queue);
     else mgl_w_start(ctx);
-    mgl_log("the context asked for the multithreaded gl engine; %s", ctx->exec ? "metal commands are encoded on a worker" : "gl calls run on a worker");
+    mgl_log("the context asked for the multithreaded gl engine; %s", ctx->worker ? "gl calls run on a worker" : "metal commands are encoded on a worker");
 }
 void s32_mgl_capture(int core) { mgl_capture_limits(core); }
 

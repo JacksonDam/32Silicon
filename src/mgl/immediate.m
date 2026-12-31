@@ -1182,7 +1182,6 @@ void mgl_play_draw(struct mgl_ctx *ctx, struct mgl_kept_draw *d)
 
 void mgl_free_draw(struct mgl_kept_draw *d)
 {
-    if (mgl_current && mgl_current->exec) mgl_finish(mgl_current);
     [d->vertices.mtl release];
     [d->indices.mtl release];
     free(d);

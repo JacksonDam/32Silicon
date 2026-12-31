@@ -531,6 +531,7 @@ char *mgl_program_fragment_text(struct mgl_program *p, int no_depth, unsigned br
 {
     if (!mgl_program_broadcasts(p)) broadcast = 0;
     const char *base = no_depth && p->sl.msl_no_depth ? p->sl.msl_no_depth : p->sl.msl[MGL_FRAGMENT];
+    if (!base) return NULL;
     if (!broadcast && !coverage && !variant) return base == p->sl.msl[MGL_FRAGMENT] ? NULL : strdup(base);
     int back[2] = {0, 0};
     if (variant & MGL_FRAGMENT_TWO_SIDE) mgl_back_colors(vp->sl.msl[MGL_VERTEX], back);
@@ -619,10 +620,11 @@ id<MTLFunction> mgl_compile_msl(struct mgl_ctx *ctx, const char *msl)
 }
 
 /* waits for the functions of a program that was linked a short while ago */
+static pthread_mutex_t finishing = PTHREAD_MUTEX_INITIALIZER;
+
 void mgl_program_finish(struct mgl_program *p)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&finishing);
     char *log = NULL;
     for (int s = 0; p->building && s < MGL_STAGES; ++s) {
         if (!p->builds[s]) continue;
@@ -645,7 +647,18 @@ void mgl_program_finish(struct mgl_program *p)
         log = NULL;
     }
     free(log);
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&finishing);
+}
+
+/* what makes a stage, or if that is done, the function and the library it comes from; the caller lets go of all three */
+struct mgl_build *mgl_program_stage(struct mgl_program *p, int stage, id<MTLFunction> *function, id<MTLLibrary> *library)
+{
+    pthread_mutex_lock(&finishing);
+    struct mgl_build *b = p->builds[stage] ? mgl_build_share(p->builds[stage]) : NULL;
+    *function = b ? nil : [p->functions[stage] retain];
+    if (library) *library = b ? nil : [p->fragment_library retain];
+    pthread_mutex_unlock(&finishing);
+    return b;
 }
 
 unsigned mgl_next_program_serial(void)

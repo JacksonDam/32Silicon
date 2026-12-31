@@ -11,7 +11,7 @@
    comes to that draw (encode.m). Everything is drawn, in the order the program gave. Recording costs time, so it goes on only
    while new pipelines keep coming. */
 
-enum { QUIET = 120 }; /* frames without a new pipeline before a context stops recording */
+enum { QUIET = 120, QUIET_BUFFERS = 960 }; /* frames, or command buffers where nothing is presented, without a new pipeline before a context stops recording */
 
 @interface MGLAhead : NSObject {
 @public
@@ -59,17 +59,25 @@ id mgl_ahead_begin(struct mgl_ctx *ctx, MTLRenderPipelineDescriptor *d, struct m
 {
     MGLAhead *ahead = [MGLAhead new];
     id<MTLDevice> device = ctx->device;
-    struct mgl_build *vertex = p->builds[MGL_VERTEX] ? mgl_build_share(p->builds[MGL_VERTEX]) : NULL;
-    struct mgl_build *fragment = NULL;
-    if (fragment_text) fragment = mgl_build_new(device, fragment_text, MGL_FRAGMENT, fp->title);
-    else if (fp && fp->builds[MGL_FRAGMENT]) fragment = mgl_build_share(fp->builds[MGL_FRAGMENT]);
+    id<MTLFunction> made = nil;
+    id<MTLLibrary> library = nil;
+    struct mgl_build *vertex = mgl_program_stage(p, MGL_VERTEX, &made, NULL), *plain = NULL, *variant = NULL;
+    d.vertexFunction = made;
+    [made release];
+    int draws = fp && fp->sl.msl[MGL_FRAGMENT]; /* a program may write depths alone */
     int constant = fp && fp->sl.alpha_test;
-    if (!vertex) d.vertexFunction = p->functions[MGL_VERTEX];
-    if (fp && !fragment) {
-        id<MTLFunction> f = alpha_test && fp->fragment_library ? function_of(fp->fragment_library, 1, 1) : [fp->functions[MGL_FRAGMENT] retain];
-        d.fragmentFunction = f;
-        [f release];
+    if (draws) {
+        if (fragment_text) variant = mgl_build_new(device, fragment_text, MGL_FRAGMENT, fp->title);
+        plain = mgl_program_stage(fp, MGL_FRAGMENT, &made, &library);
+        if (alpha_test && library) {
+            [made release];
+            made = function_of(library, 1, 1);
+        }
+        d.fragmentFunction = made;
+        [made release];
+        [library release];
     }
+    p->drawn = 1;
     char *name = strdup(p->title);
     @autoreleasepool {
         NSBlockOperation *job = [NSBlockOperation blockOperationWithBlock:^{
@@ -82,19 +90,27 @@ id mgl_ahead_begin(struct mgl_ctx *ctx, MTLRenderPipelineDescriptor *d, struct m
                 [f release];
                 [library release];
             }
-            if (fragment) {
-                id<MTLLibrary> library = mgl_build_finish(fragment, log ? NULL : &log);
+            int found = 0;
+            for (int k = 0; k < 2; ++k) { /* the form this pipeline needs; if Metal refuses it, the shader as it is */
+                struct mgl_build *b = k ? plain : variant;
+                if (!b) continue;
+                if (found) {
+                    mgl_build_drop(b);
+                    continue;
+                }
+                id<MTLLibrary> library = mgl_build_finish(b, log ? NULL : &log);
                 id<MTLFunction> f = function_of(library, constant, alpha_test);
-                d.fragmentFunction = f;
+                if (f) d.fragmentFunction = f;
+                found = f != nil;
                 [f release];
                 [library release];
             }
-            if (d.vertexFunction && (!fp || d.fragmentFunction)) {
+            if (d.vertexFunction && (!draws || d.fragmentFunction)) {
                 int work = mgl_work_begin("Metal's pipeline for %s", name);
                 ahead->state = [device newRenderPipelineStateWithDescriptor:d error:&error];
                 mgl_work_end(work, MGL_WORK_PIPELINE);
             }
-            if (!ahead->state) mgl_log("the pipeline for %s failed: %s", name, log ? log : error.localizedDescription.UTF8String);
+            if (!ahead->state || log) mgl_log("the pipeline for %s %s: %s", name, ahead->state ? "needed another shader" : "failed", log ? log : error.localizedDescription.UTF8String);
             free(log);
             free(name);
             atomic_store(&ahead->done, 1);
@@ -107,6 +123,7 @@ id mgl_ahead_begin(struct mgl_ctx *ctx, MTLRenderPipelineDescriptor *d, struct m
         [mgl_builders() addOperation:job];
     }
     ctx->ahead_last = ctx->frames;
+    ctx->ahead_serial = ctx->serial;
     return ahead;
 }
 
@@ -133,7 +150,7 @@ static int join(struct mgl_ctx *ctx)
     struct mgl_share *s = ctx->share;
     if (!ctx->ahead_exec && !(ctx->ahead_exec = mgl_exec_create(s->queue))) return 0;
     pthread_mutex_lock(&s->ahead_lock);
-    int n = atomic_load(&s->nahead), room = n < (int)(sizeof(s->ahead) / sizeof(s->ahead[0]));
+    int n = atomic_load(&s->nahead), room = n < MGL_AHEAD_CONTEXTS;
     if (room) {
         s->ahead[n] = ctx->ahead_exec;
         atomic_store(&s->nahead, n + 1);
@@ -188,7 +205,10 @@ void mgl_ahead_others(struct mgl_ctx *ctx)
 
 /* A new pipeline was needed and the context doesn't record yet: it does from the next pass on. A game can draw its whole scene for the
    first time in one frame, so this can't wait for the next one. */
-int mgl_ahead_starts(struct mgl_ctx *ctx) { return ctx->ahead_wanted && !ctx->exec && !ctx->tied && allowed(); }
+int mgl_ahead_starts(struct mgl_ctx *ctx)
+{
+    return ctx->ahead_wanted && !ctx->exec && !ctx->tied && allowed() && atomic_load(&ctx->share->nahead) < MGL_AHEAD_CONTEXTS;
+}
 
 /* Between two frames or passes, with everything handed over: nothing is half recorded then. The first new pipeline is still waited for. */
 void mgl_ahead_frame(struct mgl_ctx *ctx)
@@ -196,8 +216,10 @@ void mgl_ahead_frame(struct mgl_ctx *ctx)
     if ((!ctx->ahead_wanted && !ctx->ahead_exec) || ctx->cmd || ctx->upload_cmd) return;
     if (mgl_ahead_starts(ctx)) {
         ctx->ahead_last = ctx->frames;
+        ctx->ahead_serial = ctx->serial;
         (void)join(ctx);
-    } else if (ctx->ahead_exec && ctx->exec == ctx->ahead_exec && allowed() != 2 && ctx->frames - ctx->ahead_last > QUIET) {
+    } else if (ctx->ahead_exec && ctx->exec == ctx->ahead_exec && allowed() != 2 &&
+               (ctx->frames - ctx->ahead_last > QUIET || ctx->serial - ctx->ahead_serial > QUIET_BUFFERS)) {
         stop(ctx);
     }
     ctx->ahead_wanted = 0;

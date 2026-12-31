@@ -71,7 +71,7 @@ static void begin_all(struct mgl_ctx *ctx, int form)
     pthread_mutex_lock(&ctx->share->lock);
     for (uint32_t k = 0; k < all->capacity; ++k) {
         struct mgl_program *p = all->keys[k] ? all->values[k] : NULL;
-        if (!p || !p->functions[MGL_VERTEX] || mgl_clip_form(ctx, p) != form) continue;
+        if (!p || !(p->functions[MGL_VERTEX] || p->drawn) || mgl_clip_form(ctx, p) != form) continue;
         struct mgl_clipped *c = &p->clipped[form - 1];
         if (!c->function && !c->build) c->build = mgl_build_begin(ctx->device, mgl_vertex_text(ctx, p), MGL_VERTEX, p->title);
     }

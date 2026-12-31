@@ -158,10 +158,11 @@ times while it loads: every one of those draws waited for its own shaders. So th
 builders make the pipeline too, and the draw is recorded with a pipeline that isn't there
 yet (`ahead.m`). The thread that plays the record back (`encode.m`, the one of
 `S32_MGL_THREADED=1`) waits for it when it comes to that draw, while the game goes on and
-hands over the next program. Every draw is made, in the program's order. A draw whose
+hands over the next program. Every draw is made, in the program's order. If Metal refuses
+the form of a shader that a pipeline needs, the plain one is taken; a draw whose
 pipeline Metal refuses is left out, as before. Recording costs some time, so a context
 begins with it when it needs a new pipeline, in the middle of a frame if need be, and stops
-after 120 frames without one. Contexts that share objects see each other's work by
+after 120 frames without one, or 960 command buffers if it presents nothing. Contexts that share objects see each other's work by
 the order in Metal's queue; so before one hands over commands, it waits until the others'
 records have been played as far as they go. On an M1 the first load of a street in Deus Ex:
 Human Revolution takes 55 instead of 185 seconds, and its longest stop 1.7 instead of 8.

@@ -465,6 +465,7 @@ static void begin_encoder(struct mgl_ctx *ctx)
         ctx->load.pending = pending;
         if (record) mgl_ahead_frame(ctx);
     }
+    if (ctx->exec && ctx->exec == ctx->ahead_exec) mgl_ahead_frame(ctx);
     mgl_command_buffer(ctx);
     ctx->pass_depth = ctx->pass_stencil = 0;
     memset(&ctx->known, 0, sizeof(ctx->known));

@@ -271,7 +271,7 @@ struct mgl_program {
     char title[48]; /* for the log */
     struct mgl_shader *shaders[32];
     int nshaders;
-    int linked, counted;
+    int linked, counted, drawn;
     int made[MGL_STAGES], shadows;
     unsigned varyings;
     char *log;
@@ -359,6 +359,8 @@ struct mgl_sync {
     uint64_t serial;
 };
 
+enum { MGL_AHEAD_CONTEXTS = 16 };
+
 struct mgl_share {
     pthread_mutex_t lock;
     int refs;
@@ -373,7 +375,7 @@ struct mgl_share {
     _Atomic uint32_t nleaving;
     pthread_mutex_t updates;
     pthread_mutex_t ahead_lock;
-    struct mgl_exec *ahead[4]; /* the contexts that record (ahead.m) */
+    struct mgl_exec *ahead[MGL_AHEAD_CONTEXTS]; /* the contexts that record (ahead.m) */
     _Atomic int nahead;
     struct mgl_ctx *_Atomic updating; /* the context whose queue may hold updates of textures */
 };
@@ -500,6 +502,7 @@ struct mgl_ctx {
     struct mgl_exec *ahead_exec; /* exec while new pipelines keep coming (ahead.m) */
     int ahead_wanted;
     unsigned ahead_last; /* the frame with the last new pipeline */
+    uint64_t ahead_serial;
     struct mgl_exec *worker;
     unsigned deferred_store, resolve_now;
     uint64_t pass_id;
@@ -908,6 +911,7 @@ void mgl_ahead_leave(struct mgl_ctx *ctx);
 int mgl_ahead_starts(struct mgl_ctx *ctx);
 void mgl_ahead_frame(struct mgl_ctx *ctx);
 void mgl_program_finish(struct mgl_program *p);
+struct mgl_build *mgl_program_stage(struct mgl_program *p, int stage, id<MTLFunction> *function, id<MTLLibrary> *library);
 uint8_t *mgl_read_texels(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w, GLsizei h, size_t *row);
 int mgl_texel_bytes(MTLPixelFormat f);
 int mgl_format_compressed(MTLPixelFormat f);
