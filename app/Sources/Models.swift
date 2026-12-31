@@ -322,7 +322,9 @@ final class SteamModel: ObservableObject {
                 self.steamInstalled = SteamLibrary.isInstalled
                 self.games = games
                 self.restorable = restorable
-                self.outdated = SteamModel.toUpdate(games)
+                let outdated = SteamModel.toUpdate(games)
+                for game in self.outdated where !outdated.contains(where: { $0.id == game.id }) { self.failures[game.id] = nil }
+                self.outdated = outdated
                 self.selected = self.selected.intersection(games.filter { $0.canPatch }.map { $0.id })
                 self.scanning = false
             }
