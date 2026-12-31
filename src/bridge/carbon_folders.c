@@ -209,7 +209,7 @@ static const struct folder_type *builtin_folder(uint32_t type)
 
 static const char *home(void)
 {
-    const char *h = getenv("HOME");
+    const char *h = s32_home();
     return h && h[0] ? h : "/tmp";
 }
 

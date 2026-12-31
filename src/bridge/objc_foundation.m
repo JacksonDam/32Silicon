@@ -45,7 +45,7 @@ const char *s32_guest_bundle_path(void)
 
 static NSString *home_path(void)
 {
-    const char *home = getenv("HOME");
+    const char *home = s32_home();
     return home && home[0] ? [NSString stringWithUTF8String:home] : NSHomeDirectory();
 }
 

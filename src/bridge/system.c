@@ -2711,6 +2711,18 @@ static uint32_t passwd_out(const struct passwd *p)
     return static_passwd;
 }
 
+static uid_t started_as;
+
+__attribute__((constructor)) static void remember_user(void) { started_as = geteuid(); }
+
+/* An installer that runs as root becomes the user for a moment to ask for the user's folders. */
+const char *s32_home(void)
+{
+    uid_t user = geteuid();
+    struct passwd *record = user == started_as ? NULL : getpwuid(user ? user : getuid());
+    return record && record->pw_dir ? record->pw_dir : getenv("HOME");
+}
+
 BRIDGE(b_getpwuid) { R32(c, passwd_out(getpwuid(A(c, 0)))); }
 BRIDGE(b_getpwnam) { R32(c, passwd_out(getpwnam(AS(c, 0)))); }
 BRIDGE(b_getlogin)

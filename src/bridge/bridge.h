@@ -223,6 +223,7 @@ void s32_exceptions_after_fork(struct gthread *self);
 int s32_thread_state_of_fault(struct gthread *t, uint32_t flavor, uint32_t *words, uint32_t *count);
 int s32_set_state_of_fault(struct gthread *t, uint32_t flavor, const uint32_t *words, uint32_t count);
 uint32_t s32_signals_thread_ports(uint32_t *ports, uint32_t capacity);
+const char *s32_home(void);
 void s32_os_version(int *minor, int *bugfix);
 const char *s32_os_build(void);
 void s32_framework_versions(double *corefoundation, double *foundation, double *appkit);

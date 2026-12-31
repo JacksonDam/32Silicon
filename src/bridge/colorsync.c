@@ -1682,7 +1682,7 @@ BRIDGE(b_CWGetCMMSignature) { R32(c, CS4('a', 'p', 'p', 'l')); }
 
 static int domain_folder(int16_t domain, char *out, size_t size)
 {
-    const char *home = getenv("HOME");
+    const char *home = s32_home();
     switch (domain) {
     case kUserDomain_: snprintf(out, size, "%s/Library/ColorSync/Profiles", home && home[0] ? home : "/tmp"); return 1;
     case kLocalDomain_: snprintf(out, size, "/Library/ColorSync/Profiles"); return 1;

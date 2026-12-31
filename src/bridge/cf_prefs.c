@@ -49,7 +49,7 @@ static int is_current_host(CFStringRef host)
 
 static int preferences_directory(char *out, size_t size)
 {
-    const char *home = getenv("HOME");
+    const char *home = s32_home();
     if (!home || !*home) return 0;
     int n = snprintf(out, size, "%s/Library/Application Support/32Silicon/Preferences", home);
     return n > 0 && (size_t)n < size;

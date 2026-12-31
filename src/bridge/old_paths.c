@@ -21,7 +21,7 @@ static _Atomic int working_in; /* 1 + the one of them that relative paths start 
 
 static int instead(size_t k, char *out, size_t size)
 {
-    const char *home = getenv("HOME");
+    const char *home = s32_home();
     int n = home && *home ? snprintf(out, size, "%s" USERS "%s/", home, shared[k]) : 0;
     return n > 0 && (size_t)n < size;
 }

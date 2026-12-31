@@ -495,7 +495,7 @@ BRIDGE(b_CFURLCopyResourcePropertyForKey)
 
 static CFStringRef user_name(int full)
 {
-    struct passwd *pw = getpwuid(getuid());
+    struct passwd *pw = getpwuid(geteuid() ? geteuid() : getuid());
     const char *name = pw ? (full ? pw->pw_gecos : pw->pw_name) : NULL;
     if (!name || !*name) name = getenv("USER");
     return CFStringCreateWithCString(cf_guest_allocator(), name ? name : "", kCFStringEncodingUTF8);
@@ -503,7 +503,7 @@ static CFStringRef user_name(int full)
 
 static CFURLRef home_url(CFAllocatorRef allocator)
 {
-    const char *home = getenv("HOME");
+    const char *home = s32_home();
     if (!home || !*home) {
         struct passwd *pw = getpwuid(getuid());
         home = pw && pw->pw_dir ? pw->pw_dir : "/";
