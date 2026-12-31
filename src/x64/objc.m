@@ -76,9 +76,26 @@ static int gives_char(struct x64_class *class, int meta, const char *name)
     return types && *without_qualifiers(types) == 'c';
 }
 
+static int is_a(const char *name, void *class)
+{
+    Class wanted = objc_getClass(name);
+    for (Class k = class; k && wanted; k = class_getSuperclass(k)) if (k == wanted) return 1;
+    return 0;
+}
+
+/* class: the system's class that the method comes from or that the program's class descends from */
+static const struct x64_signature *describe(Class class, const char *name, const char *types)
+{
+    const char *numbers = class ? x64_numbers_method(name, is_a, (void *)class) : NULL;
+    return numbers ? x64_signature_objc(numbers) : x64_signature_method(name, types);
+}
+
 static const struct x64_signature *describe_program(struct x64_class *class, int meta, const char *name, const char *types)
 {
     if (!types || !*types) return NULL;
+    struct x64_class *system = class;
+    while (system && image_with((uint64_t)system)) system = system->super;
+    if (!meta && system && x64_numbers_method(name, is_a, system)) return describe((Class)system, name, types);
     const char *result = without_qualifiers(types);
     if (*result != 'c' || gives_char(class, meta, name)) return x64_signature_method(name, types);
     char *changed = strdup(types);
@@ -351,7 +368,7 @@ static const struct plan *plan_for(Class class, uint64_t selector, uint64_t code
     Method method = class_getInstanceMethod(class, (SEL)selector);
     struct plan *p = malloc(sizeof(*p));
     *p = (struct plan){first, code, selector, x64_is_code(code) ? code : 0,
-                       x64_signature_method(sel_getName((SEL)selector), method ? method_getTypeEncoding(method) : NULL), 0};
+                       describe(class_isMetaClass(class) ? Nil : class, sel_getName((SEL)selector), method ? method_getTypeEncoding(method) : NULL), 0};
     if (!p->program && !copies_block(code, selector)) p->direct = x64_direct_as(p->how);
     while (!atomic_compare_exchange_weak(place, &p->next, p)) {}
     return p;

@@ -664,6 +664,11 @@ static void move_out(const struct x64_moves *list, const uint8_t *cpu, const uin
             if (value) x64_block_out(value, m->more);
             memcpy(to, &value, 8);
             break;
+        case M_EXCHANGED:
+            memcpy(&value, from, 8);
+            value = x64_exchanged(value, m->more);
+            memcpy(to, &value, 8);
+            break;
         default: memcpy(to, from, 8);
         }
     }
@@ -733,6 +738,7 @@ static int call_described(struct x64_cpu *c, uint64_t function, const struct x64
             break;
         default:
             for (unsigned k = 0; k < s->back.count; ++k) memcpy((uint8_t *)c + s->back.move[k].to, (uint8_t *)&h + s->back.move[k].from, s->back.move[k].size);
+            if (s->back.count && s->back.move[0].kind == M_EXCHANGED) c->r[X_RAX] = x64_exchanged(c->r[X_RAX], s->back.move[0].more);
             if (s->back.count && s->back.move[0].kind == M_FUNCTION) c->r[X_RAX] = function_in(c->r[X_RAX], s->back.move[0].more);
         }
     }
@@ -968,6 +974,11 @@ void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *hos
                 break;
             case M_CONTENTS: memcpy(to, *(const void *const *)from, m->size); break;
             case M_LONG_DOUBLE: x64_to_long_double(*(const double *)from, to); break;
+            case M_EXCHANGED:
+                memcpy(&value, from, 8);
+                value = x64_exchanged(value, m->more);
+                memcpy(to, &value, 8);
+                break;
             case M_FUNCTION:
                 memcpy(&value, from, 8);
                 value = function_in(value, m->more);
@@ -1004,6 +1015,7 @@ void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *hos
                     memcpy(&value, from, m->kind == M_FUNCTION ? 8 : m->size);
                     if (m->kind == M_SIGNED) value = (uint64_t)((int64_t)(value << (64 - 8 * m->size)) >> (64 - 8 * m->size));
                     else if (m->kind == M_FUNCTION) value = (uint64_t)x64_entry(value, m->more);
+                    else if (m->kind == M_EXCHANGED) value = x64_exchanged(value, m->more);
                     memcpy((uint8_t *)h + m->to, &value, 8);
                 }
             }

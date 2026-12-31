@@ -86,6 +86,7 @@ struct x64_replacement {
    description every register is passed on as it is. */
 const struct x64_signature *x64_signature_of(uint64_t host_function);
 const struct x64_signature *x64_signature_objc(const char *types); /* a method's type encoding */
+const char *x64_numbers_method(const char *selector, int (*is)(const char *class, void *context), void *context); /* with other numbers for arm64, or NULL */
 const struct x64_signature *x64_signature_method(const char *selector, const char *types); /* also for what types leave out */
 void *x64_entry(uint64_t guest_function, const struct x64_signature *how); /* an address that the system can call */
 uint64_t x64_entry_target(const void *entry); /* 0: not one of ours */

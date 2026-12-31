@@ -24,7 +24,14 @@ enum x64_move_kind {
     M_CALLBACKS, /* a pointer to a structure that holds functions */
     M_BLOCK,
     M_VA_LIST,
+    M_EXCHANGED, /* a number of which two values change places: more is the sum of the two, 1 or 3 */
 };
+
+static inline uint64_t x64_exchanged(uint64_t value, const void *sum)
+{
+    uint64_t first = (uint64_t)sum / 2;
+    return value == first || value == first + 1 ? (uint64_t)sum - value : value;
+}
 
 struct x64_move {
     uint8_t kind;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/x64/signatures_generated.h and signatures_methods.h: how the system's functions and methods take their
+"""Generate src/x64/signatures_generated.h, signatures_methods.h and signatures_numbers.h: how the system's functions and methods take their
 arguments, for those where moving the registers from Intel's places to Arm's is not enough.
 
   gen_x64_signatures.py [--sdk PATH ...] [--only HEADER ...] [--jobs N]
@@ -7,7 +7,8 @@ arguments, for those where moving the registers from Intel's places to Arm's is 
 The headers are read by clang (libclang.dylib of the installed tools) for x86_64. A function gets a description when it
 has more than eight arguments of a kind, a structure or long double by value, a function or a block as an argument, a
 structure with functions behind a pointer, a va_list or variable arguments. src/x64/signatures.c explains the language.
-The first SDK that declares a function decides; older ones add what newer headers do not have any more.
+The first SDK that declares a function decides; older ones add what newer headers do not have any more. The third table
+has the methods with an enumeration whose values the headers give other numbers for arm64 than for Intel.
 """
 import argparse
 import ctypes
@@ -26,7 +27,8 @@ INTEGERS = {3: 'B', 4: 'C', 5: 'C', 6: 'S', 7: 'S', 8: 'S', 9: 'I', 10: 'Q', 11:
 FLOATS = {21: 'f', 22: 'd', 23: 'D'}
 VOID, OBJC_ID, OBJC_CLASS, OBJC_SEL, COMPLEX, POINTER, BLOCK, LVALUE, RECORD, ENUM = 2, 27, 28, 29, 100, 101, 102, 103, 105, 106
 OBJECT_POINTER, FUNCTION, ARRAY, VECTOR, INCOMPLETE_ARRAY, EXT_VECTOR = 109, 111, 112, 113, 114, 176
-FUNCTION_DECL, INTERFACE, CATEGORY, PROTOCOL, INSTANCE_METHOD, CLASS_METHOD = 8, 11, 12, 13, 16, 17
+FUNCTION_DECL, INTERFACE, CATEGORY, PROTOCOL, INSTANCE_METHOD, CLASS_METHOD, CLASS_REFERENCE = 8, 11, 12, 13, 16, 17, 42
+OTHER_NUMBERS = {'NSTextAlignment': 'X', 'NSImageResizingMode': 'Y'}
 LINKAGE_SPEC = 23
 
 
@@ -158,6 +160,9 @@ class Reader:
         if t.kind == VOID:
             return 'v'
         if t.kind == ENUM:
+            other = OTHER_NUMBERS.get(c.text(c.getCursorSpelling(c.getTypeDeclaration(t))))
+            if other and depth == 0:
+                return other
             return self.describe(c.getEnumDeclIntegerType(c.getTypeDeclaration(t)), depth)
         if t.kind in (VECTOR, EXT_VECTOR):
             return 'W%d' % c.Type_getSizeOf(t)
@@ -219,9 +224,9 @@ class Reader:
         index = c.createIndex(0, 0)
         unit = c.parseTranslationUnit(index, path.encode(), array, len(flags), None, 0, 0)
         os.unlink(path)
-        functions, methods, errors = {}, {}, []
+        functions, methods, numbers, errors = {}, {}, {}, []
         if not unit:
-            return functions, methods, ['not read']
+            return functions, methods, numbers, ['not read']
         for k in range(c.getNumDiagnostics(unit)):
             d = c.getDiagnostic(unit, k)
             if c.getDiagnosticSeverity(d) >= 3:
@@ -240,7 +245,10 @@ class Reader:
                     how += KNOWN[name[1:]]
                 functions[name] = how
             elif cursor.kind in (INTERFACE, CATEGORY, PROTOCOL):
+                name = c.text(c.getCursorSpelling(cursor))
                 for m in self.children(cursor):
+                    if cursor.kind == CATEGORY and m.kind == CLASS_REFERENCE:
+                        name = c.text(c.getCursorSpelling(m))
                     if m.kind not in (INSTANCE_METHOD, CLASS_METHOD):
                         continue
                     how = self.describe(c.getCursorResultType(m), 0) + '**'
@@ -251,9 +259,12 @@ class Reader:
                     selector = c.text(c.getCursorSpelling(m))
                     if '~' in how and selector in KNOWN:
                         how = how[:how.index('~') + 1] + KNOWN[selector]
-                    methods.setdefault(selector, how)
+                    if 'X' in how or 'Y' in how:
+                        numbers[name, selector] = how
+                    else:
+                        methods.setdefault(selector, how)
         c.disposeTranslationUnit(unit)
-        return functions, methods, errors
+        return functions, methods, numbers, errors
 
 
 # What the headers do not say: how the variable arguments are found
@@ -380,9 +391,9 @@ def one(job):
     if reader is None:
         reader = Reader()
     sdk, source, target = job
-    functions, methods, errors = reader.read(sdk, source, target)
+    functions, methods, numbers, errors = reader.read(sdk, source, target)
     return ({n: h for n, h in functions.items() if needed(h)}, set(functions),
-            {n: h for n, h in methods.items() if needed(h) and not said_by_types(h)}, source.strip().split('\n')[-1], errors)
+            {n: h for n, h in methods.items() if needed(h) and not said_by_types(h)}, numbers, source.strip().split('\n')[-1], errors)
 
 
 def table(path, entries):
@@ -399,18 +410,19 @@ def main():
     parser.add_argument('--jobs', type=int, default=3)
     options = parser.parse_args()
     sdks = options.sdk or [subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True, check=True).stdout.strip()]
-    functions, seen, methods = {}, set(), {}
+    functions, seen, methods, numbers = {}, set(), {}, {}
     with multiprocessing.Pool(options.jobs) as pool:
         for sdk in sdks:
             old = '10.6' in os.path.basename(sdk)
             target = 'x86_64-apple-macosx10.6' if old else 'x86_64-apple-macosx11.0'
             sources = ['\n'.join(options.only)] if options.only else units(sdk)
             here = set()
-            for some, all_names, some_methods, last, errors in pool.imap(one, [(sdk, s, target) for s in sources], chunksize=1):
+            for some, all_names, some_methods, some_numbers, last, errors in pool.imap(one, [(sdk, s, target) for s in sources], chunksize=1):
                 for name, how in some.items():
                     if name not in seen and (name not in functions or functions[name].endswith('~')):
                         functions[name] = how
                 here |= all_names
+                numbers.update(some_numbers)
                 for name, how in some_methods.items():
                     methods.setdefault(name, how)
                 if errors:
@@ -422,10 +434,13 @@ def main():
             print(name, functions[name])
         for name in sorted(methods):
             print(name, methods[name])
+        for name in sorted(numbers):
+            print(*name, numbers[name])
         return 0
     functions = dict(UNDECLARED, **{name[1:]: how for name, how in functions.items() if name.startswith('_')})
     table(os.path.join(OUT, 'signatures_generated.h'), functions)
     table(os.path.join(OUT, 'signatures_methods.h'), methods)
+    table(os.path.join(OUT, 'signatures_numbers.h'), {'%s", "%s' % name: how for name, how in numbers.items()})
     return 0
 
 

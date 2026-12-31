@@ -12,6 +12,7 @@
      &                 a va_list
      @?<...>           a block with that signature, itself included
      W16               a vector of 16 bytes
+     X Y               a number of 8 bytes that has 2 where arm64 has 1, or 1 for 0, and the other way round
      jD                a complex long double
      {#12,2,I0,*4}     a structure of 12 bytes, aligned to 2, with an int at 0 and a pointer at 4
      ~w1 ~p2 ~a2 ~l2 ~s1 ~t1 ~z1 ~d ~   variable arguments: one word; the format is argument 2, counted from 0, a C string, an
@@ -210,6 +211,11 @@ static const char *parse(const char *p, const char *end, struct type *t)
         break;
     }
     case 'W': scalar(t, 'W', number(&p, end)); return p;
+    case 'X': case 'Y':
+        scalar(t, 'u', 8);
+        t->kind = c;
+        t->more = (const void *)(uintptr_t)(c == 'X' ? 3 : 1);
+        break;
     case '@':
         scalar(t, 'u', 8);
         if (p < end && *p == '?') {
@@ -430,6 +436,8 @@ static void one_argument(struct x64_signature *s, const struct type *t, const st
             in.kind = t->kind == 'i' ? M_SIGNED : M_UNSIGNED;
             in.size = (uint16_t)t->size;
         }
+    } else if (t->kind == 'X' || t->kind == 'Y') {
+        out.kind = in.kind = M_EXCHANGED;
     } else if (t->kind == 'F' || t->kind == 'G' || t->kind == '@' || t->kind == '&') {
         out.kind = t->kind == 'F' ? M_FUNCTION : t->kind == 'G' ? M_CALLBACKS : t->kind == '@' ? M_BLOCK : M_VA_LIST;
         if (t->kind == 'F' || t->kind == '&') in.kind = out.kind;
@@ -544,8 +552,8 @@ static struct x64_signature *build(const char *text)
             s->give.move[0].kind = t.kind == 'i' ? M_SIGNED : M_UNSIGNED;
         else if (s->back.count == 1 && (t.kind == 'i' || t.kind == 'u' || t.kind == 'F'))
             s->back.move[0].size = s->give.move[0].size = 8;
-        if (t.kind == 'F') {
-            s->give.move[0].kind = s->back.move[0].kind = M_FUNCTION;
+        if (t.kind == 'F' || t.kind == 'X' || t.kind == 'Y') {
+            s->give.move[0].kind = s->back.move[0].kind = t.kind == 'F' ? M_FUNCTION : M_EXCHANGED;
             s->give.move[0].more = s->back.move[0].more = t.more;
         }
     }
@@ -713,6 +721,18 @@ static int completes(const char *how, const char *types)
     }
     number(&types, types_end);
     return types == types_end;
+}
+
+const char *x64_numbers_method(const char *selector, int (*is)(const char *class, void *context), void *context)
+{
+    static const struct {
+        const char *class, *selector, *how;
+    } list[] = {
+#include "signatures_numbers.h"
+    };
+    for (size_t k = 0; k < sizeof(list) / sizeof(list[0]); ++k)
+        if (!strcmp(list[k].selector, selector) && is(list[k].class, context)) return list[k].how;
+    return NULL;
 }
 
 const struct x64_signature *x64_signature_method(const char *selector, const char *types)
