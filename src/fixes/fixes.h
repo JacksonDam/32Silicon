@@ -61,6 +61,9 @@ extern const struct game_fix fix_civilization_iv_messages;
 extern const struct game_fix fix_civilization_iv_sizes;
 extern const struct game_fix fix_equilibrio_full_screen;
 extern const struct game_fix fix_steady_frames;
+extern const struct game_fix fix_wheres_waldo_clock;
+extern const struct game_fix fix_wheres_waldo_video_levels;
+extern const struct game_fix fix_wheres_waldo_wide_picture;
 extern const struct windows_fix fix_max_payne_3_film;
 extern const struct windows_fix fix_max_payne_3_memory;
 
