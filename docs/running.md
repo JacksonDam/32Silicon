@@ -206,3 +206,5 @@ Apps can start 32-bit helpers with `posix_spawn`, `posix_spawnp` and the `exec` 
 - A game asking Steam to start it (`open steam://run/ID`) is not asked again within a minute, so a failing launch cannot loop. Headless runs never open URLs or run `open`.
 
 Mafia II is sold without its language files for the Mac. When they are missing, patching has the running Steam download the Windows ones for the language chosen in Steam (`download_depot 50130 …`, about 430 MB) and puts them in `Mafia2Data/pc`. Restore leaves them there.
+
+Portal 2's current release for the Mac lacks `vbsp_osx`, `vvis_osx` and `vrad_osx`, which build the test chambers made in the game. Patching and updating have Steam download them from the release before it (`download_depot 620 621 …`, about 9 MB) and put them in `bin/osx32`, together with a folder `bin` of links to the files they look for. Without them the game works as before, so when Steam can't download them the game is patched all the same and the app says what is missing.

@@ -495,7 +495,7 @@ struct GameRow: View {
                     Text(model.notes[game.id] ?? game.status)
                         .font(.caption)
                         .foregroundColor(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(3)
                 }
             }
             Spacer()

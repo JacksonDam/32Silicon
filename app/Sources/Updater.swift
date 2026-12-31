@@ -4,33 +4,38 @@ import Foundation
 /// Gives what an older version of 32Silicon patched or exported the runtime of this one, and everything else that patching or
 /// exporting it afresh would. The new one is made beside the old one, which stays as it is until they change places.
 enum Updater {
-    /// Returns where in the Trash the replaced app is.
-    @discardableResult
-    static func update(_ game: SteamGame, progress: (String) -> Void) throws -> URL? {
+    struct Outcome {
+        var trashed: URL?
+        var remark: String?
+    }
+
+    static func update(_ game: SteamGame, progress: (String) -> Void) throws -> Outcome {
         try Runtime.check()
-        guard try isOlder(game.now()) else { return nil }
+        var outcome = Outcome()
+        guard try isOlder(game.now()) else { return outcome }
         let work = try WorkFolder(beside: game.place)
         defer { work.remove() }
         let game = game.now()
-        guard try isOlder(game) else { return nil }
+        guard try isOlder(game) else { return outcome }
         try SteamPatcher.ensureNotRunning(game)
         if game.isExecutable {
+            outcome.remark = addMissingFiles(to: game, progress: progress)
             try updateExecutable(game, in: work, progress: progress)
-            return nil
+            return outcome
         }
         let fresh = work.item(game.app.lastPathComponent)
         let environment = BundleInfo(game.app)?.plist["S32Environment"]
         if game.state == .exported {
             try export(game, to: fresh, in: work, environment: environment, progress: progress)
         } else {
+            outcome.remark = addMissingFiles(to: game, progress: progress)
             try patch(game, to: fresh, environment: environment, progress: progress)
         }
         progress("Installing…")
         try SteamPatcher.ensureNotRunning(game)
         try Shell.exchange(fresh, game.app)
-        let trashed: URL?
         do {
-            trashed = try Shell.trash(fresh)
+            outcome.trashed = try Shell.trash(fresh)
         } catch {
             try Shell.exchange(fresh, game.app)
             throw ToolError("Nothing was changed, because the app that the new one replaces can't go to the Trash: \(error.localizedDescription)")
@@ -40,7 +45,15 @@ enum Updater {
         } else {
             try? SteamLaunchSettings.addMissingFolders(for: game.app)
         }
-        return trashed
+        return outcome
+    }
+
+    private static func addMissingFiles(to game: SteamGame, progress: (String) -> Void) -> String? {
+        do {
+            return try SteamMissingFiles.add(to: game, progress: progress)
+        } catch {
+            return error.localizedDescription
+        }
     }
 
     private static func isOlder(_ game: SteamGame) throws -> Bool {
@@ -51,11 +64,6 @@ enum Updater {
     }
 
     private static func patch(_ game: SteamGame, to fresh: URL, environment: Any?, progress: (String) -> Void) throws {
-        do {
-            try SteamLanguageFiles.addMissing(for: game, progress: progress)
-        } catch {
-            progress(error.localizedDescription)
-        }
         progress("Copying the game…")
         if game.hasBackup {
             try Shell.copy(game.backup, to: fresh)

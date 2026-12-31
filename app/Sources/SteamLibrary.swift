@@ -337,7 +337,8 @@ enum SteamPatcher {
         }
     }
 
-    static func patch(_ game: SteamGame, progress: (String) -> Void) throws {
+    /// Returns what the game has to do without.
+    static func patch(_ game: SteamGame, progress: (String) -> Void) throws -> String? {
         try Runtime.check()
         let work = try WorkFolder(beside: game.place)
         defer { work.remove() }
@@ -345,8 +346,9 @@ enum SteamPatcher {
         try ensureNotRunning(game)
         if game.isExecutable {
             guard case .ready = game.state else { throw ToolError("\(game.title) can't be patched: \(game.status).") }
+            let remark = try SteamMissingFiles.add(to: game, progress: progress)
             try patchExecutable(game, progress: progress)
-            return
+            return remark
         }
         let fileManager = FileManager.default
         let app = game.app
@@ -365,7 +367,7 @@ enum SteamPatcher {
         default:
             throw ToolError("\(game.title) can't be patched.")
         }
-        try SteamLanguageFiles.addMissing(for: game, progress: progress)
+        let remark = try SteamMissingFiles.add(to: game, progress: progress)
 
         let staging = work.item(app.lastPathComponent)
         progress("Copying the game…")
@@ -404,6 +406,7 @@ enum SteamPatcher {
         } catch {
             progress("Could not add the folder Steam starts the game in: \(error.localizedDescription)")
         }
+        return remark
     }
 
     /// Turns a copy of an original app into its patched version. A MacProtect app's inner app is merged before.

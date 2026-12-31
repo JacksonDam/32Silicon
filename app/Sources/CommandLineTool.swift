@@ -21,7 +21,7 @@ enum CommandLineTool {
                 let app = URL(fileURLWithPath: path)
                 let game = SteamGame(app: app, title: app.deletingPathExtension().lastPathComponent,
                                      state: SteamLibrary.classify(app))
-                try SteamPatcher.patch(game) { print($0) }
+                if let remark = try SteamPatcher.patch(game, progress: { print($0) }) { print(remark) }
                 print("patched \(app.path)")
             case "--update":
                 guard let path = rest.first else { return usage() }
@@ -34,7 +34,9 @@ enum CommandLineTool {
                     print("up to date \(app.path)")
                     return 0
                 }
-                if let old = try Updater.update(game, progress: { print($0) }) { print("in the Trash: \(old.path)") }
+                let outcome = try Updater.update(game) { print($0) }
+                if let remark = outcome.remark { print(remark) }
+                if let old = outcome.trashed { print("in the Trash: \(old.path)") }
                 print("updated \(app.path)")
             case "--restore":
                 guard let path = rest.first else { return usage() }
