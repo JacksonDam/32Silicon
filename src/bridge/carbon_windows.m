@@ -8677,6 +8677,9 @@ BRIDGE(b_SetWindowActivationScope)
     R32(c, noErr);
 }
 
+/* not in any header: whether the toolbox may move the window among the others by itself */
+BRIDGE(b_SetWindowCGOrderingEnabled) { R32(c, carbon_window(A(c, 0)) ? noErr : (uint32_t)errInvalidWindowRef); }
+
 static uint32_t effective_focus(int modal)
 {
     for (int k = modal_depth - 1; modal && k >= 0; --k) {
@@ -10232,6 +10235,7 @@ static const struct bridge_def defs[] = {
     BFN("_EndAppModalStateForWindow", b_EndAppModalStateForWindow),
     BFN("_GetWindowActivationScope", b_GetWindowActivationScope),
     BFN("_SetWindowActivationScope", b_SetWindowActivationScope),
+    BFN("_SetWindowCGOrderingEnabled", b_SetWindowCGOrderingEnabled),
     BFN("_HIWindowShowsFocus", b_HIWindowShowsFocus),
     BFN("_HIApplicationGetFocus", b_HIApplicationGetFocus),
     BFN("_GetWindowDefaultButton", b_GetWindowDefaultButton),

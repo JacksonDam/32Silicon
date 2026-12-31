@@ -105,7 +105,7 @@ struct plan {
     char ret_float;
     int ret_cgl;
     int ret_cf;
-    int changes_windows;
+    int changes_windows, changes_menus;
     void (*fresh)(id);
     id (*adopt)(id);
     IMP original;
@@ -996,6 +996,13 @@ static int changes_windows(SEL sel)
     return changes;
 }
 
+static int changes_menus(SEL sel)
+{
+    const char *name = sel_getName(sel);
+    return !strncmp(name, "addItem", 7) || !strncmp(name, "insertItem", 10) || !strncmp(name, "removeItem", 10) || !strcmp(name, "removeAllItems") ||
+           !strcmp(name, "setItemArray:") || !strcmp(name, "setSubmenu:") || !strcmp(name, "setSubmenu:forItem:") || !strcmp(name, "setMainMenu:");
+}
+
 static struct plan *build_plan(Class cls, SEL sel, const char *types)
 {
     const char *parts[48];
@@ -1092,6 +1099,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
     p->simple = simple && !p->fresh && !p->adopt;
     p->guest_bytes = offset;
     p->changes_windows = changes_windows(sel);
+    p->changes_menus = changes_menus(sel);
     uint64_t v;
     if (umap_get(&special_by_sel, (uintptr_t)(void *)sel, &v)) {
         const struct special *s = &specials[v - 1];
@@ -2225,6 +2233,25 @@ static int is_window(id target)
     return !object_isClass(target) && [target isKindOfClass:window_class];
 }
 
+/* AppKit takes changes of the items in the menu bar's menus from the main thread only. */
+static int is_in_menu_bar(id target)
+{
+    if (object_isClass(target)) return 0;
+    if (target == NSApp) return 1;
+    NSMenu *bar = [NSApp mainMenu], *menu = nil;
+    if ([target isKindOfClass:[NSMenu class]]) menu = target;
+    else if ([target isKindOfClass:[NSMenuItem class]]) menu = [(NSMenuItem *)target menu];
+    for (int depth = 0; menu && depth < 32; ++depth, menu = [menu supermenu])
+        if (menu == bar) return 1;
+    return 0;
+}
+
+static int belongs_on_main(const struct plan *p, id target)
+{
+    if (pthread_main_np()) return 0;
+    return (p->changes_windows && is_window(target)) || (p->changes_menus && is_in_menu_bar(target));
+}
+
 /* The main thread may itself be waiting for this one, so a call without a result stays with it after a while, and sooner
    each time that happens. */
 static _Atomic int left_to_main, patience = 1000;
@@ -2687,7 +2714,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             return perform_by_host(c, p, other, target, start, sel, args);
         for (int i = 0; i < other->nargs; ++i)
             if (other->args[i].gsize != 4) return perform_by_host(c, p, other, target, start, sel, args);
-        if (!pthread_main_np() && changes_windows(inner) && is_window(target)) {
+        if (belongs_on_main(other, target)) {
             call_on_main(c, other, target, Nil, inner, args + 4, hidden, 0);
         } else {
             call_in_mode(c, other, target, Nil, inner, args + 4, hidden, 0);
@@ -2881,7 +2908,7 @@ static void forward(struct gcall *c, int stret, int super)
     }
     uint32_t args = c->sp + 4 + 4 * (base + 2);
     if (p->special && handle_special(c, p, target, start, sel, self, args, hidden, stret)) return;
-    if (p->changes_windows && !pthread_main_np() && is_window(target)) {
+    if (belongs_on_main(p, target)) {
         call_on_main(c, p, target, start, sel, args, hidden, stret);
         return;
     }
@@ -3000,7 +3027,7 @@ static void call_original(struct gcall *c, int stret)
     int kind = p->special;
     if ((variadic(p) || kind == SP_BYTES || kind == SP_MUTABLE_BYTES || kind == SP_BITMAP) &&
         handle_special(c, p, target, Nil, o->sel, self, args, hidden, stret)) return;
-    if (p->changes_windows && !pthread_main_np() && is_window(target)) {
+    if (belongs_on_main(p, target)) {
         call_on_main(c, p, target, Nil, o->sel, args, hidden, stret);
         return;
     }

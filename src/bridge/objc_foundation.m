@@ -1847,6 +1847,7 @@ static const struct bridge_def objc_foundation_bridges[] = {
     BDATA("_NSFoundationVersionNumber", 8, init_foundation_version),
     BDATA("_NSCoreDataVersionNumber", 8, init_core_data_version),
     BDATA("_NSFontIdentityMatrix", 4, init_font_identity),
+    BDATA("_NSKeepAllocationStatistics", 1, NULL),
     BDATA("_NSZeroPoint", 8, NULL),
     BDATA("_NSZeroSize", 8, NULL),
     BDATA("_NSZeroRect", 16, NULL),
