@@ -31,6 +31,8 @@ enum { PAGE = 0x4000, WEAK_LOOKUP = -3, FLAT = -2, PROGRAM = -1 };
 struct x64_image *x64_images, *x64_program;
 char x64_load_error[1024];
 void (*x64_image_added)(struct x64_image *image);
+const char *x64_shown_path;
+void (*x64_looked_up)(const struct x64_image *image, const char *name, const char *library, int found, int weak);
 
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 
@@ -593,13 +595,14 @@ static unsigned missing;
 
 static uint64_t resolve_or_miss(struct x64_image *image, const char *name, int ordinal, int weak)
 {
-    uint64_t found = x64_swift_symbol(image->path, name);
-    if (found) return found;
-    if (!strcmp(name, "_vm_remap") || !strcmp(name, "_mach_vm_remap")) image->remaps = 1;
-    found = resolve(image, name, ordinal);
-    if (found || weak) return found;
-    if (!strcmp(name, "_dyld_stub_binder") || !strcmp(name, "dyld_stub_binder")) return x64_missing(name);
     const char *library = ordinal > 0 && ordinal <= (int)image->nlibraries ? image->library[ordinal - 1].name : "any library";
+    uint64_t found = x64_swift_symbol(image->path, name);
+    if (!found && (!strcmp(name, "_vm_remap") || !strcmp(name, "_mach_vm_remap"))) image->remaps = 1;
+    if (!found) found = resolve(image, name, ordinal);
+    int binder = !found && (!strcmp(name, "_dyld_stub_binder") || !strcmp(name, "dyld_stub_binder"));
+    if (x64_looked_up && !binder) x64_looked_up(image, name, library, found != 0, weak);
+    if (found || weak) return found;
+    if (binder) return x64_missing(name);
     s32_debug("%s: %s is missing (%s)", image->path, name, library);
     if (checking) printf("missing %s (%s)\n", name, library);
     ++missing;
@@ -893,8 +896,8 @@ static const char *runtime_folder(void)
     }
     if (_NSGetExecutablePath(path, &size) || !realpath(path, real)) return "";
     *strrchr(real, '/') = '\0';
-    static const char *const places[] = {"x86_64", "../runtime/x86_64", "../Frameworks/x86_64"};
-    for (unsigned k = 0; k < 3; ++k) {
+    static const char *const places[] = {"../SharedSupport/32Silicon/Runtime", "32Silicon/Runtime", "x86_64", "../runtime/x86_64", "../Frameworks/x86_64"};
+    for (unsigned k = 0; k < sizeof(places) / sizeof(places[0]); ++k) {
         snprintf(folder, sizeof(folder), "%s/%s", real, places[k]);
         if (!access(folder, F_OK)) return folder;
     }
@@ -1050,7 +1053,7 @@ static int open_libraries(struct x64_image *image)
     for (unsigned k = 0; k < image->nlibraries; ++k) {
         struct x64_library *l = &image->library[k];
         l->image = x64_open_library(l->name, image, &l->system);
-        if (l->image || l->system || l->weak) continue;
+        if (l->image || l->system || l->weak || x64_looked_up) continue;
         if (!x64_is_system(l->name)) return -1;
         s32_warn("%s is not in this macOS any more", l->name);
     }
@@ -1107,7 +1110,13 @@ static struct x64_image *open_image(const char *path, struct x64_image *loader)
         if (!image->strings) image->symbols = NULL;
     }
     s32_debug("%s at 0x%llx", image->path, image->start);
-    if (!x64_program && image->header->filetype == MH_EXECUTE) x64_program = image;
+    if (!x64_program && image->header->filetype == MH_EXECUTE) {
+        x64_program = image;
+        if (x64_shown_path) {
+            free(image->path);
+            image->path = strdup(x64_shown_path);
+        }
+    }
     return open_libraries(image) ? NULL : image;
 }
 
@@ -1271,7 +1280,7 @@ static uint64_t first_stack(struct x64_cpu *c, int argc, char **argv, char **env
     return (uint64_t)at;
 }
 
-static void start(void)
+void x64_start_engine(void)
 {
     x64_call_start();
     x64_signals_start();
@@ -1287,7 +1296,7 @@ static void start(void)
 int x64_check(const char *path)
 {
     unsigned count = 0;
-    start();
+    x64_start_engine();
     checking = 1;
     if (!x64_load(path, NULL, NULL)) {
         printf("%s\n", x64_load_error);
@@ -1300,7 +1309,7 @@ int x64_check(const char *path)
 
 int x64_main(const char *path, int argc, char **argv, char **envp)
 {
-    start();
+    x64_start_engine();
     if (!x64_load(path, NULL, NULL)) {
         s32_error("%s", x64_load_error);
         return 66;

@@ -54,6 +54,7 @@ struct x64_image *x64_load(const char *name, struct x64_image *loader, void **sy
 struct x64_image *x64_loaded(const char *name, struct x64_image *loader, int *there); /* only looks; *there: the file is */
 struct x64_image *x64_open_library(const char *name, struct x64_image *loader, void **system); /* not bound yet */
 void x64_initialise(struct x64_image *image);
+void x64_start_engine(void);
 uint64_t x64_export(struct x64_image *image, const char *name); /* 0: none */
 uint64_t x64_export_linked(struct x64_image *image, const char *name); /* in its libraries as well */
 uint64_t x64_system_symbol(void *library, const char *name); /* library NULL: any */
@@ -64,8 +65,14 @@ void x64_loader_lock(int take);
 int x64_has_code(const char *path); /* for 64-bit Intel, in this file */
 int x64_is_system(const char *path);
 extern void (*x64_image_added)(struct x64_image *image);
+extern const char *x64_shown_path; /* what the program is to take for its path when its file has been moved aside */
+extern void (*x64_looked_up)(const struct x64_image *image, const char *name, const char *library, int found, int weak); /* set: a check, which goes on without a library */
+
+/* check.c: x64_check for the app, with the output of 32silicon --check */
+int x64_check_json(const char *path);
 
 /* children.c */
+#define X64_RUN "--x64silicon-run" /* before the program's path, for a start without x64_start */
 int x64_is_intel(const char *path); /* a program that has code for Intel only */
 int x64_start(int *pid, const char *program, const posix_spawn_file_actions_t *actions, const posix_spawnattr_t *attributes, short more, char *const *argv, char *const *envp,
               const char *how);
@@ -74,6 +81,7 @@ extern const struct x64_replacement x64_child_functions[];
 extern const struct x64_replacement x64_module_functions[]; /* modules.c */
 
 /* bundles.m */
+void x64_not_loaded(const char *why); /* tells who opened the app */
 void x64_bundles_start(void);
 void x64_bundle_of(const char *path);
 extern const struct x64_replacement x64_bundle_functions[];

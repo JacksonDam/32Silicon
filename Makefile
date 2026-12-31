@@ -7,7 +7,7 @@ unexport CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH OBJCPLUS_INCL
 WARN := -Wall -Wextra -Werror -Wno-unused-parameter
 COMMON := -isysroot $(SDK) -O2 -g -fdebug-compilation-dir=. -std=gnu11 $(WARN)
 
-SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c src/check.c src/log.c src/record.c src/footprint.c src/gmem.c src/selftest.c \
+SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/launch_bare.c src/imports.c src/check.c src/log.c src/record.c src/footprint.c src/gmem.c src/selftest.c \
 	src/loader/loader.c \
 	src/cpu/cpu.c src/cpu/shared_faults.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S \
 	src/interp/decode.c src/interp/interp.c src/interp/low_page.c src/interp/level.m src/interp/x87.c src/interp/sse.c src/interp/forms.c \
@@ -47,7 +47,7 @@ SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c s
 	src/fixes/age_of_empires_3_shaders.c src/fixes/bioshock_infinite_displays.c src/fixes/bioshock_infinite_physics.c src/fixes/popcap_sound_release.c src/fixes/half_life_steam.c src/fixes/half_life_properties.c src/fixes/half_life_classes.c src/fixes/half_life_demos.c src/fixes/half_life_menus.c src/fixes/source_events.c src/fixes/source_window.c src/fixes/source_panels.c src/fixes/source_shaders.c src/fixes/source_workers.c src/fixes/source_drawing.c src/fixes/left_4_dead_2_steam.c src/fixes/age_of_wonders_3_launcher.c src/fixes/duke_nukem_forever_focus.c src/fixes/civilization_iv_messages.c src/fixes/civilization_iv_sizes.c src/fixes/equilibrio_full_screen.c src/fixes/steady_frames.c src/fixes/wheres_waldo_clock.c src/fixes/wheres_waldo_video_levels.c src/fixes/wheres_waldo_wide_picture.c src/fixes/max_payne_3_film.c src/fixes/max_payne_3_memory.c src/fixes/mini_ninjas_pointer.c src/fixes/mini_ninjas_pause.c
 MGL_SOURCES := $(wildcard src/mgl/*.m src/mgl/*.c)
 # arm64: what needs no framework is the runtime itself, the rest is libs32host.dylib, opened when a program needs it
-ENGINE_SOURCES := src/main.c src/host.c src/imports.c src/log.c src/record.c src/footprint.c src/gmem.c src/loader/loader.c \
+ENGINE_SOURCES := src/main.c src/launch_bare.c src/host.c src/imports.c src/log.c src/record.c src/footprint.c src/gmem.c src/loader/loader.c \
 	src/cpu/cpu.c src/cpu/shared_faults.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S $(filter src/interp/% src/fixes/%,$(SOURCES))
 CORE_SOURCES := $(ENGINE_SOURCES) \
 	$(addprefix src/bridge/,bridge.c format.c handles.c libc.c libc_more.c libc_rest.c libc_newer.c malloc_zone.c stdio.c stdio_more.c \
@@ -158,7 +158,7 @@ endif
 	$(NEXT_SECOND)
 
 # 64-bit Intel programs: many need the addresses from 0x100000000 on for themselves
-X64_SOURCES := src/log.c $(wildcard src/x64/*.c src/x64/*.S src/x64/*.m)
+X64_SOURCES := src/log.c src/launch.c src/launch_bare.c $(wildcard src/x64/*.c src/x64/*.S src/x64/*.m)
 X64_PLACE := 0x300000000
 X64_LAYOUT := -Wl,-fixup_chains,-segaddr,__TEXT,$(X64_PLACE),-segaddr,__DATA_CONST,0x308000000,-segaddr,__DATA,0x310000000,-segaddr,__PROGRAM,0x320000000,-segaddr,__LINKEDIT,0x380000000
 X64_OBJECTS := $(call objects,arm64,$(X64_SOURCES))

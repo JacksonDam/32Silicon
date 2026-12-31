@@ -141,7 +141,7 @@ int x64_start(pid_t *pid, const char *program, const posix_spawn_file_actions_t 
 
 void x64_started(void)
 {
-    static const char *const names[] = {"X64_STARTED", "X64_PROGRAM", "CFProcessPath"};
+    static const char *const names[] = {"X64_STARTED", "X64_PROGRAM", "X64_IMAGE", "CFProcessPath"};
     for (unsigned k = 0; k < sizeof(names) / sizeof(names[0]); ++k) unsetenv(names[k]);
 }
 

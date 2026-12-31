@@ -13,9 +13,6 @@
 #include <stdlib.h>
 
 int s32_selftest_main(int argc, char **argv);
-int launch_from_bundle(struct launch *out);
-char *launch_bundle_executable(const char *path);
-int launch_script_prepared(const char *bundle);
 void s32_not_loaded_alert(const char *why);
 void launch_bundle_releases(const char *bundle, int *least, int *sdk);
 void launch_bundle_info(const char *bundle, char *identifier, size_t identifier_size, char *version, size_t version_size);

@@ -1,6 +1,7 @@
-#import <Foundation/Foundation.h>
+#import <AppKit/AppKit.h>
 #import <objc/runtime.h>
 
+#include "../log.h"
 #include "call.h"
 #include "load.h"
 
@@ -148,7 +149,7 @@ static void prepare_task(NSTask *task)
     uint32_t size = sizeof(here);
     NSString *program = [task launchPath];
     if (!program || !x64_is_intel([program fileSystemRepresentation]) || _NSGetExecutablePath(here, &size)) return;
-    [task setArguments:[@[program] arrayByAddingObjectsFromArray:[task arguments] ?: @[]]];
+    [task setArguments:[@[@X64_RUN, program] arrayByAddingObjectsFromArray:[task arguments] ?: @[]]];
     [task setLaunchPath:@(here)];
 }
 
@@ -162,6 +163,25 @@ static BOOL launch_error(NSTask *self, SEL _cmd, NSError **error)
 {
     prepare_task(self);
     return ((BOOL (*)(id, SEL, NSError **))before_launch_error)(self, _cmd, error);
+}
+
+/* An app that ends before its first window looks as if nothing had happened. */
+void x64_not_loaded(const char *why)
+{
+    const char *quiet = getenv("S32_HEADLESS"), *slash = strrchr(why, '/'), *end = strstr(why, ": ");
+    if ((quiet && quiet[0] && strcmp(quiet, "0")) || !s32_log_in_file()) return;
+    if (*why == '/' && end && slash < end) why = slash + 1; /* the name is enough here, the log has the whole path */
+    @autoreleasepool {
+        if (![[NSBundle bundleWithPath:@"/System/Library/Frameworks/AppKit.framework"] load]) return;
+        NSString *name = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleName"] ?: [[NSProcessInfo processInfo] processName];
+        NSApplication *app = [NSClassFromString(@"NSApplication") sharedApplication];
+        [app setActivationPolicy:NSApplicationActivationPolicyRegular];
+        [app activateIgnoringOtherApps:YES];
+        NSAlert *alert = [[[NSClassFromString(@"NSAlert") alloc] init] autorelease];
+        alert.messageText = [NSString stringWithFormat:@"“%@” can’t be opened.", name];
+        alert.informativeText = [NSString stringWithFormat:@"%s.\n\nThis message is also in the log in ~/Library/Logs/32Silicon.", why];
+        [alert runModal];
+    }
 }
 
 void x64_bundles_start(void)
