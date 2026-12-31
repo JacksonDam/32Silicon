@@ -302,6 +302,7 @@ static const struct generated_function newer_functions[] = {
     {"_MTRegisterProfessionalVideoWorkflowFormatReaders", "v", 0},
     {"_SMCopyAllJobDictionaries", "ko", 0},
     {"_SMJobCopyDictionary", "koo", 0},
+    {"_SMJobBless", "CoohO", 0},
     {"_SMJobRemove", "CoohCO", 0},
     {"_SMJobSubmit", "CoohO", 0},
     {"_SMLoginItemSetEnabled", "CoC", 0},
