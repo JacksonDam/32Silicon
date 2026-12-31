@@ -178,6 +178,15 @@ static Class class_of(const void *host)
     return object_getClass((id)(uintptr_t)host);
 }
 
+static int is_tagged(const void *p)
+{
+#if defined(__arm64__) || defined(__aarch64__)
+    return (intptr_t)p < 0;
+#else
+    return ((uintptr_t)p & 1) != 0;
+#endif
+}
+
 static int related(Class a, Class b)
 {
     return a == b || class_getSuperclass(a) == b || class_getSuperclass(b) == a;
@@ -189,14 +198,24 @@ static int mapped_by_an_image(const void *p)
     return dladdr(p, &info) != 0;
 }
 
+/* Where a class pointer leads that memory holds, in an object or in a class. The other bits are flags and a signature, and the
+   functions of libobjc stop the program when that is wrong, as it is in memory that holds something else by now. */
+static const void *pointer_there(const void *p, int k)
+{
+    uintptr_t words[2];
+    memcpy(words, p, (size_t)(k + 1) * sizeof(words[0]));
+    return (const void *)(words[k] & 0x7ffffffffff8ull);
+}
+
 /* The memory holds something else than the object the handle was made for. */
 static int changed(const void *host, const void *isa)
 {
-    const void *now = class_of(host);
+    const void *now = is_tagged(host) ? class_of(host) : pointer_there(host, 0);
     if (now == isa) return 0;
     /* no class lies in the program's 4 GB, which on Intel count as part of our image */
     if ((uintptr_t)now < 0x100000000ull) return 1;
-    return (!malloc_size(now) && !mapped_by_an_image(now)) || !related((Class)now, (Class)isa);
+    if (malloc_size(now) < 2 * sizeof(void *) && !mapped_by_an_image(now)) return 1;
+    return pointer_there(now, 1) != isa && class_getSuperclass((Class)isa) != (Class)now;
 }
 
 static int object_was_there(const void *host, const struct slot *s)
@@ -261,15 +280,6 @@ void *handle_host(uint32_t handle)
 {
     void *host = host_of(handle);
     return host || !handle || !object_to_host ? host : object_to_host(handle);
-}
-
-static int is_tagged(const void *p)
-{
-#if defined(__arm64__) || defined(__aarch64__)
-    return (intptr_t)p < 0;
-#else
-    return ((uintptr_t)p & 1) != 0;
-#endif
 }
 
 /* The object behind a handle was freed, or its memory holds something else by now. */
