@@ -34,8 +34,8 @@ int main(void)
     setbuf(stdout, NULL);
     EnterMovies();
     static const TimeScale scales[] = {300, 600, 1000, 1200, 44100};
-    char dir[900], path[1024];
-    snprintf(path, sizeof path, "%s/converted.mov", getcwd(dir, sizeof dir));
+    char path[1024];
+    snprintf(path, sizeof path, "%s/converted.mov", getenv("TMPDIR"));
     for (int k = 0; k < 5; ++k) {
         Movie m = NewMovie(newMovieActive);
         SetMovieTimeScale(m, scales[k]);

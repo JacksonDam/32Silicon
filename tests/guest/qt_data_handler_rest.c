@@ -22,8 +22,8 @@ int main(void)
 {
     setbuf(stdout, NULL);
     EnterMovies();
-    char dir[900], path[1024];
-    snprintf(path, sizeof path, "%s/data.bin", getcwd(dir, sizeof dir));
+    char path[1024];
+    snprintf(path, sizeof path, "%s/data.bin", getenv("TMPDIR"));
     FILE *f = fopen(path, "wb");
     fwrite("0123456789abcdef", 1, 16, f);
     fclose(f);

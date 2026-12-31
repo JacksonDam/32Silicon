@@ -94,8 +94,8 @@ static void import(const char *what, OSType type, Handle data)
 
 static void from_file(const char *what, const char *name, const void *bytes, size_t size, OSType type)
 {
-    char path[1024], dir[900];
-    snprintf(path, sizeof path, "%s/%s", getcwd(dir, sizeof dir), name);
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", getenv("TMPDIR"), name);
     FILE *f = fopen(path, "wb");
     fwrite(bytes, 1, size, f);
     fclose(f);
