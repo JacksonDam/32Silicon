@@ -1,6 +1,7 @@
 #include "gmem.h"
 #include "log.h"
 #include "footprint.h"
+#include "cpu/cpu.h"
 
 #include <stdatomic.h>
 #include <dispatch/dispatch.h>
@@ -41,9 +42,22 @@ static inline void take_heap_lock(void)
     os_unfair_lock_lock(&heap_lock);
 }
 
+/* it is held in system calls, where a handler of the program must not run then */
+static void lock_map(void)
+{
+    gthread_hold_signals();
+    os_unfair_lock_lock(&map_lock);
+}
+
+static void unlock_map(void)
+{
+    os_unfair_lock_unlock(&map_lock);
+    gthread_let_signals();
+}
+
 /* a spare page shares its host page with a block that another program may see, so nothing else goes there;
    a parked page is free to the program, but its memory is kept for the heap to use again */
-enum { PAGE_MAPPED = 0x80, PAGE_SPARE = 0x40, PAGE_PARKED = 0x20 };
+enum { PAGE_MAPPED = GMEM_PAGE_MAPPED, PAGE_SPARE = 0x40, PAGE_PARKED = 0x20 };
 
 /* Large blocks that were freed, oldest first, under map_lock. The program may map over one, so it is checked before it is
    used again. Tagging its pages takes longer than the rest of malloc and free, so that waits until something changes
@@ -126,12 +140,12 @@ void gmem_hold(void)
 {
     take_heap_lock();
     if (gmem_code_hold) gmem_code_hold(GMEM_HOLD);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
 }
 
 void gmem_let_go(void)
 {
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     if (gmem_code_hold) gmem_code_hold(GMEM_LET_GO);
     os_unfair_lock_unlock(&heap_lock);
 }
@@ -255,6 +269,8 @@ int gmem_open_zero(void)
     return zero_open;
 }
 
+static int claim_locked(uint32_t address, uint32_t size, int over_spare);
+
 static int free_locked(uint32_t address, uint32_t size)
 {
     for (uint32_t page = address >> 12; page < (uint32_t)(((uint64_t)address + size) >> 12); ++page) {
@@ -267,10 +283,21 @@ int gmem_is_free(uint32_t address, uint32_t size)
 {
     size = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
     if (!range_ok(address & ~(uint32_t)(GMEM_PAGE - 1), size)) return 0;
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     tag_parked_locked();
     int result = free_locked(address, size);
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
+    return result;
+}
+
+/* the rest of a host page, which nothing uses though it belongs to what is mapped before it */
+int gmem_is_unused(uint32_t address, uint32_t size)
+{
+    size = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
+    if (!range_ok(address & ~(uint32_t)(GMEM_PAGE - 1), size)) return 0;
+    lock_map();
+    int result = claim_locked(address, size, 1);
+    unlock_map();
     return result;
 }
 
@@ -294,12 +321,14 @@ int gmem_page_prot(uint32_t address)
 uint64_t gmem_mapped_size(void)
 {
     uint32_t count = 0;
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     tag_parked_locked();
     for (uint32_t page = 0; page < sizeof(pages); ++page) count += (pages[page] & PAGE_MAPPED) != 0;
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     return (uint64_t)count * GMEM_PAGE;
 }
+
+const uint8_t *gmem_page_states(void) { return pages; }
 
 int gmem_page_writable(uint32_t address)
 {
@@ -358,7 +387,7 @@ static void enforce_locked(uint32_t address, uint32_t size)
 
 void gmem_enforce(void)
 {
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     if (!gmem_enforced && !identity_mode) {
         uint32_t n = guest_per_host(), count = (1u << 20) / n;
         for (uint32_t host = 0; host < count; ++host) {
@@ -369,7 +398,7 @@ void gmem_enforce(void)
         }
         __atomic_store_n(&gmem_enforced, 1, __ATOMIC_RELEASE);
     }
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
 }
 
 static void open_low_locked(void)
@@ -383,7 +412,7 @@ static void open_low_locked(void)
 void gmem_close_low(void)
 {
     static int tried;
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     int fits = gmem_enforced && !identity_mode && host_page == GMEM_LOW && !tried && !pages[0];
     for (uint32_t page = 1; page < GMEM_LOW / GMEM_PAGE; ++page) fits = fits && pages[page] && !(pages[page] & GPROT_W);
     uint8_t *copy = fits ? calloc(1, GMEM_LOW + GMEM_PAGE) : NULL;
@@ -394,14 +423,14 @@ void gmem_close_low(void)
         __atomic_store_n(&gmem_low_state, GMEM_LOW_CLOSED, __ATOMIC_RELEASE);
         enforce_locked(GMEM_PAGE, GMEM_LOW - GMEM_PAGE);
     }
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
 }
 
 void gmem_open_low(void)
 {
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     open_low_locked();
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
 }
 
 int gmem_host_writable(uint32_t address)
@@ -606,7 +635,7 @@ uint32_t gmem_map(uint32_t address, uint32_t size, int prot, int fixed)
     if (!size) return 0;
     if (fixed) given_up(address, size);
     if (fixed && gmem_code_hook) gmem_code_hook(address, size, 0);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     uint32_t result = 0;
     if (fixed) {
         pages_changing_locked();
@@ -632,20 +661,48 @@ uint32_t gmem_map(uint32_t address, uint32_t size, int prot, int fixed)
             if (found) result = map_locked(found, size, prot);
         }
     }
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     if (result && !fixed && gmem_code_hook) gmem_code_hook(result, size, 0);
     return result;
+}
+
+static int claim_locked(uint32_t address, uint32_t size, int over_spare)
+{
+    tag_parked_locked();
+    for (uint32_t page = address >> 12; page < (uint32_t)(((uint64_t)address + size) >> 12); ++page)
+        if (pages[page] & ~(PAGE_PARKED | (over_spare ? PAGE_SPARE : 0))) return 0;
+    return 1;
+}
+
+int gmem_claim(uint32_t address, uint32_t size, int prot, int over_spare)
+{
+    size = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
+    if (!range_ok(address, size)) return -1;
+    lock_map();
+    int open = claim_locked(address, size, over_spare);
+    unlock_map();
+    if (!open) return 1;
+    if (gmem_code_hook) gmem_code_hook(address, size, 0);
+    lock_map();
+    open = claim_locked(address, size, over_spare);
+    if (open) {
+        pages_changing_locked();
+        unmap_locked(address, size);
+        if (map_locked(address, size, prot) != address) open = 0;
+    }
+    unlock_map();
+    return !open;
 }
 
 uint32_t gmem_map_top_down(uint32_t size, uint32_t below, int prot)
 {
     size = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     uint32_t found;
     do found = search_down_locked(size, GMEM_MMAP_LOW, below);
     while (!found && release_all_parked_locked());
     uint32_t result = found ? map_locked(found, size, prot) : 0;
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     if (result && gmem_code_hook) gmem_code_hook(result, size, 0);
     return result;
 }
@@ -654,10 +711,10 @@ void gmem_spare(uint32_t address, uint32_t size)
 {
     if (!size || identity_mode || !range_ok(address, size)) return;
     given_up(address, size);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     pages_changing_locked();
     memset(pages + (address >> 12), PAGE_SPARE, size >> 12);
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
 }
 
 int gmem_unmap(uint32_t address, uint32_t size)
@@ -669,10 +726,10 @@ int gmem_unmap(uint32_t address, uint32_t size)
     }
     given_up(address, size);
     if (gmem_code_hook) gmem_code_hook(address, size, 0);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     pages_changing_locked();
     unmap_locked(address, size);
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     return 0;
 }
 
@@ -688,7 +745,7 @@ uint32_t gmem_reserve(uint32_t address, uint32_t size, uint32_t align, int prot,
     if (!size) return 0;
     if (fixed) given_up(address, size);
     if (fixed && gmem_code_hook) gmem_code_hook(address, size, 0);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     uint32_t result = 0;
     if (fixed) {
         pages_changing_locked();
@@ -705,7 +762,7 @@ uint32_t gmem_reserve(uint32_t address, uint32_t size, uint32_t align, int prot,
     }
     if (result) memset(pages + (result >> 12), PAGE_MAPPED | (prot & 7), size >> 12);
     if (result && gmem_kinds) gmem_note(result, size, GKIND_OTHER);
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     if (result && !fixed && gmem_code_hook) gmem_code_hook(result, size, 0);
     return result;
 }
@@ -716,11 +773,11 @@ void gmem_forget(uint32_t address, uint32_t size)
     if (!range_ok(address, size)) return;
     given_up(address, size);
     if (gmem_code_hook) gmem_code_hook(address, size, 0);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     pages_changing_locked();
     memset(pages + (address >> 12), 0, size >> 12);
     pages_freed(address >> 12, size >> 12);
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
 }
 
 int gmem_protect(uint32_t address, uint32_t size, int prot)
@@ -732,24 +789,43 @@ int gmem_protect(uint32_t address, uint32_t size, int prot)
         return -1;
     }
     if ((prot & GPROT_W) && gmem_code_hook) gmem_code_hook(start, size, 1);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     pages_changing_locked();
     for (uint32_t page = start >> 12; page < (start + size) >> 12; ++page) {
         if (!(pages[page] & PAGE_MAPPED)) {
-            os_unfair_lock_unlock(&map_lock);
+            unlock_map();
             errno = ENOMEM;
             return -1;
         }
     }
     if (start < GMEM_LOW && (prot & GPROT_W)) open_low_locked();
     if (identity_mode && mprotect((void *)(uintptr_t)start, size, host_prot(prot)) != 0) {
-        os_unfair_lock_unlock(&map_lock);
+        unlock_map();
         return -1;
     }
     memset(pages + (start >> 12), PAGE_MAPPED | (prot & 7), size >> 12);
     if (gmem_enforced) enforce_locked(start, size);
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     return 0;
+}
+
+void gmem_code_written(uint32_t address, uint32_t size)
+{
+    if (gmem_code_hook) gmem_code_hook(address, size, 1);
+#ifdef __x86_64__
+    /* Rosetta translates code again only when the process itself writes to its page */
+    const uint8_t some = size >> 31 ? GPROT_X : PAGE_MAPPED;
+    for (uint32_t page = address >> 12; size && page <= (uint32_t)(((uint64_t)address + size - 1) >> 12); ++page) {
+        uint8_t *at = g2h(page << 12);
+        if (!(pages[page] & some)) continue;
+        lock_map();
+        if (pages[page] & some && !mprotect(at, GMEM_PAGE, PROT_READ | PROT_WRITE | PROT_EXEC)) {
+            __asm__ volatile("lock orb $0, %0" : "+m"(*at));
+            mprotect(at, GMEM_PAGE, host_prot(pages[page]));
+        }
+        unlock_map();
+    }
+#endif
 }
 
 void gmem_keep_near(const void *to, size_t n)
@@ -859,9 +935,9 @@ void gheap_statistics(uint32_t out[4])
     take_heap_lock();
     struct heap_tally small = heap_small;
     os_unfair_lock_unlock(&heap_lock);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     struct heap_tally large = heap_large;
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     out[0] = (uint32_t)(small.blocks + large.blocks);
     out[1] = (uint32_t)(small.bytes + large.bytes);
     out[2] = (uint32_t)__atomic_load_n(&heap_peak_bytes, __ATOMIC_RELAXED);
@@ -1055,10 +1131,10 @@ void gheap_report(FILE *f)
     }
     unsigned arenas = heap_arena_count;
     os_unfair_lock_unlock(&heap_lock);
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     struct heap_tally large = heap_large;
     uint32_t parked = heap_parked_bytes;
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     const double mb = 1 << 20;
     fprintf(f, "[memory] guest heap: %u arenas of 4 MB, live %.1f MB (%.1f not asked for), free %.1f, headers %.1f, never used %.1f\n", arenas,
             live_bytes / mb, wasted / mb, dead_bytes / mb, headers / mb, tail / mb);
@@ -1107,7 +1183,7 @@ static void heap_lend_old(void *unused)
 {
     (void)unused;
     int more = 0;
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     ++heap_seconds;
     for (unsigned k = 0; k < heap_parked_count; ++k) {
         struct parked *block = &heap_parked[k];
@@ -1120,7 +1196,7 @@ static void heap_lend_old(void *unused)
         }
     }
     heap_counting = more;
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     if (more) dispatch_after_f(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), NULL, heap_lend_old);
 }
 
@@ -1220,7 +1296,7 @@ static uint32_t heap_alloc(size_t size, size_t alignment, enum heap_content cont
     if (total > 0xf0000000u) return 0;
     uint32_t whole = (uint32_t)total, region = 0;
     uint64_t epoch;
-    os_unfair_lock_lock(&map_lock);
+    lock_map();
     if (whole <= HEAP_PARKED_BLOCK) region = heap_reuse_locked(good, alignment, &whole);
     int reused = region != 0;
     if (reused) {
@@ -1228,15 +1304,15 @@ static uint32_t heap_alloc(size_t size, size_t alignment, enum heap_content cont
         heap_count_locked(&heap_large, good);
     }
     epoch = pages_epoch;
-    os_unfair_lock_unlock(&map_lock);
+    unlock_map();
     if (!reused) {
         region = gmem_map(0, whole, GPROT_RW, 0);
         if (!region) return 0;
         if (gmem_kinds) gmem_note(region, whole, GKIND_LARGE);
-        os_unfair_lock_lock(&map_lock);
+        lock_map();
         heap_large.reserved += whole;
         heap_count_locked(&heap_large, good);
-        os_unfair_lock_unlock(&map_lock);
+        unlock_map();
     }
     uint32_t pointer = large_pointer(region, alignment), capacity = region + whole - HEAP_TAIL - pointer;
     if (reused && (content != HEAP_AS_IS || size <= HEAP_SMALL)) {
@@ -1312,12 +1388,12 @@ void gfree(uint32_t pointer)
         uint32_t region = pointer - header->offset;
         uint32_t total = header->offset + header->capacity + HEAP_TAIL;
         header->magic = HEAP_FREE;
-        os_unfair_lock_lock(&map_lock);
+        lock_map();
         heap_large.reserved -= total;
         heap_uncount_locked(&heap_large, good);
         int unchanged = header->offset >= sizeof(struct heap_large_header) && large_header(header)->epoch == pages_epoch;
         int parked = heap_park_locked(region, total, unchanged);
-        os_unfair_lock_unlock(&map_lock);
+        unlock_map();
         if (!parked) gmem_unmap(region, total);
         return;
     }
@@ -1353,11 +1429,12 @@ static uint32_t heap_resize(uint32_t pointer, size_t size, enum heap_content con
         uint32_t before = gmalloc_good_size(header->requested);
         /* before the lock: the program may have protected this page, and its fault handler needs the lock */
         header->requested = (uint32_t)size;
-        if (header->offset) os_unfair_lock_lock(&map_lock);
+        if (header->offset) lock_map();
         else take_heap_lock();
         heap_uncount_locked(tally, before);
         heap_count_locked(tally, gmalloc_good_size((uint32_t)size));
-        os_unfair_lock_unlock(header->offset ? &map_lock : &heap_lock);
+        if (header->offset) unlock_map();
+        else os_unfair_lock_unlock(&heap_lock);
         return pointer;
     }
     size_t held = gmalloc_good_size(header->requested), copy = held < size ? held : size;

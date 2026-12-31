@@ -1,6 +1,7 @@
 #include "handles.h"
 #include "../gmem.h"
 #include "../log.h"
+#include "../fork_locks.h"
 
 #include <dlfcn.h>
 #include <malloc/malloc.h>
@@ -96,6 +97,7 @@ static void remove_locked(const void *host)
 
 void handles_init(void)
 {
+    s32_fork_lock(&lock, 0);
     if (!gmem_map(HANDLE_BASE, HANDLE_SIZE, GPROT_RW, 1)) s32_fatal("could not reserve the handle region");
     mapped_end = HANDLE_BASE + HANDLE_SIZE;
 }

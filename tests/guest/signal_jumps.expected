@@ -1,0 +1,3 @@
+read: 700 jumps, wrong 0, on another thread 0
+select: 700 jumps, wrong 0, on another thread 0
+sigsuspend: 700 jumps, wrong 0, on another thread 0

@@ -6,6 +6,7 @@
 #include "../log.h"
 #include "../footprint.h"
 #include "../record.h"
+#include "../fork_locks.h"
 
 #include <CommonCrypto/CommonDigest.h>
 #include <dirent.h>
@@ -60,8 +61,8 @@ struct term_func {
 };
 static struct term_func *terminators;
 
-void loader_lock(void) { pthread_mutex_lock(&images_lock); }
-void loader_unlock(void) { pthread_mutex_unlock(&images_lock); }
+void loader_lock(void) { s32_lock_for_program(&images_lock); }
+void loader_unlock(void) { s32_unlock(&images_lock); }
 
 static int fail(const char *path, const char *message)
 {
@@ -2138,6 +2139,7 @@ void loader_add_argument(const char *text)
 
 int loader_setup_process(int argc, char **argv, char **envp)
 {
+    s32_fork_lock(&images_lock, 1);
     uint32_t count = 0;
     char *all[argc + added_count + 1];
     /* Doom 3 takes none of its arguments if the first is the Finder's process serial number */

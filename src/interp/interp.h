@@ -43,6 +43,7 @@ enum {
     EXC_HLT = 0x100,
     EXC_INT3 = 0x101,
     EXC_INT = 0x102,
+    EXC_STEP = 0x103, /* popf or iret sets the trap flag */
 };
 
 enum {
@@ -135,6 +136,7 @@ struct icpu {
     int exc;
     uint32_t exc_addr;
     uint32_t exc_info;
+    int stepping;
     sigjmp_buf *fault_jump; /* only while interp_exec_probe runs */
     struct level *level;
     uint64_t steps;
@@ -197,6 +199,7 @@ struct level {
         unsigned ras_top;
         uint32_t sp;
         int depth;
+        int held;
         struct uop *cur;
         uint64_t gen;
         void *jit_frame;
@@ -206,11 +209,13 @@ struct level {
     place at; /* the run loop, for the times no translated code is below it */
 };
 
-enum { LEVEL_FAULT = 1, LEVEL_RESUME = 2, LEVEL_RETURN = 3 };
+enum { LEVEL_FAULT = 1, LEVEL_RESUME = 2, LEVEL_RETURN = 3, LEVEL_STEP = 4 };
+/* Translated code reads here instead of raising EXC_STEP. */
+#define STEP_ADDRESS 0xfffffff0u
 uint64_t interp_call(struct gthread *g, uint32_t function, const uint32_t *args, unsigned count, double *fp);
 __attribute__((noreturn)) void interp_start(struct gthread *g, uint32_t eip, uint32_t esp);
 __attribute__((noreturn)) void interp_jump(struct icpu *c, int why);
-int interp_many_left(struct icpu *c);
+int interp_many_left(struct icpu *c, uint32_t esp);
 void interp_first_run(struct icore *t);
 __attribute__((noreturn)) void interp_leave_frame(struct icpu *c, void *frame);
 void interp_run(struct icpu *c);

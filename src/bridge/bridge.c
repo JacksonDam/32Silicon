@@ -5,6 +5,7 @@
 #include "../host.h"
 #include "../loader/loader.h"
 #include "../log.h"
+#include "../fork_locks.h"
 
 #include <errno.h>
 #include <pthread.h>
@@ -178,14 +179,14 @@ static struct entry *insert(const char *name, const struct bridge_def *def)
 
 void bridge_register(const struct bridge_def *defs, size_t count)
 {
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     for (size_t k = 0; k < count; ++k) {
         uint32_t h = hash(defs[k].name);
         struct entry *e = find_in(h, defs[k].name);
         if (!e) insert_at(h, defs[k].name, &defs[k]);
         else if (!e->core || !host_registered || !e->def) e->def = &defs[k];
     }
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
 }
 
 static void unbridge_listed(void);
@@ -480,13 +481,13 @@ void bridge_print_not_found(FILE *to)
 static uint32_t resolve(const char *name, const char *library, int weak, int called)
 {
     if (check_fn) {
-        pthread_mutex_lock(&lock);
+        s32_lock(&lock);
         int provided = provides(name);
-        pthread_mutex_unlock(&lock);
+        s32_unlock(&lock);
         check_fn(name, library, weak, provided);
         return provided || !weak ? STUB_BASE : 0;
     }
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     struct entry *e = find_bridge(name);
     if (!e || !e->def) {
         struct entry *base = canonical_entry(name);
@@ -505,7 +506,7 @@ static uint32_t resolve(const char *name, const char *library, int weak, int cal
             e = insert(name, NULL);
             e->address = constant;
         } else if (weak) {
-            pthread_mutex_unlock(&lock);
+            s32_unlock(&lock);
             bridge_not_found(name);
             return 0;
         } else {
@@ -516,7 +517,7 @@ static uint32_t resolve(const char *name, const char *library, int weak, int cal
     materialize(e);
     e->used = 1;
     uint32_t address = e->address;
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return address;
 }
 
@@ -527,21 +528,21 @@ uint32_t bridge_resolve(const char *name, const char *library, int weak)
 
 static void deferred_function(struct gcall *c)
 {
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     add_host_bridges();
     struct entry *e = stubs[c->id].entry;
     if (stubs[c->id].fn == deferred_function) {
         e->missing = !e->def || !e->def->fn;
         set_function(c->id, e->missing ? missing_function : e->def->fn);
     }
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     bridge_dispatch(c->id, c);
 }
 
 /* For a slot that is only called. With later set, a function that needs the host library opens it at the first call. */
 uint32_t bridge_resolve_call(const char *name, const char *library, int weak, int later)
 {
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     struct entry *e = find(name);
     uint32_t address = 0;
     if (!later || check_fn || host_registered || (e && (e->def || e->address)) || canonical_entry(name)) {
@@ -551,16 +552,16 @@ uint32_t bridge_resolve_call(const char *name, const char *library, int weak, in
         e->used = 1;
         address = e->address = new_stub(e->name, deferred_function, e);
     }
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return address;
 }
 
 void bridge_need_host(void)
 {
     if (check_fn) return;
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     add_host_bridges();
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
 }
 
 uint32_t bridge_fail_soft(const char *name)
@@ -578,7 +579,7 @@ static struct entry *look_up(const char *name)
 
 uint32_t bridge_lookup(const char *name)
 {
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     struct entry *e = look_up(name);
     if (!e || !e->def) e = canonical_entry(name);
     uint32_t address = 0;
@@ -586,16 +587,16 @@ uint32_t bridge_lookup(const char *name)
         materialize(e);
         address = e->address;
     }
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return address;
 }
 
 bridge_fn bridge_function(const char *name)
 {
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     struct entry *e = look_up(name);
     bridge_fn fn = e && e->def ? e->def->fn : NULL;
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return fn;
 }
 
@@ -620,18 +621,18 @@ uint32_t bridge_leaf_general(const char *name, uint32_t *id, const uint32_t *arg
 
 int bridge_imported(const char *name)
 {
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     struct entry *e = find(name);
     int used = e && e->used;
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return used;
 }
 
 uint32_t bridge_callback(bridge_fn fn, const char *label)
 {
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     uint32_t address = new_stub(label, fn, NULL);
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return address;
 }
 
@@ -903,7 +904,9 @@ void bridge_init(void)
     missing_stop = missing && !strcmp(missing, "stop");
     report_unused = getenv("S32_REPORT_IMPORTS") != NULL;
     start_profile();
+    s32_fork_lock(&lock, 1);
     handles_init();
+    s32_show_memory();
     bridge_libc_register();
     bridge_malloc_register();
     bridge_stdio_register();
@@ -918,6 +921,7 @@ void bridge_init(void)
     bridge_exceptions_register();
     bridge_process_register();
     bridge_mach_more_register();
+    bridge_system_calls_register();
     bridge_files_more_register();
     bridge_attrlist_register();
     bridge_net_more_register();

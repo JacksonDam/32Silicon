@@ -5144,7 +5144,7 @@ static uint64_t jit_leaf_signal(struct icpu *c, uint32_t eip)
 {
     c->eip = eip;
     s32_host_fpcr();
-    s32_signal_inject(TH(c)->owner, c->r, &c->eip, interp_flags(c));
+    signal_before(TH(c));
     c->insn_eip = c->eip;
     return c->eip;
 }
@@ -5582,7 +5582,7 @@ static void jit_wp_static(uint32_t address, uint32_t size)
 {
     if (!jwp_state || !size) return;
     uint32_t first = address >> 12, last = (uint32_t)(((uint64_t)address + size - 1) >> 12);
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     for (uint32_t p = first; p <= last; ++p) {
         int prot = gmem_page_prot(p << 12);
         if (jwp_state[p] == JWP_NONE && prot >= 0 && !(prot & GPROT_W)) jwp_state[p] = JWP_CODE;
@@ -5596,17 +5596,17 @@ static void jit_wp_static(uint32_t address, uint32_t size)
         if (!writable && !mprotect(gmem_base + ((uint64_t)p << jwp_shift), (size_t)1 << jwp_shift, PROT_READ)) jwp_host[p] = JWP_PROTECTED;
     }
     if (jwp_strict) jwp_drop_shared(first, last);
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
 }
 
 static void jit_faults_handled(void)
 {
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     if (!jwp_strict) {
         jwp_strict = 1;
         jwp_drop_shared(0, (1u << 20) - 1);
     }
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
 }
 
 /* a program may write to a bridge's stub, so only the protection of its host page makes it static */
@@ -5627,7 +5627,7 @@ static void jwp_hook(uint32_t address, uint32_t size, int written)
 {
     if (!size) return;
     uint32_t first = address >> 12, last = (uint32_t)(((uint64_t)address + size - 1) >> 12);
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     if (address >= STUB_BASE) {
         /* jwp_stub protects pages while the program runs, but none that it has opened */
         uint32_t others = ((uint32_t)1 << (jwp_shift - 12)) - 1;
@@ -5638,17 +5638,17 @@ static void jwp_hook(uint32_t address, uint32_t size, int written)
     } else {
         jwp_drop(first, last, written ? JWP_WRITTEN : JWP_NONE);
     }
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
 }
 
 static void jwp_hold(enum gmem_holding step)
 {
     if (step == GMEM_HOLD) {
-        pthread_mutex_lock(&jwp_lock);
-        pthread_mutex_lock(&pv_lock);
+        s32_lock(&jwp_lock);
+        s32_lock(&pv_lock);
     } else if (step == GMEM_LET_GO) {
-        pthread_mutex_unlock(&pv_lock);
-        pthread_mutex_unlock(&jwp_lock);
+        s32_unlock(&pv_lock);
+        s32_unlock(&jwp_lock);
     } else {
         jwp_lock = pv_lock = (pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER;
     }
@@ -5661,7 +5661,7 @@ static int jit_wp_fault(void *address)
     uint64_t offset = (uintptr_t)address - (uintptr_t)gmem_base;
     if (offset >> 32) return 0;
     uint32_t p = (uint32_t)(offset >> jwp_shift), per = jwp_shift - 12, g = (uint32_t)(offset >> 12);
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     if (jwp_host[p] == JWP_PROTECTED) {
         if (jwp_state[g] == JWP_CODE || jwp_strict || offset >= STUB_BASE) jwp_drop(p << per, ((p + 1) << per) - 1, JWP_WRITTEN);
         else jwp_open_host(g, g, JWP_OPENED);
@@ -5669,7 +5669,7 @@ static int jit_wp_fault(void *address)
         gmem_host_writable((uint32_t)offset);
     }
     int retry = jwp_host[p] == JWP_OPENED;
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
     return retry;
 }
 
@@ -5685,7 +5685,7 @@ static void jwp_register(struct ithread *t, const struct jmap *map, uint32_t lo,
 {
     const struct block *b = jmap_block(t, map);
     struct jwp_site s = {t, map, lo >> 12, hi >> 12};
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     int keep = stub ? jwp_stub_static(stub) && !stub_patched(stub)
                     : jwp_gen == gen && jwp_static(b->start, b->len) && block_ok(b, code_base(b->start));
     if (keep && jwp_count == jwp_cap) {
@@ -5705,18 +5705,18 @@ static void jwp_register(struct ithread *t, const struct jmap *map, uint32_t lo,
         jwp_patch(&s);
         jit_wx(0);
     }
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
 }
 
 static void jwp_forget_thread(struct ithread *t)
 {
     if (!jwp_state) return;
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     for (size_t k = 0; k < jwp_count;) {
         if (jwp_sites[k].t == t) jwp_sites[k] = jwp_sites[--jwp_count];
         else ++k;
     }
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
 }
 
 static void jwp_init(void)
@@ -6505,7 +6505,7 @@ static void *jit_compile_with(struct ithread *t, struct block *b, struct jctx *j
         jw(j, a_b(jdist(j->p, t->jit_base + jit_stub_stale)));
         if (!j->fail && stale_branch) *stale_branch = a_bcond(jdist(stale_branch, stale), CNE);
         wp_stale = wp_stale0 = stale;
-        if ((wp || j->leaf_stub) && (j->loop || wide)) {
+        if (j->loop || wide) {
             wp_stale0 = j->p;
             j_mov32(j, 0, b->start);
             jw(j, a_adr(jdist(j->p, j->base), 1));
@@ -7110,7 +7110,7 @@ static int jit_wrap_fault(struct ithread *t, void *address, void *context)
     uintptr_t pc = (uintptr_t)arm_thread_state64_get_pc(uc->uc_mcontext->__ss);
     if (pc < (uintptr_t)t->jit_base || pc >= (uintptr_t)t->jit_end || (pc & 3)) return 0;
     uint32_t *site = (uint32_t *)pc;
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     uint32_t insn = *site;
     int scaled = (insn & 0x3B000000u) == 0x39000000u, handled = 1;
     unsigned rn = (insn >> 5) & 31u;
@@ -7136,7 +7136,7 @@ static int jit_wrap_fault(struct ithread *t, void *address, void *context)
     } else {
         handled = 0;
     }
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
     return handled;
 }
 
@@ -7154,7 +7154,7 @@ static int jit_split_fault(struct ithread *t, void *context)
     if ((at & 15) + (1u << (insn >> 30)) <= 16) return 0;
     uint32_t plain = insn ^ 0x21000000u;
     int load = (insn & 0x00C00000u) != 0;
-    pthread_mutex_lock(&jwp_lock);
+    s32_lock(&jwp_lock);
     jit_wx(1);
     uint32_t *p = jit_site_stub(t);
     if (p) {
@@ -7166,7 +7166,7 @@ static int jit_split_fault(struct ithread *t, void *context)
         sys_icache_invalidate(site, 4);
     }
     jit_wx(0);
-    pthread_mutex_unlock(&jwp_lock);
+    s32_unlock(&jwp_lock);
     return 1;
 }
 
@@ -7243,6 +7243,21 @@ static int jit_owns(const struct ithread *t, const void *context)
 {
     const ucontext_t *uc = context;
     return jit_regs_live(t, (uintptr_t)arm_thread_state64_get_pc(uc->uc_mcontext->__ss));
+}
+
+/* The translation the thread is in leads out at its next start, as when its code changed. */
+static int jit_leave_blocks(struct ithread *t, const void *context)
+{
+    const ucontext_t *uc = context;
+    const struct jmap *map;
+    if (!jit_block_at(t, jit_split_pc(t, (uintptr_t)arm_thread_state64_get_pc(uc->uc_mcontext->__ss)), &map)) return 0;
+    struct jwp_site s = {t, map, 0, 0};
+    s32_lock(&jwp_lock);
+    jit_wx(1);
+    jwp_patch(&s);
+    jit_wx(0);
+    s32_unlock(&jwp_lock);
+    return 1;
 }
 
 /* after a jump out of translated code or of a C function it called */

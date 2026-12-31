@@ -433,10 +433,10 @@ BRIDGE(b_mig_reply_setup)
 
 BRIDGE(b_mach_port_extract_right)
 {
-    SELF_TASK(c, A(c, 0));
     mach_port_t poly = MACH_PORT_NULL;
     mach_msg_type_name_t type = 0;
-    kern_return_t r = mach_port_extract_right(mach_task_self(), A(c, 1), A(c, 2), &poly, &type);
+    kern_return_t r = mach_port_extract_right(A(c, 0), A(c, 1), A(c, 2), &poly, &type);
+    if (!r && s32_other_task(A(c, 0))) s32_other_thread(poly, A(c, 0));
     if (A(c, 3)) gw32(A(c, 3), poly);
     if (A(c, 4)) gw32(A(c, 4), type);
     R32(c, (uint32_t)r);
@@ -701,11 +701,11 @@ static kern_return_t thread_state(uint32_t port, uint32_t flavor, uint32_t *word
 {
     uint32_t regs[16], header = 0, room = *count, kind = either_kind(flavor);
     uint8_t fx[288];
-    if (s32_signals_thread_state(port, regs, fx) != 0) return KERN_INVALID_ARGUMENT;
     if (kind) {
         header = 2;
         flavor = kind;
     }
+    if (flavor != G_DEBUG_STATE32 && s32_signals_thread_state(port, regs, fx) != 0) return KERN_INVALID_ARGUMENT;
     uint32_t need = words_of(flavor);
     if (!need || room < need + header) return KERN_INVALID_ARGUMENT;
     if (header) {
@@ -717,7 +717,7 @@ static kern_return_t thread_state(uint32_t port, uint32_t flavor, uint32_t *word
     if (flavor == G_THREAD_STATE32) memcpy(words, regs, sizeof(regs));
     else if (flavor == G_FLOAT_STATE32) memcpy(words + 2, fx, sizeof(fx));
     else if (flavor == G_EXCEPTION_STATE32) s32_signals_with_port(port, read_fault, words);
-    else if (s32_signals_debug_state(port, words, 0) != 0) return KERN_INVALID_ARGUMENT;
+    else if (s32_thread_debug_state(port, words, 0) != 0) return KERN_INVALID_ARGUMENT;
     *count = need + header;
     return KERN_SUCCESS;
 }
@@ -771,7 +771,7 @@ static kern_return_t set_thread_state(uint32_t port, uint32_t flavor, const uint
     if (!words_of(flavor) || count < words_of(flavor)) return KERN_INVALID_ARGUMENT;
     if (flavor == G_DEBUG_STATE32) {
         memcpy(values, words, sizeof(values));
-        return debug_control_is_valid(&values[7]) && s32_signals_debug_state(port, values, 1) == 0 ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
+        return debug_control_is_valid(&values[7]) && s32_thread_debug_state(port, values, 1) == 0 ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
     }
     struct new_state n = {flavor, words, 0};
     if (!s32_signals_with_port(port, change_fault_state, &n)) return KERN_INVALID_ARGUMENT;
@@ -853,8 +853,32 @@ BRIDGE(b_vm_copy)
     R32(c, (uint32_t)r);
 }
 
+/* a copy of another program's memory, in new pages */
+static kern_return_t other_copy(uint32_t task, uint32_t address, uint32_t size, uint32_t *copy)
+{
+    uint32_t start = address & ~(uint32_t)(GMEM_PAGE - 1);
+    if ((uint64_t)address + size > GMEM_RUNTIME_END) return KERN_INVALID_ADDRESS;
+    uint32_t span = (address + size - start + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
+    *copy = 0;
+    if (!size) return KERN_SUCCESS;
+    uint32_t pages = gmem_map(0, span, GPROT_RW, 0);
+    if (!pages) return KERN_RESOURCE_SHORTAGE;
+    kern_return_t r = s32_other_read(task, start, span, g2h(pages));
+    if (r) gmem_unmap(pages, span);
+    else *copy = pages + (address - start);
+    return r;
+}
+
 BRIDGE(b_vm_read)
 {
+    if (s32_other_task(A(c, 0))) {
+        uint32_t copied = 0;
+        kern_return_t got = other_copy(A(c, 0), A(c, 1), A(c, 2), &copied);
+        if (A(c, 3)) gw32(A(c, 3), copied);
+        if (A(c, 4)) gw32(A(c, 4), got ? 0 : A(c, 2));
+        R32(c, (uint32_t)got);
+        return;
+    }
     SELF_TASK(c, A(c, 0));
     uint32_t address = A(c, 1), size = A(c, 2);
     kern_return_t r = range_error(address, size, GPROT_R);
@@ -890,20 +914,27 @@ BRIDGE(b_vm_read_list)
 
 BRIDGE(b_vm_read_overwrite)
 {
-    SELF_TASK(c, A(c, 0));
+    int other = s32_other_task(A(c, 0));
+    if (!other) SELF_TASK(c, A(c, 0));
     uint32_t address = A(c, 1), size = A(c, 2), data = A(c, 3);
-    kern_return_t r = range_error(address, size, GPROT_R);
+    kern_return_t r = other ? KERN_SUCCESS : range_error(address, size, GPROT_R);
     if (!r) r = range_error(data, size, GPROT_W);
-    if (!r && size) memmove(g2h(data), g2h(address), size);
+    if (!r && other) r = s32_other_read(A(c, 0), address, size, g2h(data));
+    else if (!r && size) memmove(g2h(data), g2h(address), size);
     if (A(c, 4)) gw32(A(c, 4), r ? 0 : size);
     R32(c, (uint32_t)r);
 }
 
 BRIDGE(b_vm_write)
 {
-    SELF_TASK(c, A(c, 0));
+    int other = s32_other_task(A(c, 0));
+    if (!other) SELF_TASK(c, A(c, 0));
     uint32_t address = A(c, 1), data = A(c, 2), size = A(c, 3);
     kern_return_t r = range_error(data, size, GPROT_R);
+    if (!r && other) {
+        R32(c, (uint32_t)s32_other_write(A(c, 0), address, g2h(data), size));
+        return;
+    }
     if (!r) r = range_error(address, size, GPROT_W);
     if (!r && size) memmove(g2h(address), g2h(data), size);
     R32(c, (uint32_t)r);
@@ -1035,14 +1066,10 @@ BRIDGE(b_vm_map)
         return;
     }
     if (fixed && object == MACH_PORT_NULL) {
-        uint32_t at = gr32(address_out);
-        if (at & (GMEM_PAGE - 1)) {
-            R32(c, KERN_INVALID_ARGUMENT);
-            return;
-        }
-        uint32_t whole = (size + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1);
-        int taken = at & mask || !whole || !(flags & VM_FLAGS_OVERWRITE || gmem_is_free(at, whole));
-        R32(c, taken || gmem_map_failed(gmem_map(at, size, current & GPROT_RWX, 1), at, 1) ? KERN_NO_SPACE : KERN_SUCCESS);
+        uint32_t address = gr32(address_out) & ~(uint32_t)(GMEM_PAGE - 1);
+        kern_return_t r = address & mask ? KERN_NO_SPACE : s32_claim(address, size, current & GPROT_RWX, flags & VM_FLAGS_OVERWRITE);
+        if (r == KERN_SUCCESS) gw32(address_out, address);
+        R32(c, (uint32_t)r);
         return;
     }
     uint32_t page = (uint32_t)gmem_host_page();
@@ -1058,7 +1085,16 @@ BRIDGE(b_vm_map)
         R32(c, KERN_INVALID_ARGUMENT);
         return;
     }
-    uint32_t address = reserve_host_aligned(hint, span, mask, fixed, current & GPROT_RWX);
+    if (fixed) {
+        int replace = flags & VM_FLAGS_OVERWRITE;
+        int room = span <= size || (replace ? gmem_is_unused : gmem_is_free)(hint + size, span - size);
+        kern_return_t r = room ? s32_claim(hint, span, current & GPROT_RWX, replace) : KERN_NO_SPACE;
+        if (r != KERN_SUCCESS) {
+            R32(c, (uint32_t)r);
+            return;
+        }
+    }
+    uint32_t address = fixed ? hint : reserve_host_aligned(0, span, mask, 0, current & GPROT_RWX);
     if (!address) {
         R32(c, KERN_NO_SPACE);
         return;

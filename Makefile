@@ -7,7 +7,7 @@ unexport CPATH C_INCLUDE_PATH CPLUS_INCLUDE_PATH OBJC_INCLUDE_PATH OBJCPLUS_INCL
 WARN := -Wall -Wextra -Werror -Wno-unused-parameter
 COMMON := -isysroot $(SDK) -O2 -g -fdebug-compilation-dir=. -std=gnu11 $(WARN)
 
-SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c src/check.c src/log.c src/record.c src/footprint.c src/gmem.c src/selftest.c \
+SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c src/check.c src/log.c src/record.c src/footprint.c src/gmem.c src/fork_locks.c src/selftest.c \
 	src/loader/loader.c \
 	src/cpu/cpu.c src/cpu/shared_faults.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S \
 	src/interp/decode.c src/interp/interp.c src/interp/low_page.c src/interp/level.m src/interp/x87.c src/interp/sse.c src/interp/forms.c \
@@ -38,7 +38,7 @@ SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c s
 	src/bridge/printing.c src/bridge/printing_panels.m \
 	src/bridge/longtail.c src/bridge/url_access.c src/bridge/objc_longtail.m src/bridge/game_center.m src/bridge/thread_alert.m src/bridge/thread_redraw.m src/bridge/ui_threads.m src/bridge/objc_defaults.m src/bridge/language_settings.m src/bridge/layer_geometry.m src/bridge/cursor_rects.m src/bridge/color_profiles.m src/bridge/print_info.m src/bridge/ci_kernels.m src/bridge/objc_memory.m src/bridge/objc_bundles.m src/bridge/qt_capture.m src/bridge/objc_old_rules.m \
 	src/bridge/security.c src/bridge/security_auth.c src/bridge/security_keychain.c src/bridge/security_ssl.c src/bridge/security_cssm.c src/bridge/security_cssm_api.c src/bridge/security_objects.c src/bridge/security_data.c src/bridge/security_asn1.c src/bridge/security_messages.c src/bridge/security_code.c \
-	src/bridge/obsolete.c src/bridge/mach_rest.c src/bridge/ae_desc.c src/bridge/dictionary.c \
+	src/bridge/obsolete.c src/bridge/mach_rest.c src/bridge/other_task.c src/bridge/system_calls.c src/bridge/ae_desc.c src/bridge/dictionary.c \
 	src/bridge/icons.m src/bridge/icon_refs.m src/bridge/image_reps.m src/bridge/image_data.m src/bridge/window_surface.m \
 	src/bridge/panels.m src/bridge/nav_services.m src/bridge/mlte.m src/bridge/mlte_layout.m src/bridge/mlte_rtf.m src/bridge/data_browser.m src/bridge/data_browser_view.m src/bridge/data_browser_more.m src/bridge/color_picker.m \
 	src/bridge/dispatch.c src/bridge/longdouble.c src/bridge/signals.c src/bridge/exceptions.c src/bridge/process.c src/bridge/mach_more.c src/bridge/files_more.c src/bridge/old_paths.c src/bridge/saved_settings.c src/bridge/attrlist.c src/bridge/net_more.c src/bridge/stdio_more.c src/bridge/libc_more.c src/bridge/libc_rest.c src/bridge/libc_newer.c src/bridge/directories.c src/bridge/dl.c src/bridge/system_log.c src/bridge/charsets.c src/bridge/xml_parser.c src/bridge/dns_records.c src/bridge/resolver.c src/bridge/launch.c src/bridge/login_records.c src/bridge/databases.c src/bridge/system_rest.c src/bridge/macho.c src/bridge/bonjour.c \
@@ -47,11 +47,11 @@ SOURCES := src/main.c src/host.c src/host_library.c src/launch.c src/imports.c s
 	src/fixes/age_of_empires_3_shaders.c src/fixes/bioshock_infinite_displays.c src/fixes/bioshock_infinite_physics.c src/fixes/popcap_sound_release.c src/fixes/half_life_steam.c src/fixes/half_life_properties.c src/fixes/half_life_classes.c src/fixes/half_life_demos.c src/fixes/half_life_menus.c src/fixes/source_events.c src/fixes/source_window.c src/fixes/source_panels.c src/fixes/source_shaders.c src/fixes/source_workers.c src/fixes/source_drawing.c src/fixes/left_4_dead_2_steam.c src/fixes/age_of_wonders_3_launcher.c src/fixes/duke_nukem_forever_focus.c src/fixes/civilization_iv_messages.c src/fixes/civilization_iv_sizes.c src/fixes/equilibrio_full_screen.c src/fixes/steady_frames.c src/fixes/wheres_waldo_clock.c src/fixes/wheres_waldo_video_levels.c src/fixes/wheres_waldo_wide_picture.c src/fixes/max_payne_3_film.c src/fixes/max_payne_3_memory.c src/fixes/mini_ninjas_pointer.c src/fixes/mini_ninjas_pause.c
 MGL_SOURCES := $(wildcard src/mgl/*.m src/mgl/*.c)
 # arm64: what needs no framework is the runtime itself, the rest is libs32host.dylib, opened when a program needs it
-ENGINE_SOURCES := src/main.c src/host.c src/imports.c src/log.c src/record.c src/footprint.c src/gmem.c src/loader/loader.c \
+ENGINE_SOURCES := src/main.c src/host.c src/imports.c src/log.c src/record.c src/footprint.c src/gmem.c src/fork_locks.c src/loader/loader.c \
 	src/cpu/cpu.c src/cpu/shared_faults.c src/cpu/compat32.m src/cpu/compat32.S src/reserve.S $(filter src/interp/% src/fixes/%,$(SOURCES))
 CORE_SOURCES := $(ENGINE_SOURCES) \
 	$(addprefix src/bridge/,bridge.c format.c handles.c libc.c libc_more.c libc_rest.c libc_newer.c malloc_zone.c stdio.c stdio_more.c \
-	system.c system_rest.c system_log.c posix.c pthread.c main_jobs.c sleep.c math.c longdouble.c cxx.c dispatch.c signals.c exceptions.c process.c mach_more.c \
+	system.c system_rest.c system_log.c posix.c pthread.c main_jobs.c sleep.c math.c longdouble.c cxx.c dispatch.c signals.c exceptions.c process.c mach_more.c other_task.c system_calls.c \
 	files_more.c old_paths.c directories.c attrlist.c net_more.c dl.c macho.c launch.c login_records.c databases.c)
 HOST_SOURCES := $(filter-out $(CORE_SOURCES),$(SOURCES)) $(MGL_SOURCES)
 CLANGXX := $(shell xcrun --find clang++)

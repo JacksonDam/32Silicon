@@ -3,7 +3,7 @@
 #include "bridge.h"
 #include "../cpu/backend.h"
 #include "../log.h"
-#include "../cpu/backend.h"
+#include "../fork_locks.h"
 
 #include <mach/mach.h>
 #include <pthread.h>
@@ -98,9 +98,9 @@ static kern_return_t for_thread(uint32_t thread, uint32_t mask, const struct por
 {
     kern_return_t error = exchange(mask, new, r);
     if (error) return error;
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     int found = s32_signals_with_port(thread, answer_for_thread, r);
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return found ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
 }
 
@@ -108,9 +108,9 @@ static kern_return_t for_task(uint32_t mask, const struct port *new, struct requ
 {
     kern_return_t error = exchange(mask, new, r);
     if (error) return error;
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     answer(&task_ports, r);
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return KERN_SUCCESS;
 }
 
@@ -256,10 +256,10 @@ int s32_exception_raise(struct gthread *t, struct cpu_fault *f, struct cpu_state
     if (!__atomic_load_n(&used, __ATOMIC_ACQUIRE) || !(type = kind_of(f, codes))) return 0;
     if (getenv("S32_EXIT_BACKTRACE")) cpu_report_crash("exception", s->eip, s->regs, s->eflags, f->addr);
     struct port ports[2] = {{0}};
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     if (t->exception_ports) ports[0] = t->exception_ports->of[type];
     ports[1] = task_ports.of[type];
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     if (!ports[0].name && !ports[1].name) return 0;
     int taken = 0;
     cpu_report_taken(type, s->eip, s->regs, s->eflags, f->vaddr);
@@ -294,4 +294,8 @@ static const struct bridge_def defs[] = {
     BFN("_task_swap_exception_ports", b_task_swap_exception_ports),
 };
 
-void bridge_exceptions_register(void) { bridge_register(defs, sizeof(defs) / sizeof(defs[0])); }
+void bridge_exceptions_register(void)
+{
+    s32_fork_lock(&lock, 0);
+    bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
+}

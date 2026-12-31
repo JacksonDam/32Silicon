@@ -557,8 +557,13 @@ static int j_generic_more(struct jctx *j, const struct uop *u, uop_fn *fn)
         jw(j, a_mov(0, JG(R_ESP), 1));
         return 1;
     case 0x9d:
-        if (in->pfx & PFX_66) return 0;
+        if ((in->pfx & PFX_66) || in->next != u->eip + 1) return 0;
         j_ld_plain(j, 2, 1, 0, JG(R_ESP));
+        uint32_t *no_step = j->p;
+        jw(j, a_tbz(0, 8, 0, 0));
+        j_mov32(j, 1, STEP_ADDRESS);
+        j_ld_plain(j, 2, 1, 1, 1);
+        if (!j->fail) *no_step = a_tbz(0, 8, jdist(no_step, j->p), 0);
         jw(j, a_addi(0, AS_ADD, JG(R_ESP), JG(R_ESP), 4, 0));
         jw(j, a_ldst(2, 1, 1, JX, COFS(eflags)));
         j_mov32(j, 2, F_ARITH | F_DF | 0x40000u | F_ID);

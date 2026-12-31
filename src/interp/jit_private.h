@@ -62,7 +62,7 @@ static int pv_put(uint32_t eip, unsigned flags)
 /* guest pages first to last hold other code from now on */
 static void pv_drop(uint32_t first, uint32_t last)
 {
-    pthread_mutex_lock(&pv_lock);
+    s32_lock(&pv_lock);
     for (size_t k = 0; k < pv_count;) {
         struct pv_function *f = &pv_functions[k];
         if (f->high >> 12 < first || f->low >> 12 > last) {
@@ -73,7 +73,7 @@ static void pv_drop(uint32_t first, uint32_t last)
             if (pv_pages[at >> 12]) pv_put(at, 0);
         *f = pv_functions[--pv_count];
     }
-    pthread_mutex_unlock(&pv_lock);
+    s32_unlock(&pv_lock);
 }
 
 static int pv_readable(uint32_t eip) { return eip < STUB_BASE && gmem_is_mapped(eip, 16) && jwp_static(eip, 16); }
@@ -436,7 +436,7 @@ static int pv_private(const struct pv_scan *s, const struct insn *in, uint32_t e
 static void pv_function(uint32_t entry)
 {
     if (!jit_private || !jit_order || pv_at(entry) || !pv_entry(entry)) return;
-    pthread_mutex_lock(&pv_lock);
+    s32_lock(&pv_lock);
     if (!pv_pages) {
         void *table = mmap(NULL, sizeof(*pv_pages) << 20, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, S32_VM(S32_VM_TRANSLATOR_TABLES), 0);
         if (table != MAP_FAILED) __atomic_store_n(&pv_pages, table, __ATOMIC_RELEASE);
@@ -506,7 +506,7 @@ done:
         memset(s->target + from, 0, bytes);
     }
 out:
-    pthread_mutex_unlock(&pv_lock);
+    s32_unlock(&pv_lock);
 }
 
 /* whether only this thread can reach the stack slot [base + disp] of the instruction at eip */

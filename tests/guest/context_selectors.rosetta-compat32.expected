@@ -1,0 +1,6 @@
+signal: cs 1 ds 0 es 0 ss 1 fs 1
+fault: cs 1 ds 0 es 0 ss 1 fs 1
+fault: cs 1 ds 1 es 1 ss 1 fs 1
+fault: cs 1 ds 1 es 1 ss 1 fs 1
+went on: 24
+thread: cs 1 ds 1 es 1 ss 1 fs 0

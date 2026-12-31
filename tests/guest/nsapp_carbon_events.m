@@ -65,11 +65,11 @@ int main(void)
     Rect at = {80, 40, 280, 340};
     WindowRef window;
     EventLoopTimerRef timer;
-    EventTypeSpec draw[] = {{kEventClassWindow, kEventWindowUpdate}}, own[] = {{'Mine', 1}}, mouse[] = {{kEventClassMouse, kEventMouseDown}};
+    EventTypeSpec draw[] = {{kEventClassWindow, kEventWindowUpdate}}, plain[] = {{'Mine', 1}}, mouse[] = {{kEventClassMouse, kEventMouseDown}};
     CreateNewWindow(kDocumentWindowClass, kWindowStandardDocumentAttributes | kWindowStandardHandlerAttribute, &at, &window);
     InstallWindowEventHandler(window, update, 1, draw, window, NULL);
     InstallWindowEventHandler(window, press, 1, mouse, NULL, NULL);
-    InstallApplicationEventHandler(mine, 1, own, NULL, NULL);
+    InstallApplicationEventHandler(mine, 1, plain, NULL, NULL);
     ShowWindow(window);
     InstallEventLoopTimer(GetMainEventLoop(), 0.5, 0.04, NewEventLoopTimerUPP(tick), window, &timer);
     [NSApp run];

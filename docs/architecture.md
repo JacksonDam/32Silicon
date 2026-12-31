@@ -117,8 +117,9 @@ On arm64 most guest code runs as arm64 code that the block translator writes; [p
 
 **Not yet:**
 - **Memory ordering between SSE accesses.** Integer accesses are ordered as on x86 (see [Memory ordering](performance.md#memory-ordering-between-threads)). Two SSE, MMX, x87 floating-point or `rep` string accesses are not ordered against each other, so a program that signals another thread with an SSE store alone could still go wrong.
-- **Signals.** Unmasked x87 and SSE exceptions never trap, and a raw `int 0x80` ends in a crash report.
-- **Jumping across host frames.** `longjmp` and exceptions work within guest code; the guest's own `setjmp`/`longjmp` live in `libs32.dylib`. A jump out of a guest callback that the host is running, such as a `qsort` comparator or an AppKit delegate method, abandons host frames the backends don't yet unwind.
+- **Signals.** Unmasked x87 and SSE exceptions never trap.
+- **System calls by instruction.** `int $0x80`, `int $0x81` and `sysenter` lead to the bridge of the function with that number (`src/bridge/system_calls.c`); a number without one fails with `ENOSYS`. Under Rosetta `%ecx` does not survive the first two.
+- **Jumping across host frames.** `longjmp` and exceptions work within guest code; the guest's `setjmp`/`longjmp` live in `libs32.dylib`. A jump out of a guest callback that the host is running, such as a `qsort` comparator or an AppKit delegate method, abandons the host frames below it. Their part of the host stack comes back once 16 such runs are left behind, but what the host functions held, such as a lock or memory, does not.
 - **80-bit x87 precision.** Results are kept at double precision; see the known differences above.
 
 ## Bridges

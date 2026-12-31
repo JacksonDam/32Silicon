@@ -3,6 +3,7 @@
 #include "handles.h"
 #include "../host.h"
 #include "../log.h"
+#include "../fork_locks.h"
 
 #include <errno.h>
 #include <libkern/OSAtomic.h>
@@ -129,10 +130,10 @@ static int remove_object(uint32_t guest, int kind, int force)
 
 static void reset_object(uint32_t guest, int kind, int mutex_type)
 {
-    pthread_mutex_lock(&objects_lock);
+    s32_lock(&objects_lock);
     remove_object(guest, kind, 1);
     new_object(guest, kind, mutex_type);
-    pthread_mutex_unlock(&objects_lock);
+    s32_unlock(&objects_lock);
 }
 
 static int initializer(uint32_t sig, int kind, int *mutex_type)
@@ -151,7 +152,7 @@ static void *find_or_create(uint32_t guest, int kind)
     void *host = NULL;
     if (__atomic_load_n((uint32_t *)g2h(guest), __ATOMIC_ACQUIRE) == own[kind]) host = lookup_object(guest, kind);
     if (host) return host;
-    pthread_mutex_lock(&objects_lock);
+    s32_lock(&objects_lock);
     uint32_t sig = gr32(guest);
     int mutex_type;
     if (sig == own[kind]) {
@@ -161,19 +162,19 @@ static void *find_or_create(uint32_t guest, int kind)
         remove_object(guest, kind, 1);
         host = &new_object(guest, kind, mutex_type)->host;
     }
-    pthread_mutex_unlock(&objects_lock);
+    s32_unlock(&objects_lock);
     return host;
 }
 
 static int destroy_object(uint32_t guest, int kind)
 {
     int mutex_type, r = 0;
-    pthread_mutex_lock(&objects_lock);
+    s32_lock(&objects_lock);
     uint32_t sig = gr32(guest);
     if (sig == own[kind] || initializer(sig, kind, &mutex_type)) r = remove_object(guest, kind, sig != own[kind]);
     else r = EINVAL;
     if (!r) gw32(guest, 0);
-    pthread_mutex_unlock(&objects_lock);
+    s32_unlock(&objects_lock);
     return r;
 }
 
@@ -432,12 +433,12 @@ BRIDGE(b_once)
         R32(c, 0);
         return;
     }
-    pthread_mutex_lock(&once_lock);
+    s32_lock_for_program(&once_lock);
     if (gr32(control + 4) != 0x444f4e45) {
         cpu_call(A(c, 1), NULL, 0);
         __atomic_store_n((uint32_t *)g2h(control + 4), 0x444f4e45, __ATOMIC_RELEASE);
     }
-    pthread_mutex_unlock(&once_lock);
+    s32_unlock(&once_lock);
     R32(c, 0);
 }
 
@@ -451,16 +452,16 @@ static pthread_mutex_t keys_lock = PTHREAD_MUTEX_INITIALIZER;
 
 uint32_t s32_tsd_key_create(uint32_t destructor)
 {
-    pthread_mutex_lock(&keys_lock);
+    s32_lock(&keys_lock);
     for (uint32_t k = 8; k < KEY_COUNT; ++k) {
         if (!keys[k].used) {
             keys[k].used = 1;
             keys[k].destructor = destructor;
-            pthread_mutex_unlock(&keys_lock);
+            s32_unlock(&keys_lock);
             return k;
         }
     }
-    pthread_mutex_unlock(&keys_lock);
+    s32_unlock(&keys_lock);
     return 0;
 }
 
@@ -476,13 +477,13 @@ static void clear_key(struct gthread *t, void *context) { gw32(key_slot(t, *(uin
 
 static int delete_key(uint32_t k)
 {
-    pthread_mutex_lock(&keys_lock);
+    s32_lock(&keys_lock);
     int used = k < KEY_COUNT && keys[k].used;
     if (used) {
         keys[k].used = 0;
         s32_signals_with_thread(0, clear_key, &k);
     }
-    pthread_mutex_unlock(&keys_lock);
+    s32_unlock(&keys_lock);
     return used;
 }
 
@@ -549,15 +550,15 @@ uint32_t s32_tlv_register(uint32_t start, uint32_t size)
 {
     static uint32_t release;
     if (!release) release = bridge_callback(tlv_release, "tlv_release");
-    pthread_mutex_lock(&keys_lock);
+    s32_lock(&keys_lock);
     unsigned n = tlv_count;
-    pthread_mutex_unlock(&keys_lock);
+    s32_unlock(&keys_lock);
     if (n >= sizeof(tlv_images) / sizeof(tlv_images[0])) return 0;
     uint32_t key = s32_tsd_key_create(release);
     if (!key) return 0;
-    pthread_mutex_lock(&keys_lock);
+    s32_lock(&keys_lock);
     tlv_images[tlv_count++] = (struct tlv_image){key, start, size};
-    pthread_mutex_unlock(&keys_lock);
+    s32_unlock(&keys_lock);
     return key;
 }
 
@@ -568,10 +569,10 @@ BRIDGE(b_tlv_address)
     uint32_t block = key < KEY_COUNT ? gr32(key_slot(t, key)) : 0;
     if (!block) {
         struct tlv_image image = {0, 0, 0};
-        pthread_mutex_lock(&keys_lock);
+        s32_lock(&keys_lock);
         for (unsigned k = 0; k < tlv_count; ++k)
             if (tlv_images[k].key == key) image = tlv_images[k];
-        pthread_mutex_unlock(&keys_lock);
+        s32_unlock(&keys_lock);
         if (!image.key) {
             s32_error("thread-local variable with an unknown key %u", key);
             abort();
@@ -669,7 +670,7 @@ struct start_context {
 
 static void register_thread(uint32_t guest, int detached)
 {
-    pthread_mutex_lock(&threads_lock);
+    s32_lock(&threads_lock);
     for (unsigned k = 0; k < 1024; ++k) {
         if (threads[k].used && threads[k].guest == guest) threads[k].used = 0;
     }
@@ -679,13 +680,13 @@ static void register_thread(uint32_t guest, int detached)
             break;
         }
     }
-    pthread_mutex_unlock(&threads_lock);
+    s32_unlock(&threads_lock);
 }
 
 static int thread_finished(uint32_t guest)
 {
     int keep = 0;
-    pthread_mutex_lock(&threads_lock);
+    s32_lock(&threads_lock);
     for (unsigned k = 0; k < 1024; ++k) {
         if (!threads[k].used || threads[k].guest != guest) continue;
         if (threads[k].detached) {
@@ -697,7 +698,7 @@ static int thread_finished(uint32_t guest)
         }
         break;
     }
-    pthread_mutex_unlock(&threads_lock);
+    s32_unlock(&threads_lock);
     return keep;
 }
 
@@ -741,6 +742,7 @@ static void thread_ended(struct gthread *t)
     run_key_destructors(t);
     if (body_finished) body_finished(body_opaque);
     __atomic_sub_fetch(&running_threads, 1, __ATOMIC_SEQ_CST);
+    s32_signals_thread_ends(t);
     t->keep_tsd = thread_finished(guest);
     gthread_detach();
 }
@@ -958,13 +960,13 @@ static struct thread_record *find_thread(uint32_t guest)
 
 static int host_thread(uint32_t guest, pthread_t *out, int forget)
 {
-    pthread_mutex_lock(&threads_lock);
+    s32_lock(&threads_lock);
     struct thread_record *r = find_thread(guest);
     if (r) {
         *out = r->host;
         if (forget) r->used = 0;
     }
-    pthread_mutex_unlock(&threads_lock);
+    s32_unlock(&threads_lock);
     return r != NULL;
 }
 
@@ -977,20 +979,20 @@ static int has_ended(void *opaque)
 BRIDGE(b_join)
 {
     uint32_t guest = A(c, 0);
-    pthread_mutex_lock(&threads_lock);
+    s32_lock(&threads_lock);
     struct thread_record *record = find_thread(guest);
     int state = !record ? ESRCH : record->detached || record->joining ? EINVAL : 0;
     pthread_t host = record ? record->host : NULL;
     if (!state) record->joining = 1;
-    pthread_mutex_unlock(&threads_lock);
+    s32_unlock(&threads_lock);
     if (state) {
         R32(c, (uint32_t)state);
         return;
     }
     if (pthread_equal(host, pthread_self())) {
-        pthread_mutex_lock(&threads_lock);
+        s32_lock(&threads_lock);
         record->joining = 0;
-        pthread_mutex_unlock(&threads_lock);
+        s32_unlock(&threads_lock);
         R32(c, EDEADLK);
         return;
     }
@@ -999,10 +1001,10 @@ BRIDGE(b_join)
     if (pthread_main_np()) s32_main_until(record, 10, has_ended, record);
     int r = pthread_join(host, &value);
     bridge_cancel_point_end(point);
-    pthread_mutex_lock(&threads_lock);
+    s32_lock(&threads_lock);
     if (r) record->joining = 0;
     else record->used = 0;
-    pthread_mutex_unlock(&threads_lock);
+    s32_unlock(&threads_lock);
     if (!r) gfree(guest);
     if (!r && A(c, 1)) gw32(A(c, 1), (uint32_t)(uintptr_t)value);
     R32(c, (uint32_t)r);
@@ -1010,7 +1012,7 @@ BRIDGE(b_join)
 BRIDGE(b_detach)
 {
     uint32_t guest = A(c, 0);
-    pthread_mutex_lock(&threads_lock);
+    s32_lock(&threads_lock);
     struct thread_record *record = find_thread(guest);
     int state = !record ? ESRCH : record->detached || record->joining ? EINVAL : 0;
     pthread_t host = record ? record->host : NULL;
@@ -1019,7 +1021,7 @@ BRIDGE(b_detach)
         if (finished) record->used = 0;
         else record->detached = 1;
     }
-    pthread_mutex_unlock(&threads_lock);
+    s32_unlock(&threads_lock);
     if (state) {
         R32(c, (uint32_t)state);
         return;
@@ -1040,6 +1042,7 @@ BRIDGE(b_exit)
     run_cleanup_handlers(t);
     run_key_destructors(t);
     int main = pthread_main_np();
+    s32_signals_thread_ends(t);
     t->keep_tsd = thread_finished(guest);
     gthread_detach();
     pthread_t last;
@@ -1922,5 +1925,9 @@ const unsigned bridge_thread_leaf_count = sizeof(bridge_thread_leaves) / sizeof(
 
 void bridge_pthread_register(void)
 {
+    s32_fork_lock(&objects_lock, 0);
+    s32_fork_lock(&once_lock, 1);
+    s32_fork_lock(&keys_lock, 0);
+    s32_fork_lock(&threads_lock, 0);
     bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
 }

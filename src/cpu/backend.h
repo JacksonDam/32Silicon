@@ -2,6 +2,7 @@
 #define S32_BACKEND_H
 
 #include "cpu.h"
+#include "../gmem.h"
 #include "../log.h"
 
 struct cpu_backend {
@@ -20,6 +21,8 @@ struct cpu_backend {
     int (*fpu)(struct gthread *t, struct cpu_fpu *fpu, int set);
     int (*thread_state)(struct gthread *t, uint32_t regs[16], uint8_t fx[288]);
     void (*resume)(struct gthread *t, const struct cpu_state *s) __attribute__((noreturn));
+    int (*many_left)(struct gthread *t, uint32_t esp);
+    int (*signal_here)(struct gthread *t, void *context, int system_call);
     uint32_t (*leaf_work)(struct gthread *t, uint32_t (*work)(void *), void *opaque);
     unsigned (*new_code)(struct gthread *t, uint32_t *out, unsigned most); /* where the code run for the first time starts, the last first */
 };
@@ -46,5 +49,14 @@ void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint
 void cpu_report_threads(void);
 void cpu_report_taken(int kind, uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint32_t fault_address);
 void cpu_report_sample(const char *what, uint32_t eip, const uint32_t regs[8], uint32_t eflags);
+
+/* How often another process has written into this one's memory, and how much of that is dealt with. The translated code
+   there is forgotten when a function returns to the program. */
+void s32_forget_written_code(void);
+static inline int cpu_others_wrote(void)
+{
+    const uint32_t *count = g2h(S32_OTHERS_WROTE);
+    return __atomic_load_n(&count[0], __ATOMIC_RELAXED) != __atomic_load_n(&count[1], __ATOMIC_RELAXED);
+}
 
 #endif

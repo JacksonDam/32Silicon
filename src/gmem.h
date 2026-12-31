@@ -20,6 +20,7 @@ enum {
     GMEM_PAGE = 0x1000,
     GMEM_MMAP_LOW = 0x10000000u,
     GMEM_STACK_TOP = 0xf0000000u,
+    GMEM_PROGRAM_END = 0xf8000000u, /* above it are the handles and the runtime's memory */
     GMEM_RUNTIME_BASE = 0xff000000u,
     GMEM_RUNTIME_END = 0xffff0000u,
 };
@@ -62,6 +63,8 @@ static inline int h_in_guest(const void *pointer)
 }
 
 uint32_t gmem_map(uint32_t address, uint32_t size, int prot, int fixed);
+/* like a fixed gmem_map, but only where nothing is: 0, 1 if something is there, -1 if no memory can be there */
+int gmem_claim(uint32_t address, uint32_t size, int prot, int over_spare);
 uint32_t gmem_map_top_down(uint32_t size, uint32_t below, int prot);
 int gmem_unmap(uint32_t address, uint32_t size);
 void gmem_retag(uint32_t address, uint32_t size, int tag);
@@ -83,12 +86,15 @@ extern int gmem_low_state;
 void gmem_close_low(void);
 void gmem_open_low(void);
 extern void (*gmem_code_hook)(uint32_t address, uint32_t size, int written);
+/* another process has written there */
+void gmem_code_written(uint32_t address, uint32_t size);
 /* called before another process, the kernel, or a thread of the runtime that runs no guest code can see guest memory
    change as it changes, or change it while the program looks */
 extern void (*gmem_share_hook)(void);
 /* called when the program starts to handle memory faults itself */
 extern void (*gmem_faults_hook)(void);
 int gmem_is_free(uint32_t address, uint32_t size);
+int gmem_is_unused(uint32_t address, uint32_t size);
 /* These two never wait for a lock, so they work beside a thread that was stopped anywhere. */
 int gmem_is_mapped(uint32_t address, uint32_t size);
 int gmem_page_prot(uint32_t address);
@@ -98,6 +104,9 @@ static inline int gmem_map_failed(uint32_t result, uint32_t address, int fixed)
 {
     return !result && !(fixed && !address && gmem_page_prot(0) >= 0);
 }
+/* one byte for each page of the program's memory: its rights and GMEM_PAGE_MAPPED */
+enum { GMEM_PAGE_MAPPED = 0x80 };
+const uint8_t *gmem_page_states(void);
 /* also true of a freed block's pages, which the heap may hand out again at any time */
 int gmem_page_writable(uint32_t address);
 void gmem_dump(void);

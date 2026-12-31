@@ -35,6 +35,7 @@ enum {
     RUNTIME_DATA = RUNTIME_CODE + RUNTIME_CODE_SIZE,
     RUNTIME_DATA_SIZE = 0x00100000,
     EXIT_STUB = RUNTIME_CODE,
+    S32_OTHERS_WROTE = RUNTIME_DATA + 0x60,
 };
 
 struct gthread {
@@ -53,19 +54,29 @@ struct gthread {
     uint32_t sig_wait;
     uint32_t sig_force;
     int sig_sleep;
+    int sig_alternate; /* it has an alternate stack, so handlers on that must run on this thread */
+    volatile int sig_held; /* above 0 its signals have to wait for a moment */
+    int sig_again; /* the next HERE_SIGNAL is the runtime's */
+    uint32_t sig_sp; /* the stack pointer of what the handler that starts now interrupts */
+    int sig_crowd; /* handlers in a row that ended with the next signal waiting, and until when it waits after many */
+    uint64_t sig_rest;
     int sched_policy;
     int sched_priority;
     int main;
-    uint32_t debug_state[8];
     struct exception_ports *exception_ports;
     const struct cpu_fault *fault; /* while a port of the program's hears of a fault */
     struct cpu_state *fault_state;
+    uint32_t system_call; /* its number, from the instruction to its function */
     uint32_t start_function; /* what pthread_create was given, and who called it */
     uint32_t start_argument;
     uint32_t start_caller;
     void (*begun)(void *); /* called once the thread's first code has run up to its first call of a function of macOS */
     void *begun_context;
 };
+
+/* A system call by an instruction of the program: number, with SYSTEM_CALL_MACH for one of Mach's. */
+enum { SYSTEM_CALL_MACH = 0x10000 };
+void s32_system_call(struct gthread *t, uint32_t number, uint32_t next, uint32_t *esp, uint32_t *eip);
 
 int cpu_init(enum cpu_kind kind);
 enum cpu_kind cpu_current_kind(void);
@@ -84,10 +95,11 @@ uint32_t gthread_main_stack_high(void);
 struct gthread *gthread_attach_sized(uint32_t stack_size);
 void gthread_detach(void);
 struct gthread *gthread_signal_current(void);
+void gthread_hold_signals(void);
+void gthread_let_signals(void);
 void s32_signals_thread_added(struct gthread *t);
 void s32_signals_thread_removed(struct gthread *t);
-void s32_signal_inject(struct gthread *t, uint32_t regs[8], uint32_t *eip, uint32_t eflags);
-void s32_signal_deliver_nested(struct gthread *t);
+void s32_signals_thread_ends(struct gthread *t);
 
 struct cpu_state {
     uint32_t regs[8];
@@ -98,6 +110,7 @@ struct cpu_state {
 };
 
 enum { THREAD_GS = 0x37 }; /* what %gs is while it leads to the thread's data */
+extern uint16_t s32_guest_cs, s32_guest_ds; /* %cs, and what the others are */
 
 /* a hardware exception as a signal: its number and code, and what the exception state shows */
 struct cpu_fault {
@@ -109,6 +122,16 @@ struct cpu_fault {
     uint32_t vaddr;
 };
 
+/* The same for the next waiting signal of a thread that would go on with s. */
+int s32_signal_inject(struct gthread *t, struct cpu_state *s);
+/* Runs the handlers of the waiting signals now. s, if known, is what the thread goes on with: 2 when they changed it. */
+int s32_signal_deliver_nested(struct gthread *t, struct cpu_state *s);
+/* Where macOS begins to call a signal's handler. A fault that is reported there came together with another signal, whose
+   handler runs next, and comes again afterwards. */
+extern uintptr_t s32_signal_entry;
+void s32_find_signal_entry(void);
+/* In a host signal handler: runs them on the thread it stopped, in a system call or not. 0 when that cannot be done there. */
+int cpu_signal_here(void *context, int system_call);
 /* Sends a fault to the guest's handler: s becomes the state that runs it. 0 when no handler takes it. */
 int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s);
 /* Runs the handler for a fault inside a host function: 0 when none takes it, 2 when it changed s. */
@@ -122,6 +145,8 @@ int s32_fault_offered(int sig, siginfo_t *info, void *context); /* 1 when it has
 int s32_fault_came_back(siginfo_t *info); /* for the start of our handlers: 1 when they have to return at once */
 /* Leaves the innermost host calls and goes on with s in the innermost run of guest code. */
 __attribute__((noreturn)) void cpu_resume(const struct cpu_state *s);
+/* Whether a jump of the program to esp leaves behind so many callbacks and handlers that their part of the host stack must go. */
+int cpu_many_left(uint32_t esp);
 
 /* Does work for a leaf bridge that may call guest code, which leaf bridges are not set up for. */
 uint32_t cpu_leaf_work(uint32_t (*work)(void *), void *opaque);

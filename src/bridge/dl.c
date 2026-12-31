@@ -5,6 +5,7 @@
 #include "../loader/loader.h"
 #include "../log.h"
 #include "old_libraries.h"
+#include "../fork_locks.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -315,7 +316,7 @@ static uint32_t kept_name(const char *text)
         uint32_t guest;
     } kept[256];
     static uint32_t count;
-    pthread_mutex_lock(&lock);
+    s32_lock(&lock);
     uint32_t guest = 0;
     for (uint32_t k = 0; k < count && !guest; ++k)
         if (!strcmp(kept[k].text, text)) guest = kept[k].guest;
@@ -326,7 +327,7 @@ static uint32_t kept_name(const char *text)
             kept[count++].guest = guest;
         }
     }
-    pthread_mutex_unlock(&lock);
+    s32_unlock(&lock);
     return guest;
 }
 
@@ -373,4 +374,8 @@ static const struct bridge_def defs[] = {
     BFN("_dlclose", b_dlclose), BFN("_dlerror", b_dlerror), BFN("_dladdr", b_dladdr),
 };
 
-void bridge_dl_register(void) { bridge_register(defs, sizeof(defs) / sizeof(defs[0])); }
+void bridge_dl_register(void)
+{
+    s32_fork_lock(&lock, 1);
+    bridge_register(defs, sizeof(defs) / sizeof(defs[0]));
+}

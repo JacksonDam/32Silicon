@@ -578,6 +578,7 @@ BRIDGE(b_syscall)
     case SYS_close: r = close((int)vararg(c, 0)); break;
     case SYS_read: r = read((int)vararg(c, 0), gp(vararg(c, 1)), vararg(c, 2)); break;
     case SYS_write: r = write((int)vararg(c, 0), gp(vararg(c, 1)), vararg(c, 2)); break;
+    case SYS___pthread_kill: r = syscall(SYS___pthread_kill, vararg(c, 0), vararg(c, 1)); break;
     case SYS_thread_selfid: {
         uint64_t id = 0;
         pthread_threadid_np(NULL, &id);
