@@ -61,7 +61,7 @@
   {"name": "LEGO The Lord of the Rings", "kind": "game", "publisher": "Feral Interactive", "status": "plays", "since": "0.3.0", "version": "Mac App Store", "seen": "report", "issues": [63]},
   {"name": "Mafia II", "kind": "game", "publisher": "Feral Interactive", "status": "plays", "since": "0.4.0", "version": "Steam", "note": "Copies bought on Steam today lack the Mac language files. 32Silicon has Steam download the missing files when you press Patch. The version from the Mac App Store has a crash whose cause is not known yet.", "seen": "tests", "issues": [58]},
   {"name": "Max Payne 3", "kind": "game", "publisher": "Rockstar Games", "status": "plays", "since": "0.4.0", "version": "Steam", "seen": "tests", "issues": [99]},
-  {"name": "Minecraft: Story Mode", "kind": "game", "publisher": "Telltale Games", "status": "plays", "seen": "report"},
+  {"name": "Minecraft: Story Mode", "kind": "game", "publisher": "Telltale Games", "status": "plays", "since": "0.2.1.2", "seen": "report"},
   {"name": "Mini Ninjas", "kind": "game", "publisher": "Feral Interactive", "status": "confirm", "since": "0.4.0", "version": "Mac App Store", "issues": [62, 107]},
   {"name": "Monopoly Build-a-lot Edition", "kind": "game", "status": "confirm", "since": "0.4.0", "issues": [55]},
   {"name": "Monopoly SpongeBob SquarePants Edition", "kind": "game", "status": "confirm", "since": "0.4.0", "issues": [78]},
