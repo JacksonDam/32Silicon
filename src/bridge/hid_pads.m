@@ -355,7 +355,7 @@ static int is_input(const struct pad_element *e) { return e->type <= kIOHIDEleme
 
 static int in_report(const struct layout *l, const struct pad_element *e, const uint8_t *report, CFIndex length)
 {
-    if (!is_input(e) || e->listed) return 0;
+    if (!is_input(e) || e->listed || e->size * e->count > 32) return 0;
     if (l->numbered && report[0] != e->report) return 0;
     return (CFIndex)((e->offset + e->size * e->count + 7) / 8) + (l->numbered != 0) <= length;
 }
@@ -363,7 +363,7 @@ static int in_report(const struct layout *l, const struct pad_element *e, const 
 static int32_t integer_of(const struct pad_element *e, uint32_t v)
 {
     uint32_t size = e->size * e->count;
-    if (e->logical_min < 0 && size < 32 && v >> (size - 1)) v |= ~0u << size;
+    if (e->logical_min < 0 && size && size < 32 && v >> (size - 1)) v |= ~0u << size;
     return (int32_t)v;
 }
 
@@ -866,7 +866,7 @@ static void report_came(struct pad *p, const uint8_t *report, CFIndex length)
     /* IOHIDFamily goes through the elements of a report from the last to the first. */
     for (int k = p->layout.count - 1; k >= 0; --k) {
         struct pad_element *e = &p->layout.elements[k];
-        if (!in_report(&p->layout, e, report, length) || e->size * e->count > 32) continue;
+        if (!in_report(&p->layout, e, report, length)) continue;
         int32_t v = field_value(&p->layout, e, report);
         if (v == p->values[k] && !(v && (e->flags & RELATIVE))) continue;
         p->values[k] = v;
