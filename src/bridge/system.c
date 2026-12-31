@@ -1936,10 +1936,45 @@ enum {
     G_IFMEDIAREQ = 40,
 };
 
+static size_t interface_step(const struct ifreq *i)
+{
+    size_t length = i->ifr_addr.sa_len;
+    return IFNAMSIZ + (length > sizeof(struct sockaddr) ? length : sizeof(struct sockaddr));
+}
+
+static int has_ipv4(const char *all, int size, const char *name)
+{
+    for (const char *at = all; at < all + size; at += interface_step((const void *)at)) {
+        const struct ifreq *i = (const void *)at;
+        if (i->ifr_addr.sa_family == AF_INET && !strncmp(i->ifr_name, name, IFNAMSIZ)) return 1;
+    }
+    return 0;
+}
+
+/* Today's Macs have dozens of interfaces, and a program with the small buffer of its time loses the one with the network's
+   address. When the whole list does not fit, it gets the interfaces that have an IPv4 address, without their IPv6 ones. */
 static int interface_list(int fd, uint32_t g)
 {
-    struct ifconf list = {.ifc_len = (int)gr32(g)};
-    list.ifc_buf = gp(gr32(g + 4));
+    static __thread char all[65536];
+    int room = (int)gr32(g);
+    char *out = gp(gr32(g + 4));
+    struct ifconf full = {.ifc_len = sizeof(all)};
+    full.ifc_buf = all;
+    if (out && room > 0 && !ioctl(fd, SIOCGIFCONF, &full) && full.ifc_len > room) {
+        int used = 0;
+        for (const char *at = all; at < all + full.ifc_len; at += interface_step((const void *)at)) {
+            const struct ifreq *i = (const void *)at;
+            int size = (int)interface_step(i);
+            if (i->ifr_addr.sa_family == AF_INET6 || !has_ipv4(all, full.ifc_len, i->ifr_name)) continue;
+            if (used + size > room) break;
+            memcpy(out + used, at, (size_t)size);
+            used += size;
+        }
+        gw32(g, (uint32_t)used);
+        return 0;
+    }
+    struct ifconf list = {.ifc_len = room};
+    list.ifc_buf = out;
     int r = ioctl(fd, SIOCGIFCONF, &list);
     if (!r) gw32(g, (uint32_t)list.ifc_len);
     return r;
