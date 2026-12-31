@@ -1,0 +1,857 @@
+#include "call.h"
+#include "../log.h"
+
+#include <CoreFoundation/CoreFoundation.h>
+#include <arm_acle.h>
+#include <dlfcn.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
+#include <wchar.h>
+
+_Static_assert(offsetof(struct x64_cpu, x) == 144, "entry.S knows this place");
+_Static_assert(offsetof(struct x64_host, q) == 80 && sizeof(struct x64_host) == 208, "entry.S knows this place");
+
+enum { PAGE = 0x4000, RED_ZONE = 128, ENTRIES = PAGE / 16, SLACK = 4096 };
+
+static const uint8_t order[] = {X_RDI, X_RSI, X_RDX, X_RCX, X_R8, X_R9};
+
+/* Threads */
+
+static pthread_key_t thread_key;
+
+static void thread_ends(void *value)
+{
+    struct x64_thread *t = value;
+    if (++t->ending < PTHREAD_DESTRUCTOR_ITERATIONS) { /* the program's own destructors may still have to run */
+        pthread_setspecific(thread_key, t);
+        return;
+    }
+    munmap(t->stack - PAGE, t->stack_size + PAGE);
+    free(t);
+}
+
+static struct x64_thread *new_thread(void)
+{
+    struct x64_thread *t = aligned_alloc(16, (sizeof(*t) + 15) & ~(size_t)15);
+    memset(t, 0, sizeof(*t));
+    size_t size = (pthread_get_stacksize_np(pthread_self()) + PAGE - 1) & ~(size_t)(PAGE - 1);
+    uint8_t *memory = mmap(NULL, size + PAGE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE | MAP_NORESERVE, VM_MAKE_TAG(VM_MEMORY_STACK), 0);
+    if (memory == MAP_FAILED) s32_fatal("no memory for the stack of a thread");
+    mprotect(memory, PAGE, PROT_NONE);
+    t->stack = memory + PAGE;
+    t->stack_size = size;
+    t->cpu.r[X_RSP] = (uint64_t)t->stack + size - SLACK;
+    t->cpu.flags = 0x202;
+    t->cpu.mxcsr = 0x1f80;
+    uint64_t base;
+    __asm__("mrs %0, tpidrro_el0" : "=r"(base));
+    t->cpu.gs = base & ~(uint64_t)7; /* the thread's variables lie in the same order on both */
+    pthread_setspecific(thread_key, t);
+    return t;
+}
+
+struct x64_cpu *x64_this_thread(void)
+{
+    struct x64_thread *t = pthread_getspecific(thread_key);
+    return &(t ? t : new_thread())->cpu;
+}
+
+/* What is known about an address that the program calls */
+
+enum kind { K_PLAIN, K_DESCRIBED, K_REPLACED, K_ENTRY, K_MISSING };
+
+struct callee {
+    uint64_t address;
+    enum kind kind;
+    union {
+        const struct x64_signature *how;
+        int (*run)(struct x64_cpu *c);
+        uint64_t target;
+        const char *name;
+    };
+};
+
+struct table {
+    size_t size, count;
+    _Atomic(struct callee *) at[];
+};
+
+static _Atomic(struct table *) callees;
+static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
+
+static size_t place(uint64_t address) { return (size_t)((address >> 2) * 0x9e3779b97f4a7c15 >> 20); }
+
+static struct callee *find(uint64_t address)
+{
+    struct table *t = atomic_load_explicit(&callees, memory_order_acquire);
+    if (!t) return NULL;
+    for (size_t k = place(address);; ++k) {
+        struct callee *c = atomic_load_explicit(&t->at[k & (t->size - 1)], memory_order_acquire);
+        if (!c || c->address == address) return c;
+    }
+}
+
+static void put(struct table *t, struct callee *c)
+{
+    size_t k = place(c->address);
+    while (atomic_load_explicit(&t->at[k & (t->size - 1)], memory_order_relaxed)) ++k;
+    atomic_store_explicit(&t->at[k & (t->size - 1)], c, memory_order_release);
+    ++t->count;
+}
+
+static struct callee *remember(struct callee new)
+{
+    pthread_mutex_lock(&lock);
+    struct callee *c = find(new.address);
+    if (!c) {
+        struct table *t = atomic_load(&callees);
+        if (!t || t->count * 2 >= t->size) {
+            size_t size = t ? 2 * t->size : 4096;
+            struct table *larger = calloc(1, sizeof(*larger) + size * sizeof(larger->at[0]));
+            larger->size = size;
+            for (size_t k = 0; t && k < t->size; ++k)
+                if (t->at[k]) put(larger, t->at[k]);
+            atomic_store_explicit(&callees, larger, memory_order_release); /* readers may still be in the old one */
+            t = larger;
+        }
+        c = malloc(sizeof(*c));
+        *c = new;
+        put(t, c);
+    }
+    pthread_mutex_unlock(&lock);
+    return c;
+}
+
+/* Replaced and missing functions */
+
+struct replaced {
+    const char *name;
+    uint64_t address;
+    struct replaced *next;
+};
+static struct replaced *replaced[1024];
+
+static unsigned name_place(const char *name)
+{
+    unsigned h = 5381;
+    while (*name) h = h * 33 + (uint8_t)*name++;
+    return h % (sizeof(replaced) / sizeof(replaced[0]));
+}
+
+void x64_replace(const struct x64_replacement *list)
+{
+    for (; list->name; ++list) {
+        struct replaced *r = malloc(sizeof(*r));
+        unsigned at = name_place(list->name);
+        *r = (struct replaced){list->name, (uint64_t)list->run, replaced[at]};
+        replaced[at] = r;
+        remember((struct callee){.address = r->address, .kind = K_REPLACED, .run = list->run});
+    }
+}
+
+uint64_t x64_replaced(const char *name)
+{
+    for (struct replaced *r = replaced[name_place(name)]; r; r = r->next)
+        if (!strcmp(r->name, name)) return r->address;
+    return 0;
+}
+
+uint64_t x64_missing(const char *name)
+{
+    enum { ROOM = 0x100000 };
+    static uint8_t *area;
+    static size_t used;
+    pthread_mutex_lock(&lock);
+    if (!area || used == ROOM) {
+        area = mmap(NULL, ROOM, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
+        used = 0;
+    }
+    uint64_t address = (uint64_t)area + used;
+    used += 16;
+    remember((struct callee){.address = address, .kind = K_MISSING, .name = strdup(name)});
+    pthread_mutex_unlock(&lock);
+    return address;
+}
+
+/* Entries: addresses in executable memory that stand for functions of the program */
+
+struct entry {
+    uint64_t function;
+    const struct x64_signature *how;
+    uint64_t address;
+    struct entry *next;
+};
+
+struct slot {
+    const void *common;
+    struct entry *entry;
+};
+
+static struct entry *entries[4096];
+static struct slot *slots;
+static unsigned slots_used = ENTRIES;
+
+static struct slot *more_slots(void)
+{
+    mach_vm_address_t base = 0;
+    if (mach_vm_allocate(mach_task_self(), &base, 2 * PAGE, VM_FLAGS_ANYWHERE) != KERN_SUCCESS) s32_fatal("no memory for entries");
+    mach_vm_address_t code = base + PAGE;
+    vm_prot_t now, most;
+    kern_return_t failed = mach_vm_remap(mach_task_self(), &code, PAGE, 0, VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, mach_task_self(),
+                                         (mach_vm_address_t)x64_entry_page, FALSE, &now, &most, VM_INHERIT_SHARE);
+    if (failed) s32_fatal("could not map the entries: %s", mach_error_string(failed));
+    return (struct slot *)base;
+}
+
+void *x64_entry(uint64_t function, const struct x64_signature *how)
+{
+    if (!function) return NULL;
+    if (!x64_is_code(function)) {
+        struct callee *c = find(function);
+        if (!c || (c->kind != K_REPLACED && c->kind != K_MISSING)) return (void *)function;
+    }
+    struct entry **list = &entries[(place(function) ^ (uintptr_t)how >> 4) % (sizeof(entries) / sizeof(entries[0]))];
+    pthread_mutex_lock(&lock);
+    struct entry *e = *list;
+    while (e && (e->function != function || e->how != how)) e = e->next;
+    if (!e) {
+        if (slots_used == ENTRIES) {
+            slots = more_slots();
+            slots_used = 0;
+        }
+        struct slot *s = &slots[slots_used++];
+        e = malloc(sizeof(*e));
+        *e = (struct entry){function, how, (uint64_t)s + PAGE, *list};
+        s->entry = e;
+        s->common = x64_entry_common;
+        remember((struct callee){.address = e->address, .kind = K_ENTRY, .target = function});
+        atomic_thread_fence(memory_order_release);
+        *list = e;
+    }
+    pthread_mutex_unlock(&lock);
+    return (void *)e->address;
+}
+
+uint64_t x64_entry_target(const void *entry)
+{
+    struct callee *c = entry ? find((uint64_t)entry) : NULL;
+    return c && c->kind == K_ENTRY ? c->target : 0;
+}
+
+/* The Intel long double */
+
+double x64_from_long_double(const void *bytes)
+{
+    uint64_t m;
+    uint16_t se;
+    memcpy(&m, bytes, 8);
+    memcpy(&se, (const char *)bytes + 8, 2);
+    uint64_t sign = (uint64_t)(se >> 15) << 63, bits;
+    int e = se & 0x7fff;
+    if (e == 0x7fff) {
+        bits = 0x7ff0000000000000 | (m << 1 ? (m << 1 >> 12) | 0x8000000000000 : 0);
+    } else if (!m) {
+        bits = 0;
+    } else {
+        int shift = __builtin_clzll(m);
+        m <<= shift;
+        e -= shift + 16383;
+        if (!(se & 0x7fff)) ++e;
+        if (e > 1023) {
+            bits = 0x7ff0000000000000;
+        } else {
+            int drop = 11;
+            if (e < -1022) drop += -1022 - e;
+            if (drop > 64) return sign ? -0.0 : 0.0;
+            uint64_t kept = drop < 64 ? m >> drop : 0, rest = drop < 64 ? m << (64 - drop) : m;
+            if (rest > (uint64_t)1 << 63 || (rest == (uint64_t)1 << 63 && kept & 1)) ++kept;
+            bits = e < -1022 ? kept : kept + ((uint64_t)(e + 1022) << 52);
+        }
+    }
+    bits |= sign;
+    double value;
+    memcpy(&value, &bits, 8);
+    return value;
+}
+
+void x64_to_long_double(double value, void *bytes)
+{
+    uint64_t bits, m;
+    memcpy(&bits, &value, 8);
+    uint16_t se = (uint16_t)(bits >> 63 << 15);
+    int e = (int)(bits >> 52 & 0x7ff);
+    m = bits << 12 >> 1;
+    if (e == 0x7ff) {
+        se |= 0x7fff;
+        m |= (uint64_t)1 << 63;
+    } else if (e) {
+        se |= (uint16_t)(e - 1023 + 16383);
+        m |= (uint64_t)1 << 63;
+    } else if (m) {
+        int shift = __builtin_clzll(m);
+        m <<= shift;
+        se |= (uint16_t)(1 - 1023 + 16383 - shift);
+    }
+    memcpy(bytes, &m, 8);
+    memcpy((char *)bytes + 8, &se, 2);
+}
+
+/* Variable arguments */
+
+struct intel_list { /* a va_list */
+    uint32_t integers, vectors; /* offsets of the next ones in saved */
+    uint8_t *stack, *saved;
+};
+
+struct words {
+    uint64_t *at;
+    unsigned count, room;
+    uint64_t few[48];
+};
+
+static void word(struct words *w, uint64_t value)
+{
+    if (w->count == w->room) {
+        uint64_t *more = malloc(16 * w->room);
+        memcpy(more, w->at, 8 * w->count);
+        if (w->at != w->few) free(w->at);
+        w->at = more;
+        w->room *= 2;
+    }
+    w->at[w->count++] = value;
+}
+
+static uint64_t next_integer(struct intel_list *l)
+{
+    uint64_t value;
+    if (l->integers < 48) {
+        memcpy(&value, l->saved + l->integers, 8);
+        l->integers += 8;
+    } else {
+        memcpy(&value, l->stack, 8);
+        l->stack += 8;
+    }
+    return value;
+}
+
+static uint64_t next_double(struct intel_list *l)
+{
+    uint64_t value;
+    if (l->vectors < 176) {
+        memcpy(&value, l->saved + l->vectors, 8);
+        l->vectors += 16;
+    } else {
+        memcpy(&value, l->stack, 8);
+        l->stack += 8;
+    }
+    return value;
+}
+
+static uint64_t next_long_double(struct intel_list *l)
+{
+    l->stack = (uint8_t *)(((uintptr_t)l->stack + 15) & ~(uintptr_t)15);
+    double value = x64_from_long_double(l->stack);
+    uint64_t bits;
+    memcpy(&bits, &value, 8);
+    l->stack += 16;
+    return bits;
+}
+
+/* The format as bytes, whatever kind of string it is. */
+static char *format_text(uint64_t format, int kind, int *allocated)
+{
+    *allocated = 0;
+    if (!format) return "";
+    if (!kind) return (char *)format;
+    *allocated = 1;
+    if (kind == 2) {
+        size_t length = wcslen((const wchar_t *)format);
+        char *text = malloc(length + 1);
+        for (size_t k = 0; k <= length; ++k) text[k] = ((const wchar_t *)format)[k] < 128 ? (char)((const wchar_t *)format)[k] : '?';
+        return text;
+    }
+    CFIndex length = CFStringGetLength((CFStringRef)format), used = 0;
+    char *text = malloc((size_t)length + 1);
+    CFStringGetBytes((CFStringRef)format, CFRangeMake(0, length), kCFStringEncodingASCII, '?', false, (UInt8 *)text, length, &used);
+    text[used] = '\0';
+    return text;
+}
+
+enum { WANTS = 256 };
+
+/* What each variable argument is: i, d, D, or L for a pointer to a long double. */
+static unsigned wanted_arguments(const char *p, int scan, char want[WANTS])
+{
+    unsigned next = 0, count = 0;
+#define WANT(position, kind) \
+    do { \
+        unsigned at_ = (position); \
+        if (at_ < WANTS) { \
+            while (count <= at_) want[count++] = 'i'; \
+            want[at_] = (kind); \
+        } \
+    } while (0)
+    while ((p = strchr(p, '%'))) {
+        ++p;
+        if (*p == '%') {
+            ++p;
+            continue;
+        }
+        unsigned number = 0, position = 0;
+        int wide = 0, ignored = 0;
+        for (;; ++p) {
+            if (*p >= '0' && *p <= '9') {
+                number = number * 10 + (unsigned)(*p - '0');
+            } else if (*p == '$') {
+                position = number;
+                number = 0;
+            } else if (*p == '*') {
+                if (scan) {
+                    ignored = 1;
+                    continue;
+                }
+                unsigned which = 0;
+                const char *q = p + 1;
+                while (*q >= '0' && *q <= '9') which = which * 10 + (unsigned)(*q++ - '0');
+                if (*q == '$' && which) {
+                    WANT(which - 1, 'i');
+                    p = q;
+                } else {
+                    WANT(next, 'i');
+                    ++next;
+                }
+            } else if (*p == 'L') {
+                wide = 1;
+            } else if (!*p || !strchr("-+ #'.,_:;hlqjztwv", *p)) {
+                break;
+            } else {
+                number = 0;
+            }
+        }
+        if (!*p) break;
+        char c = *p++;
+        if (c == '%' || c == 'm') continue;
+        if (scan && c == '[') {
+            if (*p == '^') ++p;
+            if (*p == ']') ++p;
+            while (*p && *p != ']') ++p;
+            if (*p) ++p;
+        }
+        if (ignored) continue;
+        int floating = strchr("aAeEfFgG", c) != NULL;
+        char kind = !floating ? 'i' : scan ? (wide ? 'L' : 'i') : wide ? 'D' : 'd';
+        if (position) {
+            WANT(position - 1, kind);
+        } else {
+            WANT(next, kind);
+            ++next;
+        }
+    }
+#undef WANT
+    return count;
+}
+
+/* The variable arguments one after another, 8 bytes each, as the native side wants them. */
+static void collect(const struct x64_signature *s, uint64_t format, struct intel_list *l, struct words *w, char want[WANTS], unsigned *wants)
+{
+    *wants = 0;
+    switch (s->varies) {
+    case V_WORDS:
+        for (unsigned k = 0; k < s->format; ++k) word(w, next_integer(l));
+        break;
+    case V_SENTINEL: {
+        uint64_t value;
+        do {
+            value = next_integer(l);
+            word(w, value);
+        } while (value);
+        break;
+    }
+    case V_PRINTF:
+    case V_SCANF: {
+        int allocated;
+        char *text = format_text(format, s->text_format, &allocated);
+        *wants = wanted_arguments(text, s->varies == V_SCANF, want);
+        for (unsigned k = 0; k < *wants; ++k) word(w, want[k] == 'd' ? next_double(l) : want[k] == 'D' ? next_long_double(l) : next_integer(l));
+        if (allocated) free(text);
+        break;
+    }
+    default: {
+        unsigned left = l->integers < 48 ? (48 - l->integers) / 8 : 0;
+        for (unsigned k = 0; k < left + 16; ++k) word(w, next_integer(l));
+    }
+    }
+}
+
+/* Calls of the system */
+
+struct call {
+    struct x64_cpu *c;
+    uint64_t function;
+    struct x64_host *h;
+    const void *stack;
+    size_t bytes;
+};
+
+static void perform(void *context)
+{
+    struct call *k = context;
+    x64_invoke(k->function, k->h, k->stack, k->bytes);
+}
+
+static void perform_plain(void *context)
+{
+    struct call *k = context;
+    x64_invoke_plain(k->c, k->function);
+}
+
+static int guarded(struct call *k, void (*how)(void *))
+{
+    struct x64_thread *t = X64_THREAD(k->c);
+    uint64_t rounding = __arm_rsr64("fpcr");
+    if (__builtin_expect(rounding != 0, 0)) __arm_wsr64("fpcr", 0);
+    uint32_t outer = t->in_system;
+    t->in_system = 1;
+    int thrown = x64_guarded(k->c, how, k);
+    t->in_system = outer;
+    if (__builtin_expect(rounding != 0, 0)) __arm_wsr64("fpcr", rounding);
+    return thrown;
+}
+
+static void patch_callbacks(uint64_t structure, const struct x64_callbacks *list)
+{
+    if (!structure) return;
+    for (unsigned k = 0; k < list->count; ++k) {
+        uint64_t *at = (uint64_t *)(structure + list->at[k].offset);
+        if (*at && x64_is_code(*at)) *at = (uint64_t)x64_entry(*at, list->at[k].how);
+    }
+}
+
+static void move_out(const struct x64_moves *list, const uint8_t *cpu, const uint8_t *arguments, uint8_t *h, uint8_t *stack)
+{
+    for (const struct x64_move *m = list->move, *end = m + list->count; m < end; ++m) {
+        const uint8_t *from = (m->from_stack ? arguments : cpu) + m->from;
+        uint8_t *to = (m->to_stack ? stack : h) + m->to;
+        uint64_t value;
+        switch (m->kind) {
+        case M_COPY:
+            if (m->size == 8) memcpy(to, from, 8);
+            else if (m->size == 4) memcpy(to, from, 4);
+            else memcpy(to, from, m->size);
+            break;
+        case M_ADDRESS:
+            value = (uint64_t)from;
+            memcpy(to, &value, 8);
+            break;
+        case M_LONG_DOUBLE: {
+            double number = x64_from_long_double(from);
+            memcpy(to, &number, 8);
+            break;
+        }
+        case M_FUNCTION:
+            memcpy(&value, from, 8);
+            value = (uint64_t)x64_entry(value, m->more);
+            memcpy(to, &value, 8);
+            break;
+        case M_CALLBACKS:
+            memcpy(&value, from, 8);
+            patch_callbacks(value, m->more);
+            memcpy(to, &value, 8);
+            break;
+        case M_BLOCK:
+            memcpy(&value, from, 8);
+            if (value) x64_block_out(value, m->more);
+            memcpy(to, &value, 8);
+            break;
+        default: memcpy(to, from, 8);
+        }
+    }
+}
+
+static void save_registers(const struct x64_cpu *c, uint8_t saved[176])
+{
+    for (unsigned k = 0; k < 6; ++k) memcpy(saved + 8 * k, &c->r[order[k]], 8);
+    memcpy(saved + 48, &c->x[0], 128);
+}
+
+static const struct x64_move *list_argument(const struct x64_moves *list)
+{
+    for (unsigned k = 0; k < list->count; ++k)
+        if (list->move[k].kind == M_VA_LIST) return &list->move[k];
+    return NULL;
+}
+
+static int call_described(struct x64_cpu *c, uint64_t function, const struct x64_signature *s)
+{
+    struct x64_host h;
+    uint8_t *arguments = (uint8_t *)c->r[X_RSP] + 8, *result = (uint8_t *)c->r[X_RDI];
+    struct words w = {.at = w.few, .room = sizeof(w.few) / 8};
+    char want[WANTS];
+    unsigned wants = 0;
+    const struct x64_move *list = s->varies || s->out.count ? list_argument(&s->out) : NULL;
+    if (s->varies || list) {
+        uint64_t format;
+        memcpy(&format, (s->format_stack ? arguments : (uint8_t *)c) + s->format_at, 8);
+        if (list) {
+            struct intel_list *given, copy;
+            memcpy(&given, (list->from_stack ? arguments : (uint8_t *)c) + list->from, 8);
+            copy = *given;
+            collect(s, format, &copy, &w, want, &wants);
+        } else {
+            uint8_t saved[176];
+            save_registers(c, saved);
+            struct intel_list l = {8u * s->integers, 48 + 16u * s->vectors, arguments + s->guest_stack, saved};
+            collect(s, format, &l, &w, want, &wants);
+        }
+    }
+    size_t bytes = (s->host_stack + (list ? 0 : 8u * w.count) + 15) & ~(size_t)15;
+    uint8_t stack[bytes + 16];
+    move_out(&s->out, (uint8_t *)c, arguments, (uint8_t *)&h, stack);
+    if (list) {
+        uint64_t at = (uint64_t)w.at;
+        memcpy((list->to_stack ? stack : (uint8_t *)&h) + list->to, &at, 8);
+    } else if (w.count) {
+        memcpy(stack + s->host_stack, w.at, 8 * w.count);
+    }
+    if (s->result == R_MEMORY) h.x[8] = (uint64_t)result;
+    int thrown = guarded(&(struct call){c, function, &h, stack, bytes}, perform);
+    if (!thrown) {
+        for (unsigned k = 0, done = 0; s->varies == V_SCANF && k < wants && done < (unsigned)h.x[0] && (int)h.x[0] > 0; ++k, ++done) {
+            double number;
+            if (want[k] != 'L') continue;
+            memcpy(&number, (void *)w.at[k], 8);
+            x64_to_long_double(number, (void *)w.at[k]);
+        }
+        switch (s->result) {
+        case R_LONG_DOUBLE: x64_push_st0(c, h.q[0].fd[0]); break;
+        case R_MEMORY:
+        case R_MEMORY_HERE:
+            move_out(&s->back, (uint8_t *)&h, NULL, NULL, result);
+            c->r[X_RAX] = (uint64_t)result;
+            break;
+        default:
+            for (unsigned k = 0; k < s->back.count; ++k) memcpy((uint8_t *)c + s->back.move[k].to, (uint8_t *)&h + s->back.move[k].from, s->back.move[k].size);
+        }
+    }
+    if (w.at != w.few) free(w.at);
+    return thrown;
+}
+
+static int call(struct x64_cpu *c, uint64_t function, const struct x64_signature *how)
+{
+    if (!how || how->plain_out) return guarded(&(struct call){.c = c, .function = function}, perform_plain);
+    return call_described(c, function, how);
+}
+
+static struct callee *learn(struct x64_cpu *c, uint64_t function)
+{
+    struct callee new = {.address = function, .kind = K_PLAIN};
+    const struct x64_signature *how = x64_signature_of(function);
+    if (!how) how = x64_block_signature(c, function);
+    if (how && !how->plain_out) {
+        new.kind = K_DESCRIBED;
+        new.how = how;
+    }
+    return remember(new);
+}
+
+static void leave_call(struct x64_cpu *c, uint64_t rsp)
+{
+    c->rip = *(uint64_t *)rsp;
+    c->r[X_RSP] = rsp + 8;
+}
+
+void x64_call_host(struct x64_cpu *c, uint64_t function)
+{
+    uint64_t rsp = c->r[X_RSP];
+    struct callee *k = find(function);
+    if (!k) k = learn(c, function);
+    switch (k->kind) {
+    case K_ENTRY: c->rip = k->target; return;
+    case K_REPLACED:
+        if (k->run(c)) return;
+        break;
+    case K_DESCRIBED:
+        if (call_described(c, function, k->how)) return;
+        break;
+    case K_MISSING:
+        fflush(NULL);
+        s32_fatal("the program calls %s, which this macOS does not have", k->name[0] == '_' ? k->name + 1 : k->name);
+    default:
+        if (call(c, function, NULL)) return;
+    }
+    leave_call(c, rsp);
+}
+
+void x64_call_host_as(struct x64_cpu *c, uint64_t function, const struct x64_signature *how)
+{
+    uint64_t rsp = c->r[X_RSP], target = x64_entry_target((void *)function);
+    if (target) {
+        c->rip = target;
+        return;
+    }
+    if (call(c, function, how)) return;
+    leave_call(c, rsp);
+}
+
+/* Calls from the system */
+
+void x64_enter(struct x64_cpu *c, uint64_t function, uint64_t rsp)
+{
+    struct x64_thread *t = X64_THREAD(c);
+    struct x64_frame f = {.outer = t->frame, .serial = ++t->frames, .depth = c->depth + 1};
+    uint32_t in_system = t->in_system;
+    uint64_t rounding = __arm_rsr64("fpcr");
+    rsp -= 8;
+    *(uint64_t *)rsp = X64_RETURN;
+    c->r[X_RSP] = rsp;
+    c->rip = function;
+    c->flags &= ~(uint64_t)0x400;
+    t->frame = &f;
+    _setjmp(f.buffer); /* a longjmp of the program comes back here, with everything in c */
+    c->depth = f.depth;
+    t->in_system = 0;
+    x64_run(c);
+    t->frame = f.outer;
+    t->in_system = in_system;
+    c->depth = f.depth - 1;
+    __arm_wsr64("fpcr", rounding);
+}
+
+static uint64_t below(const struct x64_cpu *c, size_t size) { return (c->r[X_RSP] - RED_ZONE - size) & ~(uint64_t)15; }
+
+static uint8_t *vary_in(struct x64_cpu *c, const struct x64_signature *s, uint64_t format, const uint64_t *from, uint8_t *stack)
+{
+    char want[WANTS];
+    unsigned wants = 6 - (s->integers < 6 ? s->integers : 6) + 8, integers = s->integers, vectors = s->vectors;
+    memset(want, 'i', sizeof(want));
+    if (s->varies == V_WORDS) {
+        wants = s->format;
+    } else if (s->varies == V_PRINTF || s->varies == V_SCANF) {
+        int allocated;
+        char *text = format_text(format, s->text_format, &allocated);
+        wants = wanted_arguments(text, s->varies == V_SCANF, want);
+        if (allocated) free(text);
+    }
+    if (wants > 60) wants = 60;
+    for (unsigned k = 0; k < wants; ++k) {
+        if (want[k] == 'D') {
+            stack = (uint8_t *)(((uintptr_t)stack + 15) & ~(uintptr_t)15);
+            x64_to_long_double(*(const double *)&from[k], stack);
+            stack += 16;
+        } else if (want[k] == 'd' && vectors < 8) {
+            c->x[vectors++].q[0] = from[k];
+        } else if (want[k] != 'd' && integers < 6) {
+            c->r[order[integers++]] = from[k];
+        } else {
+            memcpy(stack, &from[k], 8);
+            stack += 8;
+        }
+    }
+    c->r[X_RAX] = vectors;
+    return stack;
+}
+
+void x64_entered(const struct slot *slot, struct x64_host *h, const uint8_t *host_stack)
+{
+    const struct entry *e = slot->entry;
+    const struct x64_signature *s = e->how;
+    struct x64_cpu *c = x64_this_thread();
+    uint64_t rsp = c->r[X_RSP], rip = c->rip;
+    if (!s || s->plain_in) {
+        uint64_t at = below(c, 80);
+        memcpy((void *)at, &h->x[6], 16);
+        memcpy((void *)(at + 16), host_stack, 64);
+        for (unsigned k = 0; k < 6; ++k) c->r[order[k]] = h->x[k];
+        memcpy(&c->x[0], &h->q[0], 128);
+        c->r[X_RAX] = 8;
+        x64_enter(c, e->function, at);
+        h->x[0] = c->r[X_RAX];
+        h->x[1] = c->r[X_RDX];
+        memcpy(&h->q[0], &c->x[0], 32);
+    } else {
+        uint8_t memory[s->result == R_MEMORY_HERE ? s->result_size + 16 : 16] __attribute__((aligned(16)));
+        struct intel_list list = {48, 176, NULL, NULL};
+        uint64_t at = below(c, s->guest_stack + (s->varies ? 640u : 0));
+        for (const struct x64_move *m = s->in.move, *end = m + s->in.count; m < end; ++m) {
+            const uint8_t *from = (m->from_stack ? host_stack : (uint8_t *)h) + m->from;
+            uint8_t *to = (m->to_stack ? (uint8_t *)at : (uint8_t *)c) + m->to;
+            uint64_t value = 0;
+            switch (m->kind) {
+            case M_SIGNED:
+            case M_UNSIGNED:
+                memcpy(&value, from, m->size);
+                if (m->kind == M_SIGNED) value = (uint64_t)((int64_t)(value << (64 - 8 * m->size)) >> (64 - 8 * m->size));
+                memcpy(to, &value, 8);
+                break;
+            case M_CONTENTS: memcpy(to, *(const void *const *)from, m->size); break;
+            case M_LONG_DOUBLE: x64_to_long_double(*(const double *)from, to); break;
+            case M_FUNCTION:
+                memcpy(&value, from, 8);
+                if (x64_entry_target((void *)value)) value = x64_entry_target((void *)value);
+                memcpy(to, &value, 8);
+                break;
+            case M_VA_LIST:
+                memcpy(&list.stack, from, 8);
+                value = (uint64_t)&list;
+                memcpy(to, &value, 8);
+                break;
+            default: memcpy(to, from, m->size);
+            }
+        }
+        if (s->varies && !list.stack) {
+            uint64_t format;
+            memcpy(&format, (s->format_stack ? (uint8_t *)at : (uint8_t *)c) + s->format_at, 8);
+            vary_in(c, s, format, (const uint64_t *)(host_stack + s->host_stack), (uint8_t *)at + s->guest_stack);
+        } else {
+            c->r[X_RAX] = 8;
+        }
+        if (s->result == R_MEMORY) c->r[X_RDI] = h->x[8];
+        else if (s->result == R_MEMORY_HERE) c->r[X_RDI] = (uint64_t)memory;
+        x64_enter(c, e->function, at);
+        if (s->result == R_LONG_DOUBLE) {
+            h->q[0].fd[0] = (double)x64_st0(c);
+        } else {
+            for (const struct x64_move *m = s->give.move, *end = m + s->give.count; m < end; ++m) {
+                const uint8_t *from = (m->from_stack ? memory : (uint8_t *)c) + m->from;
+                uint64_t value = 0;
+                if (m->kind == M_COPY) {
+                    memcpy((uint8_t *)h + m->to, from, m->size);
+                } else {
+                    memcpy(&value, from, m->kind == M_FUNCTION ? 8 : m->size);
+                    if (m->kind == M_SIGNED) value = (uint64_t)((int64_t)(value << (64 - 8 * m->size)) >> (64 - 8 * m->size));
+                    else if (m->kind == M_FUNCTION) value = (uint64_t)x64_entry(value, m->more);
+                    memcpy((uint8_t *)h + m->to, &value, 8);
+                }
+            }
+        }
+    }
+    c->r[X_RSP] = rsp;
+    c->rip = rip;
+}
+
+uint64_t x64_call(uint64_t function, int count, const uint64_t *arguments)
+{
+    struct x64_cpu *c = x64_this_thread();
+    uint64_t rsp = c->r[X_RSP], rip = c->rip, at = below(c, count > 6 ? 8 * (size_t)(count - 6) : 0);
+    for (int k = 0; k < count; ++k) {
+        if (k < 6) c->r[order[k]] = arguments[k];
+        else ((uint64_t *)at)[k - 6] = arguments[k];
+    }
+    c->r[X_RAX] = 0;
+    x64_enter(c, function, at);
+    c->r[X_RSP] = rsp;
+    c->rip = rip;
+    return c->r[X_RAX];
+}
+
+void x64_call_start(void)
+{
+    pthread_key_create(&thread_key, thread_ends);
+}
