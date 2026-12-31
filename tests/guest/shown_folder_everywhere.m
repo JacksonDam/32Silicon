@@ -4,6 +4,7 @@
 #include <Carbon/Carbon.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <objc/runtime.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,24 +25,39 @@ static void say(const char *how, const char *path)
 
 static void say_url(const char *how, NSURL *url) { say(how, [url path] ? [[url path] fileSystemRepresentation] : NULL); }
 
-int main(void)
+/* to the system's answer by super, and by the name that it has after an exchange */
+@interface Bundle : NSBundle
+@end
+@implementation Bundle
+- (NSString *)bundlePath { return [super bundlePath]; }
+- (NSString *)pathForResource:(NSString *)name ofType:(NSString *)type { return [super pathForResource:name ofType:type]; }
+@end
+
+@interface NSBundle (Exchanged)
+@end
+@implementation NSBundle (Exchanged)
+- (NSString *)other_executablePath { return [self other_executablePath]; }
+@end
+
+static const char *const items[] = {"", "/One.bundle", "/One.bundle/One", "/One.bundle/a.txt", "/Two.bundle", "/Two.bundle/a.txt"};
+enum { ITEMS = sizeof(items) / sizeof(items[0]) };
+
+static int look(const char *place)
 {
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     char tmp[PATH_MAX], path[PATH_MAX];
-    if (!realpath(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", tmp)) return 1;
-    snprintf(real, sizeof(real), "%s/the place of the app", tmp);
-    snprintf(shown, sizeof(shown), "%s/a link", tmp);
-    mkdir(real, 0755);
+    if (!realpath(place, tmp)) return 1;
+    snprintf(real, sizeof(real), "%s/the place of the app %d", tmp, getpid());
+    snprintf(shown, sizeof(shown), "%s/a link %d", tmp, getpid());
     symlink(real, shown);
-    snprintf(path, sizeof(path), "%s/One.bundle", real);
-    mkdir(path, 0755);
-    snprintf(path, sizeof(path), "%s/One.bundle/a.txt", real);
-    FILE *f = fopen(path, "w");
-    if (!f) return 1;
-    fclose(f);
+    for (int k = 0; k < ITEMS; ++k) {
+        const char *name = strrchr(items[k], '/');
+        int file = name && !strstr(name, ".bundle");
+        snprintf(path, sizeof(path), "%s%s", real, items[k]);
+        if (file ? close(open(path, O_CREAT | O_WRONLY, 0755)) : mkdir(path, 0755)) return 2;
+    }
     setenv("S32_GUEST_FOLDER", real, 1);
     setenv("S32_SHOWN_FOLDER", shown, 1);
-    if (chdir(real)) return 2;
+    if (chdir(real)) return 3;
 
     NSFileManager *files = [NSFileManager defaultManager];
     say("currentDirectoryPath", [[files currentDirectoryPath] fileSystemRepresentation]);
@@ -73,6 +89,11 @@ int main(void)
     say("pathForResource", [[bundle pathForResource:@"a" ofType:@"txt"] fileSystemRepresentation]);
     say_url("URLForResource", [bundle URLForResource:@"a" withExtension:@"txt"]);
 
+    say("executablePath after an exchange", [[bundle executablePath] fileSystemRepresentation]);
+    Bundle *other = [[[Bundle alloc] initWithPath:[folder stringByAppendingPathComponent:@"Two.bundle"]] autorelease];
+    say("bundlePath by super", [[other bundlePath] fileSystemRepresentation]);
+    say("pathForResource by super", [[other pathForResource:@"a" ofType:@"txt"] fileSystemRepresentation]);
+
     NSURL *file = [NSURL fileURLWithPath:[link stringByAppendingPathComponent:@"One.bundle/a.txt"]], *parent = nil;
     say_url("fileReferenceURL", [file fileReferenceURL]);
     say_url("filePathURL", [[file fileReferenceURL] filePathURL]);
@@ -88,8 +109,37 @@ int main(void)
     CFURLCopyResourcePropertyForKey((CFURLRef)file, kCFURLParentDirectoryURLKey, &value, NULL);
     say_url("the parent through Core Foundation", (NSURL *)value);
 
+    CFStringRef hfs = CFURLCopyFileSystemPath(relative, kCFURLHFSPathStyle);
+    printf("the relative CFURL as an HFS path %s\n", [(NSString *)hfs UTF8String]);
+    int seen = 0;
+    NSString *bare = [link hasPrefix:@"/private/"] ? [link substringFromIndex:8] : link;
+    for (NSURL *item in [files contentsOfDirectoryAtURL:[NSURL fileURLWithPath:bare] includingPropertiesForKeys:nil options:0 error:NULL])
+        ++seen, say_url("in the folder", item);
+    printf("a folder %d, items %d\n", [[[files attributesOfItemAtPath:bare error:NULL] fileType] isEqualToString:NSFileTypeDirectory], seen);
+
     NSString *neighbour = [link stringByAppendingString:@" 2"];
-    printf("a neighbour stays %d\n", [[neighbour stringByStandardizingPath] hasSuffix:@"/a link 2"]);
-    [pool drain];
+    printf("a neighbour stays %d\n", [[neighbour stringByStandardizingPath] hasSuffix:[[link lastPathComponent] stringByAppendingString:@" 2"]]);
+
+    chdir("/");
+    for (int k = ITEMS; k-- > 0;) {
+        snprintf(path, sizeof(path), "%s%s", real, items[k]);
+        remove(path);
+    }
+    unlink(shown);
     return 0;
+}
+
+int main(void)
+{
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    method_exchangeImplementations(class_getInstanceMethod([NSBundle class], @selector(executablePath)),
+                                   class_getInstanceMethod([NSBundle class], @selector(other_executablePath)));
+    int r = look(getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp");
+    if (r) return r;
+    /* Foundation leaves /private out of paths there */
+    printf("in /private\n");
+    char place[PATH_MAX];
+    r = confstr(_CS_DARWIN_USER_TEMP_DIR, place, sizeof(place)) ? look(place) : 4;
+    [pool drain];
+    return r;
 }

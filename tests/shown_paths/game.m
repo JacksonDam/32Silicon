@@ -45,6 +45,10 @@ static void the_program(char **argv)
     say("dladdr", dladdr((void *)the_program, &info) ? info.dli_fname : NULL);
     void *library = dlopen("@executable_path/../Frameworks/liblibrary.dylib", RTLD_NOLOAD);
     say("dladdr in a library", library && dladdr(dlsym(library, "library_class"), &info) ? info.dli_fname : NULL);
+    void *again = library ? dlopen(info.dli_fname, RTLD_NOLOAD) : NULL;
+    say("  loaded by that name", again == library ? info.dli_fname : NULL);
+    const struct mach_header *header = NSAddImage(info.dli_fname, NSADDIMAGE_OPTION_RETURN_ONLY_IF_LOADED | NSADDIMAGE_OPTION_RETURN_ON_ERROR);
+    say("  NSAddImage", header ? info.dli_fname : NULL);
     int found = 0;
     for (uint32_t k = 0; k < _dyld_image_count(); ++k)
         if (strstr(_dyld_get_image_name(k), "liblibrary")) say("image name of a library", _dyld_get_image_name(k)), ++found;
@@ -99,6 +103,9 @@ static void the_folder(const char *start)
     say_url("a relative NSURL", [[NSURL fileURLWithPath:text(data)] absoluteURL]);
     CFURLRef relative = CFURLCreateWithFileSystemPath(NULL, CFSTR("data.txt"), kCFURLPOSIXPathStyle, false);
     say_cf("a relative CFURL made absolute", CFURLCopyAbsoluteURL(relative));
+    CFStringRef hfs = CFURLCopyFileSystemPath(relative, kCFURLHFSPathStyle);
+    if (CFStringCompare(hfs, CFSTR(":data.txt"), 0)) say("a relative CFURL as an HFS path", NULL);
+    CFRelease(hfs);
     say_cf("a relative CFURL", relative);
     FSRef ref;
     FSSpec spec;

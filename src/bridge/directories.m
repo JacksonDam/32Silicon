@@ -102,7 +102,8 @@ static NSArray *urls_in(NSFileManager *files, NSURL *url, NSArray *keys, NSDirec
     if (folder != path) url = [NSURL fileURLWithPath:folder isDirectory:YES];
     NSArray *items = [files contentsOfDirectoryAtURL:url includingPropertiesForKeys:keys options:options error:error];
     const char *link = getenv("S32_SHOWN_FOLDER");
-    if (!link || ![items count] || ![[path stringByAppendingString:@"/"] hasPrefix:[@(link) stringByAppendingString:@"/"]]) return items;
+    const char *name = link && [path length] ? [path fileSystemRepresentation] : NULL;
+    if (!name || ![items count] || !(s32_within(name, link) || s32_within(name, s32_without_private(link)))) return items;
     NSMutableArray *shown = [NSMutableArray arrayWithCapacity:[items count]];
     for (NSURL *item in items)
         [shown addObject:[NSURL fileURLWithPath:[path stringByAppendingPathComponent:[item lastPathComponent]]
@@ -324,14 +325,7 @@ static NSString *shown_path(NSString *path)
 @implementation NSString (S32Shown)
 - (NSString *)s32_stringByResolvingSymlinksInPath { return shown_path([self stringByResolvingSymlinksInPath]); }
 
-/* A path with .. in it comes back without links, and one in /private without that. */
-- (NSString *)s32_stringByStandardizingPath
-{
-    NSString *path = objc_shown_path([self stringByStandardizingPath]);
-    const char *shown = getenv("S32_SHOWN_FOLDER");
-    if (!shown || strncmp(shown, "/private/", 9) || ![path hasPrefix:@(shown + 8)]) return path;
-    return [@"/private" stringByAppendingString:path];
-}
+- (NSString *)s32_stringByStandardizingPath { return objc_shown_path([self stringByStandardizingPath]); }
 @end
 
 @implementation NSFileManager (S32Shown)

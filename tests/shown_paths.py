@@ -37,15 +37,15 @@ def make_game(root):
     return app.parent
 
 
-def main():
-    with tempfile.TemporaryDirectory(prefix='shown paths ') as work:
+def check_in(folder):
+    with tempfile.TemporaryDirectory(prefix='shown paths ', dir=folder) as work:
         root = Path(work).resolve()
         home, shared = root / 'home', root / 'shared'
         clean = dict(HOME=str(home), CFFIXED_USER_HOME=str(home), TMPDIR=str(root) + '/', S32_HEADLESS='1', S32_NO_NETWORK='1',
                      S32_NO_IPC='1', S32_MUTE='1', S32_NO_LOG_FILE='1')
 
         def run(*command, status=0, **more):
-            done = subprocess.run(command, cwd=work, env=dict(os.environ, **clean, **more), timeout=90,
+            done = subprocess.run(command, cwd=work, env={**os.environ, **clean, **more}, timeout=90,
                                   stdout=subprocess.PIPE, text=True)
             assert done.returncode == status, (command, done.returncode, done.stdout)
             return done.stdout
@@ -98,6 +98,18 @@ def main():
         place.symlink_to(root)
         check('Shared folder that is a link', library, S32_SHARED_FOLDER=str(shared))
 
+        dotted = root / 'home.with.dots'
+        dotted.mkdir()
+        place = Path(os.path.realpath(subprocess.check_output(('getconf', 'DARWIN_USER_DIR'), text=True).strip())) / '32Silicon'
+        made = check('Home folder with a dot', place, len(links(place)), HOME=str(dotted), CFFIXED_USER_HOME=str(dotted))
+        made.unlink()
+        if not links(place):
+            place.rmdir()
+
 
 if __name__ == '__main__':
-    main()
+    # Foundation leaves /private out of the paths in the second
+    places = tempfile.gettempdir(), subprocess.check_output(('getconf', 'DARWIN_USER_TEMP_DIR'), text=True).strip()
+    for folder in sorted({os.path.realpath(place) for place in places}):
+        print(f'In {folder}')
+        check_in(folder)
