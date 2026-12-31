@@ -529,18 +529,19 @@ struct call {
     struct x64_host *h;
     const void *stack;
     size_t bytes;
+    uint64_t take;
 };
 
 static void perform(void *context)
 {
     struct call *k = context;
-    x64_invoke(k->function, k->h, k->stack, k->bytes);
+    x64_invoke(k->function, k->h, k->stack, k->bytes, k->take);
 }
 
 static void perform_plain(void *context)
 {
     struct call *k = context;
-    x64_invoke_plain(k->c, k->function);
+    x64_invoke_plain(k->c, k->function, k->take);
 }
 
 static int guarded(struct call *k, void (*how)(void *))
@@ -550,7 +551,9 @@ static int guarded(struct call *k, void (*how)(void *))
     if (__builtin_expect(rounding != 0, 0)) __arm_wsr64("fpcr", 0);
     uint32_t outer = t->in_system;
     t->in_system = 1;
+    k->take = (uint64_t)x64_takes_result(*(uint64_t *)k->c->r[X_RSP]);
     int thrown = x64_guarded(k->c, how, k);
+    if (k->take && !thrown) x64_give_result(k->c, k->h ? k->h->x[0] : k->c->r[X_RAX]);
     t->in_system = outer;
     if (__builtin_expect(rounding != 0, 0)) __arm_wsr64("fpcr", rounding);
     return thrown;
@@ -663,7 +666,7 @@ static int call_described(struct x64_cpu *c, uint64_t function, const struct x64
         memcpy(stack + s->host_stack, w.at, 8 * w.count);
     }
     if (s->result == R_MEMORY) h.x[8] = (uint64_t)result;
-    int thrown = guarded(&(struct call){c, function, &h, stack, bytes}, perform);
+    int thrown = guarded(&(struct call){c, function, &h, stack, bytes, 0}, perform);
     if (!thrown) {
         for (unsigned k = 0, done = 0; s->varies == V_SCANF && k < wants && done < (unsigned)h.x[0] && (int)h.x[0] > 0; ++k, ++done) {
             double number;

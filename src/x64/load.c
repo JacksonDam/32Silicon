@@ -446,6 +446,7 @@ uint64_t x64_system_symbol(void *library, const char *name)
     found = library ? (uint64_t)dlsym(library, name + 1) : 0;
     if (!found) found = (uint64_t)dlsym(RTLD_DEFAULT, name + 1);
     if (found) return x64_by_name(name + 1, found);
+    if ((found = x64_objc_symbol(name))) return found;
     const char *variant = strchr(name, '$');
     if (!variant || variant - name >= (long)sizeof(plain) || !strncmp(name, "_OBJC_", 6)) return found;
     static const char *const same[] = {"$INODE64", "$NOCANCEL", "$DARWIN_EXTSN", "$UNIX2003", "$1050", "$NCANCEL"};
@@ -514,7 +515,8 @@ static uint64_t resolve_or_miss(struct x64_image *image, const char *name, int o
     s32_debug("%s: %s is missing (%s)", image->path, name, library);
     if (checking) printf("missing %s (%s)\n", name, library);
     ++missing;
-    return x64_missing(name);
+    found = x64_objc_missing(name);
+    return found ? found : x64_missing(name);
 }
 
 /* Fixups */
@@ -1136,6 +1138,13 @@ static void run_terminators(void)
             }
         }
     }
+}
+
+const char *x64_image_path(const void *header)
+{
+    for (struct x64_image *image = x64_images; image; image = image->next)
+        if (image->header == header) return image->path;
+    return NULL;
 }
 
 const char *x64_symbol_at(uint64_t address, uint64_t *start, struct x64_image **found)

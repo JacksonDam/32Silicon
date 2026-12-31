@@ -166,7 +166,7 @@ $(call objects,arm64,src/x64/main.c): COMMON += -DX64_PLACE=$(X64_PLACE)
 -include $(patsubst %.o,%.d,$(X64_OBJECTS))
 
 $(BUILD)/arm64/x64silicon: $(X64_OBJECTS) Makefile tools/x64_room.py
-	$(ARM64) $(RELATIVE) $(X64_LAYOUT) $(X64_OBJECTS) -lobjc -framework CoreFoundation -framework Foundation -o $@
+	$(ARM64) $(RELATIVE) $(X64_LAYOUT) $(X64_OBJECTS) -lobjc -lc++abi -framework CoreFoundation -framework Foundation -o $@
 	python3 tools/x64_room.py $@
 	codesign --force --sign - $@
 

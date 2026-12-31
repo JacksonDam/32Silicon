@@ -153,6 +153,21 @@ void x64_wanted(struct x64_cpu *c)
     }
 }
 
+/* In a function of the system. When the handler has changed rip the program goes on there, and nothing comes back to the function. */
+static void deliver_in_system(struct x64_cpu *c, const siginfo_t *info, const ucontext_t *u)
+{
+    struct x64_thread *t = X64_THREAD(c);
+    uint32_t in_system = t->in_system;
+    uint64_t rip = c->rip;
+    t->in_system = 0;
+    deliver(c, info, &u->uc_sigmask);
+    if (c->rip != rip && t->frame) {
+        pthread_sigmask(SIG_SETMASK, &u->uc_sigmask, NULL);
+        x64_resume(c);
+    }
+    t->in_system = in_system;
+}
+
 /* A signal from outside. In a function of the system the program's handler runs at once, as that function may be waiting for it. */
 static void from_outside(int number, siginfo_t *info, void *context)
 {
@@ -161,9 +176,7 @@ static void from_outside(int number, siginfo_t *info, void *context)
     int error = errno;
     if (!handled(number)) return;
     if (t->in_system || !t->frame) {
-        t->in_system = 0;
-        deliver(c, info, &((ucontext_t *)context)->uc_sigmask);
-        t->in_system = 1;
+        deliver_in_system(c, info, context);
     } else {
         t->waiting[number] = *info;
         __atomic_or_fetch(&t->signals, 1u << number, __ATOMIC_ACQ_REL);
@@ -196,9 +209,7 @@ static void fault(int number, siginfo_t *info, void *context)
         x64_resume(c);
     }
     if (handled(number) && t->in_system) {
-        t->in_system = 0;
-        deliver(c, info, &u->uc_sigmask);
-        t->in_system = 1;
+        deliver_in_system(c, info, u);
         return;
     }
     fprintf(stderr, "x64silicon: %s in native code at 0x%llx (address 0x%llx)\n", strsignal(number), pc, address);

@@ -28,6 +28,8 @@ struct x64_cpu {
     uint64_t gs; /* what gs:0 stands for */
     void *engine; /* the engine's part of this thread, the x87 registers among it */
     volatile uint32_t wanted; /* not 0: a signal waits, and the engine calls x64_wanted before the next block */
+    uint64_t handed_over; /* objc.m: an object on its way from one method to the next */
+    uint64_t passing; /* throw.m: an exception of the program that is not an object, on its way through the system's frames */
 };
 
 /* What an Intel function sees and returns, for both directions of a call. */
@@ -79,13 +81,18 @@ int x64_check(const char *path); /* loads it without running anything and prints
 uint64_t x64_symbol(const char *name, int *weak); /* in the program and its libraries, then in the system */
 uint64_t x64_missing(const char *name); /* an address for a function that is not there: a call of it ends the program with its name */
 
+const char *x64_image_path(const void *header); /* the file of a loaded image, NULL when it is not the program's */
+
 /* objc.m */
 int x64_objc_image(const void *header, intptr_t slide); /* registers the classes, categories and protocols of a loaded image */
 void x64_objc_load(const void *header); /* +load, right before the image's initialisers */
 extern const struct x64_replacement x64_objc_functions[]; /* ends with a name of NULL */
-uint64_t x64_objc_symbol(const char *name); /* asked first for _OBJC_IVAR_$_... */
+uint64_t x64_objc_symbol(const char *name); /* asked first for _OBJC_IVAR_$_..., last for other names of classes */
+uint64_t x64_objc_missing(const char *name); /* something that takes the place of a class that this macOS does not have, 0 for other names */
 void x64_block_out(uint64_t block, const struct x64_signature *how); /* the system is about to get this block */
 const struct x64_signature *x64_block_signature(struct x64_cpu *c, uint64_t function); /* when function belongs to the block in rdi */
+int x64_takes_result(uint64_t return_address); /* the program takes over the object that comes back, instead of the autorelease pool */
+void x64_give_result(struct x64_cpu *c, uint64_t object); /* and here it is, retained */
 int x64_guarded(struct x64_cpu *c, void (*call)(void *), void *context); /* 1: something was thrown, rip and rsp are set */
 
 #endif

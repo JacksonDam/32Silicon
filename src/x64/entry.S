@@ -9,16 +9,18 @@
 .text
 .p2align 4
 .globl _x64_invoke
-_x64_invoke: /* function, struct x64_host *, stack, its size, a multiple of 16 */
+_x64_invoke: /* function, struct x64_host *, stack, its size, a multiple of 16, whether the object is taken over */
     .cfi_startproc
     stp x29, x30, [sp, #-32]!
-    str x19, [sp, #16]
+    stp x19, x20, [sp, #16]
     mov x29, sp
     .cfi_def_cfa w29, 32
     .cfi_offset w30, -24
     .cfi_offset w29, -32
     .cfi_offset w19, -16
+    .cfi_offset w20, -8
     mov x19, x1
+    mov x20, x4
     mov x16, x0
     sub sp, sp, x3
     mov x9, sp
@@ -37,32 +39,37 @@ _x64_invoke: /* function, struct x64_host *, stack, its size, a multiple of 16 *
     ldp x6, x7, [x19, #48]
     ldr x8, [x19, #64]
     blr x16
+    mov x29, x29 /* the runtime looks for this and the call behind it */
+    bl take_result
     stp x0, x1, [x19]
     stp q0, q1, [x19, #HOST_Q]
     stp q2, q3, [x19, #HOST_Q + 32]
     mov sp, x29
-    ldr x19, [sp, #16]
+    ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #32
     .cfi_def_cfa wsp, 0
     .cfi_same_value w30
     .cfi_same_value w29
     .cfi_same_value w19
+    .cfi_same_value w20
     ret
     .cfi_endproc
 
 /* Up to 16 whole numbers and pointers and 8 floating-point numbers. */
 .p2align 4
 .globl _x64_invoke_plain
-_x64_invoke_plain: /* struct x64_cpu *, function */
+_x64_invoke_plain: /* struct x64_cpu *, function, whether the object is taken over */
     .cfi_startproc
     stp x29, x30, [sp, #-32]!
-    str x19, [sp, #16]
+    stp x19, x20, [sp, #16]
     mov x29, sp
     .cfi_def_cfa w29, 32
     .cfi_offset w30, -24
     .cfi_offset w29, -32
     .cfi_offset w19, -16
+    .cfi_offset w20, -8
     mov x19, x0
+    mov x20, x2
     mov x16, x1
     ldr x9, [x19, #CPU_RSP]
     sub sp, sp, #64
@@ -80,18 +87,27 @@ _x64_invoke_plain: /* struct x64_cpu *, function */
     ldp x1, x0, [x19, #CPU_RSI]
     ldp x4, x5, [x19, #CPU_R8]
     blr x16
+    mov x29, x29 /* the runtime looks for this and the call behind it */
+    bl take_result
     str x0, [x19]
     str x1, [x19, #CPU_RDX]
     stp q0, q1, [x19, #CPU_XMM]
     mov sp, x29
-    ldr x19, [sp, #16]
+    ldp x19, x20, [sp, #16]
     ldp x29, x30, [sp], #32
     .cfi_def_cfa wsp, 0
     .cfi_same_value w30
     .cfi_same_value w29
     .cfi_same_value w19
+    .cfi_same_value w20
     ret
     .cfi_endproc
+
+.p2align 4
+take_result:
+    cbz x20, 1f
+    b _objc_retainAutoreleasedReturnValue
+1:  ret
 
 .p2align 4
 .globl _x64_entry_common
