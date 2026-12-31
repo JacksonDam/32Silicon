@@ -47,6 +47,7 @@ int x64_run_terminate(struct x64_cpu *c);
 int x64_run_boundary(struct x64_cpu *c);
 int x64_run_leave(struct x64_cpu *c);
 
+void x64_end_of_frames(void); /* before anything of the program can throw */
 void x64_blocks_in(uint64_t start, uint64_t size); /* the literals without variables in a loaded image */
 
 static inline int x64_go(struct x64_cpu *c, uint64_t guest_function)

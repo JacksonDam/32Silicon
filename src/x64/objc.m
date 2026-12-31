@@ -225,7 +225,11 @@ int x64_objc_image(const void *start, intptr_t slide)
     return 0;
 }
 
-void x64_objc_load(const void *header) { _objc_load_image(x64_image_path(header), header); }
+void x64_objc_load(const void *header)
+{
+    x64_end_of_frames();
+    _objc_load_image(x64_image_path(header), header);
+}
 
 /* ---- names ---- */
 

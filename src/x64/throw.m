@@ -4,6 +4,7 @@
 
 #include <string.h>
 
+#include "../log.h"
 #include "objc.h"
 
 extern void *objc_ehtype_vtable[];
@@ -36,6 +37,7 @@ static uint64_t program_function(const char *name, uint64_t *known)
     if (!*known) {
         int weak = 0;
         *known = x64_symbol(name, &weak);
+        if (!x64_is_code(*known)) s32_fatal("the program's libraries have no %s", name + 1);
     }
     return *known;
 }
@@ -44,7 +46,7 @@ static uint64_t program_function(const char *name, uint64_t *known)
 static void release_thrown(void *thrown) { [((struct thrown *)thrown)->object release]; }
 
 /* The program's unwinder needs a frame that catches everything where the system has called it. */
-static void add_boundary(void)
+void x64_end_of_frames(void)
 {
     static uint8_t table[96] __attribute__((aligned(8)));
     static dispatch_once_t once;
@@ -74,7 +76,6 @@ static void add_boundary(void)
 
 static int throw_object(struct x64_cpu *c, id object)
 {
-    add_boundary();
     uint64_t size = sizeof(struct thrown);
     struct thrown *t = (struct thrown *)x64_call(PROGRAM("___cxa_allocate_exception"), 1, &size);
     t->object = [object retain];
