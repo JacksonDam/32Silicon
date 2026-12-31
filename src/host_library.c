@@ -31,6 +31,7 @@ int s32_mgl_presync(void);
 void s32_mgl_postsync(int invalidate);
 void s32_mgl_glu(struct gcall *c, bridge_fn fn);
 void s32_mgl_missing(struct gcall *c);
+void mgl_work_describe(char *out, size_t size);
 #endif
 
 void bridge_charsets_register(void);
@@ -182,5 +183,6 @@ const struct s32_host s32_host_table = {
     .mgl_postsync = s32_mgl_postsync,
     .mgl_glu = s32_mgl_glu,
     .mgl_missing = s32_mgl_missing,
+    .mgl_shaders = mgl_work_describe,
 #endif
 };

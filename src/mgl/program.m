@@ -96,9 +96,12 @@ void mgl_glCompileShader(GLuint name)
         s->log = strdup("");
         return;
     }
-    s->compiled = mgl_sl_compile_check(s->type == GL_VERTEX_SHADER ? MGL_VERTEX : MGL_FRAGMENT, s->source ? s->source : "", &s->log);
+    const char *source = s->source ? s->source : "", *kind = s->type == GL_VERTEX_SHADER ? "vertex" : "fragment";
+    int work = mgl_work_begin("the check of %s shader %u, %zu bytes", kind, name, strlen(source));
+    s->compiled = mgl_sl_compile_check(s->type == GL_VERTEX_SHADER ? MGL_VERTEX : MGL_FRAGMENT, source, &s->log);
+    mgl_work_end(work);
     if (s->compiled) return;
-    mgl_log("shader %u did not compile: %s", name, s->log ? s->log : "");
+    mgl_refused(s->log, source, "%s shader %u of %zu bytes did not compile", kind, name, strlen(source));
     mgl_dump_failed(s->source, "glsl", s->log);
 }
 
@@ -610,6 +613,7 @@ void mgl_program_finish(struct mgl_program *p)
         p->builds[s] = NULL;
         if (s == MGL_FRAGMENT && p->sl.alpha_test && library) {
             p->functions[s] = specialized(library, 0, &log);
+            if (!p->functions[s]) mgl_refused(log, NULL, "Metal refuses to specialize the fragment shader of program %u", p->name);
             p->fragment_library = [library retain];
         } else {
             p->functions[s] = [library newFunctionWithName:@"main0"];
@@ -619,7 +623,6 @@ void mgl_program_finish(struct mgl_program *p)
     }
     p->building = 0;
     if (!p->linked && log) {
-        mgl_log("program %u did not compile: %s", p->name, log);
         free(p->log);
         p->log = log;
         log = NULL;
@@ -659,7 +662,7 @@ int mgl_program_link_sources(struct mgl_ctx *ctx, struct mgl_program *p, const c
             goto done;
         }
         for (int s = 0; s < MGL_STAGES; ++s)
-            if (p->sl.msl[s]) p->builds[s] = mgl_build_begin(ctx->device, p->sl.msl[s]), p->building = 1;
+            if (p->sl.msl[s]) p->builds[s] = mgl_build_begin(ctx->device, p->sl.msl[s], s, p->name), p->building = 1;
     }
     for (int s = 0; s < MGL_STAGES; ++s) {
         if (p->sl.default_size[s] > 0) {
@@ -732,8 +735,11 @@ void mgl_glLinkProgram(GLuint program)
             return;
         }
     }
-    if (!mgl_program_link_sources(ctx, p, sources[MGL_VERTEX], sources[MGL_FRAGMENT]))
-        mgl_log("program %u did not link: %s", program, p->log ? p->log : "");
+    size_t bytes = (sources[MGL_VERTEX] ? strlen(sources[MGL_VERTEX]) : 0) + (sources[MGL_FRAGMENT] ? strlen(sources[MGL_FRAGMENT]) : 0);
+    int work = mgl_work_begin("the translation of program %u, %zu bytes", program, bytes);
+    int linked = mgl_program_link_sources(ctx, p, sources[MGL_VERTEX], sources[MGL_FRAGMENT]);
+    mgl_work_end(work);
+    if (!linked) mgl_refused(p->log, NULL, "program %u of %zu bytes did not link", program, bytes);
 }
 
 void mgl_program_release(struct mgl_ctx *ctx, struct mgl_program *p)

@@ -147,8 +147,10 @@ programs before their first picture. `builds.m` hands every stage to a few threa
 the moment the program is linked, and the first draw that needs one waits for it, or
 compiles it itself if no thread has begun. The first picture of Surgeon Simulator's
 first start comes after 13 instead of 46 seconds; later starts find everything in
-macOS's own cache. A program that Metal refuses therefore counts as linked, and the log
-says so at its first draw. `S32_MGL_BUILDERS` sets the number of threads (default: two
+macOS's own cache. A program that Metal refuses therefore counts as linked until its
+first draw. The log names every shader that is refused (the first 20, then how many),
+with the compiler's first complaint and the line it is about, and every one that takes
+longer than 5 seconds (`work.m`). `S32_MGL_BUILDERS` sets the number of threads (default: two
 fewer than the Mac has cores, `0`: compile while linking).
 
 Vertex outputs and fragment inputs meet by name: the Metal attribute of a

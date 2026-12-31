@@ -5,6 +5,7 @@
 # here     never run with another build (--against)
 # varies   its answer is a different one each time under Rosetta: not run there
 game_center here an older build would ask the real Game Center
+shader_log arm64 the messages are those of our OpenGL
 program_at_zero arm64 programs at address 0 need it
 map_at_zero arm64 programs at address 0 need it
 reserved_addresses arm64 programs at address 0 need it

@@ -880,7 +880,7 @@ void mgl_transform_bind(struct mgl_ctx *ctx, GLuint index, struct mgl_buffer *b,
 int mgl_transform_get(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, GLint *out);
 int mgl_transform_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *indices, GLsizei instances);
 id<MTLFunction> mgl_compile_msl(struct mgl_ctx *ctx, const char *msl);
-struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl);
+struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, GLuint program);
 id<MTLLibrary> mgl_build_finish(struct mgl_build *b, char **log);
 void mgl_build_drop(struct mgl_build *b);
 id<MTLLibrary> mgl_library(id<MTLDevice> device, const char *msl, char **log);
@@ -964,6 +964,10 @@ struct mgl_program *mgl_arb_stage_program(struct mgl_ctx *ctx, int stage);
 
 void mgl_watch_memory(struct mgl_share *share, int leaves);
 void mgl_log(const char *format, ...) __attribute__((format(printf, 1, 2)));
+int mgl_work_begin(const char *format, ...) __attribute__((format(printf, 1, 2)));
+void mgl_work_end(int work);
+void mgl_work_describe(char *out, size_t size);
+void mgl_refused(const char *log, const char *text, const char *format, ...) __attribute__((format(printf, 3, 4)));
 void mgl_lost(const char *name); /* notes the first call that has no context */
 void mgl_dump_failed(const char *text, const char *kind, const char *error);
 void mgl_dump_source(const char *kind, GLuint name, const char *extension, const char *text, size_t size);

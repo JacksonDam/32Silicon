@@ -967,7 +967,9 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
     d.alphaToOneEnabled = key.alpha_to_one ? YES : NO;
     d.vertexDescriptor = key.points == 2 ? nil : vertex_descriptor(key.attrs);
     NSError *error = nil;
+    int work = mgl_work_begin("Metal's pipeline for program %u", p->name);
     state = [ctx->device newRenderPipelineStateWithDescriptor:d error:&error];
+    mgl_work_end(work);
     [d release];
     if (!state) {
         mgl_log("pipeline for program %u failed: %s", p->name, error.localizedDescription.UTF8String);

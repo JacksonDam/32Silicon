@@ -59,7 +59,7 @@ static struct {
     unsigned nnotes, told;
     char helper[128];
     int opengl;
-    int looked;
+    unsigned looked, stalls;
     char crash[TEXT];
     char fatal[TEXT];
     char exit_how[32];
@@ -269,6 +269,14 @@ static void log_notes(void)
     pthread_mutex_unlock(&lock);
 }
 
+static void describe_shaders(char *out, size_t size)
+{
+    out[0] = 0;
+#ifdef S32_MGL
+    if (r.opengl && s32_host && s32_host->mgl_shaders) s32_host->mgl_shaders(out, size);
+#endif
+}
+
 /* A program that shows nothing leaves no trace otherwise: neither a window nor a message. */
 static void look_for_picture(double t)
 {
@@ -280,6 +288,35 @@ static void look_for_picture(double t)
     log_line(line);
     cpu_report_main_thread();
     log_notes();
+}
+
+/* A program that stops after its first pictures: whether shaders are still compiled, and where its threads are. */
+static void look_for_next_picture(double t)
+{
+    static const int after[] = {30, 60, 120, 300, 600};
+    static unsigned long seen;
+    static double since;
+    static unsigned told;
+    static int first;
+    if (!first) {
+        const char *text = getenv("S32_STALL_SECONDS");
+        first = text && atoi(text) > 0 ? atoi(text) : after[0];
+    }
+    unsigned long frames = __atomic_load_n(&r.frames, __ATOMIC_RELAXED);
+    if (frames != seen || !since) {
+        seen = frames;
+        since = frames ? t : r.started;
+        told = 0;
+    }
+    if (told == sizeof(after) / sizeof(after[0]) || t - since < (told ? after[told] : first) || r.stalls >= 10) return;
+    ++told;
+    if (!r.opengl || frames > SETTLED || !s32_log_in_file() || r.pid != getpid()) return;
+    ++r.stalls;
+    char line[1024], shaders[640];
+    describe_shaders(shaders, sizeof(shaders));
+    snprintf(line, sizeof(line), "32silicon: no new OpenGL picture for %d s, %lu until now%s%s\n", (int)(t - since), frames, shaders[0] ? "; " : "", shaders);
+    log_line(line);
+    if (told == 1 || told == 4) cpu_report_threads();
 }
 
 static void *refresh(void *unused)
@@ -310,6 +347,7 @@ static void *refresh(void *unused)
             sample(t);
         }
         if (!r.looked && t - r.started >= 20) look_for_picture(t);
+        look_for_next_picture(t);
         if (t < next) continue;
         next += 5;
         if (r.memory_30s.resident < 0 && now() - r.started >= 30) memory_now(&r.memory_30s, NULL, NULL);
@@ -536,6 +574,11 @@ void s32_record_exit_from(const char *how, int status, const char *where)
         snprintf(line, sizeof(line), "32silicon: ended (%s %d) after %.1f s with %u windows and %lu frames%s\n", how, status, t, r.windows,
                  r.frames, from);
     log_line(line);
+    if (!r.helper[0]) describe_shaders(from, sizeof(from));
+    if (!r.helper[0] && from[0]) {
+        snprintf(line, sizeof(line), "32silicon:   %s\n", from);
+        log_line(line);
+    }
     if (early) log_notes();
 }
 

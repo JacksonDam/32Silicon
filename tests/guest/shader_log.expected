@@ -1,0 +1,7 @@
+child: 0
+warning: mgl: fragment shader 4 of 97 bytes did not compile: 'Temporary7' : undeclared identifier; line 4 is: gl_FragData[0] = Temporary7 * PConstFloat[1];
+warning: mgl: vertex shader 5 of 63 bytes did not compile: 'wrong' : no matching overloaded function found; line 4 is: gl_Position = wrong(gl_Vertex);
+warning: mgl: fragment shader 6 of 815 bytes did not compile: 'absent' : undeclared identifier; line 5 is: ... PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + PConstFloat[4] + absent;
+warning: mgl: program 7 of 250 bytes did not link: Linking fragment stage: No function definition (body) found:  half_of(vf4;
+no new picture: 1, after 1, shaders: 1, refused: 4
+threads: 2

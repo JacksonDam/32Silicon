@@ -132,6 +132,7 @@ Guest i386 libraries are looked up in `Contents/SharedSupport/32Silicon/Runtime`
 For a program that shows nothing, the log also has:
 
 - when its first window and first OpenGL picture came. After 20 seconds without a window, or with an OpenGL context and no picture, it says so, with what the main thread is doing.
+- when OpenGL pictures stop within the first 300 (after 30 seconds, 1, 2, 5 and 10 minutes without a new one): how many shaders were compiled or refused, the slowest one and those still at work. The first and the fourth of these messages also say where the program's threads are. `S32_STALL_SECONDS=2` makes the first one come after 2 seconds. Shaders are counted on Apple silicon only.
 - the place in the program that ended it, when it ends within 10 seconds, without a window or with an error, and the last 12 things it looked for in vain or caught as an exception ("earlier it looked for …").
 - programs it could not start and libraries it could not use, such as those for PowerPC Macs, and the programs that it starts ("helper NAME started").
 
