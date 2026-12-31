@@ -309,7 +309,8 @@ function start(stage, canvas, gl, signal) {
   function pick() {
     if (!begun) return;
     let best = 0, gap = 1e9;
-    steps.forEach((s, i) => { const b = s.getBoundingClientRect(), d = Math.abs((b.top + b.bottom) / 2 - innerHeight / 2); if (d < gap) gap = d, best = i; });
+    const eye = innerHeight * (wide ? .5 : .74);                               // on a phone the text is read below the picture
+    steps.forEach((s, i) => { const a = s.firstElementChild.getBoundingClientRect(), b = s.lastElementChild.getBoundingClientRect(), d = Math.abs((a.top + b.bottom) / 2 - eye); if (d < gap) gap = d, best = i; });
     if (best !== before) { show(steps[best].dataset.pins, best >= before ? 1 : -1); before = best; if (still.matches) once(); }
   }
   function once() { wait.fill(0); goal = PICTURES[shown].read(0); read = 0; now.set(goal); speed.fill(0); color.fill(PICTURES[shown].tint); line.on = shown === 'line' ? 1 : 0; tilt.splice(0, 4, ...PICTURES[shown].tilt ?? PLAIN); frame(0); }

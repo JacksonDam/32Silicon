@@ -1,5 +1,6 @@
 import {Link} from 'react-router';
 import Command from '../components/Command.jsx';
+import Film, {watch} from '../components/Film.jsx';
 import PostList from '../components/PostList.jsx';
 import Speed from '../components/Speed.jsx';
 import Stage from '../components/Stage.jsx';
@@ -22,7 +23,8 @@ export default function Home() {
         <section data-pins="line">
           <h1><span>Run 32-bit Mac</span> <span>apps and games</span> <span>on modern macOS</span></h1>
           <p><strong>32Silicon</strong> is a free and <span className="whole">open-source</span> translation layer for 32-bit Mac apps and games. It runs them with <strong>breakthrough performance</strong> and rapidly improving compatibility.</p>
-          <div className="actions"><a className="button large" href={DOWNLOAD}>Download for Mac</a><Link className="link" to="/compatibility/">See what runs</Link><a className="link" href={DISCORD}>Join the Discord</a></div>
+          <div className="actions"><a className="button large" href={DOWNLOAD}>Download for Mac</a><a className="link" href="#film" onClick={watch}>Watch the video</a></div>
+          <div className="actions more"><Link className="link" to="/compatibility/">See what runs</Link><a className="link" href={DISCORD}>Join the Discord</a></div>
           <p className="small">Compatible with macOS 14 or later</p>
         </section>
         <section data-pins="code">
@@ -38,6 +40,8 @@ export default function Home() {
           <p>Patched games start from Steam as before, with your saves. If you change your mind, Restore undoes the patch.</p>
         </section>
       </Stage>
+
+      <Film />
 
       <Speed />
 
