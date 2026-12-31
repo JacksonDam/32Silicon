@@ -1,8 +1,7 @@
-// framework: AppKit
-// library: parts/shapes.m
-// weak: NSClassOfNoSystem
+// link: -fno-objc-arc -framework AppKit -Wl,-U,_OBJC_CLASS_$_NSClassOfNoSystem -Wl,-U,_OBJC_METACLASS_$_NSClassOfNoSystem
+// library: shapes.m
 // Classes of the program and of its library, and classes that the system does not have.
-#import "parts/shapes.h"
+#import "shapes.h"
 #import <objc/runtime.h>
 
 @interface NSView (Shapes)
@@ -55,7 +54,7 @@ int main(void)
         [r change];
         printf("%d %s\n", [Shape made], [ShapeName UTF8String]);
         printf("%d %d\n", [NSClassOfNoSystem class] == Nil, objc_getClass("OfNoSystem") == Nil);
-        printf("%s\n", [[[[NSBundle bundleForClass:[Shape class]] executablePath] lastPathComponent] length] > 0 ? "bundle" : "none");
+        printf("%s\n", [[[[NSBundle bundleForClass:[Shape class]] bundlePath] lastPathComponent] UTF8String]);
         printf("%s\n", [[[NSString stringWithUTF8String:class_getImageName([Shape class])] lastPathComponent] UTF8String]);
         printf("%s\n", [[[NSString stringWithUTF8String:class_getImageName([Round class])] lastPathComponent] UTF8String]);
         unsigned count = 0;

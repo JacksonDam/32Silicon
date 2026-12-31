@@ -667,8 +667,36 @@ const struct x64_signature *x64_signature_of(uint64_t host_function)
     return how ? x64_signature_objc(how) : NULL;
 }
 
+static unsigned vectors_in(const struct type *t)
+{
+    unsigned count = 0;
+    for (unsigned k = 0; k < t->count; ++k) count += t->leaf[k].kind == 'W';
+    return count;
+}
+
+/* Compilers write nothing for a vector. Other classes have methods of the same name: how is meant only when it says what
+   types says and more. */
+static int completes(const char *how, const char *types)
+{
+    const char *end = how + strlen(how), *types_end = types + strlen(types);
+    while (how < end && *how != '~') {
+        struct type t, said;
+        how = parse(how, end, &t);
+        if (t.kind == 'W') continue;
+        number(&types, types_end);
+        if (types == types_end) return 0;
+        types = parse(types, types_end, &said);
+        unsigned vectors = vectors_in(&t);
+        int array = types[-1] == ']';
+        if (vectors ? said.kind != '{' || said.count != t.count - vectors : (array ? 8 : said.size) != t.size) return 0;
+        if (!array && !vectors && t.count && said.count && is_vector(t.leaf[0].kind) != is_vector(said.leaf[0].kind)) return 0;
+    }
+    number(&types, types_end);
+    return types == types_end;
+}
+
 const struct x64_signature *x64_signature_method(const char *selector, const char *types)
 {
     const char *how = look_up(methods, sizeof(methods) / sizeof(methods[0]), selector);
-    return x64_signature_objc(how ? how : types);
+    return x64_signature_objc(how && (!types || completes(how, types)) ? how : types);
 }

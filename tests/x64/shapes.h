@@ -1,5 +1,7 @@
 #import <AppKit/AppKit.h>
 
+__asm__(".linker_option \"-framework\", \"AppKit\"");
+
 extern NSString *const ShapeName;
 
 @protocol ShapeOwner <NSObject>

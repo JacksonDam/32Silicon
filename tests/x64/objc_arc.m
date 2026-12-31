@@ -1,5 +1,4 @@
-// framework: Foundation
-// flags: -fobjc-arc
+// link: -framework Foundation
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 

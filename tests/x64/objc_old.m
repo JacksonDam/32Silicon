@@ -1,4 +1,4 @@
-// framework: AppKit
+// link: -fno-objc-arc -framework AppKit
 // sdk: 10.6
 // Class data and calls as compilers of 2009 wrote them.
 #import <Cocoa/Cocoa.h>

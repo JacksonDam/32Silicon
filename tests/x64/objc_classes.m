@@ -1,4 +1,4 @@
-// framework: AppKit
+// link: -fno-objc-arc -framework AppKit
 #import <Cocoa/Cocoa.h>
 #import <objc/message.h>
 #import <objc/runtime.h>

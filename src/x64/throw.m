@@ -30,8 +30,6 @@ struct unwind_header { /* struct _Unwind_Exception, the last part of __cxa_excep
 
 enum { TYPE_BEFORE_HEADER = 80, SEARCH = 1, CLEANUP = 2, HANDLER_HERE = 4, FORCED = 8, HANDLER_FOUND = 6, INSTALL = 7, GO_ON = 8 };
 
-static _Thread_local uint64_t passing; /* an exception of the program that is not an object, on its way through the system's frames */
-
 static uint64_t program_function(const char *name, uint64_t *known)
 {
     if (!*known) {
@@ -108,10 +106,10 @@ int x64_guarded(struct x64_cpu *c, void (*call)(void *), void *context)
         restore(c, r, depth);
         return throw_object(c, object);
     } @catch (...) {
-        if (!passing) @throw;
+        if (!c->passing) @throw;
         restore(c, r, depth);
-        c->r[X_RDI] = passing;
-        passing = 0;
+        c->r[X_RDI] = c->passing;
+        c->passing = 0;
         return x64_go(c, PROGRAM("__Unwind_RaiseException"));
     }
 }
@@ -151,7 +149,7 @@ int x64_run_leave(struct x64_cpu *c)
         x64_call(PROGRAM("___cxa_end_catch"), 0, NULL);
         objc_exception_throw(object);
     }
-    passing = exception;
+    c->passing = exception;
     void **thrown = __cxa_allocate_exception(sizeof(void *));
     *thrown = (void *)exception;
     __cxa_throw(thrown, &_ZTIPv, NULL);

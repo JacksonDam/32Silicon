@@ -441,6 +441,7 @@ uint64_t x64_system_symbol(void *library, const char *name)
     if (found || name[0] != '_') return found;
     found = library ? (uint64_t)dlsym(library, name + 1) : 0;
     if (!found) found = (uint64_t)dlsym(RTLD_DEFAULT, name + 1);
+    if (!found) found = x64_objc_symbol(name);
     const char *variant = strchr(name, '$');
     if (found || !variant || variant - name >= (long)sizeof(plain) || !strncmp(name, "_OBJC_", 6)) return found;
     static const char *const same[] = {"$INODE64", "$NOCANCEL", "$DARWIN_EXTSN", "$UNIX2003", "$1050", "$NCANCEL"};
@@ -502,6 +503,7 @@ static uint64_t resolve_or_miss(struct x64_image *image, const char *name, int o
     uint64_t found = resolve(image, name, ordinal);
     if (found || weak) return found;
     if (!strcmp(name, "_dyld_stub_binder") || !strcmp(name, "dyld_stub_binder")) return x64_missing(name);
+    if ((found = x64_objc_missing(name))) return found;
     s32_debug("%s: %s is missing (%s)", image->path, name, ordinal > 0 && ordinal <= (int)image->nlibraries ? image->library[ordinal - 1].name : "any library");
     return x64_missing(name);
 }
@@ -812,10 +814,11 @@ static char *usable(char *path)
 static char *expand(const char *name, struct x64_image *loader)
 {
     char *path = NULL;
-    if (!strncmp(name, "@executable_path/", 17) || !strncmp(name, "@loader_path/", 13)) {
+    size_t length = strcspn(name, "/");
+    if ((length == 16 && !strncmp(name, "@executable_path", 16)) || (length == 12 && !strncmp(name, "@loader_path", 12))) {
         struct x64_image *from = name[1] == 'e' || !loader ? x64_program : loader;
         char *folder = folder_of(from ? from->path : loader ? loader->path : "./");
-        asprintf(&path, "%s%s", folder, strchr(name, '/'));
+        asprintf(&path, "%s%s", folder, name + length);
         free(folder);
     } else {
         path = strdup(name);
@@ -1026,6 +1029,7 @@ struct x64_image *x64_load(const char *path, struct x64_image *loader)
     while (last && last->next) last = last->next;
     struct x64_image *image = open_image(path, loader);
     int failed = !image;
+    if (image && image == x64_images) support_symbol("___cxa_throw");
     for (struct x64_image *new = x64_images; !failed && new; new = new->next) {
         if (new->bound) continue;
         thread_variables(new);
@@ -1101,6 +1105,13 @@ static void run_terminators(void)
             }
         }
     }
+}
+
+const char *x64_image_path(const void *header)
+{
+    for (struct x64_image *image = x64_images; image; image = image->next)
+        if (image->header == header) return image->path;
+    return NULL;
 }
 
 const char *x64_symbol_at(uint64_t address, uint64_t *start, struct x64_image **found)

@@ -166,7 +166,7 @@ $(call objects,arm64,src/x64/main.c): COMMON += -DX64_PLACE=$(X64_PLACE)
 -include $(patsubst %.o,%.d,$(X64_OBJECTS))
 
 $(BUILD)/arm64/x64silicon: $(X64_OBJECTS) Makefile
-	$(ARM64) $(RELATIVE) $(X64_LAYOUT) $(X64_OBJECTS) -lobjc -framework CoreFoundation -framework Foundation -o $@
+	$(ARM64) $(RELATIVE) $(X64_LAYOUT) $(X64_OBJECTS) -lobjc -lc++abi -framework CoreFoundation -framework Foundation -o $@
 	codesign --force --sign - $@
 
 vendor/shader-tools.mk: tools/fetch_shader_tools.py

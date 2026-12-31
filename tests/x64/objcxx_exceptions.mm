@@ -1,4 +1,4 @@
-// framework: Foundation
+// link: -fno-objc-arc -framework Foundation
 // Exceptions of both languages through frames of the program and of the system.
 #import <Foundation/Foundation.h>
 #include <stdlib.h>

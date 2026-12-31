@@ -1,4 +1,4 @@
-// framework: AppKit
+// link: -fno-objc-arc -framework AppKit
 // A window that is never shown, with a button and a text field, and a running application.
 #import <Cocoa/Cocoa.h>
 

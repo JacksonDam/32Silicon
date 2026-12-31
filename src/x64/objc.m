@@ -592,12 +592,11 @@ static int run_class_names(struct x64_cpu *c)
 
 /* Compiled code gives a result with one of these and takes it with the other. When they follow each other directly, the
    object is handed over as it is, without a stay in the autorelease pool: programs notice when it goes away late. */
-static _Thread_local uint64_t handed_over;
 
 static int run_take_result(struct x64_cpu *c);
 static int run_claim_result(struct x64_cpu *c);
 
-void x64_give_result(uint64_t object) { handed_over = object; }
+void x64_give_result(struct x64_cpu *c, uint64_t object) { c->handed_over = object; }
 
 int x64_takes_result(uint64_t at)
 {
@@ -624,7 +623,7 @@ static int give_result(struct x64_cpu *c, id (*otherwise)(id))
     uint64_t object = c->r[X_RDI];
     if (x64_takes_result(*(const uint64_t *)c->r[X_RSP])) {
         if (otherwise == objc_retainAutorelease) objc_retain((id)object);
-        x64_give_result(object);
+        x64_give_result(c, object);
         c->r[X_RAX] = object;
     } else {
         c->r[X_RAX] = (uint64_t)otherwise((id)object);
@@ -638,8 +637,8 @@ static int run_give_retained_result(struct x64_cpu *c) { return give_result(c, o
 static int take(struct x64_cpu *c)
 {
     uint64_t object = c->r[X_RDI];
-    int mine = object && handed_over == object;
-    handed_over = 0;
+    int mine = object && c->handed_over == object;
+    c->handed_over = 0;
     c->r[X_RAX] = object;
     return mine;
 }

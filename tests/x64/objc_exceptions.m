@@ -1,4 +1,4 @@
-// framework: Foundation
+// link: -fno-objc-arc -framework Foundation
 #import <Foundation/Foundation.h>
 
 @interface Thrower : NSObject @end
