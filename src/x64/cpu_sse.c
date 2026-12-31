@@ -1027,7 +1027,7 @@ int x64_fxrstor(struct x64_cpu *c, const uint8_t img[512], int wide)
     if (mx & ~MX_MASK) return 0;
     memcpy(&e->cw, img, 2);
     memcpy(&sw, img + 2, 2);
-    e->cw |= 0x40;
+    e->cw = X87_CONTROL(e->cw);
     e->sw = sw & ~0x3800u;
     e->top = sw >> 11 & 7;
     e->empty = (uint8_t)~img[4];
