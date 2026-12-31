@@ -9,6 +9,7 @@ has more than eight arguments of a kind, a structure or long double by value, a 
 structure with functions behind a pointer, a va_list or variable arguments. src/x64/signatures.c explains the language.
 The first SDK that declares a function decides; older ones add what newer headers do not have any more. The third table
 has the methods with an enumeration whose values the headers give other numbers for arm64 than for Intel.
+The tables here were made with three SDKs, in this order: Xcode's for macOS 27, 13.3 (JavaNativeFoundation) and 10.6.
 """
 import argparse
 import ctypes
@@ -215,6 +216,7 @@ class Reader:
 
     def read(self, sdk, source, target):
         c = self.c
+        self.records = {} # two headers can have different structures of one name
         flags = ['-target', target, '-isysroot', sdk, '-x', 'objective-c', '-w', '-ferror-limit=0', '-fblocks', '-D_FORTIFY_SOURCE=0',
                  '-iframework', sdk + '/System/Library/Frameworks/Carbon.framework/Frameworks']
         path = os.path.join(os.environ.get('TMPDIR', '/tmp'), 'x64_signatures_%d.m' % os.getpid())
