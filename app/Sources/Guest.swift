@@ -8,6 +8,8 @@ enum Treatment: Equatable {
     case macProtect(payload: URL, inner: URL?)
     case script
     case noStarter
+    case intel64
+    case intel64Script
 
     var summary: String {
         switch self {
@@ -17,6 +19,8 @@ enum Treatment: Equatable {
         case .steamStub: return "32-bit Intel app with Steam's ownership check"
         case .valveDRM: return "Uses Steam's DRM; Steam must be running and signed in"
         case .macProtect: return "MacProtect-wrapped; its game code is recovered"
+        case .intel64: return "64-bit Intel app"
+        case .intel64Script: return "64-bit Intel app started by a script"
         }
     }
 
@@ -28,8 +32,13 @@ enum Treatment: Equatable {
         case .macProtect: return "macprotect"
         case .script: return "script"
         case .noStarter: return "no-starter"
+        case .intel64: return "x86_64"
+        case .intel64Script: return "x86_64-script"
         }
     }
+
+    var engine: Engine { self == .intel64 || self == .intel64Script ? .x86_64 : .i386 }
+    var isScript: Bool { self == .script || self == .intel64Script }
 }
 
 enum Verdict: Equatable {
@@ -42,17 +51,20 @@ enum Verdict: Equatable {
         switch self {
         case .ready(let treatment): return treatment.summary
         case .native: return "This app already runs on your Mac, so it doesn't need 32Silicon."
-        case .powerPC: return "This is a PowerPC app. 32Silicon runs 32-bit Intel apps only."
+        case .powerPC: return "This is a PowerPC app. \(Guest.what)"
         case .unreadable(let reason): return reason
         }
     }
 }
 
 enum Guest {
+    static var what: String { Engine.hasX86_64 ? "32Silicon runs Intel apps only." : "32Silicon runs 32-bit Intel apps only." }
+
     static func otherCode(_ machO: MachOInfo) -> String {
-        machO.architectures.contains(.x86_64)
-            ? "This is a 64-bit Intel app, which Rosetta runs. 32Silicon runs 32-bit Intel apps only."
-            : "It has no 32-bit Intel code."
+        guard machO.architectures.contains(.x86_64) else { return Engine.hasX86_64 ? "It has no Intel code." : "It has no 32-bit Intel code." }
+        return "This is a 64-bit Intel app, which Rosetta runs. " + (machO.needsLowMemory
+            ? "32Silicon can't run it, because it needs memory below 4 GB, which macOS keeps free on Apple silicon."
+            : "32Silicon runs those on macOS 13 and later only.")
     }
 
     /// Programs and libraries inside an app that were made for PowerPC Macs only, by their paths in the app. Those that also lie
@@ -83,13 +95,15 @@ enum Guest {
             let images = programs(in: bundle, besides: executable)
             if images.contains(where: { $0.info.isLegacyIntel && !$0.info.runsNatively }) { return .ready(.script) }
             if images.contains(where: { $0.info.runsNatively }) { return .native }
-            return .unreadable("It's started by a script, and has no 32-bit Intel program for it to start.")
+            if images.contains(where: { Engine.x86_64.runs($0.info) }) { return .ready(.intel64Script) }
+            return .unreadable("It's started by a script, and has no \(Engine.hasX86_64 ? "" : "32-bit ")Intel program for it to start.")
         }
         guard let executable = info.executableURL, let machO = MachOFile.inspect(executable) else {
             return .unreadable("Its program file is missing or isn't a Mac program.")
         }
         if machO.isPowerPCOnly { return .powerPC }
         if machO.runsNatively { return .native }
+        if !machO.isLegacyIntel, Engine.x86_64.runs(machO) { return .ready(.intel64) }
         guard machO.isLegacyIntel else { return .unreadable(otherCode(machO)) }
         if machO.hasValveDRM { return .ready(.valveDRM) }
         if machO.hasSteamStub { return .ready(.steamStub) }
@@ -127,7 +141,10 @@ enum Guest {
         case .macProtect(let payload, _):
             progress("Recovering the protected game code…")
             try Shell.thinI386(MachOFile.unswizzleMacProtect(try Data(contentsOf: payload)), to: destination)
-        case .script, .noStarter:
+        case .intel64:
+            guard let executable = BundleInfo(source)?.executableURL else { throw ToolError("The app's program is missing.") }
+            try Shell.copy(executable.resolvingSymlinksInPath(), to: destination)
+        case .script, .intel64Script, .noStarter:
             throw ToolError("The app has no single program image.")
         }
     }
@@ -158,7 +175,7 @@ enum Guest {
                 }
             } else {
                 var plist = info.plist.filter { !$0.key.hasPrefix("S32") }
-                if info.plist["S32Treatment"] != nil, plist["LSMinimumSystemVersion"] as? String == "10.15" {
+                if info.plist["S32Treatment"] != nil, plist["LSMinimumSystemVersion"] as? String == info.engine.leastSystem {
                     plist["LSMinimumSystemVersion"] = info.plist["S32MinimumSystemVersion"]
                 }
                 try BundleInfo.write(plist, to: bundle)
@@ -185,10 +202,10 @@ enum Guest {
         }
     }
 
-    /// Whether Steam put a 32-bit program there since, in place of the runtime.
+    /// Whether Steam put an Intel program there since, in place of the runtime.
     private static func isReplaced(_ program: URL) -> Bool { MachOFile.build(of: program) != nil }
 
-    /// The 32-bit program that was moved aside when the runtime took its place.
+    /// The Intel program that was moved aside when the runtime took its place.
     static func image(behind program: URL) -> URL? {
         let folder = program.deletingLastPathComponent(), name = program.lastPathComponent
         var places = [folder.appendingPathComponent("32Silicon")]
@@ -215,7 +232,7 @@ enum Guest {
                     try replace(directory.appendingPathComponent(program), with: item.appendingPathComponent(program))
                 }
                 try fileManager.removeItem(at: item)
-            } else if name.hasSuffix(".app"), BundleInfo(item) != nil {
+            } else if name.hasSuffix(".app") || name.hasSuffix(".xpc"), BundleInfo(item) != nil {
                 try unwrap(item)
             } else {
                 try unwrapHelpers(under: item)
@@ -267,14 +284,27 @@ enum Guest {
         }
     }
 
-    /// The 32-bit programs in Contents/MacOS besides the app's own: macOS refuses them when a script or a shell starts them.
+    /// Moves a program aside and puts the runtime in its place.
+    private static func wrap(_ program: URL, to image: URL, with engine: Engine) throws {
+        let fileManager = FileManager.default
+        if engine == .i386 {
+            try Shell.thinI386(try Data(contentsOf: program), to: image)
+            try fileManager.removeItem(at: program)
+        } else {
+            if fileManager.fileExists(atPath: image.path) { try fileManager.removeItem(at: image) }
+            try fileManager.moveItem(at: program, to: image)
+        }
+        try Runtime.place(engine, at: program, sdk: MachOFile.sdk(of: image))
+    }
+
+    /// The Intel programs in Contents/MacOS besides the app's own: macOS refuses them when a script or a shell starts them.
     @discardableResult
-    static func wrapPrograms(in bundle: URL, progress: (String) -> Void) throws -> Int {
+    static func wrapPrograms(in bundle: URL, with engine: Engine, progress: (String) -> Void) throws -> Int {
         let fileManager = FileManager.default
         guard let info = BundleInfo(bundle), let executable = info.executableURL else {
             throw ToolError("\(bundle.lastPathComponent) can't be read.")
         }
-        let found = programs(in: bundle, besides: executable).filter { $0.info.isLegacyIntel && !$0.info.runsNatively }
+        let found = programs(in: bundle, besides: executable).filter { engine.runs($0.info) }
         guard !found.isEmpty else { return 0 }
         let contents = bundle.appendingPathComponent("Contents")
         let support = contents.appendingPathComponent("SharedSupport/32Silicon")
@@ -283,13 +313,10 @@ enum Guest {
         var wrapped: [String: String] = [:]
         for program in found {
             progress("Preparing \(program.name)…")
-            let original = contents.appendingPathComponent("MacOS/\(program.name)")
-            try Shell.thinI386(try Data(contentsOf: original), to: images.appendingPathComponent(program.name))
-            try fileManager.removeItem(at: original)
-            try fileManager.copyItem(at: Runtime.executable, to: original)
+            try wrap(contents.appendingPathComponent("MacOS/\(program.name)"), to: images.appendingPathComponent(program.name), with: engine)
             wrapped[program.name] = "SharedSupport/32Silicon/Images/\(program.name)"
         }
-        try Runtime.installLibraries(beside: support)
+        try Runtime.installLibraries(engine, beside: support)
         var plist = info.plist
         plist["S32GuestImages"] = wrapped
         try BundleInfo.write(plist, to: bundle)
@@ -298,11 +325,11 @@ enum Guest {
 
     /// Everything else in an app that a shell could start: programs outside Contents/MacOS, and whole apps.
     @discardableResult
-    static func wrapHelpers(in bundle: URL, progress: (String) -> Void) throws -> Int {
-        try wrapHelpers(under: bundle.appendingPathComponent("Contents"), progress: progress)
+    static func wrapHelpers(in bundle: URL, with engine: Engine, progress: (String) -> Void) throws -> Int {
+        try wrapHelpers(under: bundle.appendingPathComponent("Contents"), with: engine, progress: progress)
     }
 
-    private static func wrapHelpers(under directory: URL, progress: (String) -> Void) throws -> Int {
+    private static func wrapHelpers(under directory: URL, with engine: Engine, progress: (String) -> Void) throws -> Int {
         let fileManager = FileManager.default
         var count = 0
         for name in ((try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []).sorted() where name != "32Silicon" {
@@ -310,45 +337,47 @@ enum Guest {
             guard let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey]),
                   values.isSymbolicLink != true else { continue }
             if values.isDirectory == true {
-                if name.hasSuffix(".app") {
-                    count += try wrapApp(item, progress: progress)
+                if name.hasSuffix(".app") || engine == .x86_64 && name.hasSuffix(".xpc") {
+                    count += try wrapApp(item, with: engine, progress: progress)
                 } else if !["framework", "bundle", "plugin"].contains(item.pathExtension) {
-                    count += try wrapHelpers(under: item, progress: progress)
+                    count += try wrapHelpers(under: item, with: engine, progress: progress)
                 }
             } else if values.isRegularFile == true, fileManager.isExecutableFile(atPath: item.path), MachOFile.isMachO(item),
-                      let info = MachOFile.inspect(item), info.isProgram, info.isLegacyIntel, !info.runsNatively,
+                      let info = MachOFile.inspect(item), engine.runs(info),
                       !(directory.lastPathComponent == "MacOS" && directory.deletingLastPathComponent().lastPathComponent == "Contents") {
                 progress("Preparing \(name)…")
                 let support = directory.appendingPathComponent("32Silicon")
                 try fileManager.createDirectory(at: support, withIntermediateDirectories: true)
-                try Shell.thinI386(try Data(contentsOf: item), to: support.appendingPathComponent(name))
-                try fileManager.removeItem(at: item)
-                try fileManager.copyItem(at: Runtime.executable, to: item)
-                try Runtime.installLibraries(beside: support)
+                try wrap(item, to: support.appendingPathComponent(name), with: engine)
+                try Runtime.installLibraries(engine, beside: support)
                 count += 1
             }
         }
         return count
     }
 
-    private static func wrapApp(_ app: URL, progress: (String) -> Void) throws -> Int {
+    private static func wrapApp(_ app: URL, with engine: Engine, progress: (String) -> Void) throws -> Int {
         guard let info = BundleInfo(app), let name = info.executableName, let executable = info.executableURL else { return 0 }
-        var count = try wrapPrograms(in: app, progress: progress)
-        if let machO = MachOFile.inspect(executable), machO.isLegacyIntel, !machO.runsNatively {
+        let machO = MachOFile.inspect(executable)
+        // a 32-bit app in a 64-bit one has the runtime for 32-bit programs
+        let engine = machO.map { !engine.runs($0) && Engine.i386.runs($0) } == true ? .i386 : engine
+        var count = try wrapPrograms(in: app, with: engine, progress: progress)
+        if let machO = machO, engine.runs(machO) {
+            let treatment = engine == .i386 ? Treatment.plain : .intel64
             progress("Preparing \(app.lastPathComponent)…")
             let contents = app.appendingPathComponent("Contents")
             try keepSignedFiles(of: app, in: contents)
-            try writeImage(from: app, treatment: .plain, to: contents.appendingPathComponent("SharedSupport/32Silicon/\(name)"),
-                           progress: progress)
-            try Runtime.install(into: contents, executableName: name)
+            let image = contents.appendingPathComponent("SharedSupport/32Silicon/\(name)")
+            try writeImage(from: app, treatment: treatment, to: image, progress: progress)
+            try Runtime.install(engine, into: contents, executableName: name, sdk: engine == .i386 ? nil : MachOFile.sdk(of: image))
             var plist = BundleInfo(app)?.plist ?? info.plist
             plist["S32GuestImage"] = "SharedSupport/32Silicon/\(name)"
-            plist["S32Treatment"] = Treatment.plain.key
-            BundleInfo.allowOnThisMac(&plist)
+            plist["S32Treatment"] = treatment.key
+            BundleInfo.allowOnThisMac(&plist, with: engine)
             try BundleInfo.write(plist, to: app)
             count += 1
         }
-        return try count + wrapHelpers(in: app, progress: progress)
+        return try count + wrapHelpers(in: app, with: engine, progress: progress)
     }
 
     static func scriptReferences(of bundle: URL) -> [String] {
@@ -443,6 +472,8 @@ enum Guest {
     }
 
     private static func companions(of bundle: URL) -> [String] {
+        var engine = Engine.i386
+        if case .ready(let treatment) = verdict(for: bundle) { engine = treatment.engine }
         let folder = bundle.appendingPathComponent("Contents/MacOS"), libraries = bundle.appendingPathComponent("Contents/Frameworks")
         var files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).map(folder.appendingPathComponent)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: libraries.path)) ?? [] {
@@ -454,7 +485,7 @@ enum Guest {
         let isFound = { (name: String) in found.contains { $0 == name || $0.hasPrefix(name + "/") || name.hasPrefix($0 + "/") } }
         for name in scriptReferences(of: bundle) + namedFolders(of: bundle) where !isFound(name) { found.append(name) }
         for file in files {
-            guard let data = try? Data(contentsOf: file, options: .alwaysMapped), let image = MachOFile.i386Slice(of: data) else { continue }
+            guard let data = try? Data(contentsOf: file, options: .alwaysMapped), let image = MachOFile.slice(of: data, for: engine) else { continue }
             for neighbor in neighbors(of: bundle, image: image) where !isFound(neighbor) { found.append(neighbor) }
         }
         return found

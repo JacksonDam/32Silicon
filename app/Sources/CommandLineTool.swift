@@ -74,12 +74,13 @@ enum CommandLineTool {
                 var directory: ObjCBool = false
                 if FileManager.default.fileExists(atPath: url.path, isDirectory: &directory), !directory.boolValue,
                    !AppSource.isArchive(url) {
-                    if let machO = MachOFile.inspect(url), !machO.isLegacyIntel {
+                    let machO = MachOFile.inspect(url), engine = machO.flatMap { !$0.isLegacyIntel && Engine.x86_64.runs($0) ? .x86_64 : nil } ?? Engine.i386
+                    if let machO = machO, !machO.isLegacyIntel, engine == .i386 {
                         print("\(url.lastPathComponent): not checked (\(machO.isPowerPCOnly ? "powerpc" : "unreadable: \(Guest.otherCode(machO))"))")
                         return 0
                     }
                     print("\(url.lastPathComponent): program")
-                    ImportChecker.report(forProgram: url).lines.forEach { print($0) }
+                    ImportChecker.report(forProgram: url, with: engine).lines.forEach { print($0) }
                     return 0
                 }
                 let source = try AppSource.open(url)

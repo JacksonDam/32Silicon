@@ -62,6 +62,12 @@ struct SteamGame: Identifiable {
         }
     }
 
+    /// Those for 64-bit Intel Macs run with Rosetta as well.
+    var needsPatch: Bool {
+        if case .ready(let treatment) = state { return treatment.engine == .i386 }
+        return canPatch
+    }
+
     var status: String {
         switch state {
         case .ready(let treatment): return treatment.summary
@@ -264,6 +270,7 @@ enum SteamLibrary {
         let saved = FileManager.default.fileExists(atPath: guestImage(for: executable).path)
         if machO.runsNatively { return saved ? .patched : .native }
         if machO.isPowerPCOnly { return .powerPC }
+        if !machO.isLegacyIntel, Engine.x86_64.runs(machO) { return .ready(.intel64) }
         guard machO.isLegacyIntel else { return .unsupported(Guest.otherCode(machO)) }
         if let script = StartScript.find(for: executable, patched: true),
            FileManager.default.isExecutableFile(atPath: script.runtime.path) { return .patched }
@@ -412,27 +419,28 @@ enum SteamPatcher {
         guard case .ready(let treatment) = verdict, let info = BundleInfo(app), let executableName = info.executableName else {
             throw ToolError("\(app.lastPathComponent) can't be patched. \(verdict.text)")
         }
-        let contents = app.appendingPathComponent("Contents")
-        if treatment != .script { try Guest.keepSignedFiles(of: app, in: contents) }
+        let contents = app.appendingPathComponent("Contents"), engine = treatment.engine
+        try Runtime.check(engine)
+        if !treatment.isScript { try Guest.keepSignedFiles(of: app, in: contents) }
         var plist = info.plist
         if plist["CFBundleExecutable"] == nil {
             plist["CFBundleExecutable"] = executableName
             try BundleInfo.write(plist, to: app)
         }
-        try Guest.wrapPrograms(in: app, progress: progress)
-        try Guest.wrapHelpers(in: app, progress: progress)
+        try Guest.wrapPrograms(in: app, with: engine, progress: progress)
+        try Guest.wrapHelpers(in: app, with: engine, progress: progress)
         plist = BundleInfo(app)?.plist ?? plist
-        if treatment != .script {
+        if !treatment.isScript {
             let image = contents.appendingPathComponent("SharedSupport/32Silicon/\(executableName)")
             try Guest.writeImage(from: app, treatment: treatment, to: image, progress: progress)
 
             progress("Adding the 32Silicon runtime…")
-            try Runtime.install(into: contents, executableName: executableName)
+            try Runtime.install(engine, into: contents, executableName: executableName, sdk: engine == .i386 ? nil : MachOFile.sdk(of: image))
             plist["S32GuestImage"] = "SharedSupport/32Silicon/\(executableName)"
         }
         plist["S32Treatment"] = treatment.key
         if let environment = environment { plist["S32Environment"] = environment }
-        BundleInfo.allowOnThisMac(&plist)
+        BundleInfo.allowOnThisMac(&plist, with: engine)
         try BundleInfo.write(plist, to: app)
         progress("Signing…")
         try Shell.sign(app)
@@ -441,19 +449,21 @@ enum SteamPatcher {
     static func patchExecutable(_ game: SteamGame, progress: (String) -> Void) throws {
         let fileManager = FileManager.default
         let executable = game.app
-        let addsStarter = game.state == .ready(.noStarter)
+        let addsStarter = game.state == .ready(.noStarter), engine = game.state == .ready(.intel64) ? Engine.x86_64 : .i386
         let image = game.backup
         let support = image.deletingLastPathComponent()
+        try Runtime.check(engine)
+        try refuseMix(in: support, with: engine)
         let script = addsStarter ? nil : StartScript.find(for: executable, patched: false)
         if fileManager.fileExists(atPath: image.path) { try fileManager.removeItem(at: image) }
         try putBackLibraries(from: support)
         progress("Adding the 32Silicon runtime…")
         let libraries = support.appendingPathComponent("Runtime")
-        try Runtime.installLibraries(beside: support)
+        try Runtime.installLibraries(engine, beside: support)
         let staging = executable.deletingLastPathComponent().appendingPathComponent(".\(executable.lastPathComponent).32silicon-staging")
         if fileManager.fileExists(atPath: staging.path) { try fileManager.removeItem(at: staging) }
         defer { try? fileManager.removeItem(at: staging) }
-        try fileManager.copyItem(at: Runtime.executable, to: staging)
+        try Runtime.place(engine, at: staging, sdk: engine == .i386 ? nil : MachOFile.sdk(of: executable))
         progress("Signing…")
         Shell.run("/usr/bin/xattr", ["-c", staging.path])
         Shell.run("/usr/bin/xattr", ["-cr", libraries.path])
@@ -475,6 +485,15 @@ enum SteamPatcher {
         } catch {
             if addsStarter { try? fileManager.removeItem(at: image) } else { try? fileManager.moveItem(at: image, to: executable) }
             throw error
+        }
+    }
+
+    /// Programs beside each other share the folder with the runtime's libraries.
+    private static func refuseMix(in support: URL, with engine: Engine) throws {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: support.path)) ?? [] {
+            guard let other = MachOFile.inspect(support.appendingPathComponent(name)), Engine.allCases.contains(where: { $0.runs(other) }),
+                  other.isLegacyIntel == (engine == .x86_64) else { continue }
+            throw ToolError("\(name) beside it is patched and has another kind of code. 32Silicon can patch only one kind in a folder.")
         }
     }
 

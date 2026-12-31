@@ -12,6 +12,7 @@ struct Version: Comparable, CustomStringConvertible {
         parts = numbers
     }
 
+    static let oldest = Version("0")!
     static var current: Version? { (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).flatMap { Version($0) } }
 
     var description: String { parts.map(String.init).joined(separator: ".") }
@@ -38,7 +39,7 @@ enum Origin: Equatable {
         guard let text = try? String(contentsOf: support.appendingPathComponent("Runtime/\(Runtime.stampName)"), encoding: .utf8) else {
             return .older(nil)
         }
-        if text == mine { return .thisVersion }
+        if Runtime.isMine(text) { return .thisVersion }
         let read = { (stamp: String) in Version(String(stamp.prefix { $0 != "\n" })) }
         guard let version = read(text) else { return .older(nil) }
         if let current = read(mine), current < version { return .newer(version) }

@@ -101,7 +101,9 @@ enum Settings {
 
     /// The game whose settings count for a program or an app: the outermost app it is in or, without an identifier, its folder
     /// in Steam's library. The runtime finds the name in the same way, in src/bridge/saved_settings.m.
+    /// None for 64-bit ones, which have no settings.
     static func game(at url: URL, named title: String? = nil) -> Game? {
+        if BundleInfo(url)?.engine == .x86_64 || Guest.image(behind: url).flatMap(MachOFile.inspect).map(Engine.x86_64.runs) == true { return nil }
         var found: Game?, folder = url.resolvingSymlinksInPath()
         while folder.pathComponents.count > 1 {
             if folder.pathExtension == "app" {

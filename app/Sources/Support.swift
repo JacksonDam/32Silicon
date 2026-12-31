@@ -150,7 +150,7 @@ enum Shell {
     }
 
     private static func seal(_ bundle: URL) throws {
-        var reason = "it has 32-bit code that can't hold a signature"
+        var reason = "it has code that can't hold a signature"
         if !hasUnsignableCode(bundle) {
             let result = run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", bundle.path])
             if result.succeeded { return }
@@ -206,6 +206,22 @@ enum Shell {
         }
     }
 
+    /// Signs a program by itself, outside of the app it belongs to: inside, codesign would seal the whole app.
+    static func signed(_ name: String, identifier: String, write: (URL) throws -> Void, to target: URL) throws {
+        let fileManager = FileManager.default
+        let work = fileManager.temporaryDirectory.appendingPathComponent("32silicon-sign-\(UUID().uuidString)")
+        try fileManager.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fileManager.removeItem(at: work) }
+        let program = work.appendingPathComponent(name)
+        try write(program)
+        try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
+        run("/usr/bin/xattr", ["-c", program.path])
+        let result = run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", identifier, program.path])
+        guard result.succeeded else { throw ToolError(result.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
+        try fileManager.moveItem(at: program, to: target)
+    }
+
     /// macOS only checks the program it starts, so an app that can't be sealed as a whole still runs when that program is signed.
     private static func signRuntimeOnly(in bundle: URL) throws {
         let fileManager = FileManager.default
@@ -213,34 +229,28 @@ enum Shell {
         var names = (info.plist["S32GuestImages"] as? [String: String] ?? [:]).keys.sorted()
         if info.guestImage != nil || info.guestApp != nil, let name = info.executableName { names.append(name) }
         guard !names.isEmpty else { throw ToolError("It has no 32Silicon runtime.") }
-        let work = fileManager.temporaryDirectory.appendingPathComponent("32silicon-sign-\(UUID().uuidString)")
-        try fileManager.createDirectory(at: work, withIntermediateDirectories: true)
-        defer { try? fileManager.removeItem(at: work) }
         try? fileManager.removeItem(at: bundle.appendingPathComponent("Contents/_CodeSignature"))
         for name in names {
-            let program = work.appendingPathComponent(name)
-            try fileManager.copyItem(at: Runtime.executable, to: program)
-            run("/usr/bin/xattr", ["-c", program.path])
-            let identifier = name == info.executableName ? info.identifier ?? name : name
-            let signed = run("/usr/bin/codesign", ["--force", "--sign", "-", "--identifier", identifier, program.path])
-            guard signed.succeeded else { throw ToolError(signed.output.trimmingCharacters(in: .whitespacesAndNewlines)) }
             let target = bundle.appendingPathComponent("Contents/MacOS/\(name)")
-            if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
-            try fileManager.moveItem(at: program, to: target)
+            try signed(name, identifier: name == info.executableName ? info.identifier ?? name : name, write: {
+                try fileManager.copyItem(at: info.engine == .i386 ? Runtime.executable : target, to: $0)
+            }, to: target)
         }
     }
 
     /// codesign adds a load command to each nested program and library, and writes over the code of one with no room for it.
     /// What a changed helper app keeps in SharedSupport it only seals.
     private static func hasUnsignableCode(_ bundle: URL) -> Bool {
+        let engine = BundleInfo(bundle)?.engine
         for folder in ["MacOS", "Frameworks", "PlugIns", "SharedFrameworks", "Helpers", "XPCServices", "Library"] {
             let directory = bundle.appendingPathComponent("Contents/\(folder)")
+            if (try? FileManager.default.destinationOfSymbolicLink(atPath: directory.path)) != nil { continue }
             let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
             while let file = files?.nextObject() as? URL {
                 guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
                       !file.path.contains("/SharedSupport/32Silicon/"),
                       MachOFile.isMachO(file), let data = try? Data(contentsOf: file, options: .alwaysMapped),
-                      let slice = MachOFile.i386Slice(of: data) else { continue }
+                      let slice = MachOFile.i386Slice(of: data) ?? (engine == .x86_64 ? MachOFile.x86_64Slice(of: data) : nil) else { continue }
                 if !MachOFile.hasRoomForSignature(slice) { return true }
             }
         }
@@ -397,6 +407,8 @@ struct BundleInfo {
     }
     /// Whether 32Silicon patched or exported it.
     var isMade: Bool { plist.keys.contains(where: Diagnostics.guestKeys.contains) }
+    /// What runs an app that 32Silicon made.
+    var engine: Engine { (plist["S32Treatment"] as? String)?.hasPrefix(Engine.x86_64.rawValue) == true ? .x86_64 : .i386 }
     var isMacProtect: Bool { plist["S32Treatment"] as? String == "macprotect" }
     var guestImage: String? { plist["S32GuestImage"] as? String }
     var guestApp: String? { plist["S32GuestApp"] as? String }
@@ -405,13 +417,14 @@ struct BundleInfo {
         NSWorkspace.shared.icon(forFile: url.path)
     }
 
-    static func allowOnThisMac(_ plist: inout [String: Any]) {
+    static func allowOnThisMac(_ plist: inout [String: Any], with engine: Engine) {
         if plist["S32MinimumSystemVersion"] == nil { plist["S32MinimumSystemVersion"] = plist["LSMinimumSystemVersion"] }
-        plist["LSMinimumSystemVersion"] = "10.15"
+        let asked = plist["LSMinimumSystemVersion"] as? String ?? ""
+        if engine == .i386 || (Version(asked) ?? .oldest) < Version(engine.leastSystem)! { plist["LSMinimumSystemVersion"] = engine.leastSystem }
         for key in ["LSArchitecturePriority", "LSRequiresNativeExecution", "LSPrefersPPC", "LSPrefersCarbon"] {
             plist.removeValue(forKey: key)
         }
-        allowPlainAddresses(&plist)
+        if engine == .i386 { allowPlainAddresses(&plist) }
     }
 
     static func allowPlainAddresses(_ plist: inout [String: Any]) {
@@ -424,6 +437,26 @@ struct BundleInfo {
     }
 }
 
+/// What runs a program: 32silicon the 32-bit Intel ones, x64silicon those that are for 64-bit Intel Macs only.
+enum Engine: String, CaseIterable {
+    case i386, x86_64
+
+    /// Whether this one has to run a program, since the Mac can't. An app keeps to one for all of its programs.
+    func runs(_ machO: MachOInfo) -> Bool {
+        if machO.runsNatively || !machO.isProgram { return false }
+        return self == .i386 ? machO.isLegacyIntel : Engine.hasX86_64 && machO.architectures.contains(.x86_64) && !machO.needsLowMemory
+    }
+
+    static let hasX86_64: Bool = {
+        #if arch(arm64)
+        if #available(macOS 13.0, *) { return true }
+        #endif
+        return false
+    }()
+
+    var leastSystem: String { self == .i386 ? "10.15" : "13.0" }
+}
+
 enum Runtime {
     static var directory: URL {
         if let override = ProcessInfo.processInfo.environment["S32_APP_RUNTIME"] {
@@ -432,39 +465,53 @@ enum Runtime {
         return Bundle.main.resourceURL!.appendingPathComponent("Runtime")
     }
 
-    static var executable: URL { directory.appendingPathComponent("32silicon") }
-    static var guestLibraries: URL { directory.appendingPathComponent("i386") }
+    static var executable: URL { executable(.i386) }
+    static func executable(_ engine: Engine) -> URL { directory.appendingPathComponent(engine == .i386 ? "32silicon" : "x64silicon") }
+    static func libraries(_ engine: Engine) -> URL { directory.appendingPathComponent(engine.rawValue) }
     static let stampName = "Version"
-    static let stamp = try? String(contentsOf: guestLibraries.appendingPathComponent(stampName), encoding: .utf8)
-    static var sourceStarter: URL { guestLibraries.appendingPathComponent("source-start") }
+    private static let stamps = Engine.allCases.map { try? String(contentsOf: libraries($0).appendingPathComponent(stampName), encoding: .utf8) }
+    static var stamp: String? { stamps[0] }
+    static func isMine(_ stamp: String) -> Bool { stamps.contains(stamp) }
+    static var sourceStarter: URL { libraries(.i386).appendingPathComponent("source-start") }
 
-    static func check() throws {
+    static func check(_ engine: Engine = .i386) throws {
         #if arch(arm64)
-        let library = "libs32host.dylib"
+        let library = engine == .i386 ? "libs32host.dylib" : "libx64system.dylib"
         #else
         let library = "libs32.dylib"
         #endif
-        guard FileManager.default.isExecutableFile(atPath: executable.path),
-              FileManager.default.fileExists(atPath: guestLibraries.appendingPathComponent(library).path) else {
+        guard FileManager.default.isExecutableFile(atPath: executable(engine).path),
+              FileManager.default.fileExists(atPath: libraries(engine).appendingPathComponent(library).path) else {
             throw ToolError("This copy of 32Silicon is missing its runtime. Download it again.")
         }
     }
 
-    static func installLibraries(beside support: URL) throws {
+    static func installLibraries(_ engine: Engine, beside support: URL) throws {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: support, withIntermediateDirectories: true)
-        let libraries = support.appendingPathComponent("Runtime")
-        if fileManager.fileExists(atPath: libraries.path) { try fileManager.removeItem(at: libraries) }
-        try Shell.copy(guestLibraries, to: libraries)
+        let folder = support.appendingPathComponent("Runtime")
+        if fileManager.fileExists(atPath: folder.path) { try fileManager.removeItem(at: folder) }
+        try Shell.copy(libraries(engine), to: folder)
     }
 
-    static func install(into contents: URL, executableName: String) throws {
-        let fileManager = FileManager.default
-        try installLibraries(beside: contents.appendingPathComponent("SharedSupport/32Silicon"))
+    static func install(_ engine: Engine, into contents: URL, executableName: String, sdk: UInt32? = nil) throws {
+        try installLibraries(engine, beside: contents.appendingPathComponent("SharedSupport/32Silicon"))
         let macOS = contents.appendingPathComponent("MacOS")
-        try fileManager.createDirectory(at: macOS, withIntermediateDirectories: true)
-        let launcher = macOS.appendingPathComponent(executableName)
-        if fileManager.fileExists(atPath: launcher.path) { try fileManager.removeItem(at: launcher) }
-        try fileManager.copyItem(at: executable, to: launcher)
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try place(engine, at: macOS.appendingPathComponent(executableName), sdk: sdk)
     }
+
+    /// Puts the runtime in the place of a program. macOS behaves as it did for the SDK that a program was made with, and takes that
+    /// from the running file, so the one for 64-bit programs gets the program's version. 32silicon answers for that itself.
+    static func place(_ engine: Engine, at target: URL, sdk: UInt32?) throws {
+        let fileManager = FileManager.default
+        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
+        guard engine == .x86_64 else { return try fileManager.copyItem(at: executable, to: target) }
+        var program = try Data(contentsOf: executable(engine))
+        MachOFile.setSDK(sdk ?? oldestSDK, in: &program)
+        try Shell.signed(target.lastPathComponent, identifier: target.lastPathComponent, write: { try program.write(to: $0) }, to: target)
+    }
+
+    /// For a program that doesn't tell in any way: the first Mac OS X that had 64-bit programs
+    private static let oldestSDK: UInt32 = 0x000A_0400
 }

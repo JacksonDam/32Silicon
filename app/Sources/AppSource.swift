@@ -53,7 +53,7 @@ enum AppSource {
             return OpenedSource(source: url, root: url.deletingLastPathComponent(), apps: [url], cleanups: [])
         default:
             if MachOFile.isPowerPCOnly(url) {
-                throw ToolError("\(url.lastPathComponent) is a PowerPC program. 32Silicon runs 32-bit Intel apps only.")
+                throw ToolError("\(url.lastPathComponent) is a PowerPC program. \(Guest.what)")
             }
             throw ToolError("Drop an app, or a .zip or .dmg with an app inside.")
         }

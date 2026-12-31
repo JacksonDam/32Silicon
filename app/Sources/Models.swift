@@ -66,6 +66,7 @@ final class AppsModel: ObservableObject {
     /// The game whose settings count for the copy that is exported here, or for one that was before
     var settings: Settings.Game? {
         guard let package = package, let info = package.mainInfo else { return nil }
+        if case .ready(let treatment)? = verdict, treatment.engine == .x86_64 { return nil }
         if case .ready? = verdict { return exported == nil ? Settings.game(identifier: info.identifier, name: mainName) : nil }
         return info.guestApp != nil ? Settings.game(at: package.main, named: mainName) : nil
     }
@@ -196,7 +197,7 @@ final class AppsModel: ObservableObject {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.treatsFilePackagesAsDirectories = false
-        panel.message = "Choose a 32-bit app, or a .zip or .dmg with one inside."
+        panel.message = "Choose \(Engine.hasX86_64 ? "an Intel" : "a 32-bit") app, or a .zip or .dmg with one inside."
         if panel.runModal() == .OK, let url = panel.url { load(url) }
     }
 
@@ -357,7 +358,7 @@ final class SteamModel: ObservableObject {
 
     func patchSelected() { patch(patchable.filter { selected.contains($0.id) }) }
 
-    func patchAll() { patch(patchable) }
+    func patchAll() { patch(patchable.filter { $0.needsPatch }) }
 
     private func patch(_ queue: [SteamGame]) {
         guard !queue.isEmpty, busy == nil else { return }

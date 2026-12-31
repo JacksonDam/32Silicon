@@ -104,6 +104,9 @@ enum ImportChecker {
             switch treatment {
             case .plain, .steamStub, .valveDRM:
                 report.merge(try run([bundle.path]))
+            case .intel64:
+                guard let executable = BundleInfo(bundle)?.executableURL else { throw ToolError("Its program is missing.") }
+                report.merge(try run([executable.path], with: .x86_64))
             case .macProtect(let payload, _):
                 let folder = FileManager.default.temporaryDirectory
                     .appendingPathComponent("32Silicon-check-\(UUID().uuidString)")
@@ -116,11 +119,11 @@ enum ImportChecker {
                     arguments.insert("--as=\(executable.path)", at: 0)
                 }
                 report.merge(try run(arguments))
-            case .script:
+            case .script, .intel64Script:
                 guard let executable = BundleInfo(bundle)?.executableURL else { throw ToolError("Its program is missing.") }
                 for program in Guest.programs(in: bundle, besides: executable)
-                where program.info.isLegacyIntel && !program.info.runsNatively {
-                    report.merge(try run([bundle.appendingPathComponent("Contents/MacOS/\(program.name)").path]))
+                where treatment.engine.runs(program.info) {
+                    report.merge(try run([bundle.appendingPathComponent("Contents/MacOS/\(program.name)").path], with: treatment.engine))
                 }
             case .noStarter: break
             }
@@ -131,21 +134,21 @@ enum ImportChecker {
         return report
     }
 
-    static func report(forProgram program: URL) -> ImportReport {
+    static func report(forProgram program: URL, with engine: Engine) -> ImportReport {
         var report = ImportReport()
         do {
-            report.merge(try run([program.path]))
+            report.merge(try run([program.path], with: engine))
         } catch {
             report.failure = error.localizedDescription
         }
         return report
     }
 
-    static func run(_ arguments: [String]) throws -> ImportReport.Result {
-        try Runtime.check()
+    static func run(_ arguments: [String], with engine: Engine = .i386) throws -> ImportReport.Result {
+        try Runtime.check(engine)
         let process = Process()
-        process.executableURL = Runtime.executable
-        process.arguments = ["--check"] + arguments
+        process.executableURL = Runtime.executable(engine)
+        process.arguments = (engine == .i386 ? ["--check"] : ["--check", "--json"]) + arguments
         var environment = ProcessInfo.processInfo.environment
         environment["S32_MUTE"] = "1"
         environment["S32_NO_LOG_FILE"] = "1"

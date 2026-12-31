@@ -147,7 +147,7 @@ struct AppsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Run an older Mac app")
                 .font(.compatTitle2)
-            Text("Drop a 32-bit Intel app to make a copy that runs on this Mac.")
+            Text("Drop a 32-bit \(Engine.hasX86_64 ? "or 64-bit " : "")Intel app to make a copy that runs on this Mac.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -381,6 +381,7 @@ struct SteamView: View {
             switch game.state {
             case .native, .unsupported: return false
             case .exported: return game.canUpdate
+            case .ready: return game.needsPatch
             default: return true
             }
         }
@@ -431,7 +432,7 @@ struct SteamView: View {
                 Button("Restore All") { model.restoreAll() }
                     .disabled(model.restorable.isEmpty || model.scanning || model.busy != nil)
                 Button("Patch All") { model.patchAll() }
-                    .disabled(model.patchable.isEmpty || model.scanning || model.busy != nil)
+                    .disabled(!model.patchable.contains { $0.needsPatch } || model.scanning || model.busy != nil)
                 Button(model.selectedCount == 1 ? "Patch 1 Game" : "Patch \(model.selectedCount) Games") {
                     model.patchSelected()
                 }

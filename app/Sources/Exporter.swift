@@ -44,6 +44,8 @@ enum Exporter {
         guard let info = package.mainInfo else { throw ToolError("\(package.main.lastPathComponent) can't be read.") }
         let verdict = Guest.verdict(for: package.main)
         guard case .ready(let treatment) = verdict else { throw ToolError("\(info.name) can't be exported. \(verdict.text)") }
+        let engine = treatment.engine
+        try Runtime.check(engine)
         let contents = staging.appendingPathComponent("Contents")
         let support = contents.appendingPathComponent("SharedSupport/32Silicon")
         let guest = support.appendingPathComponent("Guest").appendingPathComponent(package.main.lastPathComponent)
@@ -64,17 +66,18 @@ enum Exporter {
         }
         let unsigned = try Revoked.removeSignatures(in: guest)
         if unsigned > 0 { progress("Removed the revoked signature of \(unsigned) files by Adobe, which macOS blocks") }
-        if treatment != .script, treatment != .plain {
+        if engine == .i386, treatment != .script, treatment != .plain {
             try Guest.writeImage(from: package.main, treatment: treatment,
                                  to: guest.appendingPathComponent("Contents/MacOS/\(guestName)"), progress: progress)
         }
-        let wrapped = try Guest.wrapPrograms(in: guest, progress: progress) + Guest.wrapHelpers(in: guest, progress: progress)
+        let wrapped = try Guest.wrapPrograms(in: guest, with: engine, progress: progress) + Guest.wrapHelpers(in: guest, with: engine, progress: progress)
         if wrapped > 0 {
             try Guest.keepSignedFiles(of: package.main, in: guest.appendingPathComponent("Contents"), programs: "../../../../../MacOS")
         }
 
         progress("Adding the 32Silicon runtime…")
-        try Runtime.install(into: contents, executableName: launcherName)
+        let program = guest.appendingPathComponent("Contents/MacOS/\(guestName)")
+        try Runtime.install(engine, into: contents, executableName: launcherName, sdk: engine == .i386 ? nil : MachOFile.sdk(of: program))
         var plist: [String: Any] = [
             "CFBundleExecutable": launcherName,
             "CFBundleIdentifier": "32silicon." + (info.identifier ?? launcherName.replacingOccurrences(of: " ", with: "")),
@@ -83,13 +86,25 @@ enum Exporter {
             "CFBundlePackageType": "APPL",
             "CFBundleShortVersionString": info.version ?? "1.0",
             "CFBundleVersion": info.plist["CFBundleVersion"] as? String ?? "1",
-            "LSMinimumSystemVersion": "10.15",
+            "LSMinimumSystemVersion": engine.leastSystem,
             "NSHighResolutionCapable": true,
             "S32GuestApp": "SharedSupport/32Silicon/Guest/\(package.main.lastPathComponent)",
             "S32Treatment": treatment.key,
         ]
         for key in ["LSUIElement", "LSBackgroundOnly", "NSAppTransportSecurity"] { plist[key] = info.plist[key] }
-        BundleInfo.allowPlainAddresses(&plist)
+        if engine == .i386 {
+            BundleInfo.allowPlainAddresses(&plist)
+        } else {
+            // macOS itself reads these for the program, and from the app that was opened
+            for (key, value) in info.plist where key.hasSuffix("UsageDescription") { plist[key] = value }
+            for key in ["LSEnvironment", "LSApplicationCategoryType", "LSMultipleInstancesProhibited", "NSHighResolutionCapable",
+                        "NSSupportsAutomaticGraphicsSwitching"] { plist[key] = info.plist[key] }
+            // and it looks for the program's services there
+            if fileManager.fileExists(atPath: guest.appendingPathComponent("Contents/XPCServices").path) {
+                try fileManager.createSymbolicLink(atPath: contents.appendingPathComponent("XPCServices").path,
+                    withDestinationPath: "SharedSupport/32Silicon/Guest/\(package.main.lastPathComponent)/Contents/XPCServices")
+            }
+        }
         let copyIcon = { (icon: String) throws -> String? in
             let name = icon.hasSuffix(".icns") ? icon : icon + ".icns"
             let source = package.main.appendingPathComponent("Contents/Resources/\(name)")
