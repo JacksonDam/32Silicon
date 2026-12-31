@@ -526,6 +526,23 @@ int mgl_program_broadcasts(struct mgl_program *p)
     return p->sl.noutputs == 1 && p->sl.outputs[0].location == 0 && !strcmp(p->sl.outputs[0].name, "mgl_FragColor");
 }
 
+/* the text of a program's fragment function for a pipeline that needs more than its own; NULL if that will do */
+char *mgl_program_fragment_text(struct mgl_program *p, int no_depth, unsigned broadcast, int coverage, unsigned variant, struct mgl_program *vp)
+{
+    if (!mgl_program_broadcasts(p)) broadcast = 0;
+    const char *base = no_depth && p->sl.msl_no_depth ? p->sl.msl_no_depth : p->sl.msl[MGL_FRAGMENT];
+    if (!broadcast && !coverage && !variant) return base == p->sl.msl[MGL_FRAGMENT] ? NULL : strdup(base);
+    int back[2] = {0, 0};
+    if (variant & MGL_FRAGMENT_TWO_SIDE) mgl_back_colors(vp->sl.msl[MGL_VERTEX], back);
+    char *msl = broadcast ? mgl_sl_broadcast(base, broadcast) : strdup(base);
+    if (msl && (coverage || variant)) {
+        char *covered = mgl_fragment_text(msl, coverage, variant, back);
+        free(msl);
+        msl = covered;
+    }
+    return msl;
+}
+
 static id<MTLFunction> broadcast_function(struct mgl_ctx *ctx, struct mgl_program *p, int alpha_test, int no_depth, unsigned mask,
                                           int coverage, unsigned variant, struct mgl_program *vp)
 {
@@ -536,12 +553,7 @@ static id<MTLFunction> broadcast_function(struct mgl_ctx *ctx, struct mgl_progra
     for (int k = 0; k < p->nbroadcast; ++k)
         if (p->broadcast[k].key == key && !memcmp(p->broadcast[k].back, back, sizeof(back))) return p->broadcast[k].function;
     id<MTLFunction> f = nil;
-    char *msl = mask ? mgl_sl_broadcast(base, mask) : strdup(base);
-    if (msl && (coverage || variant)) {
-        char *covered = mgl_fragment_text(msl, coverage, variant, back);
-        free(msl);
-        msl = covered;
-    }
+    char *msl = mgl_program_fragment_text(p, no_depth, mask, coverage, variant, vp);
     if (msl) {
         @autoreleasepool {
             char *log = NULL, name[96];

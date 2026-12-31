@@ -188,6 +188,7 @@ struct mgl_ctx *mgl_context_create(struct mgl_ctx *share_with, int core)
         pthread_mutex_init(&s->lock, &attr);
         pthread_mutexattr_destroy(&attr);
         pthread_mutex_init(&s->updates, NULL);
+        pthread_mutex_init(&s->ahead_lock, NULL);
         s->refs = 1;
         s->device = MTLCreateSystemDefaultDevice();
         mgl_watch_memory(s, 0);
@@ -199,6 +200,7 @@ struct mgl_ctx *mgl_context_create(struct mgl_ctx *share_with, int core)
     ctx->event = [ctx->device newSharedEvent];
     const char *threaded = getenv("S32_MGL_THREADED");
     if (threaded && atoi(threaded) == 1 && !getenv("S32_MGL_PASS_DUMP")) ctx->exec = mgl_exec_create(ctx->share->queue);
+    mgl_ahead_created(ctx);
     ctx->vao = &ctx->default_vao;
     framebuffer_defaults(&ctx->default_fb, 1);
     ctx->draw_fb = ctx->read_fb = &ctx->default_fb;
@@ -274,7 +276,8 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     mgl_w_leaves(ctx);
     if (ctx->imm_pending) mgl_imm_flush(ctx);
     mgl_finish(ctx);
-    mgl_exec_destroy(ctx->exec);
+    if (ctx->exec != ctx->ahead_exec) mgl_exec_destroy(ctx->exec);
+    mgl_ahead_leave(ctx);
     mgl_exec_destroy(ctx->worker);
     ctx->worker = NULL;
     ctx->exec = NULL;
@@ -500,6 +503,7 @@ int mgl_upload_inline(void)
 static void commit_uploads(struct mgl_ctx *ctx)
 {
     if (!ctx->upload_cmd) return;
+    mgl_ahead_others(ctx);
     if (ctx->upload_blit) {
         [ctx->upload_blit endEncoding];
         [ctx->upload_blit release];
@@ -553,6 +557,7 @@ void mgl_flush(struct mgl_ctx *ctx)
             pthread_mutex_unlock(&lock);
         }];
     }
+    mgl_ahead_others(ctx);
     [ctx->cmd commit];
     [ctx->cmd release];
     ctx->cmd = nil;
@@ -722,6 +727,7 @@ void mgl_present(struct mgl_ctx *ctx)
     mgl_stream_trim(ctx);
     ++ctx->frames;
     mgl_queries_frame(ctx);
+    mgl_ahead_frame(ctx);
 }
 
 void mgl_present_texture(struct mgl_ctx *ctx, id<MTLTexture> dst);
@@ -990,6 +996,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
     mgl_stream_trim(ctx);
     ++ctx->frames;
     mgl_queries_frame(ctx);
+    mgl_ahead_frame(ctx);
 }
 
 struct mgl_cache_entry {

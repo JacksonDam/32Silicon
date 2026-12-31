@@ -740,7 +740,7 @@ static void arrays_of(struct mgl_program *p)
 
 unsigned mgl_arrays_read(struct mgl_ctx *ctx)
 {
-    struct mgl_program *p = mgl_vertex_stage(ctx);
+    struct mgl_program *p = mgl_vertex_translated(ctx);
     if (p && p->arrays_serial != p->serial + 1) arrays_of(p);
     return p ? p->arrays_read : 0;
 }
@@ -749,7 +749,7 @@ unsigned mgl_arrays_read(struct mgl_ctx *ctx)
 void mgl_vao_choose(struct mgl_ctx *ctx)
 {
     struct mgl_vao *v = ctx->vao;
-    struct mgl_program *p = mgl_vertex_stage(ctx);
+    struct mgl_program *p = mgl_vertex_translated(ctx);
     if (p && p->arrays_serial != p->serial + 1) arrays_of(p);
     unsigned read = p ? p->arrays_read : 0, flip = 0;
     for (unsigned k = 0; k < MGL_ATTRIBS; ++k) {

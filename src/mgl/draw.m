@@ -456,12 +456,14 @@ static void begin_encoder(struct mgl_ctx *ctx)
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) flush_mismatched(ctx, &t->color[k]);
     flush_mismatched(ctx, &t->depth);
     flush_mismatched(ctx, &t->stencil);
-    if (ctx->flush_soon && ctx->cmd && !ctx->enc) {
+    int record = mgl_ahead_starts(ctx) && !ctx->enc;
+    if (record || (ctx->flush_soon && ctx->cmd && !ctx->enc)) {
         ctx->flush_soon = 0;
         int pending = ctx->load.pending;
         ctx->load.pending = 0;
         mgl_flush(ctx);
         ctx->load.pending = pending;
+        if (record) mgl_ahead_frame(ctx);
     }
     mgl_command_buffer(ctx);
     ctx->pass_depth = ctx->pass_stencil = 0;
@@ -875,6 +877,8 @@ static int logic_format(MTLPixelFormat f)
     }
 }
 
+static int usable(struct mgl_program *p);
+
 static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_program *p, struct mgl_program *fp,
                                            const struct targets *t)
 {
@@ -928,11 +932,18 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
         if (memo->state[at] && !memcmp(&key, &memo->key[at], sizeof(key))) return memo->state[at];
     }
     id<MTLRenderPipelineState> state = mgl_cache_get(&ctx->pipe_cache, &key, sizeof(key));
+    if (state && mgl_ahead_is(state)) {
+        if (ctx->exec && !mgl_ahead_done(state)) return state; /* the record waits for it */
+        if (!(state = mgl_ahead_state(state))) return nil;
+    }
     if (state) {
         memo->key[++memo->last % PIPELINE_MEMOS] = key;
         memo->state[memo->last % PIPELINE_MEMOS] = state;
         return state;
     }
+    int ahead = !key.points && !key.clip && mgl_ahead_on(ctx);
+    ctx->ahead_wanted = 1;
+    if (!ahead && !(usable(p) && (!fp || usable(fp)))) return nil;
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     id<MTLFunction> points = key.points == 2 ? mgl_program_line_function(ctx, p) : key.points ? mgl_program_points(ctx, p) : nil;
     if (!points && key.clip) points = mgl_clipped_function(ctx, p);
@@ -940,7 +951,7 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
     unsigned broadcast = 0;
     for (int k = 1; k < MGL_DRAW_BUFFERS; ++k)
         if (key.color[k] != MTLPixelFormatInvalid && !integer_format(key.color[k])) broadcast |= 1u << k;
-    d.fragmentFunction = fp ? mgl_program_fragment(ctx, fp, key.alpha_test, key.depth == MTLPixelFormatInvalid, broadcast,
+    d.fragmentFunction = fp && !ahead ? mgl_program_fragment(ctx, fp, key.alpha_test, key.depth == MTLPixelFormatInvalid, broadcast,
                                                    key.coverage ? key.samples : 0, key.variant, p)
                             : nil;
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
@@ -966,6 +977,15 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
     d.alphaToCoverageEnabled = key.alpha_to_coverage ? YES : NO;
     d.alphaToOneEnabled = key.alpha_to_one ? YES : NO;
     d.vertexDescriptor = key.points == 2 ? nil : vertex_descriptor(key.attrs);
+    if (ahead) {
+        char *text = fp ? mgl_program_fragment_text(fp, key.depth == MTLPixelFormatInvalid, broadcast, key.coverage ? key.samples : 0, key.variant, p) : NULL;
+        id made = mgl_ahead_begin(ctx, d, p, fp, text, key.alpha_test);
+        free(text);
+        [d release];
+        mgl_cache_put(&ctx->pipe_cache, &key, sizeof(key), made);
+        [made release];
+        return made;
+    }
     NSError *error = nil;
     int work = mgl_work_begin("Metal's pipeline for %s", p->title);
     state = [ctx->device newRenderPipelineStateWithDescriptor:d error:&error];
@@ -1507,7 +1527,8 @@ static inline int usable(struct mgl_program *p)
     return p && p->linked;
 }
 
-static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *ctx, struct mgl_program *out[MGL_STAGES])
+/* finished: wait until Metal has compiled it too, which is not needed to ask what it reads */
+static inline __attribute__((always_inline)) int choose_programs(struct mgl_ctx *ctx, struct mgl_program *out[MGL_STAGES], int finished)
 {
     out[MGL_VERTEX] = out[MGL_FRAGMENT] = NULL;
     struct mgl_pipeline_obj *po = ctx->pipeline_obj;
@@ -1520,7 +1541,7 @@ static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *c
         return 1;
     }
     struct mgl_program *p = mgl_draw_program(ctx);
-    if (!usable(p)) return 0;
+    if (!(finished ? usable(p) : p && p->linked)) return 0;
     out[MGL_VERTEX] = out[MGL_FRAGMENT] = p;
     if (p->made[MGL_VERTEX] | p->made[MGL_FRAGMENT]) {
         int s = p->made[MGL_FRAGMENT] ? MGL_FRAGMENT : MGL_VERTEX;
@@ -1535,6 +1556,8 @@ static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *c
     }
     return 1;
 }
+
+static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *ctx, struct mgl_program *out[MGL_STAGES]) { return choose_programs(ctx, out, 1); }
 
 static void flush_tail(struct mgl_ctx *ctx);
 
@@ -1569,7 +1592,7 @@ static void compare_depths(struct mgl_ctx *ctx, struct mgl_program *fp)
 static int prepare(struct mgl_ctx *ctx)
 {
     struct mgl_program *progs[MGL_STAGES];
-    if (!draw_programs(ctx, progs)) return 0;
+    if (!choose_programs(ctx, progs, 0)) return 0;
     struct mgl_program *p = progs[MGL_VERTEX], *fp = progs[MGL_FRAGMENT];
     int split = fp && fp != p;
     mgl_debug_draw(ctx, p, fp);
@@ -1589,6 +1612,7 @@ static int prepare(struct mgl_ctx *ctx)
     }
     int colors = !(ctx->srgb_late || ctx->pass_dirty) || writes_color(ctx);
     settle(ctx, colors);
+    if (__builtin_expect(ctx->ahead_wanted, 0) && ctx->pass_open && mgl_ahead_starts(ctx)) mgl_end_pass(ctx);
     refresh_twins(ctx, p);
     if (split) refresh_twins(ctx, fp);
     ensure_pass(ctx, colors);
@@ -1674,6 +1698,12 @@ struct mgl_program *mgl_vertex_stage(struct mgl_ctx *ctx)
 {
     struct mgl_program *progs[MGL_STAGES];
     return draw_programs(ctx, progs) ? progs[MGL_VERTEX] : NULL;
+}
+
+struct mgl_program *mgl_vertex_translated(struct mgl_ctx *ctx)
+{
+    struct mgl_program *progs[MGL_STAGES];
+    return choose_programs(ctx, progs, 0) ? progs[MGL_VERTEX] : NULL;
 }
 
 /* Draws whose program counts vertices or primitives cannot be put together. */

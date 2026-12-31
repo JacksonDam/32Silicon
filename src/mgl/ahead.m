@@ -1,0 +1,204 @@
+#import "mgl.h"
+#include "encode.h"
+#include <objc/runtime.h>
+#include <stdatomic.h>
+#include <stdlib.h>
+#include <string.h>
+
+/* Some games hand over a shader and draw with it at once, hundreds of times while they load, so compiling ahead gains nothing:
+   each of those draws waits its 60 ms, one after the other, while the other cores are idle. So the pipeline is made by a few
+   threads, and the draw is recorded with one that isn't there yet. The thread that plays the record back waits for it when it
+   comes to that draw (encode.m). Everything is drawn, in the order the program gave. Recording costs time, so it goes on only
+   while new pipelines keep coming. */
+
+enum { QUIET = 120 }; /* frames without a new pipeline before a context stops recording */
+
+@interface MGLAhead : NSObject {
+@public
+    _Atomic int done;
+    id<MTLRenderPipelineState> state;
+    NSOperation *job;
+}
+@end
+
+@implementation MGLAhead
+- (void)dealloc
+{
+    [state release];
+    [job release];
+    [super dealloc];
+}
+@end
+
+static int allowed(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *text = getenv("S32_MGL_PIPELINES_AHEAD"), *threaded = getenv("S32_MGL_THREADED");
+        on = (!threaded || atoi(threaded) != 0) && !getenv("S32_MGL_PASS_DUMP") && mgl_builders() ? (text ? atoi(text) : 1) : 0;
+    }
+    return on;
+}
+
+int mgl_ahead_on(struct mgl_ctx *ctx) { return ctx->exec && allowed(); }
+
+static id<MTLFunction> function_of(id<MTLLibrary> library, int constant, int on)
+{
+    if (!constant) return [library newFunctionWithName:@"main0"];
+    MTLFunctionConstantValues *values = [MTLFunctionConstantValues new];
+    bool value = on != 0;
+    [values setConstantValue:&value type:MTLDataTypeBool atIndex:0];
+    id<MTLFunction> f = [library newFunctionWithName:@"main0" constantValues:values error:NULL];
+    [values release];
+    return f;
+}
+
+/* Starts making a pipeline. The job owns all it needs: the program may be gone before it ends. */
+id mgl_ahead_begin(struct mgl_ctx *ctx, MTLRenderPipelineDescriptor *d, struct mgl_program *p, struct mgl_program *fp, const char *fragment_text,
+                   int alpha_test)
+{
+    MGLAhead *ahead = [MGLAhead new];
+    id<MTLDevice> device = ctx->device;
+    struct mgl_build *vertex = p->builds[MGL_VERTEX] ? mgl_build_share(p->builds[MGL_VERTEX]) : NULL;
+    struct mgl_build *fragment = NULL;
+    if (fragment_text) fragment = mgl_build_new(device, fragment_text, MGL_FRAGMENT, fp->title);
+    else if (fp && fp->builds[MGL_FRAGMENT]) fragment = mgl_build_share(fp->builds[MGL_FRAGMENT]);
+    int constant = fp && fp->sl.alpha_test;
+    if (!vertex) d.vertexFunction = p->functions[MGL_VERTEX];
+    if (fp && !fragment) {
+        id<MTLFunction> f = alpha_test && fp->fragment_library ? function_of(fp->fragment_library, 1, 1) : [fp->functions[MGL_FRAGMENT] retain];
+        d.fragmentFunction = f;
+        [f release];
+    }
+    char *name = strdup(p->title);
+    @autoreleasepool {
+        NSBlockOperation *job = [NSBlockOperation blockOperationWithBlock:^{
+            NSError *error = nil;
+            char *log = NULL;
+            if (vertex) {
+                id<MTLLibrary> library = mgl_build_finish(vertex, &log);
+                id<MTLFunction> f = function_of(library, 0, 0);
+                d.vertexFunction = f;
+                [f release];
+                [library release];
+            }
+            if (fragment) {
+                id<MTLLibrary> library = mgl_build_finish(fragment, log ? NULL : &log);
+                id<MTLFunction> f = function_of(library, constant, alpha_test);
+                d.fragmentFunction = f;
+                [f release];
+                [library release];
+            }
+            if (d.vertexFunction && (!fp || d.fragmentFunction)) {
+                int work = mgl_work_begin("Metal's pipeline for %s", name);
+                ahead->state = [device newRenderPipelineStateWithDescriptor:d error:&error];
+                mgl_work_end(work, MGL_WORK_PIPELINE);
+            }
+            if (!ahead->state) mgl_log("the pipeline for %s failed: %s", name, log ? log : error.localizedDescription.UTF8String);
+            free(log);
+            free(name);
+            atomic_store(&ahead->done, 1);
+            @synchronized(ahead) {
+                [ahead->job autorelease];
+                ahead->job = nil;
+            }
+        }];
+        ahead->job = [job retain];
+        [mgl_builders() addOperation:job];
+    }
+    ctx->ahead_last = ctx->frames;
+    return ahead;
+}
+
+int mgl_ahead_is(id cached) { return object_getClass(cached) == [MGLAhead class]; }
+int mgl_ahead_done(id cached) { return atomic_load(&((MGLAhead *)cached)->done); }
+
+/* waits until it is made; nil if Metal refused it */
+id<MTLRenderPipelineState> mgl_ahead_state(id cached)
+{
+    MGLAhead *ahead = cached;
+    if (!atomic_load(&ahead->done)) {
+        NSOperation *job;
+        @synchronized(ahead) { job = [ahead->job retain]; }
+        job.queuePriority = NSOperationQueuePriorityVeryHigh;
+        [job waitUntilFinished];
+        [job release];
+    }
+    return ahead->state;
+}
+
+/* 1 if the context records from now on */
+static int join(struct mgl_ctx *ctx)
+{
+    struct mgl_share *s = ctx->share;
+    if (!ctx->ahead_exec && !(ctx->ahead_exec = mgl_exec_create(s->queue))) return 0;
+    pthread_mutex_lock(&s->ahead_lock);
+    int n = atomic_load(&s->nahead), room = n < (int)(sizeof(s->ahead) / sizeof(s->ahead[0]));
+    if (room) {
+        s->ahead[n] = ctx->ahead_exec;
+        atomic_store(&s->nahead, n + 1);
+    }
+    pthread_mutex_unlock(&s->ahead_lock);
+    if (room) ctx->exec = ctx->ahead_exec;
+    return room;
+}
+
+static void stop(struct mgl_ctx *ctx)
+{
+    struct mgl_share *s = ctx->share;
+    mgl_exec_drain(ctx->ahead_exec);
+    pthread_mutex_lock(&s->ahead_lock);
+    int n = atomic_load(&s->nahead);
+    for (int k = 0; k < n; ++k)
+        if (s->ahead[k] == ctx->ahead_exec) {
+            s->ahead[k] = s->ahead[n - 1];
+            atomic_store(&s->nahead, n - 1);
+            break;
+        }
+    pthread_mutex_unlock(&s->ahead_lock);
+    ctx->exec = NULL;
+}
+
+/* for good */
+void mgl_ahead_leave(struct mgl_ctx *ctx)
+{
+    if (!ctx->ahead_exec) return;
+    if (ctx->exec == ctx->ahead_exec) stop(ctx);
+    mgl_exec_destroy(ctx->ahead_exec);
+    ctx->ahead_exec = NULL;
+}
+
+/* 2, for tests: a context records from the beginning and never stops */
+void mgl_ahead_created(struct mgl_ctx *ctx)
+{
+    if (allowed() == 2 && !ctx->exec) (void)join(ctx);
+}
+
+/* Contexts of a group see what another one has flushed by the order in Metal's queue. So before one hands over its commands, those
+   that the others have recorded until now have to be there. */
+void mgl_ahead_others(struct mgl_ctx *ctx)
+{
+    struct mgl_share *s = ctx->share;
+    if (atomic_load(&s->nahead) <= (ctx->exec && ctx->exec == ctx->ahead_exec)) return;
+    pthread_mutex_lock(&s->ahead_lock);
+    for (int k = 0; k < atomic_load(&s->nahead); ++k)
+        if (s->ahead[k] != ctx->ahead_exec) mgl_exec_catch_up(s->ahead[k]);
+    pthread_mutex_unlock(&s->ahead_lock);
+}
+
+/* A new pipeline was needed and the context doesn't record yet: it does from the next pass on. A game can draw its whole scene for the
+   first time in one frame, so this can't wait for the next one. */
+int mgl_ahead_starts(struct mgl_ctx *ctx) { return ctx->ahead_wanted && !ctx->exec && !ctx->tied && allowed(); }
+
+/* Between two frames or passes, with everything handed over: nothing is half recorded then. The first new pipeline is still waited for. */
+void mgl_ahead_frame(struct mgl_ctx *ctx)
+{
+    if ((!ctx->ahead_wanted && !ctx->ahead_exec) || ctx->cmd || ctx->upload_cmd) return;
+    if (mgl_ahead_starts(ctx)) {
+        ctx->ahead_last = ctx->frames;
+        (void)join(ctx);
+    } else if (ctx->ahead_exec && ctx->exec == ctx->ahead_exec && allowed() != 2 && ctx->frames - ctx->ahead_last > QUIET) {
+        stop(ctx);
+    }
+    ctx->ahead_wanted = 0;
+}
