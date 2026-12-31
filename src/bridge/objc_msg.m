@@ -5,6 +5,7 @@
 #include "cocoa_display.h"
 #include "objc_internal.h"
 #include "method_types.h"
+#include "printing.h"
 #include "glcontext.h"
 #include "../log.h"
 #include "../record.h"
@@ -21,7 +22,7 @@
 @end
 
 enum { R_VOID, R_INT, R_FLOAT, R_STRUCT_REGS, R_STRUCT_MEM };
-enum { K_VALUE, K_POINTER, K_POINTER_CONVERT, K_BLOCK, K_OPAQUE, K_CGL_CONTEXT, K_CGL_FORMAT, K_TEXT_ALIGNMENT };
+enum { K_VALUE, K_POINTER, K_POINTER_CONVERT, K_BLOCK, K_OPAQUE, K_CGL_CONTEXT, K_CGL_FORMAT, K_TEXT_ALIGNMENT, K_PRINT };
 enum {
     SP_NONE,
     SP_FORMAT,
@@ -60,6 +61,7 @@ enum {
     SP_MODE,
     SP_PLACE,
     SP_PLACE_ORDER,
+    SP_GEOMETRY,
     SP_WRITES,
     SP_KEPT,
     SP_APPLICATION,
@@ -105,7 +107,7 @@ struct plan {
     char ret_hleaf;
     char ret_gleaf;
     char ret_float;
-    int ret_cgl;
+    int ret_shared;
     int ret_cf;
     int changes_windows, changes_menus, changes_object;
     void (*fresh)(id);
@@ -296,22 +298,34 @@ static const struct special specials[] = {
     {"convertSize:toView:", SP_MODE, 0, -1, "s32_modeConvertSize:toView:"},
     {"convertRect:fromView:", SP_MODE, 0, -1, "s32_modeConvertRect:fromView:"},
     {"convertRect:toView:", SP_MODE, 0, -1, "s32_modeConvertRect:toView:"},
-    {"convertPointToBase:", SP_MODE, 0, -1, "s32_modeConvertPointToBase:"},
-    {"convertPointFromBase:", SP_MODE, 0, -1, "s32_modeConvertPointFromBase:"},
+    {"convertPointToBase:", SP_REPLACE, 0, -1, "s32_guestConvertPointToBase:"},
+    {"convertPointFromBase:", SP_REPLACE, 0, -1, "s32_guestConvertPointFromBase:"},
     {"convertPointToBacking:", SP_MODE, 0, -1, "s32_modeConvertPointToBacking:"},
     {"convertPointFromBacking:", SP_MODE, 0, -1, "s32_modeConvertPointFromBacking:"},
-    {"convertSizeToBase:", SP_MODE, 0, -1, "s32_modeConvertSizeToBase:"},
-    {"convertSizeFromBase:", SP_MODE, 0, -1, "s32_modeConvertSizeFromBase:"},
+    {"convertSizeToBase:", SP_REPLACE, 0, -1, "s32_guestConvertSizeToBase:"},
+    {"convertSizeFromBase:", SP_REPLACE, 0, -1, "s32_guestConvertSizeFromBase:"},
     {"convertSizeToBacking:", SP_MODE, 0, -1, "s32_modeConvertSizeToBacking:"},
     {"convertSizeFromBacking:", SP_MODE, 0, -1, "s32_modeConvertSizeFromBacking:"},
-    {"convertRectToBase:", SP_MODE, 0, -1, "s32_modeConvertRectToBase:"},
-    {"convertRectFromBase:", SP_MODE, 0, -1, "s32_modeConvertRectFromBase:"},
+    {"convertRectToBase:", SP_REPLACE, 0, -1, "s32_guestConvertRectToBase:"},
+    {"convertRectFromBase:", SP_REPLACE, 0, -1, "s32_guestConvertRectFromBase:"},
     {"convertRectToBacking:", SP_MODE, 0, -1, "s32_modeConvertRectToBacking:"},
     {"convertRectFromBacking:", SP_MODE, 0, -1, "s32_modeConvertRectFromBacking:"},
     {"setFrame:display:", SP_PLACE, 0, -1, NULL},
     {"setFrame:display:animate:", SP_PLACE, 0, -1, NULL},
     {"setFrameOrigin:", SP_PLACE, 0, -1, NULL},
     {"setFrameTopLeftPoint:", SP_PLACE, 0, -1, NULL},
+    {"initWithColorSyncProfile:", SP_REPLACE, 0, -1, "s32_guestInitWithColorSyncProfile:"},
+    {"colorSyncProfile", SP_REPLACE, 0, -1, "s32_guestColorSyncProfile"},
+    {"PMPrintSession", SP_REPLACE, 0, -1, "s32_guestPrintSession"},
+    {"PMPageFormat", SP_REPLACE, 0, -1, "s32_guestPageFormat"},
+    {"PMPrintSettings", SP_REPLACE, 0, -1, "s32_guestPrintSettings"},
+    {"kernelsWithString:", SP_REPLACE, 0, -1, "s32_guestKernelsWithString:"},
+    {"setFrame:", SP_GEOMETRY, 4, -1, NULL},
+    {"setFrameSize:", SP_GEOMETRY, 2, -1, NULL},
+    {"initWithFrame:", SP_GEOMETRY, 4, -1, NULL},
+    {"setBounds:", SP_GEOMETRY, 4, -1, NULL},
+    {"setBoundsOrigin:", SP_GEOMETRY, 2, -1, NULL},
+    {"setBoundsSize:", SP_GEOMETRY, 2, -1, NULL},
     {"setContentSize:", SP_PLACE, 0, -1, NULL},
     {"setStyleMask:", SP_PLACE, 0, -1, NULL},
     {"center", SP_PLACE, 0, -1, NULL},
@@ -429,6 +443,17 @@ static const struct special specials[] = {
     {"addTrackingRect:owner:userData:assumeInside:", SP_REPLACE, 0, -1,
      "s32_guestAddTrackingRect:owner:userData:assumeInside:"},
     {"removeTrackingRect:", SP_REPLACE, 0, -1, "s32_guestRemoveTrackingRect:"},
+    {"invalidateCursorRectsForView:", SP_REPLACE, 0, -1, "s32_guestInvalidateCursorRectsForView:"},
+    {"setLayer:", SP_REPLACE, 0, -1, "s32_guestSetLayer:"},
+    {"_recursiveDisplayRectIfNeededIgnoringOpacity:isVisibleRect:rectIsVisibleRectForView:topView:", SP_REPLACE, 0, -1,
+     "s32_displayIfNeeded:isVisibleRect:rectIsVisibleRectForView:topView:"},
+    {"_recursiveDisplayAllDirtyWithLockFocus:visRect:", SP_REPLACE, 0, -1, "s32_displayAllDirty:visRect:"},
+    {"_drawRect:clip:", SP_REPLACE, 0, -1, "s32_drawRect:clip:"},
+    {"needsDisplay", SP_REPLACE, 0, -1, "s32_guestNeedsDisplay"},
+    {"_dirtyRect", SP_REPLACE, 0, -1, "s32_guestDirtyRect"},
+    {"setGeometryFlipped:", SP_REPLACE, 0, -1, "s32_guestSetGeometryFlipped:"},
+    {"isGeometryFlipped", SP_REPLACE, 0, -1, "s32_guestIsGeometryFlipped"},
+    {"contentsAreFlipped", SP_REPLACE, 0, -1, "s32_guestContentsAreFlipped"},
     {"addToolTipRect:owner:userData:", SP_REPLACE, 0, -1, "s32_guestAddToolTipRect:owner:userData:"},
     {"removeToolTip:", SP_REPLACE, 0, -1, "s32_guestRemoveToolTip:"},
     {"nextEventMatchingMask:untilDate:inMode:dequeue:", SP_NEXT_EVENT, 1, -1, NULL},
@@ -868,11 +893,15 @@ static char *synth_type(const char *host, int wide, int dbl)
     return strdup(buffer);
 }
 
-static int cgl_type(const char *type)
+static int shared_type(const char *type)
 {
     const char *t = otype_skip_qualifiers(type);
     if (!strncmp(t, "^{_CGLContextObject", 19)) return K_CGL_CONTEXT;
     if (!strncmp(t, "^{_CGLPixelFormatObject", 23)) return K_CGL_FORMAT;
+    if (!strncmp(t, "^{OpaquePMPrintSession=", 23)) return K_PRINT + S32_PRINT_SESSION;
+    if (!strncmp(t, "^{OpaquePMPageFormat=", 21)) return K_PRINT + S32_PRINT_FORMAT;
+    if (!strncmp(t, "^{OpaquePMPrintSettings=", 24)) return K_PRINT + S32_PRINT_SETTINGS;
+    if (!strncmp(t, "^{OpaquePMPrinter=", 18)) return K_PRINT + S32_PRINT_PRINTER;
     return 0;
 }
 
@@ -1100,7 +1129,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
                 a->kind = K_POINTER;
             }
         }
-        if (cgl_type(a->htype)) a->kind = cgl_type(a->htype);
+        if (shared_type(a->htype)) a->kind = shared_type(a->htype);
         if (alignment_value(cls, name, i, a->htype)) a->kind = K_TEXT_ALIGNMENT;
         if (!otype_integer_class(a->htype)) fast = 0;
         uint32_t leaf_size;
@@ -1123,7 +1152,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
     p->ret_kind = return_kind(p->ret.gtype, p->ret.gsize);
     p->ret_alignment = !strchr(name, ':') && alignment_value(cls, name, 0, p->ret.htype);
     p->ret_float = *otype_skip_qualifiers(p->ret.htype);
-    p->ret_cgl = cgl_type(p->ret.htype);
+    p->ret_shared = shared_type(p->ret.htype);
     p->ret_cf = cf_pointer_type(p->ret.htype);
     uint32_t ret_leaf_size;
     if (!otype_single_leaf(p->ret.htype, 0, &p->ret_hleaf, &ret_leaf_size) || ret_leaf_size != p->ret.hsize ||
@@ -1131,7 +1160,7 @@ static struct plan *build_plan(Class cls, SEL sel, const char *types)
         p->ret_hleaf = p->ret_gleaf = 0;
     if (p->ret_kind != R_VOID && p->ret_kind != R_INT) fast = 0;
     p->fast = fast;
-    int simple = fast && (p->ret_kind == R_VOID || (p->ret_hleaf && !p->ret_alignment && !p->ret_cgl && !p->ret_cf));
+    int simple = fast && (p->ret_kind == R_VOID || (p->ret_hleaf && !p->ret_alignment && !p->ret_shared && !p->ret_cf));
     for (int i = 0; simple && i < p->nargs; ++i)
         simple = p->args[i].hleaf && (p->args[i].kind == K_VALUE || p->args[i].kind == K_POINTER);
     p->fresh = p->ret.htype[0] == '@' ? objc_defaults_for(cls, name) : NULL;
@@ -1338,10 +1367,11 @@ static void return_to_guest(struct gcall *c, const struct plan *p, const void *h
             memcpy(&host, hret, p->ret.hsize < sizeof(host) ? p->ret.hsize : sizeof(host));
             int32_t v = (int32_t)alignment_to_guest(host);
             memcpy(gbuf, &v, 4);
-        } else if (p->ret_cgl) {
+        } else if (p->ret_shared) {
             void *host;
             memcpy(&host, hret, sizeof(host));
-            uint32_t v = p->ret_cgl == K_CGL_CONTEXT ? s32_cgl_guest_context(host) : s32_cgl_pf_guest(host);
+            uint32_t v = p->ret_shared > K_PRINT ? s32_print_object(p->ret_shared - K_PRINT, host)
+                         : p->ret_shared == K_CGL_CONTEXT ? s32_cgl_guest_context(host) : s32_cgl_pf_guest(host);
             memcpy(gbuf, &v, 4);
         } else if (p->ret_cf) {
             id object;
@@ -1909,6 +1939,11 @@ static int marshal_args(const struct plan *p, uint32_t args, uint8_t *arena, siz
             memcpy(h, &v, a->hsize < sizeof(v) ? a->hsize : sizeof(v));
             continue;
         }
+        if (a->kind > K_PRINT) {
+            void *host = s32_print_host_object(gr32(args + a->goff));
+            memcpy(h, &host, sizeof(host));
+            continue;
+        }
         if (a->kind == K_CGL_CONTEXT || a->kind == K_CGL_FORMAT) {
             uint32_t g = gr32(args + a->goff);
             void *host = a->kind == K_CGL_CONTEXT ? (void *)s32_cgl_host_context(g)
@@ -2453,7 +2488,7 @@ static int perform_by_host(struct gcall *c, const struct plan *p, const struct p
     like.ret_hleaf = other->ret_hleaf;
     like.ret_gleaf = other->ret_gleaf;
     like.ret_alignment = other->ret_alignment;
-    like.ret_cgl = other->ret_cgl;
+    like.ret_shared = other->ret_shared;
     like.ret_cf = other->ret_cf;
     like.simple = p->simple && (like.ret_kind == R_VOID || other->simple);
     like.fresh = NULL;
@@ -2491,6 +2526,17 @@ static IMP answer_begins(id self, SEL sel, struct answer *outer)
 }
 
 static void answer_ends(const struct answer *outer) { answering = *outer; }
+
+/* AppKit up to 10.7 took any number for a view's place and size; today it stops the program at one that is not finite */
+static void finite_geometry(id target, uint32_t args, int count)
+{
+    float values[4];
+    memcpy(values, g2h(args), (size_t)count * 4);
+    for (int k = 0; k < count; ++k) {
+        if (isfinite(values[k]) || ![target isKindOfClass:[NSView class]]) continue;
+        gw32(args + 4 * (uint32_t)k, 0);
+    }
+}
 
 static int handle_special(struct gcall *c, struct plan *p, id target, Class start, SEL sel, uint32_t self,
                           uint32_t args, uint32_t hidden, int stret)
@@ -2831,8 +2877,12 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
                                  ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
         }
         return 1;
+    case SP_GEOMETRY:
+        finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4);
+        return 0;
     case SP_PLACE:
     case SP_PLACE_ORDER:
+        if (sel == @selector(setFrameOrigin:)) finite_geometry(target, args, 2);
         if (!(p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) || !pthread_main_np() || !is_window(target)) return 0;
         call_in_mode(c, p, target, start, sel, args, hidden, stret);
         return 1;
@@ -2889,7 +2939,9 @@ static void report_unknown(uint32_t self, uint32_t gsel)
     static int reported;
     if (reported++ < 16) {
         const char *name = gsel && gmem_is_mapped(gsel, 1) ? (const char *)g2h(gsel) : "?";
-        s32_warn("objc: message %s sent to 0x%08x, which is not an object this runtime knows", name, self);
+        const char *cls = NULL, *missing = objc_missing_superclass(self, &cls);
+        if (missing) s32_warn("objc: message %s sent to the class %s, whose superclass %s is missing", name, cls, missing);
+        else s32_warn("objc: message %s sent to 0x%08x, which is not an object this runtime knows", name, self);
     }
 }
 
@@ -3443,7 +3495,13 @@ struct hplan {
     char ret_gleaf;
     char gret_code;
     char hret_code;
+    char narrow; /* takes a whole number that is shorter in the program */
 };
+
+static int narrows(const struct hplan *p, int k)
+{
+    return (p->hleaf[k] == 'q' || p->hleaf[k] == 'Q') && p->gleaf[k] && strchr("iIlL", p->gleaf[k]) && !p->pointer[k] && !p->alignment[k];
+}
 
 /* a buffer a host caller hands to a program's method */
 enum { TO_GUEST = 1, FROM_GUEST = 2 };
@@ -3564,6 +3622,7 @@ static struct hplan *hplan_for(struct gmethod *m)
         if (!otype_single_leaf(p->htypes[i], 0, &p->hleaf[i], &p->hsize[i]) ||
             !otype_single_leaf(p->gtypes[i], 1, &p->gleaf[i], &p->gsize[i]))
             p->hleaf[i] = p->gleaf[i] = 0;
+        if (narrows(p, i)) p->narrow = 1;
     }
     p->gbytes = offset;
     p->hret = dup_type(hn ? hparts[0] : "v");
@@ -3695,6 +3754,7 @@ static void call_guest_method(struct hplan *p, struct gmethod *m, uint32_t gself
         uint64_t r = cpu_call(m->imp, f->words, f->count);
         memcpy(gret, &r, 8);
     }
+    objc_take_variables(gself);
     finish_guest_frame(p, f);
     if (hret && p->ret_kind != R_VOID) {
         if (p->ret_kind == R_STRUCT_MEM) {
@@ -3862,22 +3922,35 @@ static int kvo_routes_to_host(uint32_t block, struct gclass *g, uint32_t gsel)
     return class_getMethodImplementation(cls, sel) != class_getMethodImplementation(g->shadow, sel);
 }
 
-static void shadow_set_observation_info(id self, SEL _cmd, void *info)
+static void note_observed(uint32_t block, int observed)
 {
-    IMP imp = objc_native_imp(self, _cmd);
-    if (imp) ((void (*)(id, SEL, void *))imp)(self, _cmd, info);
-    uint32_t block = twin_guest(self);
     if (!block) return;
     s32_rlock_lock(&objc_lock);
     int had = umap_get(&kvo_blocks, block, NULL);
-    if (info && !had) {
+    if (observed && !had) {
         umap_put(&kvo_blocks, block, 1);
         __atomic_add_fetch(&kvo_observed, 1, __ATOMIC_RELEASE);
-    } else if (!info && had) {
+    } else if (!observed && had) {
         umap_del(&kvo_blocks, block);
         __atomic_sub_fetch(&kvo_observed, 1, __ATOMIC_RELEASE);
     }
     s32_rlock_unlock(&objc_lock);
+}
+
+/* Foundation calls these two on each object of a key path. A class that has setObservationInfo: would get an exception
+   when one of its objects goes away with an observer left. */
+static void shadow_add_observer(id self, SEL _cmd, id observer, id property, NSUInteger options, void *context)
+{
+    IMP imp = objc_native_imp(self, _cmd);
+    if (imp) ((void (*)(id, SEL, id, id, NSUInteger, void *))imp)(self, _cmd, observer, property, options, context);
+    note_observed(twin_guest(self), [self observationInfo] != NULL);
+}
+
+static void shadow_remove_observer(id self, SEL _cmd, id observer, id property)
+{
+    IMP imp = objc_native_imp(self, _cmd);
+    if (imp) ((void (*)(id, SEL, id, id))imp)(self, _cmd, observer, property);
+    note_observed(twin_guest(self), [self observationInfo] != NULL);
 }
 
 static int repeated_activation(SEL sel, uintptr_t note)
@@ -3899,6 +3972,28 @@ static int repeated_activation(SEL sel, uintptr_t note)
         delivered = (uintptr_t)[(id)note retain];
     }
     return 0;
+}
+
+/* a whole number from the system that the program's 32 bits can't hold */
+static int too_large(const struct hplan *p, void **args)
+{
+    for (int k = 0; k < p->nargs; ++k) {
+        if (!narrows(p, k)) continue;
+        uint32_t guest;
+        int64_t host;
+        otype_leaf_h2g(p->hleaf[k], args[k], p->gleaf[k], &guest, 4);
+        otype_leaf_g2h(p->gleaf[k], &guest, p->hleaf[k], &host, 8);
+        if (memcmp(&host, args[k], 8)) return 1;
+    }
+    return 0;
+}
+
+/* the system's code for a method that a category of the program has replaced */
+static IMP before_category(id self, SEL sel)
+{
+    Class cls = object_getClass(self);
+    while (cls && !own_imp(cls, sel)) cls = class_getSuperclass(cls);
+    return cls && !gclass_for_host_class(cls) ? original_for(cls, sel) : NULL;
 }
 
 static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, uintptr_t a2, uintptr_t a3,
@@ -3933,6 +4028,11 @@ static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, u
     uintptr_t in[6] = {a0, a1, a2, a3, a4, a5};
     void *args[6];
     for (int i = 0; i < 6; ++i) args[i] = &in[i];
+    IMP before = p->narrow && too_large(p, args) ? before_category(self, _cmd) : NULL;
+    if (before) {
+        return ((uintptr_t(*)(id, SEL, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t, uintptr_t))before)(
+            self, _cmd, a0, a1, a2, a3, a4, a5);
+    }
     uint64_t out = 0;
     call_guest_method(p, m, gself, args, &out);
     uintptr_t result = (uintptr_t)host_code_word(p->hret_code, &out);
@@ -3971,43 +4071,134 @@ static NSUInteger shadow_enumerate(id self, SEL _cmd, NSFastEnumerationState *st
     return n;
 }
 
-static void call_drawing(struct hplan *p, struct gmethod *m, uint32_t gself, id self, SEL sel, void **args, void *hret)
+@interface NSView (S32DisplaySteps)
+- (void)_recursiveDisplayRectIfNeededIgnoringOpacity:(NSRect)rect isVisibleRect:(BOOL)visible rectIsVisibleRectForView:(NSView *)view topView:(BOOL)top;
+- (void)_recursiveDisplayAllDirtyWithLockFocus:(BOOL)lock visRect:(NSRect)rect;
+- (void)_drawRect:(NSRect)rect clip:(BOOL)clip;
+- (NSRect)_dirtyRect;
+@end
+
+/* the steps AppKit of 10.6 took to a view's drawRect:, which programs override though they are private */
+enum { STEP_IF_NEEDED, STEP_ALL_DIRTY, STEP_LOCK, STEP_DRAW };
+
+struct displaying {
+    NSView *view;
+    int next;
+    NSRect rect, visible;
+    struct hplan *p;
+    struct gmethod *m;
+    uint32_t gself;
+    void **args, *hret;
+};
+
+static __thread struct displaying *displaying;
+
+static int overrides(id view, SEL sel)
 {
-    if (sel != @selector(drawRect:) || ![self isKindOfClass:[NSView class]]) {
-        call_guest_method(p, m, gself, args, hret);
-        return;
-    }
     uint32_t unused = 0;
-    struct s32_drawing draws = {0};
-    if (p->nargs == 1) {
-        s32_window_surface_view_draws(self, *(NSRect *)args[0]);
-        s32_drawing_begin(&draws, self);
-    }
-    int bracket = focus_bracket != self && guest_method_for(self, @selector(lockFocus), &unused);
+    return guest_method_for(view, sel, &unused) != NULL;
+}
+
+static void draw_locked(struct displaying *d)
+{
+    NSView *view = d->view;
+    int bracket = focus_bracket != view && overrides(view, @selector(lockFocus));
     id outer = focus_bracket;
     if (bracket) {
         static Class logged;
-        if (logged != object_getClass(self)) {
-            logged = object_getClass(self);
+        if (logged != object_getClass(view)) {
+            logged = object_getClass(view);
             s32_debug("appkit: %s overrides lockFocus; it gets lockFocus and unlockFocus around drawRect:, as on 10.6",
-                      object_getClassName(self));
+                      object_getClassName(view));
         }
-        focus_bracket = self;
-        ((void (*)(id, SEL))objc_msgSend)(self, @selector(lockFocus));
+        focus_bracket = view;
+        ((void (*)(id, SEL))objc_msgSend)(view, @selector(lockFocus));
     }
-    if (draws.view) {
-        @try {
-            call_guest_method(p, m, gself, args, hret);
-        } @finally {
-            s32_drawing_end(&draws);
-        }
-    } else {
-        call_guest_method(p, m, gself, args, hret);
-    }
+    d->next = STEP_DRAW;
+    if (overrides(view, @selector(_drawRect:clip:))) [view _drawRect:d->rect clip:!NSContainsRect(d->rect, d->visible)];
+    else call_guest_method(d->p, d->m, d->gself, d->args, d->hret);
     if (bracket) {
-        if (guest_method_for(self, @selector(unlockFocus), &unused))
-            ((void (*)(id, SEL))objc_msgSend)(self, @selector(unlockFocus));
+        if (overrides(view, @selector(unlockFocus))) ((void (*)(id, SEL))objc_msgSend)(view, @selector(unlockFocus));
         focus_bracket = outer;
+    }
+}
+
+static void display_step(struct displaying *d)
+{
+    NSView *view = d->view;
+    switch (d->next) {
+    case STEP_IF_NEEDED:
+        d->next = STEP_ALL_DIRTY;
+        if (overrides(view, @selector(_recursiveDisplayRectIfNeededIgnoringOpacity:isVisibleRect:rectIsVisibleRectForView:topView:))) {
+            [view _recursiveDisplayRectIfNeededIgnoringOpacity:d->visible isVisibleRect:YES
+                                      rectIsVisibleRectForView:view.window.contentView.superview topView:NO];
+            return;
+        }
+        /* fall through */
+    case STEP_ALL_DIRTY:
+        d->next = STEP_LOCK;
+        if (NSContainsRect(d->rect, d->visible) && overrides(view, @selector(_recursiveDisplayAllDirtyWithLockFocus:visRect:))) {
+            [view _recursiveDisplayAllDirtyWithLockFocus:YES visRect:d->visible];
+            return;
+        }
+        /* fall through */
+    case STEP_LOCK:
+        draw_locked(d);
+        return;
+    default:
+        call_guest_method(d->p, d->m, d->gself, d->args, d->hret);
+    }
+}
+
+/* the program's method called super */
+static int display_continues(NSView *view, int next)
+{
+    struct displaying *d = displaying;
+    if (!d || d->view != view || d->next != next) return 0;
+    display_step(d);
+    return 1;
+}
+
+@implementation NSView (S32DisplayStepsOfSuper)
+- (void)s32_displayIfNeeded:(NSRect)rect isVisibleRect:(BOOL)visible rectIsVisibleRectForView:(NSView *)view topView:(BOOL)top
+{
+    if (!display_continues(self, STEP_ALL_DIRTY))
+        [self _recursiveDisplayRectIfNeededIgnoringOpacity:rect isVisibleRect:visible rectIsVisibleRectForView:view topView:top];
+}
+
+- (void)s32_displayAllDirty:(BOOL)lock visRect:(NSRect)rect
+{
+    if (!display_continues(self, STEP_LOCK)) [self _recursiveDisplayAllDirtyWithLockFocus:lock visRect:rect];
+}
+
+- (void)s32_drawRect:(NSRect)rect clip:(BOOL)clip
+{
+    if (!display_continues(self, STEP_DRAW)) [self _drawRect:rect clip:clip];
+}
+
+/* a view counted as drawn once all steps were done */
+- (BOOL)s32_guestNeedsDisplay { return displaying && displaying->view == self ? YES : [self needsDisplay]; }
+- (NSRect)s32_guestDirtyRect { return displaying && displaying->view == self ? displaying->rect : [self _dirtyRect]; }
+@end
+
+static void call_drawing(struct hplan *p, struct gmethod *m, uint32_t gself, id self, SEL sel, void **args, void *hret)
+{
+    if (sel != @selector(drawRect:) || p->nargs != 1 || ![self isKindOfClass:[NSView class]] ||
+        (displaying && displaying->view == self)) {
+        call_guest_method(p, m, gself, args, hret);
+        return;
+    }
+    struct s32_drawing draws = {0};
+    const NSRect rect = *(NSRect *)args[0];
+    s32_window_surface_view_draws(self, rect);
+    s32_drawing_begin(&draws, self);
+    struct displaying now = {self, STEP_IF_NEEDED, rect, [self visibleRect], p, m, gself, args, hret}, *outer = displaying;
+    displaying = &now;
+    @try {
+        display_step(&now);
+    } @finally {
+        displaying = outer;
+        if (draws.view) s32_drawing_end(&draws);
     }
 }
 
@@ -4095,6 +4286,7 @@ static void shadow_dealloc(id self, SEL _cmd)
         let_go(l.moment);
     }
     if (!l.detached) l.block = twin_detach(self);
+    if (__atomic_load_n(&kvo_observed, __ATOMIC_ACQUIRE)) note_observed(l.block, 0);
     if (l.block) twin_free(l.block);
 }
 
@@ -4477,6 +4669,7 @@ static void replaced_call(ffi_cif *cif, void *ret, void **args, void *data)
         code = original_for(r->cls, r->sel);
         if (!code) code = class_getMethodImplementation(class_getSuperclass(r->cls), r->sel);
     }
+    if (!code && p->narrow && too_large(p, args + 2)) code = original_for(r->cls, r->sel);
     if (code) {
         ffi_call(cif, FFI_FN(code), ret, args);
         return;
@@ -4730,7 +4923,7 @@ void objc_install_method(Class target, struct gmethod *m, Class parent, int repl
 static int our_imp(IMP imp)
 {
     return imp == (IMP)shadow_int_imp || imp == (IMP)shadow_enumerate || imp == (IMP)shadow_forward_invocation || imp == (IMP)shadow_dealloc ||
-           imp == (IMP)shadow_set_observation_info ||
+           imp == (IMP)shadow_add_observer || imp == (IMP)shadow_remove_observer ||
            imp == (IMP)shadow_set_undefined || imp == (IMP)shadow_get_undefined || imp == (IMP)shadow_initialize ||
            imp == (IMP)shadow_outlet_setter || is_setter_imp(imp) || imp == (IMP)represented_url_imp || imp == forwarding_imp("v") ||
 #if defined(__x86_64__)
@@ -4770,7 +4963,8 @@ void objc_shadow_install(struct gclass *rec)
     class_addMethod(meta, @selector(initialize), (IMP)shadow_initialize, "v@:");
     class_addMethod(cls, @selector(setValue:forUndefinedKey:), (IMP)shadow_set_undefined, "v@:@@");
     class_addMethod(cls, @selector(valueForUndefinedKey:), (IMP)shadow_get_undefined, "@@:@");
-    class_addMethod(cls, @selector(setObservationInfo:), (IMP)shadow_set_observation_info, "v@:^v");
+    class_addMethod(cls, sel_registerName("_addObserver:forProperty:options:context:"), (IMP)shadow_add_observer, "v@:@@Q^v");
+    class_addMethod(cls, sel_registerName("_removeObserver:forProperty:"), (IMP)shadow_remove_observer, "v@:@@");
     for (struct gclass *g = rec; g; g = g->super) objc_adopt_on_host(cls, g->protocols);
     add_outlet_setters(cls, rec, parent);
     objc_register_shadow(rec, cls);

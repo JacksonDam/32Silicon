@@ -21,6 +21,11 @@ carbon_windows_tracking: better ^zoomed back to the user state
 carbon_mode_switch_frame: machine ^(switch|content)
 app_carbon_ui_resources: better ^(content colour from wctb|registered WDEF)
 carbon_dialogs: better ^(dialog is its window|SetDialogFont applies)
+layer_in_flipped_view: open ^(flipped view, AppKit's layer|  counts down)
+nsview_display_order: hidden ^  (if needed|all dirty)
+nsview_not_a_number: better .
+cf_prefs_installed: hook .
+objc_defaults_language: version ^defaults NSNegativeCurrencyFormatString
 carbon_dialog_drawn_by_program: open ^  item drawn before yes, after no$
 carbon_alerts: better the strings|string is retained
 app_carbon_dialog_resources: better ^(ictb|icon item 6)

@@ -1,0 +1,31 @@
+volatile domains: NSArgumentDomain NSRegistrationDomain
+defaults NSDecimalSeparator: .
+defaults NSThousandsSeparator: ,
+defaults NSDecimalDigits: 0|1|2|3|4|5|6|7|8|9
+defaults NSCurrencySymbol: $
+defaults NSInternationalCurrencyString: USD
+defaults NSPositiveCurrencyFormatString: $#,##0.00
+defaults NSNegativeCurrencyFormatString: -$#,##0.00
+defaults NSDateFormatString: %A, %B %e, %y
+defaults NSTimeFormatString: %1I:%M:%S %p
+defaults NSTimeDateFormatString: %A, %B %e, %y %1I:%M:%S %p %Z
+defaults NSShortDateFormatString: %1m/%e/%y
+defaults NSShortTimeDateFormatString: %1m/%e/%y %1I:%M %p
+defaults NSDateTimeOrdering: MDYH
+defaults NSAMPMDesignation: AM|PM
+defaults NSWeekDayNameArray: Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday
+defaults NSShortWeekDayNameArray: Sun|Mon|Tue|Wed|Thu|Fri|Sat
+defaults NSMonthNameArray: January|February|March|April|May|June|July|August|September|October|November|December
+defaults NSShortMonthNameArray: Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec
+defaults NSHourNameDesignations: 0+midnight|10+morning|12+noon+lunch|14+afternoon|19+dinner
+defaults NSYearMonthWeekDesignations: year|month|week
+defaults NSEarlierTimeDesignations: prior|last|past|ago
+defaults NSLaterTimeDesignations: next
+defaults NSThisDayDesignations: today|now
+defaults NSNextDayDesignations: tomorrow
+defaults NSNextNextDayDesignations: nextday
+defaults NSPriorDayDesignations: yesterday
+the representation has them: yes
+a string: .
+the program's: #
+registered: .

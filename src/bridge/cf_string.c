@@ -1135,6 +1135,14 @@ BRIDGE(b_CFCharacterSetIsCharacterMember)
     RBOOL(c, set && CFCharacterSetIsCharacterMember(set, (UniChar)A(c, 1)));
 }
 
+/* CoreFoundation's private question; its numbers are those of the predefined sets */
+BRIDGE(b_CFUniCharIsMemberOf)
+{
+    const uint32_t which = A(c, 1);
+    CFCharacterSetRef set = which >= 1 && which <= 15 ? CFCharacterSetGetPredefined((CFCharacterSetPredefinedSet)which) : NULL;
+    RBOOL(c, set && CFCharacterSetIsLongCharacterMember(set, A(c, 0)));
+}
+
 BRIDGE(b_CFCharacterSetIsLongCharacterMember)
 {
     CFCharacterSetRef set = CFA(c, 0);
@@ -1294,6 +1302,7 @@ static const struct bridge_def defs[] = {
     BFN("_CFCharacterSetCreateMutableCopy", b_CFCharacterSetCreateMutableCopy),
     BFN("_CFCharacterSetCreateInvertedSet", b_CFCharacterSetCreateInvertedSet),
     BFN("_CFCharacterSetIsCharacterMember", b_CFCharacterSetIsCharacterMember),
+    BFN("_CFUniCharIsMemberOf", b_CFUniCharIsMemberOf),
     BFN("_CFCharacterSetIsLongCharacterMember", b_CFCharacterSetIsLongCharacterMember),
     BFN("_CFCharacterSetIsSupersetOfSet", b_CFCharacterSetIsSupersetOfSet),
     BFN("_CFCharacterSetHasMemberInPlane", b_CFCharacterSetHasMemberInPlane),

@@ -92,6 +92,9 @@ BRIDGE(b_NSAccessibilityActionDescription)
     R32(c, action ? objc_to_guest(NSAccessibilityActionDescription(action)) : 0);
 }
 
+/* private; ids are given out by NSAccessibility for elements that ask for one */
+BRIDGE(b_NSAccessibilityUnregisterUniqueIdForUIElement) { (void)c; }
+
 BRIDGE(b_NSAccessibilityUnignoredAncestor)
 {
     id element = objc_from_guest(A(c, 0));
@@ -137,6 +140,7 @@ static const struct bridge_def defs[] = {
     BFN("_NSAccessibilityRoleDescriptionForUIElement", b_NSAccessibilityRoleDescriptionForUIElement),
     BFN("_NSAccessibilityActionDescription", b_NSAccessibilityActionDescription),
     BFN("_NSAccessibilityUnignoredAncestor", b_NSAccessibilityUnignoredAncestor),
+    BFN("_NSAccessibilityUnregisterUniqueIdForUIElement", b_NSAccessibilityUnregisterUniqueIdForUIElement),
     BFN("_NSAccessibilityUnignoredDescendant", b_NSAccessibilityUnignoredDescendant),
     BFN("_NSAccessibilityUnignoredChildren", b_NSAccessibilityUnignoredChildren),
     BFN("_NSAccessibilityUnignoredChildrenForOnlyChild", b_NSAccessibilityUnignoredChildrenForOnlyChild),

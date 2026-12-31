@@ -1,0 +1,22 @@
+not a number
+ setFrameSize width: frame 10 20 0 30, bounds 0 0 0 30
+ setFrameSize height: frame 10 20 40 0, bounds 0 0 40 0
+ setFrameSize both: frame 10 20 0 0, bounds 0 0 0 0
+ setFrameOrigin: frame 0 30 100 50, bounds 0 0 100 50
+ setFrame: frame 0 1 0 30, bounds 0 0 0 30
+ setBoundsOrigin: frame 10 20 100 50, bounds 0 30 100 50
+ setBoundsSize: frame 10 20 100 50, bounds 0 0 100 30
+ setBounds: frame 10 20 100 50, bounds 1 0 30 50
+ initWithFrame: frame 0 1 2 0, bounds 0 0 2 0
+ mended: frame 10 20 60 70, bounds 0 0 60 70
+infinite
+ setFrameSize width: frame 10 20 0 30, bounds 0 0 0 30
+ setFrameSize height: frame 10 20 40 0, bounds 0 0 40 0
+ setFrameSize both: frame 10 20 0 0, bounds 0 0 0 0
+ setFrameOrigin: frame 0 30 100 50, bounds 0 0 100 50
+ setFrame: frame 0 1 0 30, bounds 0 0 0 30
+ setBoundsOrigin: frame 10 20 100 50, bounds 0 30 100 50
+ setBoundsSize: frame 10 20 100 50, bounds 0 0 100 30
+ setBounds: frame 10 20 100 50, bounds 1 0 30 50
+ initWithFrame: frame 0 1 2 0, bounds 0 0 2 0
+ mended: frame 10 20 60 70, bounds 0 0 60 70

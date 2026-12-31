@@ -942,6 +942,31 @@ struct gmethod *objc_host_category_find(id object, uint32_t gsel, int class_meth
     return replacing;
 }
 
+/* GCC 4 can write an object as a pointer to its variables, ^{NSDocument=#@@...} */
+static uint32_t types_with_objects(uint32_t types)
+{
+    const char *t = types ? g2h(types) : NULL;
+    if (!t || !strstr(t, "=#")) return types;
+    char *out = malloc(strlen(t) + 1), *end = out;
+    int found = 0;
+    while (*t) {
+        const char *next = otype_next(t);
+        const size_t name = t[0] == '^' && t[1] == '{' ? strcspn(t + 2, "=}") : 0;
+        if (name && t[2 + name] == '=' && t[3 + name] == '#' && strncmp(t + 2, "objc_class=", 11)) {
+            *end++ = '@';
+            found = 1;
+        } else {
+            memcpy(end, t, (size_t)(next - t));
+            end += next - t;
+        }
+        for (t = next; isdigit((unsigned char)*t) || *t == '-' || *t == '+';) *end++ = *t++;
+    }
+    *end = 0;
+    if (found) types = gstrdup(out);
+    free(out);
+    return types;
+}
+
 static struct gmethod *add_method(struct gclass *cls, uint32_t entry)
 {
     uint32_t name = gr32(entry);
@@ -950,7 +975,7 @@ static struct gmethod *add_method(struct gclass *cls, uint32_t entry)
     gw32(entry, gsel);
     struct gmethod *m = calloc(1, sizeof(*m));
     m->sel = gsel;
-    m->types = gr32(entry + 4);
+    m->types = types_with_objects(gr32(entry + 4));
     m->imp = gr32(entry + 8);
     m->entry = entry;
     m->owner = cls;
@@ -1065,6 +1090,22 @@ static int resolve_class(struct gclass *c)
     return 1;
 }
 
+const char *objc_missing_superclass(uint32_t address, const char **name)
+{
+    const char *missing = NULL;
+    s32_rlock_lock(&objc_lock);
+    for (struct gclass *c = pending_classes; c; c = c->next) {
+        if (c->addr != address) continue;
+        *name = missing = c->name;
+        for (struct gclass *s = c; s && missing == s->name; s = smap_get(&class_by_name, missing)) {
+            if (s->super_name) missing = s->super_name;
+        }
+        break;
+    }
+    s32_rlock_unlock(&objc_lock);
+    return missing;
+}
+
 static void fix_class_fields(struct gclass *c)
 {
     struct gclass *m = c->peer;
@@ -1144,8 +1185,9 @@ static void attach_category(struct pending_category *p, int *attached)
 static void finish_batch(void)
 {
     s32_rlock_lock(&objc_lock);
-    struct gclass *order[4096];
-    int count = 0;
+    int waiting = 0, count = 0;
+    for (struct gclass *c = pending_classes; c; c = c->next) ++waiting;
+    struct gclass **order = malloc((size_t)(waiting ? waiting : 1) * sizeof(*order));
     int progress = 1;
     while (progress) {
         progress = 0;
@@ -1155,7 +1197,7 @@ static void finish_batch(void)
             if (resolve_class(c)) {
                 c->resolved = c->peer->resolved = 1;
                 *link = c->next;
-                if (count < 4096) order[count++] = c;
+                order[count++] = c;
                 progress = 1;
             } else {
                 link = &c->next;
@@ -1216,6 +1258,7 @@ static void finish_batch(void)
         }
         free(p);
     }
+    free(order);
 }
 
 static void process_image(struct gimage *image)

@@ -1094,6 +1094,9 @@ static void set_value(struct gcall *c, set_setter set)
     if (ok) set(s, value);
 }
 
+/* a hint for the size to come */
+BRIDGE(b_CFSetCapacityHint) { (void)c; }
+
 BRIDGE(b_CFSetAddValue) { set_value(c, CFSetAddValue); }
 BRIDGE(b_CFSetReplaceValue) { set_value(c, CFSetReplaceValue); }
 BRIDGE(b_CFSetSetValue) { set_value(c, CFSetSetValue); }
@@ -1480,6 +1483,7 @@ static const struct bridge_def defs[] = {
     BFN("_CFSetGetValues", b_CFSetGetValues),
     BFN("_CFSetApplyFunction", b_CFSetApplyFunction),
     BFN("_CFSetAddValue", b_CFSetAddValue),
+    BFN("__CFSetSetCapacity", b_CFSetCapacityHint),
     BFN("_CFSetReplaceValue", b_CFSetReplaceValue),
     BFN("_CFSetSetValue", b_CFSetSetValue),
     BFN("_CFSetRemoveValue", b_CFSetRemoveValue),

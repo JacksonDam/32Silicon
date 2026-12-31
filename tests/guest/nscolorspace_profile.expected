@@ -1,0 +1,4 @@
+open 0 yes
+space yes, 3 components, model 1, Generic RGB
+colour 0.25 0.50 0.75 1.00
+given yes, header 0, space GRAY
