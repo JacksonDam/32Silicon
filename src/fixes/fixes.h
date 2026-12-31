@@ -54,6 +54,7 @@ extern const struct game_fix fix_source_drawing_device;
 extern const struct game_fix fix_source_drawing_togl;
 extern const struct game_fix fix_source_drawing_launcher;
 extern const struct game_fix fix_left_4_dead_2_steam;
+extern const struct game_fix fix_age_of_empires_3_shaders;
 extern const struct game_fix fix_age_of_wonders_3;
 extern const struct game_fix fix_age_of_wonders_3_debug;
 extern const struct game_fix fix_duke_nukem_forever_focus;

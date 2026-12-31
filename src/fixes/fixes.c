@@ -24,7 +24,7 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_civilization_iv_sizes,
                                                &fix_equilibrio_full_screen, &fix_steady_frames,
                                                &fix_wheres_waldo_clock, &fix_wheres_waldo_video_levels,
-                                               &fix_wheres_waldo_wide_picture};
+                                               &fix_wheres_waldo_wide_picture, &fix_age_of_empires_3_shaders};
 
 static const struct windows_fix *const windows_fixes[] = {&fix_max_payne_3_film, &fix_max_payne_3_memory};
 static int enabled;
