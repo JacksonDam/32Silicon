@@ -53,6 +53,30 @@ static NSArray *names_of_this_program(void)
     return names;
 }
 
+/* A game of several apps, such as a launcher and the game itself, has its settings under the one in the list of Steam games. */
+static NSDictionary *of_same_folder(NSDictionary *games, NSArray *names)
+{
+    NSDictionary *found = nil;
+    for (NSString *game in games) {
+        NSDictionary *entry = [games objectForKey:game];
+        if (![entry isKindOfClass:[NSDictionary class]] || ![names containsObject:[entry objectForKey:@"Folder"] ?: @""]) continue;
+        if (found) return nil;
+        found = entry;
+    }
+    return found;
+}
+
+static NSDictionary *settings_of_this_program(NSDictionary *games)
+{
+    if (![games isKindOfClass:[NSDictionary class]] || ![games count]) return nil;
+    NSArray *names = names_of_this_program();
+    for (NSString *game in names) {
+        NSDictionary *entry = [games objectForKey:game];
+        if ([entry isKindOfClass:[NSDictionary class]]) return entry;
+    }
+    return of_same_folder(games, names);
+}
+
 int s32_saved_setting(const char *name, int otherwise)
 {
     const char *home = getenv("HOME");
@@ -60,15 +84,7 @@ int s32_saved_setting(const char *name, int otherwise)
     NSDictionary *saved = home ? [NSDictionary dictionaryWithContentsOfFile:[NSString stringWithFormat:
         @"%s/Library/Application Support/32Silicon/Settings.plist", home]] : nil;
     NSString *key = [NSString stringWithUTF8String:name];
-    NSDictionary *games = [saved objectForKey:@"Games"];
-    id value = nil;
-    if ([games isKindOfClass:[NSDictionary class]] && [games count])
-        for (NSString *game in names_of_this_program()) {
-            NSDictionary *own = [games objectForKey:game];
-            if (![own isKindOfClass:[NSDictionary class]]) continue;
-            value = [own objectForKey:key];
-            break;
-        }
+    id value = [settings_of_this_program([saved objectForKey:@"Games"]) objectForKey:key];
     if (![value isKindOfClass:[NSNumber class]]) value = [saved objectForKey:key];
     int number = [value isKindOfClass:[NSNumber class]] ? [value intValue] : otherwise;
     [pool release];

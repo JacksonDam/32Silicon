@@ -8,9 +8,11 @@ enum Settings {
         return URL(fileURLWithPath: home).appendingPathComponent("Library/Application Support/32Silicon/Preferences")
     }
 
-    /// How full screen games are shown, and whether Doom 3 and Prey are held at 60 frames per second. The runtime reads the
-    /// file when a game starts.
+    /// How many frames games show, how full screen games are shown, and whether Doom 3 and Prey are held at 60 frames per second.
+    /// The runtime reads the file when a game starts.
     struct Games: Equatable {
+        var limit = 0
+        var sync = asGameAsks
         var enlarges = true
         var stretches = false
         var sharp = false
@@ -19,13 +21,19 @@ enum Settings {
         var steady = false
     }
 
-    /// A game with settings of its own, which count instead of those for all games
+    static let limits = 10...1000
+    static let asGameAsks = -1
+
+    /// A game that can have settings which count instead of those for all games. They are kept under its app's identifier, or
+    /// its folder in Steam's library when it has none, as many of Valve's games are no apps.
     struct Game: Identifiable, Equatable {
         let id: String
         let name: String
+        var folder: String?
     }
 
-    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name"
+    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name", folderKey = "Folder"
+    private static let numberKeys: [(String, WritableKeyPath<Games, Int>)] = [("FrameLimit", \.limit), ("VSync", \.sync)]
     private static let pictureKeys: [(String, WritableKeyPath<Games, Bool>)] = [
         ("EnlargeFullScreen", \.enlarges), ("StretchFullScreen", \.stretches), ("SharpPixels", \.sharp),
         ("UseCameraStrip", \.besideCamera), ("SquareCorners", \.squareCorners),
@@ -37,7 +45,7 @@ enum Settings {
         return (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [String: Any] ?? [:]
     }
 
-    private static func own(_ values: [String: Any]) -> [String: [String: Any]] {
+    private static func games(in values: [String: Any]) -> [String: [String: Any]] {
         (values[gamesKey] as? [String: Any] ?? [:]).compactMapValues { $0 as? [String: Any] }
     }
 
@@ -45,7 +53,10 @@ enum Settings {
     static func games(for id: String? = nil) -> Games {
         let values = saved()
         var games = Games()
-        for layer in [values, id.flatMap { own(values)[$0] } ?? [:]] {
+        for layer in [values, id.flatMap { self.games(in: values)[$0] } ?? [:]] {
+            for (key, path) in numberKeys {
+                if let value = layer[key] as? Int { games[keyPath: path] = value }
+            }
             for (key, path) in pictureKeys {
                 if let value = layer[key] as? Bool { games[keyPath: path] = value }
             }
@@ -56,10 +67,12 @@ enum Settings {
 
     static func save(_ games: Games, for game: Game? = nil) throws {
         var values = saved(), picture: [String: Any] = [:]
+        for (key, path) in numberKeys { picture[key] = games[keyPath: path] }
         for (key, path) in pictureKeys { picture[key] = games[keyPath: path] }
         if let game = game {
             var all = values[gamesKey] as? [String: Any] ?? [:]
             picture[nameKey] = game.name
+            picture[folderKey] = game.folder
             all[game.id] = picture
             values[gamesKey] = all
         } else {
@@ -69,8 +82,8 @@ enum Settings {
         try write(values)
     }
 
-    static func gamesWithOwn() -> [Game] {
-        own(saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key) }
+    static func savedGames() -> [Game] {
+        games(in: saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key, folder: $0.value[folderKey] as? String) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -82,13 +95,13 @@ enum Settings {
     }
 
     /// An exported copy has its app's identifier behind a prefix; both have the same settings.
-    static func game(at app: URL) -> Game? {
-        let info = app.appendingPathComponent("Contents/Info.plist")
-        guard let data = try? Data(contentsOf: info),
-              let values = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
-              var id = values["CFBundleIdentifier"] as? String else { return nil }
+    static func game(at app: URL, named title: String? = nil) -> Game? {
+        let folder = SteamLibrary.installation(of: app)?.directory.lastPathComponent
+        let steam = folder.map { "steamapps/common/" + $0 }
+        var id = BundleInfo(app)?.identifier ?? ""
         if id.hasPrefix("32silicon.") { id.removeFirst("32silicon.".count) }
-        return id.isEmpty ? nil : Game(id: id, name: app.deletingPathExtension().lastPathComponent)
+        if !id.isEmpty { return Game(id: id, name: title ?? app.deletingPathExtension().lastPathComponent, folder: steam) }
+        return steam.map { Game(id: $0, name: title ?? folder ?? $0, folder: $0) }
     }
 
     private static func write(_ values: [String: Any]) throws {

@@ -595,9 +595,9 @@ def check_settings(shop):
     shop.run(TOOL, '--patch', game.parents[2])
     shop.env['S32_HEADLESS_SCREEN'] = '2560x1440'
 
-    def expect(settings, changes, name, picture='stretch=off\ncamera=off\ncorners=round\n'):
+    def expect(settings, changes, name, picture='stretch=off\ncamera=off\ncorners=round\n', frames='limit=off\nvsync=game\n'):
         said = shop.run(TOOL, '--settings', *changes)
-        if said != settings + picture:
+        if said != settings + picture + frames:
             raise SystemExit(f'the settings after {changes} are {said}')
         if shop.run(game) != (ROOT / f'tests/guest/{name}.expected').read_text():
             raise SystemExit(f'with {settings} the game sees {shop.run(game)}')
@@ -606,16 +606,49 @@ def check_settings(shop):
     expect('enlarge=off\nscaling=smooth\nsteady=off\n', ['enlarge=off'], 'nswindow_natural_points')
     expect('enlarge=off\nscaling=sharp\nsteady=off\n', ['scaling=sharp'], 'nswindow_natural_points')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['enlarge=on', 'scaling=smooth'], 'nswindow_switched_mode_points')
-    # one game's own settings count instead of those for all, until it follows them again
-    own = f'game={game.parents[2]}'
-    expect('enlarge=off\nscaling=smooth\nsteady=off\n', [own, 'enlarge=off'], 'nswindow_natural_points')
+    # one game's settings count instead of those for all, until it follows them again
+    one = f'game={game.parents[2]}'
+    expect('enlarge=off\nscaling=smooth\nsteady=off\n', [one, 'enlarge=off'], 'nswindow_natural_points')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', [], 'nswindow_natural_points')
     expect('enlarge=off\nscaling=smooth\nsteady=off\n', ['enlarge=off'], 'nswindow_natural_points')
-    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [own, 'enlarge=on', 'camera=on', 'corners=square'],
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [one, 'enlarge=on', 'camera=on', 'corners=square'],
            'nswindow_switched_mode_points', 'stretch=off\ncamera=on\ncorners=square\n')
-    expect('enlarge=off\nscaling=smooth\nsteady=off\n', [own, 'own=off'], 'nswindow_natural_points')
+    expect('enlarge=off\nscaling=smooth\nsteady=off\n', [one, 'reset'], 'nswindow_natural_points')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['enlarge=on'], 'nswindow_switched_mode_points')
+    # an exported copy shares them; programs that are no apps have theirs by their folder in Steam's library, and so has a second app of a game
+    natural, folder = 'enlarge=off\nscaling=smooth\nsteady=off\n', shop.common / 'Settings'
+    copy = shop.root / 'A copy.app'
+    shop.run(TOOL, '--export', shop.app('Settings again', points).parent, copy)
+    info = plistlib.loads((copy / 'Contents/Info.plist').read_bytes())
+    if info['CFBundleIdentifier'] != '32silicon.example.s32.Settings again':
+        raise SystemExit(f'the copy is {info["CFBundleIdentifier"]}')
+    second = shop.app('Second', points).parent
+    second = second.rename(folder / 'Second.app')
+    shop.run(TOOL, '--patch', second)
+    loose = shop.common / 'Loose settings'
+    loose.mkdir()
+    shutil.copy2(points, loose / 'game_osx')
+    (loose / 'game_osx').chmod(0o755)
+    shop.run(TOOL, '--patch', loose / 'game_osx')
+    game = copy / 'Contents/MacOS/A copy'
+    expect(natural, [f'game={shop.common}/Settings again/Settings again.app', 'enlarge=off'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [f'game={copy}', 'reset'], 'nswindow_switched_mode_points')
+    game = second / 'Contents/MacOS/Game'
+    expect(natural, [one, 'enlarge=off'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [f'game={second}', 'enlarge=on'], 'nswindow_switched_mode_points')
+    game = loose / 'game_osx'
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [], 'nswindow_switched_mode_points')
+    expect(natural, [f'game={game}', 'enlarge=off'], 'nswindow_natural_points')
+    expect('enlarge=on\nscaling=smooth\nsteady=off\n', [f'game={game}', 'reset'], 'nswindow_switched_mode_points')
     del shop.env['S32_HEADLESS_SCREEN']
+    game = shop.app('Limit', ROOT / 'build/guest/frame_limit.classic') / 'MacOS/Game'
+    shop.run(TOOL, '--patch', game.parents[2])
+    one, usual = f'game={game.parents[2]}', 'enlarge=on\nscaling=smooth\nsteady=off\n'
+    expect(usual, [one, 'limit=100', 'vsync=off'], 'frame_limit', frames='limit=100\nvsync=off\n')
+    expect(usual, [], 'frame_limit')
+    expect(usual, [one, 'reset'], 'frame_limit_off')
+    expect(usual, ['limit=100', 'vsync=on'], 'frame_limit', frames='limit=100\nvsync=on\n')
+    expect(usual, ['reset'], 'frame_limit_off')
     game = shop.app('Steady', ROOT / 'build/guest/steady_frames.classic') / 'MacOS/Game'
     shop.run(TOOL, '--patch', game.parents[2])
     expect('enlarge=on\nscaling=smooth\nsteady=on\n', ['steady=on'], 'steady_frames')

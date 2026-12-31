@@ -22,6 +22,12 @@ final class AppsModel: ObservableObject {
         return true
     }
 
+    /// An app that is exported here, or was before
+    var canHaveSettings: Bool {
+        if case .ready? = verdict { return exported == nil }
+        return package?.mainInfo?.guestApp != nil
+    }
+
     var verdictText: String {
         verdict?.text ?? ""
     }
@@ -284,19 +290,37 @@ final class SteamModel: ObservableObject {
 
 final class SettingsModel: ObservableObject {
     @Published private(set) var games = Settings.games()
-    @Published private(set) var own = Settings.gamesWithOwn()
+    @Published private(set) var saved = Settings.savedGames()
     @Published private(set) var chosen: Settings.Game?
+    @Published private(set) var typesLimit = false
     @Published private(set) var error: String?
+    @Published private var typed = ""
+
+    static let limits = [30, 60, 120]
+    private static let otherLimit = -1
+
+    init() { show(nil) }
+
+    /// The games to choose from: those with settings, and the one that is shown
+    var list: [Settings.Game] { saved + (chosen.map { game in saved.contains { $0.id == game.id } ? [] : [game] } ?? []) }
 
     /// The identifier of the game whose settings are shown, or nothing for all games
     var choice: Binding<String> {
-        Binding(get: { self.chosen?.id ?? "" }, set: { id in self.show(self.own.first { $0.id == id }) })
+        Binding(get: { self.chosen?.id ?? "" }, set: { id in self.show(self.list.first { $0.id == id }) })
     }
 
-    private func show(_ game: Settings.Game?) {
+    /// Whether the settings shown can go back to those for all games, or for all games to the standard ones
+    var canReset: Bool {
+        guard let game = chosen else { return games != Settings.Games() }
+        return saved.contains { $0.id == game.id }
+    }
+
+    func show(_ game: Settings.Game?) {
         chosen = game
-        own = Settings.gamesWithOwn()
+        saved = Settings.savedGames()
         games = Settings.games(for: game?.id)
+        typesLimit = games.limit != 0 && !Self.limits.contains(games.limit)
+        typed = games.limit == 0 ? "" : String(games.limit)
         error = nil
     }
 
@@ -308,26 +332,31 @@ final class SettingsModel: ObservableObject {
         panel.treatsFilePackagesAsDirectories = false
         panel.allowedFileTypes = ["app"]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.message = "Choose the game that gets settings of its own."
+        panel.message = "Choose the game that gets different settings."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let game = Settings.game(at: url) else {
-            error = "\(url.lastPathComponent) has no identifier, so it can't have settings of its own."
+            error = "\(url.lastPathComponent) has no identifier, so it can only follow the settings for all games."
             return
         }
-        if let known = Settings.gamesWithOwn().first(where: { $0.id == game.id }) { return show(known) }
+        show(saved.first { $0.id == game.id } ?? game)
+        if !canReset { save(games) }
+    }
+
+    func reset() {
         do {
-            try Settings.save(Settings.games(), for: game)
-            show(game)
+            if let game = chosen { try Settings.followAll(game) } else { try Settings.save(Settings.Games()) }
+            show(chosen)
         } catch {
             self.error = "The setting could not be saved: \(error.localizedDescription)"
         }
     }
 
-    func followAll() {
-        guard let game = chosen else { return }
+    private func save(_ changed: Settings.Games) {
         do {
-            try Settings.followAll(game)
-            show(nil)
+            try Settings.save(changed, for: chosen)
+            games = changed
+            saved = Settings.savedGames()
+            error = nil
         } catch {
             self.error = "The setting could not be saved: \(error.localizedDescription)"
         }
@@ -339,15 +368,33 @@ final class SettingsModel: ObservableObject {
             set: { value in
                 var changed = self.games
                 changed[keyPath: key] = value
-                do {
-                    try Settings.save(changed, for: self.chosen)
-                    self.games = changed
-                    self.error = nil
-                } catch {
-                    self.error = "The setting could not be saved: \(error.localizedDescription)"
-                }
+                self.save(changed)
             })
     }
+
+    /// The limit in the menu: a number, none, or one that is typed
+    var limitChoice: Binding<Int> {
+        Binding(get: { self.typesLimit ? Self.otherLimit : self.games.limit },
+                set: { value in
+                    self.typesLimit = value == Self.otherLimit
+                    if !self.typesLimit {
+                        self.typed = value == 0 ? "" : String(value)
+                        self.binding(\.limit).wrappedValue = value
+                    }
+                })
+    }
+
+    var limitText: Binding<String> {
+        Binding(get: { self.typed },
+                set: { text in
+                    guard text != self.typed else { return }
+                    self.typed = text
+                    if let value = self.typedLimit, value != self.games.limit { self.binding(\.limit).wrappedValue = value }
+                })
+    }
+
+    /// What was typed, when it can be a limit
+    var typedLimit: Int? { Int(typed.trimmingCharacters(in: .whitespaces)).flatMap { Settings.limits.contains($0) ? $0 : nil } }
 }
 
 final class InstallersModel: ObservableObject {

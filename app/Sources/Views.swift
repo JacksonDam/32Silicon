@@ -6,24 +6,36 @@ struct RootView: View {
     @ObservedObject var steam: SteamModel
     @ObservedObject var installers: InstallersModel
     @ObservedObject var settings: SettingsModel
+    @LocalState private var page = Page.apps
+
+    private enum Page { case apps, steam, installers, settings }
 
     var body: some View {
-        TabView {
-            AppsView(model: apps)
+        TabView(selection: $page) {
+            AppsView(model: apps, showSettings: showSettings)
                 .padding(20)
                 .tabItem { Text("Apps") }
-            SteamView(model: steam)
+                .tag(Page.apps)
+            SteamView(model: steam, showSettings: showSettings)
                 .padding(20)
                 .tabItem { Text("Steam Games") }
+                .tag(Page.steam)
             InstallersView(model: installers, apps: apps)
                 .padding(20)
                 .tabItem { Text("Installers") }
+                .tag(Page.installers)
             SettingsView(model: settings)
                 .padding(20)
                 .tabItem { Text("Settings") }
+                .tag(Page.settings)
         }
         .padding(12)
         .frame(minWidth: 640, minHeight: 520)
+    }
+
+    private func showSettings(_ game: Settings.Game) {
+        settings.show(game)
+        page = .settings
     }
 }
 
@@ -43,6 +55,7 @@ struct AppIcon: View {
 
 struct AppsView: View {
     @ObservedObject var model: AppsModel
+    let showSettings: (Settings.Game) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -53,7 +66,7 @@ struct AppsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if model.package != nil {
-                PackageCard(model: model)
+                PackageCard(model: model, showSettings: showSettings)
             } else {
                 AppDropZone(model: model)
             }
@@ -76,6 +89,9 @@ struct AppsView: View {
                     CompatLabel("Saved \(exported.lastPathComponent)", systemImage: "checkmark.circle.fill")
                         .foregroundColor(.green)
                     Spacer()
+                    if let game = Settings.game(at: exported) {
+                        Button("Settings…") { showSettings(game) }
+                    }
                     Button("Show in Finder") { model.revealExport() }
                     Button("Open") { model.openExport() }
                 }
@@ -129,6 +145,7 @@ struct AppDropZone: View {
 
 struct PackageCard: View {
     @ObservedObject var model: AppsModel
+    let showSettings: (Settings.Game) -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -146,6 +163,9 @@ struct PackageCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
+                    if model.canHaveSettings, let game = Settings.game(at: package.main, named: model.mainName) {
+                        Button("Settings…") { showSettings(game) }
+                    }
                 }
                 if model.checkingImports {
                     HStack(spacing: 8) {
@@ -238,6 +258,7 @@ struct ImportSummary: View {
 
 struct SteamView: View {
     @ObservedObject var model: SteamModel
+    let showSettings: (Settings.Game) -> Void
     @LocalState private var showAll = false
 
     private var visible: [SteamGame] {
@@ -276,7 +297,7 @@ struct SteamView: View {
                 ScrollView {
                     VStack(spacing: 0) {
                         ForEach(visible) { game in
-                            GameRow(model: model, game: game)
+                            GameRow(model: model, game: game, showSettings: showSettings)
                             Divider()
                         }
                     }
@@ -326,6 +347,9 @@ struct SteamView: View {
 struct GameRow: View {
     @ObservedObject var model: SteamModel
     let game: SteamGame
+    let showSettings: (Settings.Game) -> Void
+
+    private var settings: Settings.Game? { game.state == .patched ? Settings.game(at: game.app, named: game.title) : nil }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -358,17 +382,25 @@ struct GameRow: View {
             Spacer()
             if model.busy == game.id {
                 CompatSpinner()
-            } else if game.canRestore {
-                Button("Restore") { model.restore(game) }
-                    .disabled(model.busy != nil)
+            } else {
+                if settings != nil { Button("Settings…", action: openSettings) }
+                if game.canRestore {
+                    Button("Restore") { model.restore(game) }
+                        .disabled(model.busy != nil)
+                }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .contentShape(Rectangle())
         .contextMenu {
+            if settings != nil { Button("Settings…", action: openSettings) }
             Button("Show in Finder") { model.reveal(game) }
         }
+    }
+
+    private func openSettings() {
+        if let settings = settings { showSettings(settings) }
     }
 }
 
@@ -382,13 +414,19 @@ struct SettingsView: View {
             HStack(spacing: 10) {
                 Picker("Settings for:", selection: model.choice) {
                     Text("All games").tag("")
-                    ForEach(model.own) { game in Text(game.name).tag(game.id) }
+                    ForEach(model.list) { game in Text(game.name).tag(game.id) }
                 }
                 .fixedSize()
                 Button("Add Game…") { model.addGame() }
-                if model.chosen != nil {
-                    Button("Use All Games Settings") { model.followAll() }
-                }
+                Spacer()
+                Button(model.chosen == nil ? "Restore Defaults" : "Use All Games Settings") { model.reset() }
+                    .disabled(!model.canReset)
+            }
+            if model.chosen != nil {
+                Text(model.canReset ? "These settings count for this game instead of those for all games."
+                                    : "This game follows the settings for all games until you change something here.")
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) { groups }
@@ -401,8 +439,43 @@ struct SettingsView: View {
         }
     }
 
+    private var frames: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Frames").font(.headline)
+            HStack(spacing: 8) {
+                Picker("Frame limit:", selection: model.limitChoice) {
+                    Text("None").tag(0)
+                    ForEach(SettingsModel.limits, id: \.self) { Text("\($0) per second").tag($0) }
+                    Text("Other…").tag(-1)
+                }
+                .fixedSize()
+                if model.typesLimit {
+                    TextField("", text: model.limitText)
+                        .textFieldStyle(RoundedBorderTextFieldStyle())
+                        .frame(width: 56)
+                        .compatAccessibilityLabel("Frames per second")
+                    Text("per second")
+                    if model.typedLimit == nil {
+                        Text("Type a number from \(Settings.limits.lowerBound) to \(Settings.limits.upperBound).").foregroundColor(.secondary)
+                    }
+                }
+            }
+            Picker("V-Sync:", selection: model.binding(\.sync)) {
+                Text("As the game asks").tag(Settings.asGameAsks)
+                Text("Always on").tag(1)
+                Text("Always off").tag(0)
+            }
+            .fixedSize()
+            Text("With a limit the game draws less, so the Mac stays cooler and quieter. V-Sync shows each frame in step with the display.")
+                .foregroundColor(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .settingsGroup()
+    }
+
     private var groups: some View {
         Group {
+            frames
             VStack(alignment: .leading, spacing: 12) {
                 Text("Full screen games with a low resolution").font(.headline)
                 Toggle("Enlarge the picture to fill the display", isOn: model.binding(\.enlarges))

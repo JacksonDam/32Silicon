@@ -107,12 +107,10 @@ enum CommandLineTool {
                     guard let found = Settings.game(at: app) else { return usage() }
                     game = found
                     changes = changes.dropFirst()
-                    if Array(changes) == ["own=off"] {
-                        try Settings.followAll(found)
-                        changes = []
-                    }
                 }
-                var games = Settings.games(for: game?.id)
+                let resets = changes.first == "reset"
+                if resets { changes = changes.dropFirst() }
+                var games = resets ? game == nil ? Settings.Games() : Settings.games() : Settings.games(for: game?.id)
                 for change in changes {
                     switch change {
                     case "stretch=on": games.stretches = true
@@ -127,12 +125,20 @@ enum CommandLineTool {
                     case "scaling=sharp": games.sharp = true
                     case "steady=on" where game == nil: games.steady = true
                     case "steady=off" where game == nil: games.steady = false
-                    default: return usage()
+                    case "limit=off": games.limit = 0
+                    case "vsync=game": games.sync = Settings.asGameAsks
+                    case "vsync=on": games.sync = 1
+                    case "vsync=off": games.sync = 0
+                    default:
+                        guard change.hasPrefix("limit="), let limit = Int(change.dropFirst(6)), Settings.limits.contains(limit) else { return usage() }
+                        games.limit = limit
                     }
                 }
-                if !changes.isEmpty { try Settings.save(games, for: game) }
+                if let game = game, resets { try Settings.followAll(game) }
+                if !changes.isEmpty || (resets && game == nil) { try Settings.save(games, for: game) }
                 print("enlarge=\(games.enlarges ? "on" : "off")\nscaling=\(games.sharp ? "sharp" : "smooth")\nsteady=\(games.steady ? "on" : "off")")
                 print("stretch=\(games.stretches ? "on" : "off")\ncamera=\(games.besideCamera ? "on" : "off")\ncorners=\(games.squareCorners ? "square" : "round")")
+                print("limit=\(games.limit == 0 ? "off" : String(games.limit))\nvsync=\(games.sync == Settings.asGameAsks ? "game" : games.sync == 0 ? "off" : "on")")
             default:
                 return usage()
             }
@@ -149,9 +155,9 @@ enum CommandLineTool {
                32Silicon --export APP|ZIP|DMG OUTPUT.app [APP-INDEX]
                32Silicon --check-app APP|ZIP|DMG|PROGRAM | --open-archive ZIP|DMG|APP
                32Silicon --diagnostics [OUTPUT.zip]
-               32Silicon --settings [enlarge=on|off] [scaling=smooth|sharp] [steady=on|off]
-                                 [stretch=on|off] [camera=on|off] [corners=round|square]
-               32Silicon --settings game=APP [own=off] [the same but steady]
+               32Silicon --settings [game=APP] [reset] [limit=off|10...1000] [vsync=game|on|off]
+                                 [enlarge=on|off] [scaling=smooth|sharp] [stretch=on|off]
+                                 [camera=on|off] [corners=round|square] [steady=on|off]
                32Silicon --inspect-package PKG | --install-package PKG ROOT [SKIPPED-DESTINATION...]
 
         """.data(using: .utf8)!)
