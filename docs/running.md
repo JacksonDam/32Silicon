@@ -74,6 +74,7 @@ build/arm64/32silicon "Some App.app"                          # runs the bundle'
 | `S32_ENLARGE=0` / `1` | Show the picture of a switched display mode at its real size in the middle of the display, or enlarge it to fill the display, whatever the app's **Settings** say |
 | `S32_SCALING=sharp` / `smooth` | Enlarge that picture with hard pixel edges or blended ones, whatever the app's **Settings** say |
 | `S32_STEADY_FRAMES=1` / `0` | Hold Doom 3 and Prey at 60 frames per second with one step of the game per frame, or don't, whatever the app's **Settings** say (see [Game fixes](game-fixes.md)) |
+| `S32_CLEAR_PAUSE=1` | Mini Ninjas: leave out the brown picture that the pause menu lays over the game (see [Game fixes](game-fixes.md)) |
 | `S32_CAMERA_STRIP=40` | Leave out the top 40 points of the main display, as on a MacBook whose camera is in the picture: programs are told of the display below it, and full screen pictures are laid out there |
 | `S32_PADS=real` | Show game pads as they are. By default pads that came out after these programs (Xbox over Bluetooth, DualSense and others) appear as a wired Xbox 360 controller, see [game pads](bridges/iokit-devices.md#game-pads) |
 | `S32_TEST_PADS=name,name` | Add game pads that exist only in the runtime, made of the report descriptors of real ones: `xbox` (Xbox Wireless Controller over Bluetooth), `dualsense`, `dualshock4` (its second version), `wired360`. They work in headless runs too |
