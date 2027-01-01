@@ -110,7 +110,45 @@ static CAMetalLayer *take_layer(void)
 - (id)initWithFrame:(NSRect)frame layer:(CAMetalLayer *)layer;
 @end
 
+/* Apple's performance HUD is drawn into the picture that macOS shows. With a small picture it would be enlarged and blurred
+   with it, so with the HUD on the picture is enlarged first. */
+static int hud_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *text = getenv("MTL_HUD_ENABLED");
+        on = text && atoi(text);
+    }
+    return on;
+}
+
+/* Apple's performance HUD asks the view of a layer it has seen for its window a little later, on the main thread, and calls
+   what -methodForSelector: gives for it. When the view has left its window by then, it calls nothing and the program ends. So
+   it is told of this instead of no window. */
+@interface S32NoWindow : NSObject
+@end
+
+@implementation S32NoWindow
+- (NSRect)frame { return NSZeroRect; }
+- (NSScreen *)screen { return [NSScreen mainScreen]; }
+- (NSView *)contentView { return nil; }
+@end
+
+static id window_or_none(NSView *view, SEL selector)
+{
+    (void)selector;
+    static S32NoWindow *none;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ none = [[S32NoWindow alloc] init]; });
+    NSWindow *window = [view window];
+    return window ? (id)window : none;
+}
+
 @implementation S32MetalView
+- (IMP)methodForSelector:(SEL)selector
+{
+    return selector == @selector(window) && hud_on() ? (IMP)window_or_none : [super methodForSelector:selector];
+}
 - (id)initWithFrame:(NSRect)frame layer:(CAMetalLayer *)layer
 {
     if ((self = [super initWithFrame:frame])) {
@@ -2125,6 +2163,10 @@ static void present_mgl(struct cgl_ctx *ctx)
         follow_whole(ctx);
         metal_surface(ctx, &sw, &sh, &dw, &dh, &layer);
         if (!layer) return;
+        if (hud_on() && dw > 0 && dh > 0 && ctx->pixel_size[0] >= dw && ctx->pixel_size[1] >= dh) {
+            dw = ctx->pixel_size[0];
+            dh = ctx->pixel_size[1];
+        }
         int stays = sync && frame_rate() ? refreshes(ctx, frame_rate()) : 1;
         if (sync) sync = stays > 1 ? (int)(stays * 980000.0 / ctx->refresh) : 1;
         else sync = ctx->covers_screen ? -1 : 0;
