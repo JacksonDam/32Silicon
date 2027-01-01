@@ -332,6 +332,8 @@ static const struct special specials[] = {
     {"setFrame:", SP_GEOMETRY, 4, -1, NULL},
     {"setFrameSize:", SP_GEOMETRY, 2, -1, NULL},
     {"initWithFrame:", SP_GEOMETRY, 4, -1, NULL},
+    {"initWithContentRect:styleMask:backing:defer:", SP_GEOMETRY, 4, -1, NULL},
+    {"initWithContentRect:styleMask:backing:defer:screen:", SP_GEOMETRY, 4, -1, NULL},
     {"setBounds:", SP_GEOMETRY, 4, -1, NULL},
     {"setBoundsOrigin:", SP_GEOMETRY, 2, -1, NULL},
     {"setBoundsSize:", SP_GEOMETRY, 2, -1, NULL},
@@ -2690,14 +2692,24 @@ static IMP answer_begins(id self, SEL sel, struct answer *outer)
 
 static void answer_ends(const struct answer *outer) { answering = *outer; }
 
-/* AppKit up to 10.7 took any number for a view's place and size; today it stops the program at one that is not finite */
-static void finite_geometry(id target, uint32_t args, int count)
+/* AppKit up to 10.7 took any number for the place and size of a view or window. Today it stops the program at one that is not
+   finite, and for windows at one beyond an int; those get the limits that NSWindow's documentation names. */
+enum { FARTHEST = 16000, LARGEST = 10000, BEYOND = 1000000000 };
+
+static void finite_geometry(id target, uint32_t args, int count, int sizes)
 {
     float values[4];
     memcpy(values, g2h(args), (size_t)count * 4);
     for (int k = 0; k < count; ++k) {
-        if (isfinite(values[k]) || ![target isKindOfClass:[NSView class]]) continue;
-        gw32(args + 4 * (uint32_t)k, 0);
+        int bad = !isfinite(values[k]), far = fabsf(values[k]) >= BEYOND;
+        if (!bad && !far) continue;
+        float value = 0;
+        if ([target isKindOfClass:[NSWindow class]]) {
+            if (!bad) value = copysignf(k >= sizes ? LARGEST : FARTHEST, values[k]);
+        } else if (!bad || ![target isKindOfClass:[NSView class]]) {
+            continue;
+        }
+        memcpy(g2h(args + 4 * (uint32_t)k), &value, 4);
     }
 }
 
@@ -3074,12 +3086,14 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         }
         return 1;
     case SP_GEOMETRY:
-        finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4);
+        finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4, 2);
         return s32_mode_placed && (sel == @selector(setFrame:) || sel == @selector(setFrameSize:)) && [target isKindOfClass:[NSView class]] &&
                s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
     case SP_PLACE:
     case SP_PLACE_ORDER:
-        if (sel == @selector(setFrameOrigin:)) finite_geometry(target, args, 2);
+        if (sel == @selector(setFrameOrigin:) || sel == @selector(setFrameTopLeftPoint:)) finite_geometry(target, args, 2, 2);
+        else if (sel == @selector(setContentSize:)) finite_geometry(target, args, 2, 0);
+        else if (sel == @selector(setFrame:display:) || sel == @selector(setFrame:display:animate:)) finite_geometry(target, args, 4, 2);
         if (sel == @selector(setFrameOrigin:) && s32_mode_placed && [target isKindOfClass:[NSView class]] &&
             s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); })) return 1;
         if (!(p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) || !pthread_main_np() || !is_window(target)) return 0;
