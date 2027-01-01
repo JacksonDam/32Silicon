@@ -2420,6 +2420,8 @@ BRIDGE(b_CopyMask)
     if (!A(c, 3) || !A(c, 4) || !A(c, 5) || !qt_bitmap_pixels(A(c, 0), &src) || !qt_bitmap_pixels(A(c, 1), &mask) ||
         !qt_bitmap_pixels(A(c, 2), &dst))
         return;
+    s32_gl_memory_read(src.base_guest);
+    s32_gl_memory_read(mask.base_guest);
     int16_t sr[4], mr[4], dr[4];
     qd_read_rect(A(c, 3), sr);
     qd_read_rect(A(c, 4), mr);
@@ -2442,6 +2444,8 @@ BRIDGE(b_CopyDeepMask)
     qd_read_rect(A(c, 4), mr);
     qd_read_rect(A(c, 5), dr);
     int have_mask = qt_bitmap_pixels(A(c, 1), &mask);
+    s32_gl_memory_read(src.base_guest);
+    if (have_mask) s32_gl_memory_read(mask.base_guest);
     struct qrgn clip;
     int clipped = mask_clip(A(c, 2), A(c, 7), &clip);
     struct qd_blit b = {&src, &dst, have_mask ? &mask : NULL, sr, dr, mr, (int16_t)A(c, 6), clipped ? &clip : NULL,
