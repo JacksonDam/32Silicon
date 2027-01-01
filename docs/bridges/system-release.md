@@ -23,7 +23,7 @@ Today's frameworks still know nearly all of these rules, but they look at the ru
 | `NSAnimationEaseOut` | 10.11: the ease-in curve from the end to the start | slows down towards the end | AppKit notes, probe |
 | `imagePosition` | 10.11: `NSImageLeft`, `NSImageRight` | also `NSImageLeading`, `NSImageTrailing` | NSCell.h |
 
-These have ended after the last SDK that builds 32-bit programs, so every program gets the old behaviour: row height 17, spacing 3 by 2 and indentation 16 in tables (10.15 and macOS 11), OpenGL views without the best resolution (10.15), views that clip to their bounds (macOS 14), path parameters after `;` in URLs (10.15), the layout of a `CGImage` with a spare byte, windows changed by other threads.
+These have ended after the last SDK that builds 32-bit programs, so every program gets the old behaviour: row height 17, spacing 3 by 2 and indentation 16 in tables (10.15 and macOS 11), OpenGL views without the best resolution (10.15), views that clip to their bounds (macOS 14), path parameters after `;` in URLs (10.15), downloads of `NSURLDownload` that go on while a modal window is open (now only in the default mode of the run loop), the layout of a `CGImage` with a spare byte, windows changed by other threads.
 
 ## By the reported system
 
