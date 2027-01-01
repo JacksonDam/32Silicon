@@ -415,6 +415,7 @@ void qt_movie_dispose(struct qt_movie *m)
     qt_wired_movie_gone(m);
     qt_movie_rest_dispose(m);
     qt_playback_forget(m);
+    qt_movie_set_context(m, 0);
     while (m->ntracks) dispose_track(m->tracks[m->ntracks - 1]);
     free(m->tracks);
     qt_dispose_timebase(m->timebase);
@@ -4821,7 +4822,7 @@ BRIDGE(b_SetMovieGWorld)
     struct qt_movie *m = movie_arg(c, 0);
     if (!m) return;
     m->gworld = A(c, 1) ? A(c, 1) : qt_current_port();
-    m->visual_context = 0;
+    qt_movie_set_context(m, 0);
     m->has_context = 0;
     m->gdevice = A(c, 2);
     qt_playback_changed(m);
@@ -4832,7 +4833,7 @@ BRIDGE(b_SetMovieVisualContext)
 {
     struct qt_movie *m = movie_arg(c, 0);
     if (m) {
-        m->visual_context = A(c, 1);
+        qt_movie_set_context(m, A(c, 1));
         m->has_context = 1;
         qt_playback_changed(m);
     }

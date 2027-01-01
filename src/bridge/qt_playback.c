@@ -222,6 +222,14 @@ static void let_go(struct visual_context *v)
     free(v);
 }
 
+/* the film keeps its context: programs release theirs as soon as they have attached it */
+void qt_movie_set_context(struct qt_movie *m, uint32_t context)
+{
+    uint32_t old = m->visual_context;
+    m->visual_context = hold(context) ? context : 0;
+    let_go(context_of(old));
+}
+
 static void set_image(struct visual_context *v, CVPixelBufferRef image)
 {
     pthread_mutex_lock(&contexts_lock);
@@ -901,12 +909,12 @@ BRIDGE(b_QTVisualContextCopyImageForTime)
 {
     uint32_t out = A(c, 3);
     struct visual_context *v = out ? hold(A(c, 0)) : NULL;
+    if (out) gw32(out, 0);
     if (!v) {
         R32(c, (uint32_t)paramErrValue);
         return;
     }
     if (!v->image) task_context(A(c, 0));
-    gw32(out, 0);
     pthread_mutex_lock(&contexts_lock);
     CVPixelBufferRef image = v->image ? CVPixelBufferRetain(v->image) : NULL;
     if (image) v->fresh = 0;

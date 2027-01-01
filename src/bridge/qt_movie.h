@@ -284,6 +284,7 @@ void qt_playback_task(struct qt_movie *m);
 void qt_playback_update(struct qt_movie *m);
 void qt_playback_changed(struct qt_movie *m);
 void qt_playback_forget(struct qt_movie *m);
+void qt_movie_set_context(struct qt_movie *m, uint32_t context);
 void qt_playback_register(void);
 int32_t qt_export_path(struct qt_movie *m, uint32_t type, struct qt_track *only, int64_t start, int64_t duration,
                        const char *path);
