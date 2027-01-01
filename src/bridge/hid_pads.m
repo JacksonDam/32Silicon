@@ -1766,6 +1766,15 @@ static int guarded_by(asked ask)
     return typing && (!playing || iokit_refuses_devices());
 }
 
+/* The sensors inside newer Macs. Their usages are numbered like game pads on another page, which some programs do not look at. */
+static int sensor_by(asked ask)
+{
+    id page = ask(@kIOHIDPrimaryUsagePageKey), transport = ask(@kIOHIDTransportKey);
+    int of = [number((CFTypeRef)page) intValue];
+    if (of != kHIDPage_Sensor && of < kHIDPage_VendorDefinedStart) return 0;
+    return [transport isKindOfClass:[NSString class]] && ![transport hasPrefix:@"USB"] && ![transport hasPrefix:@"Bluetooth"];
+}
+
 static int remembered(IOHIDDeviceRef d, const void *key, int (^find)(asked))
 {
     NSNumber *known = objc_getAssociatedObject((id)d, key);
@@ -1785,25 +1794,29 @@ static int translates(void) { return translating() && !iokit_refuses_devices(); 
 
 int pads_hide(IOHIDDeviceRef d)
 {
-    return pads_replace(d) || remembered(d, &hidden_key, ^(asked ask) { return guarded_by(ask); });
+    return pads_replace(d) || remembered(d, &hidden_key, ^(asked ask) { return guarded_by(ask) || sensor_by(ask); });
 }
 
-int pads_hide_service(io_service_t service)
+static int service_is(io_service_t service, int (^kind)(asked))
 {
     if (!IOObjectConformsTo(service, kIOHIDDeviceKey)) return 0;
     @autoreleasepool {
-        asked ask = ^(NSString *name) {
-            return [(id)IORegistryEntryCreateCFProperty(service, (CFStringRef)name, NULL, 0) autorelease];
-        };
-        return guarded_by(ask) || (translates() && family_by(ask) != FAMILY_OTHER);
+        return kind(^(NSString *name) { return [(id)IORegistryEntryCreateCFProperty(service, (CFStringRef)name, NULL, 0) autorelease]; });
     }
+}
+
+static int replaced_by(asked ask) { return guarded_by(ask) || (translates() && family_by(ask) != FAMILY_OTHER); }
+
+int pads_hide_service(io_service_t service)
+{
+    return service_is(service, ^(asked ask) { return replaced_by(ask) || sensor_by(ask); });
 }
 
 /* A program that goes through the whole registry finds the Mac's devices there too. */
 struct pad *pads_in_place_of(io_service_t service)
 {
     if (iokit_made(service)) return iokit_device_pad(service);
-    if (!pads_hide_service(service)) return NULL;
+    if (!service_is(service, ^(asked ask) { return replaced_by(ask); })) return NULL;
     struct pad *found = NULL;
     pthread_mutex_lock(&lock);
     for (int k = 0; k < pad_count && !found; ++k) {
