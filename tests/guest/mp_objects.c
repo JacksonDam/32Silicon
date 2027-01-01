@@ -130,6 +130,23 @@ static void events(void)
            (int)MPWaitForEvent(event, &flags, 0));
 }
 
+/* BASS waits for a semaphore that its starter may have deleted by then. */
+static void late(void)
+{
+    MPSemaphoreID gone, next[8];
+    MPCreateSemaphore(1, 0, &gone);
+    printf("delete semaphore %d", (int)MPDeleteSemaphore(gone));
+    int same = 0;
+    for (int k = 0; k < 8; ++k) {
+        MPCreateSemaphore(1, 1, &next[k]);
+        same += next[k] == gone;
+    }
+    printf(" id used again %d late wait %d", same, (int)MPWaitOnSemaphore(gone, kDurationImmediate));
+    printf(" signal %d again %d\n", (int)MPSignalSemaphore(gone), (int)MPDeleteSemaphore(gone));
+    for (int k = 0; k < 8; ++k)
+        MPDeleteSemaphore(next[k]);
+}
+
 static void tasks(void)
 {
     MPTaskID task;
@@ -205,6 +222,7 @@ int main(void)
     setvbuf(stdout, NULL, _IOLBF, 0);
     regions();
     events();
+    late();
     tasks();
     waits();
     memory();

@@ -48,7 +48,7 @@ struct object {
     int kind;
     pthread_mutex_t mutex;
     pthread_cond_t cond;
-    int deleted;
+    _Atomic(int) deleted;
     union {
         struct {
             uint32_t count, maximum;
@@ -68,7 +68,8 @@ struct object {
     };
 };
 
-/* A deleted object can still be in use by a task that is just leaving it. */
+/* A deleted object can still be in use by a task that is just leaving it. Its ID stays taken as long: BASS starts a
+   thread that waits for a semaphore to be deleted, and when that thread is late the ID must not be the next one's. */
 static void retire(struct object *o)
 {
     static struct object *retired[RETIRED];
@@ -80,6 +81,7 @@ static void retire(struct object *o)
     next = (next + 1) % RETIRED;
     pthread_mutex_unlock(&lock);
     if (!old) return;
+    handle_drop(old->handle);
     if (old->kind == S32_MP_QUEUE) free(old->queue.items);
     pthread_cond_destroy(&old->cond);
     pthread_mutex_destroy(&old->mutex);
@@ -89,7 +91,7 @@ static void retire(struct object *o)
 static struct object *object_of(uint32_t id, int kind)
 {
     struct object *o = id && handle_is(id) ? handle_host(id) : NULL;
-    return o && o->magic == OBJECT_MAGIC && (!kind || o->kind == kind) ? o : NULL;
+    return o && o->magic == OBJECT_MAGIC && (!kind || o->kind == kind) && !atomic_load(&o->deleted) ? o : NULL;
 }
 
 int s32_mp_kind(uint32_t id)
@@ -120,7 +122,6 @@ static int32_t delete_object(uint32_t id, int kind)
     pthread_cond_broadcast(&o->cond);
     pthread_mutex_unlock(&o->mutex);
     if (!first) return kMPInvalidIDErr;
-    handle_drop(id);
     retire(o);
     return noErr;
 }
