@@ -41,7 +41,7 @@ final class FlowStage: NSView {
     private let floor = ChipFloor(), icon = FlyingIcon()
     private var link: Heartbeat?
     private var lastTick: CFTimeInterval = 0
-    private weak var sky: SkyWindow?
+    private var sky: SkyWindow?
 
     private static let side: CGFloat = 64 * .pi / 180 // how far the boxes beside the middle are turned
     private var isCalm: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
@@ -181,9 +181,8 @@ final class FlowStage: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         guard let window = window else { return }
-        let sky = SkyWindow.over(window)
-        self.sky = sky
-        sky.sky.addSublayer(icon.world)
+        sky = SkyWindow.over(window)
+        layer?.addSublayer(icon.world)
         NotificationCenter.default.addObserver(self, selector: #selector(windowChanged), name: NSWindow.didResizeNotification, object: window)
         NotificationCenter.default.addObserver(self, selector: #selector(screenChanged), name: NSWindow.didChangeScreenNotification, object: window)
         window.makeFirstResponder(self)
@@ -195,6 +194,7 @@ final class FlowStage: NSView {
         super.viewWillMove(toWindow: new)
         guard new == nil else { return }
         sleep()
+        if let window = window { sky?.close(over: window) }
         icon.world.removeFromSuperlayer()
         NotificationCenter.default.removeObserver(self)
     }
@@ -374,13 +374,31 @@ final class FlowStage: NSView {
         icon.draw()
         pool.isHidden = icon.isAway || icon.place.y > floorY + min(iconSide, floorY)
         floor.draw(at: iconHome, side: iconSide * 1.22)
-        let corner = convert(CGPoint.zero, to: nil)
-        icon.world.position = CGPoint(x: corner.x + SkyWindow.margin, y: corner.y + SkyWindow.margin)
+        placeIcon()
         if let glow = current?.glow, glow != shownGlow {
             shownGlow = glow
             CATransaction.setDisableActions(false)
             backlight.colors = [glow, glow.copy(alpha: 0) ?? glow]
             CATransaction.setDisableActions(true)
+        }
+    }
+
+    /// It stands in this view and is in the clear window for as long as it moves.
+    private func placeIcon() {
+        guard let window = window, let sky = sky else { return }
+        if icon.isAway || icon.isStill {
+            guard icon.world.superlayer !== layer else { return }
+            icon.world.position = .zero
+            layer?.addSublayer(icon.world)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                if let self = self, self.icon.world.superlayer === self.layer { sky.close(over: window) }
+            }
+        } else if sky.parent == nil {
+            sky.open(over: window) // the icon follows with the next frame, so that it never misses one
+        } else {
+            let corner = convert(CGPoint.zero, to: nil)
+            icon.world.position = CGPoint(x: corner.x + SkyWindow.margin, y: corner.y + SkyWindow.margin)
+            if icon.world.superlayer !== sky.sky { sky.sky.addSublayer(icon.world) }
         }
     }
 

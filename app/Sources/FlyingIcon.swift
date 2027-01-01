@@ -24,14 +24,24 @@ final class SkyWindow: NSWindow {
     override func constrainFrameRect(_ frame: NSRect, to screen: NSScreen?) -> NSRect { frame }
 
     static func over(_ window: NSWindow) -> SkyWindow {
-        if let sky = window.childWindows?.compactMap({ $0 as? SkyWindow }).first { return sky }
         let sky = SkyWindow()
-        sky.cover(window)
-        window.addChildWindow(sky, ordered: .above)
         for (name, alpha) in [(NSWindow.willBeginSheetNotification, 0), (NSWindow.didEndSheetNotification, 1)] as [(Notification.Name, CGFloat)] {
             NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak sky] _ in sky?.animator().alphaValue = alpha }
         }
         return sky
+    }
+
+    /// Only while something is in it: macOS counts it as a part of the window, in a picture of it too.
+    func open(over window: NSWindow) {
+        guard parent == nil, window.isVisible else { return }
+        cover(window)
+        window.addChildWindow(self, ordered: .above)
+    }
+
+    func close(over window: NSWindow) {
+        guard parent != nil else { return }
+        window.removeChildWindow(self)
+        orderOut(nil)
     }
 
     func cover(_ window: NSWindow) {
