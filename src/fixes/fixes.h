@@ -36,6 +36,8 @@ extern const struct game_fix fix_zuma_revenge_capture;
 extern const struct game_fix fix_zuma_revenge_aspect;
 extern const struct game_fix fix_zuma_revenge_name_box;
 extern const struct game_fix fix_zuma_revenge_title_bar;
+extern const struct game_fix fix_shank_film_edge;
+extern const struct game_fix fix_shank_picture_shape;
 extern const struct game_fix fix_bioshock_infinite_displays;
 extern const struct game_fix fix_bioshock_infinite_physics;
 extern const struct game_fix fix_popcap_sound_release;
