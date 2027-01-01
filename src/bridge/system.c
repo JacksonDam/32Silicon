@@ -27,6 +27,7 @@
 #include <mach/mach_time.h>
 #include <mach/semaphore.h>
 #include <net/if.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
@@ -1975,6 +1976,42 @@ static int has_ipv4(const char *all, int size, const char *name)
     return 0;
 }
 
+int s32_vpn(char name[IFNAMSIZ]);
+
+/* Loopback and one en0, which has the hardware address of en0 and the IPv4 address of the tunnel. Games look for the names that Macs
+   of their time had, and pass over a utun. */
+static int vpn_list(const char *all, int size, const char *tunnel, char *out, int room)
+{
+    const struct { const char *name; int family; } parts[] = {{"lo0", AF_LINK}, {"lo0", AF_INET}, {"en0", AF_LINK}, {tunnel, AF_INET}};
+    int used = 0;
+    for (int k = 0; k < 4; ++k) {
+        for (const char *at = all; at < all + size; at += interface_step((const void *)at)) {
+            const struct ifreq *i = (const void *)at;
+            int length = (int)interface_step(i);
+            if (i->ifr_addr.sa_family != parts[k].family || strncmp(i->ifr_name, parts[k].name, IFNAMSIZ)) continue;
+            if (used + length > room) return used;
+            memcpy(out + used, at, (size_t)length);
+            if (k == 3) strncpy(out + used, "en0", IFNAMSIZ);
+            used += length;
+        }
+    }
+    return used;
+}
+
+/* What such a program then asks about en0 */
+static int vpn_query(int fd, unsigned long request, struct ifreq *g, const char *tunnel)
+{
+    struct ifreq i = {0}, mask = {0};
+    strlcpy(i.ifr_name, tunnel, IFNAMSIZ);
+    strlcpy(mask.ifr_name, tunnel, IFNAMSIZ);
+    int r = ioctl(fd, request == SIOCGIFBRDADDR ? SIOCGIFADDR : request, &i);
+    if (!r && request == SIOCGIFBRDADDR && !(r = ioctl(fd, SIOCGIFNETMASK, &mask)))
+        ((struct sockaddr_in *)&i.ifr_addr)->sin_addr.s_addr |= ~((struct sockaddr_in *)&mask.ifr_addr)->sin_addr.s_addr;
+    if (!r && request == SIOCGIFFLAGS) i.ifr_flags = (short)((i.ifr_flags & ~IFF_POINTOPOINT) | IFF_BROADCAST | IFF_MULTICAST);
+    if (!r) g->ifr_ifru = i.ifr_ifru;
+    return r;
+}
+
 /* Today's Macs have dozens of interfaces, and a program with the small buffer of its time loses the one with the network's
    address. When the whole list does not fit, it gets the interfaces that have an IPv4 address, without their IPv6 ones. */
 static int interface_list(int fd, uint32_t g)
@@ -1984,6 +2021,12 @@ static int interface_list(int fd, uint32_t g)
     char *out = gp(gr32(g + 4));
     struct ifconf full = {.ifc_len = sizeof(all)};
     full.ifc_buf = all;
+    char tunnel[IFNAMSIZ];
+    if (out && room > 0 && s32_vpn(tunnel) && !ioctl(fd, SIOCGIFCONF, &full)) {
+        gw32(g, (uint32_t)vpn_list(all, full.ifc_len, tunnel, out, room));
+        return 0;
+    }
+    full.ifc_len = sizeof(all);
     if (out && room > 0 && !ioctl(fd, SIOCGIFCONF, &full) && full.ifc_len > room) {
         int used = 0;
         for (const char *at = all; at < all + full.ifc_len; at += interface_step((const void *)at)) {
@@ -2019,8 +2062,12 @@ BRIDGE(b_ioctl)
 {
     unsigned long request = A(c, 1);
     int fd = (int)A(c, 0), r;
+    char tunnel[IFNAMSIZ];
     if (request == G_SIOCGIFCONF) {
         r = interface_list(fd, A(c, 2));
+    } else if ((request == SIOCGIFADDR || request == SIOCGIFNETMASK || request == SIOCGIFBRDADDR || request == SIOCGIFFLAGS) &&
+               A(c, 2) && !strncmp(AP(c, 2), "en0", IFNAMSIZ) && s32_vpn(tunnel)) {
+        r = vpn_query(fd, request, AP(c, 2), tunnel);
     } else if (request == G_SIOCGIFMEDIA) {
         r = interface_media(fd, A(c, 2));
     } else if (request == G_SIOCIFGCLONERS) {

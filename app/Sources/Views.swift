@@ -680,6 +680,17 @@ struct SettingsView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .settingsGroup()
+            if model.chosen?.offersVPN == true {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Multiplayer").font(.headline)
+                    Toggle("Play over a VPN", isOn: model.binding(\.overVPN))
+                        .toggleStyle(CheckboxToggleStyle())
+                    Text("The game uses the address of your VPN, so you can join players on that VPN with Direct IP. Connect the VPN before you start the game. While it is connected, games on your local network are not found.")
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .settingsGroup()
+            }
             if model.chosen == nil {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Doom 3 and Prey").font(.headline)

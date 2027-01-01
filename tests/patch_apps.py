@@ -704,6 +704,45 @@ def check_settings(shop):
     print('settings passed')
 
 
+def check_vpn(shop):
+    """Age of Empires III alone has the setting for a VPN. The game then sees a tunnel in the place of the network, if this Mac has one."""
+    file = shop.root / 'Library/Application Support/32Silicon/Settings.plist'
+    file.unlink(missing_ok=True)
+    program = ROOT / 'build/guest/net_over_vpn.classic'
+    other, contents = shop.app('Other', program), shop.app('Ages', program)
+    plist(contents / 'Info.plist', CFBundleIdentifier='com.macsoft.age3trial', CFBundleExecutable='Game', CFBundlePackageType='APPL', CFBundleName='Ages')
+    for app in (other, contents):
+        shop.run(TOOL, '--patch', app.parent)
+    for changes in (['vpn=on'], [f'game={other.parent}', 'vpn=on']):
+        refused = subprocess.run([TOOL, '--settings', *changes], env=shop.env, capture_output=True, text=True)
+        if refused.returncode != 64 or file.exists():
+            raise SystemExit(f'{changes} gave {refused.returncode}')
+    one = f'game={contents.parent}'
+
+    def expect(state, *changes):
+        said = shop.run(TOOL, '--settings', one, *changes)
+        if not said.endswith(f'\nvpn={state}\n'):
+            raise SystemExit(f'the settings after {changes} are {said}')
+        seen = shop.run(contents / 'MacOS/Game', 'asked').strip()
+        if seen not in ('no tunnel', 'the tunnel' if state == 'on' else 'en0'):
+            raise SystemExit(f'with the setting {state} the game sees {seen}')
+        return seen
+
+    tunnel = expect('off') != 'no tunnel'
+    expect('on', 'vpn=on')
+    expect('on', 'limit=60')
+    if 'vpn' in shop.run(TOOL, '--settings', 'limit=60') or 'vpn' in shop.run(TOOL, '--settings', f'game={other.parent}', 'limit=30'):
+        raise SystemExit('other settings show the one for a VPN')
+    saved = plistlib.loads(file.read_bytes())
+    if 'PlayOverVPN' in saved or [name for name, game in saved['Games'].items() if 'PlayOverVPN' in game] != ['com.macsoft.age3trial']:
+        raise SystemExit(f'the settings are {saved}')
+    expect('off', 'vpn=off')
+    expect('on', 'vpn=on')
+    expect('off', 'reset')
+    file.unlink()
+    print('settings for a VPN passed' + ('' if tunnel else ', without a tunnel'))
+
+
 TYPED = r'''import Foundation
 let model = SettingsModel()
 func say(_ what: String) {
@@ -2522,7 +2561,7 @@ system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", 
 
 
 def main():
-    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

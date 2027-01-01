@@ -19,6 +19,7 @@ enum Settings {
         var besideCamera = false
         var squareCorners = false
         var steady = false
+        var overVPN = false // for one game only
     }
 
     static let limits = 10...1000
@@ -32,9 +33,12 @@ enum Settings {
         var isGame = true // or another app
 
         var kind: String { isGame ? "game" : "app" }
+
+        /// Age of Empires III, its trial and its expansions
+        var offersVPN: Bool { id.lowercased().hasPrefix("com.macsoft.age3") || name.hasPrefix("Age of Empires III") }
     }
 
-    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name", kindKey = "IsGame"
+    private static let steadyKey = "SteadyFramesDoom3Prey", vpnKey = "PlayOverVPN", gamesKey = "Games", nameKey = "Name", kindKey = "IsGame"
     private static let numberKeys: [(String, WritableKeyPath<Games, Int>)] = [("FrameLimit", \.limit), ("VSync", \.sync)]
     private static let pictureKeys: [(String, WritableKeyPath<Games, Bool>)] = [
         ("EnlargeFullScreen", \.enlarges), ("StretchFullScreen", \.stretches), ("SharpPixels", \.sharp),
@@ -64,6 +68,7 @@ enum Settings {
             }
         }
         games.steady = values[steadyKey] as? Bool ?? false
+        games.overVPN = id.flatMap { self.games(in: values)[$0]?[vpnKey] as? Bool } ?? false
         return games
     }
 
@@ -75,6 +80,7 @@ enum Settings {
             var all = values[gamesKey] as? [String: Any] ?? [:]
             picture[nameKey] = game.name
             picture[kindKey] = game.isGame
+            if game.offersVPN { picture[vpnKey] = games.overVPN }
             all[game.id] = picture
             values[gamesKey] = all
         } else {
