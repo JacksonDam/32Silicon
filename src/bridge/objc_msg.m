@@ -213,6 +213,8 @@ static const struct special specials[] = {
     {"URLForApplicationWithBundleIdentifier:", SP_REPLACE, 0, -1, "s32_URLForApplicationWithBundleIdentifier:"},
     {"fullPathForApplication:", SP_REPLACE, 0, -1, "s32_fullPathForApplication:"},
     {"bundleIdentifier", SP_REPLACE, 0, -1, "s32_bundleIdentifier"},
+    {"bundleWithIdentifier:", SP_REPLACE, 0, -1, "s32_bundleWithIdentifier:"},
+    {"allFrameworks", SP_REPLACE, 0, -1, "s32_allFrameworks"},
     {"bundleURL", SP_REPLACE, 0, -1, "s32_bundleURL"},
     {"resourceURL", SP_REPLACE, 0, -1, "s32_resourceURL"},
     {"executableURL", SP_REPLACE, 0, -1, "s32_executableURL"},

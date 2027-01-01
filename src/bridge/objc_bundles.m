@@ -146,6 +146,30 @@ static Class bundle_named(NSBundle *self, SEL _cmd, NSString *name)
     return load_ours(self, NULL) ? class_in(self, name) : Nil;
 }
 
+static void open_bundle(const char *path)
+{
+    [NSBundle bundleWithPath:[NSString stringWithUTF8String:path]];
+}
+
+@interface NSBundle (S32Loaded)
+@end
+
+@implementation NSBundle (S32Loaded)
++ (NSBundle *)s32_bundleWithIdentifier:(NSString *)identifier
+{
+    CFBundleRef found = cf_bundle_with_identifier((CFStringRef)identifier);
+    if (found && found == cf_main_bundle()) return [self mainBundle];
+    NSURL *place = found ? [(NSURL *)CFBundleCopyBundleURL(found) autorelease] : nil;
+    return (place ? [self bundleWithPath:[place path]] : nil) ?: [self bundleWithIdentifier:identifier];
+}
+
++ (NSArray *)s32_allFrameworks
+{
+    cf_bundle_open_frameworks(open_bundle);
+    return [self allFrameworks];
+}
+@end
+
 static IMP replace(SEL sel, IMP with)
 {
     Method m = class_getInstanceMethod([NSBundle class], sel);

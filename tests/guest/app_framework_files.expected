@@ -1,5 +1,12 @@
+among CoreFoundation's bundles 1, among the frameworks 1
+before main by NSBundle's identifier 239
 before main 239
 before main by identifier 239
+among the frameworks 1 1, among the bundles 0
+the main bundle among the bundles 1
+Foundation by identifier 1
+the main bundle by identifier 1
+nobody's 1
 the same bundle 1
 bundleForClass: Words To Find.plist
   UTF8String 239

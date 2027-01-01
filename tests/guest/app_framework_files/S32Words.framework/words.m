@@ -76,6 +76,8 @@ static void urls(const char *from, CFURLRef url)
 __attribute__((constructor)) static void early(void)
 {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    NSBundle *named = [NSBundle bundleWithIdentifier:@"com.example.s32.S32Words"]; /* nothing has asked for this bundle yet */
+    printf("before main by NSBundle's identifier %ld\n", size_at([[named pathForResource:@"Words To Find" ofType:@"plist"] fileSystemRepresentation]));
     NSBundle *mine = [NSBundle bundleForClass:[S32Words class]];
     printf("before main %ld\n", size_at([[mine pathForResource:@"Words To Find" ofType:@"plist"] fileSystemRepresentation]));
     CFBundleRef core = CFBundleGetBundleWithIdentifier(CFSTR("com.example.s32.S32Words"));
