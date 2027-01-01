@@ -9,6 +9,8 @@
 #include "../loader/loader.h"
 #include "../log.h"
 
+#pragma STDC FP_CONTRACT OFF
+
 /* Mini Ninjas, the game executable.
 
    The game turns every leaf and blade of grass to the camera itself, on its main thread, with two to five sines for each, and
