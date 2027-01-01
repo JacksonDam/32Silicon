@@ -9,12 +9,15 @@
 #include "window.h"
 
 #include <dirent.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <math.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 extern uint32_t s32_host_ATSFontFindFromPostScriptName(CFStringRef name, uint32_t options)
     __asm("_ATSFontFindFromPostScriptName");
@@ -1302,50 +1305,98 @@ static void put_be32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)v;
 }
 
-BRIDGE(b_FMGetFontTableDirectory)
+static uint32_t be16_at(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
+static uint32_t be32_at(const uint8_t *p) { return be16_at(p) << 16 | be16_at(p + 2); }
+
+struct font_file {
+    const uint8_t *bytes, *directory;
+    size_t size;
+    uint32_t count;
+};
+
+static const uint8_t *file_entry(const struct font_file *f, uint32_t tag)
 {
-    uint32_t length = A(c, 1), buffer = A(c, 2), actual = A(c, 3);
-    int format = 0;
-    CTFontRef font = valid_face_font(A(c, 0), &format);
-    if (!font) {
-        R32(c, (uint32_t)kFMInvalidFontErr);
-        return;
+    for (uint32_t k = 0; k < f->count; ++k) {
+        const uint8_t *e = f->directory + 12 + 16 * k;
+        if (be32_at(e) == tag) return (uint64_t)be32_at(e + 8) + be32_at(e + 12) <= f->size ? e : NULL;
     }
+    return NULL;
+}
+
+static int same_in_file(const struct font_file *f, CTFontRef font, uint32_t tag)
+{
+    const uint8_t *e = file_entry(f, tag);
+    CFDataRef table = e ? CTFontCopyTable(font, tag, kCTFontTableOptionNoOptions) : NULL;
+    int same = table && (uint32_t)CFDataGetLength(table) == be32_at(e + 12) &&
+               !memcmp(CFDataGetBytePtr(table), f->bytes + be32_at(e + 8), be32_at(e + 12));
+    if (table) CFRelease(table);
+    return same;
+}
+
+/* The directory in the font's file, which holds each table's length and sum: the tables of all fonts are gigabytes. */
+static int open_font_file(CTFontRef font, struct font_file *f)
+{
+    char path[PATH_MAX];
+    struct stat st;
+    *f = (struct font_file){0};
+    CFURLRef url = CTFontCopyAttribute(font, kCTFontURLAttribute);
+    int found = url && CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path)), fd = found ? open(path, O_RDONLY | O_CLOEXEC) : -1;
+    if (url) CFRelease(url);
+    if (fd < 0) return 0;
+    void *map = fstat(fd, &st) == 0 && st.st_size >= 12 ? mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_PRIVATE, fd, 0) : MAP_FAILED;
+    close(fd);
+    if (map == MAP_FAILED) return 0;
+    f->bytes = map;
+    f->size = (size_t)st.st_size;
+    uint32_t fonts = be32_at(f->bytes) == 'ttcf' ? be32_at(f->bytes + 8) : 0;
+    for (uint32_t k = 0; k < (fonts ? fonts : 1) && 16 + 4ull * k <= f->size; ++k) {
+        uint32_t at = fonts ? be32_at(f->bytes + 12 + 4 * k) : 0;
+        if ((uint64_t)at + 12 > f->size) break;
+        f->directory = f->bytes + at;
+        f->count = be16_at(f->directory + 4);
+        if ((uint64_t)at + 12 + 16ull * f->count <= f->size && same_in_file(f, font, 'head') && same_in_file(f, font, 'name')) return 1;
+    }
+    munmap(map, f->size);
+    return 0;
+}
+
+static uint8_t *make_directory(CTFontRef font, int format, uint32_t *size)
+{
     CFArrayRef tags = CTFontCopyAvailableTables(font, kCTFontTableOptionNoOptions);
     CFIndex available = tags ? CFArrayGetCount(tags) : 0;
     struct table_entry *entries = calloc((size_t)available + 1, sizeof(*entries));
+    struct font_file file;
+    int from_file = open_font_file(font, &file);
     uint32_t n = 0;
     for (CFIndex i = 0; i < available; ++i) {
         uint32_t tag = (uint32_t)(uintptr_t)CFArrayGetValueAtIndex(tags, i);
-        CFDataRef table = copy_table(font, tag);
-        if (!table) continue;
+        const uint8_t *e = from_file && tag != 'cmap' && tag != 'head' ? file_entry(&file, tag) : NULL;
+        CFDataRef table = e ? NULL : copy_table(font, tag);
+        if (!e && !table) continue;
         entries[n].tag = tag;
-        entries[n].length = (uint32_t)CFDataGetLength(table);
-        entries[n].checksum = table_checksum(CFDataGetBytePtr(table), entries[n].length, tag == 'head');
+        entries[n].length = e ? be32_at(e + 12) : (uint32_t)CFDataGetLength(table);
+        entries[n].checksum = e ? be32_at(e + 4) : table_checksum(CFDataGetBytePtr(table), entries[n].length, tag == 'head');
         ++n;
-        CFRelease(table);
+        if (table) CFRelease(table);
     }
+    if (from_file) munmap((void *)file.bytes, file.size);
     if (tags) CFRelease(tags);
-    CFRelease(font);
-    if (!n) {
+    uint32_t power = 1, log2 = 0, offset = *size = n ? 12 + 16 * n : 0;
+    uint8_t *dir = n ? calloc(1, *size) : NULL;
+    if (!dir) {
         free(entries);
-        if (actual) gw32(actual, 0);
-        R32(c, (uint32_t)kFMFontTableAccessErr);
-        return;
+        return NULL;
     }
     qsort(entries, n, sizeof(*entries), tag_order);
-    uint32_t size = 12 + 16 * n, power = 1, log2 = 0;
     while (power * 2 <= n) {
         power *= 2;
         ++log2;
     }
-    uint8_t *dir = calloc(1, size);
     put_be32(dir, format == 'OTTO' ? 'OTTO' : 0x00010000);
     put_be16(dir + 4, n);
     put_be16(dir + 6, power * 16);
     put_be16(dir + 8, log2);
     put_be16(dir + 10, n * 16 - power * 16);
-    uint32_t offset = size;
     for (uint32_t i = 0; i < n; ++i) {
         uint8_t *e = dir + 12 + 16 * i;
         put_be32(e, entries[i].tag);
@@ -1354,11 +1405,35 @@ BRIDGE(b_FMGetFontTableDirectory)
         put_be32(e + 12, entries[i].length);
         offset += (entries[i].length + 3) & ~3u;
     }
-    if (buffer) memcpy(g2h(buffer), dir, length < size ? length : size);
-    if (actual) gw32(actual, size);
-    free(dir);
     free(entries);
-    R32(c, noErr);
+    return dir;
+}
+
+/* A program asks for the size first and then for the same directory. */
+BRIDGE(b_FMGetFontTableDirectory)
+{
+    static pthread_mutex_t last_lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { uint32_t font, changes, size; uint8_t *bytes; } last;
+    uint32_t length = A(c, 1), buffer = A(c, 2), actual = A(c, 3), changes = s32_font_list_changes();
+    int format = 0;
+    CTFontRef font = valid_face_font(A(c, 0), &format);
+    if (!font) {
+        R32(c, (uint32_t)kFMInvalidFontErr);
+        return;
+    }
+    pthread_mutex_lock(&last_lock);
+    if (!last.bytes || last.font != A(c, 0) || last.changes != changes) {
+        free(last.bytes);
+        last.bytes = make_directory(font, format, &last.size);
+        last.font = A(c, 0);
+        last.changes = changes;
+    }
+    uint32_t size = last.bytes ? last.size : 0;
+    if (buffer && size) memcpy(g2h(buffer), last.bytes, length < size ? length : size);
+    pthread_mutex_unlock(&last_lock);
+    CFRelease(font);
+    if (actual) gw32(actual, size);
+    R32(c, size ? noErr : (uint32_t)kFMFontTableAccessErr);
 }
 
 BRIDGE(b_FMGetGeneration)
