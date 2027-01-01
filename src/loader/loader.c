@@ -2003,6 +2003,33 @@ static void map_dyld(void)
     gmem_protect(dyld_header, SIZE, GPROT_R | GPROT_X);
 }
 
+/* Steam starts Left 4 Dead's program itself, not the script beside it that names the folder of its libraries to dyld. */
+static void look_in_bin(struct gimage *image)
+{
+    static const char here[] = "@loader_path/";
+    for (unsigned k = 0; k < image->ndeps; ++k) {
+        const struct gdep *dep = &image->deps[k];
+        if (dep->weak || strncmp(dep->name, here, sizeof(here) - 1)) continue;
+        char *found = resolve_dependency(image, dep->name);
+        if (found) {
+            free(found);
+            continue;
+        }
+        char *folder = image_directory(image), *bin = join_path(folder, "bin");
+        found = existing_i386(join_path(bin, dep->name + sizeof(here) - 1));
+        const char *list = getenv("DYLD_LIBRARY_PATH");
+        char *longer = NULL;
+        if (found && asprintf(&longer, "%s%s%s", bin, list && *list ? ":" : "", list ? list : "") >= 0)
+            setenv("DYLD_LIBRARY_PATH", longer, 1);
+        int done = found != NULL;
+        free(longer);
+        free(found);
+        free(bin);
+        free(folder);
+        if (done) return;
+    }
+}
+
 int loader_load_main(const char *path)
 {
     char resolved[PATH_MAX];
@@ -2031,6 +2058,7 @@ int loader_load_main(const char *path)
             if (!library || load_dependencies(library) != 0) return -1;
         }
     }
+    look_in_bin(image);
     if (!loader_check_only && insert_libraries(image) != 0) return -1;
     if (load_dependencies(image) != 0) return -1;
     return bind_all();

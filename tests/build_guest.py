@@ -104,7 +104,7 @@ def sdk_flags(src):
 def link_flags(src):
     with open(src, errors='replace') as f:
         lines = [f.readline() for _ in range(3)]
-    return [flag.replace('$SDK', SDK_10_6).replace('$RUNTIME', RUNTIME) for line in lines if line.startswith('// link: ')
+    return [flag.replace('$SDK', SDK_10_6).replace('$RUNTIME', RUNTIME).replace('$OUT', OUT) for line in lines if line.startswith('// link: ')
             for flag in line[len('// link: '):].split()]
 
 
@@ -304,7 +304,7 @@ def build_host_libraries():
 def build_plugs():
     count = 0
     for folder in sorted(glob.glob(os.path.join(GUEST, 'plug_*', ''))):
-        name = os.path.basename(folder.rstrip('/'))
+        name = os.path.basename(folder.rstrip('/')).replace('plug_bin', 'bin')
         for src in sorted(glob.glob(os.path.join(folder, '*.c')) + glob.glob(os.path.join(folder, '*.m'))):
             plug = os.path.splitext(os.path.basename(src))[0]
             objects = compile_sources([src], os.path.join(OUT, 'obj', name), [])
