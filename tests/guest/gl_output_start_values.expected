@@ -1,0 +1,9 @@
+an array               compiled 1 1 linked 1  255 153 0 255  error 0
+never written          compiled 1 1 linked 1  102 51 255 255  error 0
+changed in a function  compiled 1 1 linked 1  102 51 204 255  error 0
+several in a line      compiled 1 1 linked 1  255 51 153 204  error 0
+macros and conditions  compiled 1 1 linked 1  0 255 102 255  error 0
+size at the type       compiled 1 1 linked 1  255 51 204 204  error 0
+fragment output        compiled 1 1 linked 1  0 102 204 255  error 0
+an input               compiled 0 1 linked 0  51 51 51 51  error 0
+varying                compiled 1 1 linked 1  255 0 153 255  error 0

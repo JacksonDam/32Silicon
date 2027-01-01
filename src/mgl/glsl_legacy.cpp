@@ -950,4 +950,48 @@ std::string rewrite(int stage, const std::string &source, unsigned extra_outputs
     return out;
 }
 
+/* glslang refuses an output with a value where it is declared, which Apple's compiler takes: main sets the value instead.
+   The text comes here after the preprocessor. */
+std::string start_outputs(const std::string &source)
+{
+    std::vector<token> t = lex(source);
+    std::string values, out;
+    size_t body = 0;
+    int depth = 0;
+    bool output = false;
+    for (size_t k = 0; t[k].k != END; ++k) {
+        const std::string &x = t[k].text;
+        if (t[k].k == DIRECTIVE) continue;
+        if (x == "(" || x == "[" || x == "{") {
+            size_t name = k;
+            if (!depth++ && x == "{")
+                while (name && t[name].text != "(" && t[name].text != ";" && t[name].text != "}") --name;
+            if (name && name < k && t[name].text == "(" && t[name - 1].text == "main") body = k;
+        } else if (x == ")" || x == "]" || x == "}") {
+            if (!--depth && x == "}") output = false;
+        } else if (!depth && (x == ";" || x == "out")) {
+            output = x == "out";
+        } else if (!depth && output && x == "=" && k) {
+            size_t name = k - 1;
+            while (name && t[name].text == "]")
+                do --name;
+                while (name && t[name + 1].text != "[");
+            values += " " + t[name].text + " =";
+            t[k].text.clear();
+            for (int inside = 0; t[k + 1].k != END; ++k) {
+                std::string &v = t[k + 1].text;
+                if (!inside && (v == "," || v == ";")) break;
+                inside += v == "(" || v == "[" || v == "{" ? 1 : v == ")" || v == "]" || v == "}" ? -1 : 0;
+                values += " " + v;
+                v.clear();
+            }
+            values += ";";
+        }
+    }
+    if (!body || values.empty()) return source;
+    t[body].text += values;
+    for (const token &part : t) out += part.pre + part.text;
+    return out;
+}
+
 }

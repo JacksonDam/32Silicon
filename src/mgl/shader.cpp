@@ -138,16 +138,37 @@ static char *copy(const std::string &s)
     return strdup(s.c_str());
 }
 
+static std::string preprocessed(glslang::TShader &shader, const std::string &text, EShMessages wanted)
+{
+    const char *strings[1] = {text.c_str()};
+    std::string out;
+    glslang::TShader::ForbidIncluder includes;
+    shader.setStrings(strings, 1);
+    return shader.preprocess(GetDefaultResources(), 110, ENoProfile, false, false, wanted, &out, includes) ? out : text;
+}
+
+static std::unique_ptr<glslang::TShader> parsed(int stage, std::string &text, bool *ok)
+{
+    for (bool again = false;; again = true) {
+        std::unique_ptr<glslang::TShader> shader(new glslang::TShader(language(stage)));
+        const char *strings[1] = {text.c_str()};
+        shader->setStrings(strings, 1);
+        configure(*shader, language(stage));
+        *ok = shader->parse(GetDefaultResources(), 150, ENoProfile, false, false, messages);
+        if (*ok || again || !strstr(shader->getInfoLog(), "'out' :  cannot initialize")) return shader;
+        glslang::TShader plain(language(stage));
+        configure(plain, language(stage));
+        text = mgl_glsl::start_outputs(preprocessed(plain, text, messages));
+    }
+}
+
 static int compile_check_uncached(int stage, const char *source, char **log)
 {
     Using glslang_now;
     std::string text = prepared(stage, source, 0);
-    const char *strings[1] = {text.c_str()};
-    glslang::TShader shader(language(stage));
-    shader.setStrings(strings, 1);
-    configure(shader, language(stage));
-    bool ok = shader.parse(GetDefaultResources(), 150, ENoProfile, false, false, messages);
-    if (log) *log = copy(shader.getInfoLog());
+    bool ok = false;
+    std::unique_ptr<glslang::TShader> shader = parsed(stage, text, &ok);
+    if (log) *log = copy(shader->getInfoLog());
     return ok;
 }
 
@@ -668,11 +689,9 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
     for (int s = 0; s < MGL_STAGES; ++s) {
         if (!sources[s]) continue;
         text[s] = prepared(s, sources[s], s == MGL_VERTEX ? extra : 0, &rect, s == MGL_FRAGMENT ? idle : 0);
-        const char *strings[1] = {text[s].c_str()};
-        shaders[s].reset(new glslang::TShader(language(s)));
-        shaders[s]->setStrings(strings, 1);
-        configure(*shaders[s], language(s));
-        if (!shaders[s]->parse(GetDefaultResources(), 150, ENoProfile, false, false, messages)) {
+        bool ok = false;
+        shaders[s] = parsed(s, text[s], &ok);
+        if (!ok) {
             out->log = copy(shaders[s]->getInfoLog());
             return 0;
         }
@@ -1294,13 +1313,8 @@ extern "C" char *mgl_sl_join(int stage, const char *const *sources, int count)
     Using glslang_now;
     std::vector<std::string> parts;
     for (int k = 0; k < count; ++k) {
-        const char *strings[1] = {sources[k]};
-        std::string text;
         glslang::TShader shader(language(stage));
-        glslang::TShader::ForbidIncluder includes;
-        shader.setStrings(strings, 1);
-        bool ok = shader.preprocess(GetDefaultResources(), 110, ENoProfile, false, false, EShMsgRelaxedErrors, &text, includes);
-        parts.push_back(ok ? text : sources[k]);
+        parts.push_back(preprocessed(shader, sources[k], EShMsgRelaxedErrors));
     }
     return copy(mgl_glsl::join_parts(parts));
 }

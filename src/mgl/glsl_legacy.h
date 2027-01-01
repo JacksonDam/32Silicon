@@ -27,6 +27,7 @@ bool legacy_source(const std::string &source, int *version);
 stage_info scan(int stage, const std::string &source);
 std::string rewrite(int stage, const std::string &source, unsigned extra_outputs, std::set<std::string> *rect = nullptr,
                     unsigned idle_outputs = 0);
+std::string start_outputs(const std::string &source);
 
 }
 
