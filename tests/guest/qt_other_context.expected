@@ -1,0 +1,6 @@
+main thread, pixel buffers: 30 of 30 right, other context as before
+main thread, textures: 30 of 30 right, other context as before
+second thread 0
+second thread, pixel buffers: 30 of 30 right, other context as before
+second thread, textures: 30 of 30 right, other context as before
+main thread's context meanwhile as before
