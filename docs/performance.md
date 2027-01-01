@@ -520,6 +520,11 @@ Measured with `tests/bench/eventbench.m` (`tools/bench.py`), with in-process thr
 
 - `CGMainDisplayID` is a round trip to the window server, about 2–3 µs. Zuma's Revenge asks about 550 times a frame, which kept its main thread waiting in `mach_msg` and made its instructions per frame swing between 35 and 54 million with the window server's load. The answer is now cached until a display reconfiguration callback or 100 ms: Zuma's Revenge 51.3 → 33.7 million instructions and 5.1 → 2.1 ms of CPU per frame, at its 100 fps cap.
 
+### Text searches (`libc.c`)
+
+- Mini Ninjas looks for a name in the whole text of a shader (up to 4200 letters) with `strstr`, about 1100 times a frame, which was 10% of its main thread. `strstr` now compares the first and the last letter of the wanted text at 16 places at a time and looks closer only where both fit: 997 → 201 ns for such a search.
+- With its two game fixes (see [Game fixes](game-fixes.md)) Mini Ninjas went from 42 to about 80 fps in a cave level and from 57 to about 115 fps in a bamboo level, standing still, on an M5 Max.
+
 ### GL state (`gl.c`)
 
 - Redundant fixed-function state calls are cheap in Apple's GL (about 2 ns for a `glDisable`, `glActiveTexture` or `glMatrixMode` that changes nothing, and no revalidation), so they are not filtered; the bridge transition was the cost, hence the GL leaves. A `glBindTexture` of the texture already bound is different: the next draw revalidates the texture state, about 290 ns. Binding the texture already bound to the active unit's 2D, rectangle or cube map target is skipped. CoreVideo makes and deletes the textures of a film without the bridge seeing it and gives their names out again, so what is bound counts as unknown after every CoreVideo texture, and after `glGenTextures` in a program that uses them. The shadow lives in the context's binding cache; it is forgotten when any texture is deleted, while a display list is compiled or called and at `glPopAttrib`, ignored inside `glBegin`/`glEnd`, and the active unit comes from `glActiveTexture` or one query (`S32_GL_BIND_CACHE=0` turns it off; `tests/guest/gl_texture_binds.c`). Skipped binds a second: Peggle 16,000, Plants vs. Zombies 3,700, Chuzzle 1,100; instructions per frame −12.6%, −5.8%, −3.6%.

@@ -1,3 +1,6 @@
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 #include "bridge.h"
 #include "../loader/loader.h"
 #include "../log.h"
@@ -123,7 +126,31 @@ BRIDGE(b_strxfrm)
 }
 LEAF(strchr, hret(strchr(gp(a[0]), (int)a[1])))
 LEAF(strrchr, hret(strrchr(gp(a[0]), (int)a[1])))
-LEAF(strstr, hret(strstr(gp(a[0]), gp(a[1]))))
+/* strstr that looks for the first and the last letter of the text at 16 places at a time: games search whole shaders for a
+   name on every draw, and macOS's goes letter by letter */
+static const char *find_text(const char *text, const char *wanted)
+{
+    size_t length = strlen(wanted), size = length < 2 ? 0 : strlen(text), k = 0;
+    if (length < 2) return strstr(text, wanted);
+    if (size < length) return NULL;
+    size_t places = size - length + 1;
+#ifdef __aarch64__
+    uint8x16_t first = vdupq_n_u8((uint8_t)wanted[0]), last = vdupq_n_u8((uint8_t)wanted[length - 1]);
+    for (; k + 16 <= places; k += 16) {
+        const uint8_t *at = (const uint8_t *)text + k;
+        uint8x16_t both = vandq_u8(vceqq_u8(first, vld1q_u8(at)), vceqq_u8(last, vld1q_u8(at + length - 1)));
+        uint64_t found = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(both), 4)), 0);
+        for (; found; found &= ~(0xfull << (__builtin_ctzll(found) & ~3))) {
+            const char *place = text + k + (__builtin_ctzll(found) >> 2);
+            if (!memcmp(place, wanted, length)) return place;
+        }
+    }
+#endif
+    for (; k < places; ++k)
+        if (text[k] == wanted[0] && !memcmp(text + k, wanted, length)) return text + k;
+    return NULL;
+}
+LEAF(strstr, hret(find_text(gp(a[0]), gp(a[1]))))
 BRIDGE(b_strcasestr) { R32(c, hret(strcasestr(AS(c, 0), AS(c, 1)))); }
 BRIDGE(b_strnstr) { R32(c, hret(strnstr(AS(c, 0), AS(c, 1), A(c, 2)))); }
 BRIDGE(b_strpbrk) { R32(c, hret(strpbrk(AS(c, 0), AS(c, 1)))); }

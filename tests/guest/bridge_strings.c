@@ -95,6 +95,30 @@ static int strings(void)
     return bad;
 }
 
+/* strstr against a plain search: every length of text and of wanted text, with the text's end in every place */
+static int searches(void)
+{
+    static char text[128];
+    int bad = 0;
+    for (int round = 0; round < 6000; ++round) {
+        unsigned from = any(16), n = any(100), length = any(24);
+        char *s = text + from, wanted[32], *found = NULL;
+        for (unsigned k = 0; k < n; ++k) s[k] = (char)('a' + any(2));
+        s[n] = 0;
+        for (unsigned k = 0; k < length; ++k) wanted[k] = (char)('a' + any(2));
+        if (length < n && any(2)) memcpy(wanted, s + any(n - length + 1), length);
+        wanted[length] = 0;
+        for (unsigned k = 0; k + length <= n && !found; ++k) {
+            unsigned same = 0;
+            while (same < length && s[k + same] == wanted[same]) ++same;
+            if (same == length) found = s + k;
+        }
+        bad += d_strstr(s, wanted) != found;
+        bad += p_strstr(s, wanted) != found;
+    }
+    return bad;
+}
+
 static int wide(void)
 {
     static wchar_t x[80], y[80];
@@ -118,7 +142,7 @@ int main(void)
     for (int k = 0; k < 3; ++k) {
         const char *set = setlocale(LC_ALL, locales[k]);
         printf("%s: set %d", locales[k], set != NULL);
-        printf(", characters %d, strings %d, wide %d", characters(), strings(), wide());
+        printf(", characters %d, strings %d, wide %d", characters(), strings() + searches(), wide());
         printf(", 0xe9 is a letter %d, compares equal to 0xc9 %d\n", d_isalpha(0xe9) != 0, !d_strcasecmp("\xe9", "\xc9"));
     }
     printf("%s %s %s %d\n", d_strchr("one,two", ','), d_strrchr("a/b/c", '/'), d_strstr("find the word", "the"),
