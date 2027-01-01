@@ -198,6 +198,12 @@ What is different from a Mac:
 
 `/usr/lib/libxml2.2.dylib` of current macOS has no 32-bit part either, and programs read its structures directly. `tools/build_runtime.py` builds libxml2 2.9.14 for i386, the same series that the last systems for 32-bit programs had, with all the parts that Mac OS X's had; only reading files packed with xz is left out. A program that brings a copy in its bundle gets that copy.
 
+## Disc images
+
+A mounted `.cdr`, `.iso` or `.toast` image is a disc in a DVD drive to a program, which finds it as it did on a Mac with a real drive: an `IODVDMedia` or `IOCDMedia` in the I/O Registry, with an `IODVDServices` above it, and Disk Arbitration says so too. The drive answers the commands of `MMCDeviceInterface` and `SCSITaskInterface` (reading, table of contents, disc structure and so on) from the image (`src/bridge/disc_drive.c`). Mount the image in Finder before the game starts.
+
+What an image doesn't hold is reported as an error, never made up. So a game that checks for its disc needs an image of the whole disc, such as Disk Utility makes of a disc as **DVD/CD master**; one of the Mac volume alone lacks the rest of the disc. Other disk images, `.dmg` included, stay ordinary disks.
+
 ## Helper programs
 
 Apps can start 32-bit helpers with `posix_spawn`, `posix_spawnp` and the `exec` family. The same runtime runs each i386 helper, including helpers inside an exported app. The caller can set the helper's arguments, pass a custom environment and connect its input or output to a pipe. Native programs and scripts run through macOS. See [Processes and timers](bridges/libsystem.md#processes-and-timers-srcbridgeprocessc) for architecture selection and which settings reach a helper.
