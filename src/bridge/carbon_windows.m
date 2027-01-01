@@ -6045,8 +6045,23 @@ static NSWindow *clicked_window;
 }
 @end
 
+/* macOS can push a window with a title bar down below the menu bar or the camera, also one that fills the program's display mode. */
+static int put_back(struct cwindow *w)
+{
+    static int times;
+    uint32_t width, height;
+    s32_display_mode(&width, &height, NULL);
+    if (!s32_display_mode_switched() || host_fullscreen(w) || [NSEvent pressedMouseButtons] || w->guest[0] > 0 || w->guest[1] > 0 ||
+        w->guest[2] < (int)height || w->guest[3] < (int)width || times >= 50) return 0;
+    ++times;
+    s32_debug("carbon: window %08x fills the display and is put back", w->ref);
+    apply_geometry(w);
+    return 1;
+}
+
 static void host_bounds_changed(struct cwindow *w, uint32_t user)
 {
+    if (put_back(w)) return;
     int16_t old[4];
     memcpy(old, w->guest, 8);
     sync_from_host(w);
