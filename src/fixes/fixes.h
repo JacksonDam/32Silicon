@@ -71,6 +71,8 @@ extern const struct game_fix fix_aspyr_first_display;
 extern const struct game_fix fix_equilibrio_full_screen;
 extern const struct game_fix fix_mini_ninjas_pointer;
 extern const struct game_fix fix_mini_ninjas_pause;
+extern const struct game_fix fix_mini_ninjas_speed;
+extern const struct game_fix fix_mini_ninjas_grass;
 extern const struct game_fix fix_steady_frames;
 extern const struct game_fix fix_wheres_waldo_clock;
 extern const struct game_fix fix_wheres_waldo_video_levels;
