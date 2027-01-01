@@ -958,7 +958,9 @@ static void metal_surface(struct cgl_ctx *ctx, int *sw, int *sh, int *dw, int *d
     }
     *dw = *sw;
     *dh = *sh;
-    if ((int64_t)*sw * *sh > (int64_t)ctx->pixel_size[0] * ctx->pixel_size[1] && ctx->pixel_size[0] > 0) {
+    int in_pixels = (int64_t)*sw * *sh > (int64_t)ctx->pixel_size[0] * ctx->pixel_size[1];
+    if (hud_on() && *sw > 0 && *sh > 0) in_pixels |= ctx->pixel_size[0] >= *sw && ctx->pixel_size[1] >= *sh;
+    if (in_pixels && ctx->pixel_size[0] > 0) {
         *dw = ctx->pixel_size[0];
         *dh = ctx->pixel_size[1];
     }
@@ -2282,10 +2284,6 @@ static void present_mgl(struct cgl_ctx *ctx)
         follow_whole(ctx);
         metal_surface(ctx, &sw, &sh, &dw, &dh, &layer);
         if (!layer) return;
-        if (hud_on() && dw > 0 && dh > 0 && ctx->pixel_size[0] >= dw && ctx->pixel_size[1] >= dh) {
-            dw = ctx->pixel_size[0];
-            dh = ctx->pixel_size[1];
-        }
         int stays = sync && frame_rate() ? refreshes(ctx, frame_rate()) : 1;
         if (sync) sync = stays > 1 ? (int)(stays * 980000.0 / ctx->refresh) : 1;
         else sync = ctx->covers_screen ? -1 : 0;

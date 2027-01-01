@@ -4253,7 +4253,8 @@ void mgl_present_texture(struct mgl_ctx *ctx, id<MTLTexture> dst)
     id<MTLTexture> shown = ctx->front_shown && ctx->fb0_other[0] ? ctx->fb0_other[0] : ctx->fine_shown ? ctx->fine : ctx->fb0_color;
     int w = (int)shown.width, h = (int)shown.height;
     int dw = (int)dst.width, dh = (int)dst.height;
-    draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, ctx->shown_sharp || (dw == w && dh == h) ? GL_NEAREST : GL_LINEAR, NULL, NULL);
+    int sharp = (dw == w && dh == h) || (ctx->shown_sharp && dw >= w && dh >= h);
+    draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, sharp ? GL_NEAREST : GL_LINEAR, NULL, NULL);
 }
 
 /* Something other than a drawing is about to read or write the texture: the clears before it are made first. */
