@@ -6,12 +6,14 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <dirent.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <grp.h>
 #include <limits.h>
 #include <pthread.h>
 #include <pwd.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1247,10 +1249,21 @@ BRIDGE(b_GetVRefNum)
     R32(c, noErr);
 }
 
+/* macOS waits for all its disks here, which Mac OS X did not, and some programs do this while a window moves. */
+void s32_flush_disks(void)
+{
+    static _Atomic int waiting;
+    if (atomic_exchange(&waiting, 1)) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        atomic_store(&waiting, 0);
+        sync();
+    });
+}
+
 static int16_t flush_volume(uint32_t name, int16_t vref)
 {
     if (!volume_named(name, vref)) return nsvErr;
-    sync();
+    s32_flush_disks();
     return noErr;
 }
 

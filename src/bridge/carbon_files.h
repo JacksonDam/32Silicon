@@ -128,6 +128,7 @@ uint32_t s32_dir_id_on(int16_t vref, const char *canonical_path);
 uint32_t s32_parent_dir_id_on(int16_t vref, const char *canonical_path);
 int s32_is_volume_root(const char *canonical_path);
 int s32_volume_ok(int16_t vref);
+void s32_flush_disks(void);
 int16_t s32_allocate(int16_t refnum, uint32_t count_at);
 void s32_unicode_name_store(uint32_t out, const char *path);
 

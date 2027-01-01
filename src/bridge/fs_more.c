@@ -642,7 +642,7 @@ BRIDGE(b_FSSetVolumeInfo) { R32(c, s32_volume_ok(vref(A(c, 0))) ? (uint32_t)para
 BRIDGE(b_FSFlushVolume)
 {
     if (!s32_volume_ok(vref(A(c, 0)))) FAIL(c, nsvErr);
-    sync();
+    s32_flush_disks();
     R32(c, noErr);
 }
 
