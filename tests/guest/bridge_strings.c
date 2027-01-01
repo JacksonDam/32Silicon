@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <wchar.h>
 
 #define TWO(result, name, ...) \
@@ -119,6 +120,26 @@ static int searches(void)
     return bad;
 }
 
+/* the last text before a page that can't be read: with its end there, or found before a missing end */
+static int at_the_edge(void)
+{
+    enum { PAGE = 16384 };
+    char *pages = mmap(NULL, 3 * PAGE, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+    char *edge = (char *)(((uintptr_t)pages + 2 * PAGE - 1) & ~(uintptr_t)(PAGE - 1));
+    int bad = mprotect(edge, PAGE, PROT_NONE) != 0;
+    for (unsigned n = 8; n < 300; ++n) {
+        char *s = edge - n;
+        memset(s, 0xe9, n);
+        memcpy(s + n - 7, "w\xff" "nted", 6);
+        bad += d_strstr(s, "w\xff" "nted") != s + n - 7;
+        edge[-1] = 0;
+        bad += d_strstr(s, "nted") != s + n - 5;
+        bad += d_strstr(s, "nted\xe9") != NULL;
+    }
+    munmap(pages, 3 * PAGE);
+    return bad;
+}
+
 static int wide(void)
 {
     static wchar_t x[80], y[80];
@@ -142,7 +163,7 @@ int main(void)
     for (int k = 0; k < 3; ++k) {
         const char *set = setlocale(LC_ALL, locales[k]);
         printf("%s: set %d", locales[k], set != NULL);
-        printf(", characters %d, strings %d, wide %d", characters(), strings() + searches(), wide());
+        printf(", characters %d, strings %d, wide %d", characters(), strings() + searches() + at_the_edge(), wide());
         printf(", 0xe9 is a letter %d, compares equal to 0xc9 %d\n", d_isalpha(0xe9) != 0, !d_strcasecmp("\xe9", "\xc9"));
     }
     printf("%s %s %s %d\n", d_strchr("one,two", ','), d_strrchr("a/b/c", '/'), d_strstr("find the word", "the"),
