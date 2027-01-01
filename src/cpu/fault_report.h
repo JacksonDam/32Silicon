@@ -86,6 +86,7 @@ static void fault_report(int signal_number, const void *address, const ucontext_
 {
     static pthread_t reporter;
     pthread_t nobody = NULL;
+    s32_leave_to_exit("a fault of the system's code");
     if (__atomic_compare_exchange_n(&reporter, &nobody, pthread_self(), 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
         /* some of it may wait forever for something that the broken thread holds */
         signal(SIGALRM, SIG_DFL);

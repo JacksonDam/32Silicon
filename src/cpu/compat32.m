@@ -473,6 +473,7 @@ static void compat32_fault(int signal_number, siginfo_t *info, void *opaque)
         state_from_context(context, &s);
         char what[64];
         snprintf(what, sizeof(what), "signal %d in 32-bit code", signal_number);
+        s32_leave_to_exit(what);
         cpu_report_crash(what, s.eip, s.regs, s.eflags, (uint32_t)(uintptr_t)info->si_addr);
         _exit(128 + signal_number);
     }

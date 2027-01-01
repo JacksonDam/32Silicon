@@ -174,5 +174,6 @@ int cpu_fpu_set(const struct cpu_fpu *fpu);
 int cpu_thread_state(struct gthread *t, uint32_t regs[16], uint8_t fx[288]);
 
 void bridge_dispatch(uint32_t id, struct gcall *c);
+void s32_leave_to_exit(const char *what); /* returns unless another thread ends the program */
 
 #endif

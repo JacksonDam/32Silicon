@@ -3999,6 +3999,7 @@ static void report_exception(struct ithread *t)
         snprintf(what, sizeof(what), "%s%s", exception_name(c->exc),
                  c->exc == EXC_PF && c->insn_eip < GMEM_PAGE ? " (call of an empty function pointer)" : "");
     }
+    s32_leave_to_exit(what);
     cpu_report_crash(what, c->insn_eip, c->r, interp_flags(c),
                      c->exc == EXC_PF ? c->exc_addr : 0);
 }

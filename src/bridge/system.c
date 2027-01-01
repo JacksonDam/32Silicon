@@ -79,9 +79,30 @@ void bridge_note_exit(const char *how, int status, uint32_t from)
     s32_record_exit_from(how, status, returned ? "the end of main" : where);
 }
 
+static pthread_t ending_thread;
+static pid_t ending;
+static int ending_status;
+
+/* Objects that a thread still uses are destroyed while the program ends: that thread waits for the end instead of crashing it. */
+void s32_leave_to_exit(const char *what)
+{
+    if (__atomic_load_n(&ending, __ATOMIC_ACQUIRE) != getpid() || pthread_equal(ending_thread, pthread_self())) return;
+    char line[256];
+    snprintf(line, sizeof(line), "32silicon: %s in another thread while the program ended\n", what);
+    s32_log_write(line);
+    sleep(2);
+    s32_record_write();
+    _exit(ending_status);
+}
+
 static void end_program(const char *how, int status, uint32_t from)
 {
     bridge_note_exit(how, status, from);
+    if (ending != getpid()) {
+        ending_thread = pthread_self();
+        ending_status = status;
+        __atomic_store_n(&ending, getpid(), __ATOMIC_RELEASE);
+    }
     s32_tlv_exit();
     s32_lock_for_program(&exit_lock);
     while (exit_handler_count > 0) {
@@ -129,6 +150,7 @@ BRIDGE(b__exit)
 }
 BRIDGE(b_abort)
 {
+    s32_leave_to_exit("abort()");
     uint32_t offset = 0;
     const char *caller = loader_symbol_for(c->ret, &offset);
     fflush(stdout);
@@ -139,6 +161,7 @@ BRIDGE(b_abort)
 }
 BRIDGE(b_eprintf)
 {
+    s32_leave_to_exit("__eprintf");
     struct gva va = {c->sp + 8};
     struct s32_buffer text;
     s32_buffer_init(&text);
@@ -152,6 +175,7 @@ BRIDGE(b_eprintf)
 }
 BRIDGE(b_assert_rtn)
 {
+    s32_leave_to_exit("assertion failure");
     fflush(stdout);
     fprintf(stderr, "Assertion failed: (%s), function %s, file %s, line %d.\n",
             AS(c, 3) ? AS(c, 3) : "?", AS(c, 0) ? AS(c, 0) : "?", AS(c, 1) ? AS(c, 1) : "?", (int)A(c, 2));
