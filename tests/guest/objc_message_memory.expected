@@ -1,0 +1,6 @@
+sum 350250.0, ranges 400000: no growth
+returned: 1005, objects 1, gone 0
+NSRangeException
+NSRangeException
+NSRangeException
+pool emptied, gone 1
