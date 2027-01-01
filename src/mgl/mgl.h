@@ -927,7 +927,7 @@ void mgl_variants_changed(struct mgl_ctx *ctx);
 void mgl_accum_clear(struct mgl_ctx *ctx);
 void mgl_accum_release(struct mgl_ctx *ctx);
 void mgl_draw_quad(struct mgl_ctx *ctx, id<MTLFunction> fragment, const void *constants, size_t size, id<MTLTexture> texture);
-void mgl_fill_offscreen(struct mgl_ctx *ctx, const void *rgba, const float *depths);
+void mgl_fill_offscreen(struct mgl_ctx *ctx, int w, int h, const void *rgba, const float *depths);
 int mgl_draw_values(struct mgl_ctx *ctx, const float *depths, const float *stencils, int w, int h, const float raster[2], const float zoom[2]);
 struct mgl_store_modes;
 int mgl_transfer_upload(struct mgl_ctx *ctx, GLenum target, GLsizei *w, GLsizei *h, GLsizei d, GLenum *format, GLenum *type, const GLvoid **pixels,

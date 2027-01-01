@@ -954,13 +954,13 @@ void s32_mgl_leave_offscreen(void *opaque)
 }
 
 /* the picture of a pixel buffer that is drawn into again: bytes of RGBA, or depths as floats */
-void s32_mgl_fill_offscreen(void *opaque, int depth, const void *pixels)
+void s32_mgl_fill_offscreen(void *opaque, int width, int height, int depth, const void *pixels)
 {
     struct mgl_ctx *previous = mgl_current, *ctx = opaque;
     mgl_w_drain(ctx);
     mgl_current = ctx;
     mgl_imm_sync();
-    mgl_fill_offscreen(ctx, depth ? NULL : pixels, depth ? pixels : NULL);
+    mgl_fill_offscreen(ctx, width, height, depth ? NULL : pixels, depth ? pixels : NULL);
     mgl_current = previous;
 }
 

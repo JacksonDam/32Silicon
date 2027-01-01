@@ -2423,11 +2423,11 @@ int mgl_draw_values(struct mgl_ctx *ctx, const float *depths, const float *stenc
 }
 
 /* Gives a buffer without a window, drawn into before, its picture back: colors, depths or both. */
-void mgl_fill_offscreen(struct mgl_ctx *ctx, const void *rgba, const float *depths)
+void mgl_fill_offscreen(struct mgl_ctx *ctx, int w, int h, const void *rgba, const float *depths)
 {
     struct mgl_framebuffer *draw = ctx->draw_fb;
     GLenum buffer = ctx->default_fb.draw_buffers[0];
-    int scissor = ctx->scissor_test, w = ctx->fb0_width, h = ctx->fb0_height;
+    int scissor = ctx->scissor_test;
     GLboolean mask = ctx->depth_mask;
     ctx->draw_fb = &ctx->default_fb;
     ctx->default_fb.draw_buffers[0] = ctx->single_buffered ? GL_FRONT : GL_BACK;
@@ -2446,7 +2446,7 @@ void mgl_fill_offscreen(struct mgl_ctx *ctx, const void *rgba, const float *dept
                                  sourceOffset:0
                             sourceBytesPerRow:(NSUInteger)w * 4
                           sourceBytesPerImage:(NSUInteger)w * (NSUInteger)h * 4
-                                   sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                                   sourceSize:MTLSizeMake((NSUInteger)MIN(w, ctx->fb0_width), (NSUInteger)MIN(h, ctx->fb0_height), 1)
                                     toTexture:ctx->fb0_color
                              destinationSlice:0
                              destinationLevel:0

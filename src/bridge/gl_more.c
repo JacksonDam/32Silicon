@@ -134,7 +134,7 @@ void *s32_cgl_mgl_for_host(CGLContextObj host);
 int s32_mgl_read_buffer(void *ctx, GLenum buffer, GLenum format, GLenum type, int width, int height, void *pixels);
 void s32_mgl_tex_image(void *ctx, GLenum target, int level, GLenum internal, int width, int height, GLenum format, GLenum type,
                        const void *pixels);
-void s32_mgl_fill_offscreen(void *ctx, int depth, const void *pixels);
+void s32_mgl_fill_offscreen(void *ctx, int width, int height, int depth, const void *pixels);
 void s32_mgl_leave_offscreen(void *ctx);
 #endif
 
@@ -212,7 +212,7 @@ static void write_pixels(struct cgl_ctx *ctx, GLsizei w, GLsizei h, int depth, c
 #ifdef S32_MGL
     void *metal = s32_cgl_mgl_for_host(host);
     if (metal) {
-        s32_mgl_fill_offscreen(metal, depth, pixels);
+        s32_mgl_fill_offscreen(metal, w, h, depth, pixels);
         return;
     }
 #endif
@@ -313,7 +313,7 @@ int s32_pbuffer_attach(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum face,
     if (other) keep(pb, other, GL_BACK);
     ++pb->refs;
     pthread_mutex_unlock(&pb_lock);
-    s32_cgl_attach_offscreen(ctx, side(pb->width, level), side(pb->height, level));
+    s32_cgl_attach_pbuffer(ctx, side(pb->width, level), side(pb->height, level));
     pthread_mutex_lock(&pb_lock);
     b = calloc(1, sizeof(*b));
     *b = (struct binding){ctx, pb, face, level, screen, bindings};

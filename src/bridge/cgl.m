@@ -219,6 +219,7 @@ struct cgl_ctx {
     int external;
     enum drawable_kind kind;
     int fullscreen;
+    int in_pbuffer; /* drawn into a pixel buffer, which has a fixed size */
     int perspective;
     int picture_decided;
     double picture_aspect;
@@ -1119,6 +1120,7 @@ static void leave_offscreen(struct cgl_ctx *ctx)
 {
     if (ctx->vdf.offscreen_base && !ctx->vdf.offscreen_left) copy_out(ctx, 1);
     s32_pbuffer_leave(ctx);
+    ctx->in_pbuffer = 0;
     if (!ctx->vdf.offscreen_base) return;
     gmem_unwatch(&ctx->memory);
     ctx->vdf.offscreen_base = 0;
@@ -1159,7 +1161,7 @@ static void view_release(struct cgl_ctx *ctx)
 static void attach_vdf(struct cgl_ctx *ctx, int width, int height)
 {
     GLint enabled = 0, backing[2] = {0, 0};
-    if (!ctx->vdf.offscreen_base && CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && enabled &&
+    if (!ctx->in_pbuffer && !ctx->vdf.offscreen_base && CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && enabled &&
         CGLGetParameter(ctx->host, kCGLCPSurfaceBackingSize, backing) == kCGLNoError && backing[0] > 0 && backing[1] > 0) {
         width = backing[0];
         height = backing[1];
@@ -1285,6 +1287,14 @@ void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height)
 {
     leave_offscreen(ctx);
     leave_fullscreen(ctx);
+    attach_vdf(ctx, width, height);
+}
+
+void s32_cgl_attach_pbuffer(struct cgl_ctx *ctx, int width, int height)
+{
+    leave_offscreen(ctx);
+    leave_fullscreen(ctx);
+    ctx->in_pbuffer = 1;
     attach_vdf(ctx, width, height);
 }
 
