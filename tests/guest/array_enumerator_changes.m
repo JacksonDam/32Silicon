@@ -1,7 +1,19 @@
+// sdk: 10.6
 // NSArray.h: objectEnumerator and reverseObjectEnumerator of a mutable array that changes while it is walked over. Programs for
 // 10.4 do this; the enumerator goes on with the object at the next index.
 #import <Foundation/Foundation.h>
 #include <stdio.h>
+
+static int gone;
+@interface Counted : NSObject
+@end
+@implementation Counted
+- (void)dealloc
+{
+    ++gone;
+    [super dealloc];
+}
+@end
 
 enum { LEAVE, REPLACE, REMOVE, APPEND, INSERT };
 static const char *names[] = {"leave", "replace", "remove", "append", "insert"};
@@ -51,6 +63,29 @@ int main(void)
     pool = [[NSAutoreleasePool alloc] init];
     printf("the array is %s\n", [[alone nextObject] UTF8String]);
     [alone release];
+    array = [NSMutableArray array];
+    for (i = 0; i < 40; ++i) [array addObject:[NSMutableString stringWithFormat:@"%d", i]];
+    int sum = 0, seen = 0;
+    e = [array objectEnumerator];
+    for (NSString *item in e) {
+        ++seen;
+        sum += [item intValue];
+        if (seen % 2) [array addObject:@"100"];
+        if (seen == 60) break;
+    }
+    printf("for in over the enumerator: saw %d, sum %d, then %s\n", seen, sum, [[e nextObject] UTF8String]);
+
+    Counted *item = [[Counted alloc] init];
+    NSMutableArray *held = [[NSMutableArray alloc] initWithObjects:item, item, item, nil];
+    [item release];
+    NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
+    e = [[held objectEnumerator] retain];
+    [e nextObject];
+    [held release];
+    [inner release];
+    printf("the array lives with its enumerator: %d gone\n", gone);
+    [e release];
+    printf("the enumerator is let go of early: %d gone\n", gone);
     printf("other collections: %d %d\n", (int)[[[[NSMutableDictionary dictionaryWithObject:@"x" forKey:@"y"] objectEnumerator] allObjects] count],
            (int)[[[[NSMutableSet setWithObject:@"x"] objectEnumerator] allObjects] count]);
     [pool release];
