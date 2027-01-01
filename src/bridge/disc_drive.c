@@ -14,6 +14,17 @@ static const uint64_t LARGEST_CD = UINT64_C(900) << 20, ONE_LAYER = UINT64_C(470
 
 int disc_is_dvd(uint64_t bytes) { return bytes > LARGEST_CD; }
 
+int disc_is_whole(const char *device)
+{
+    uint8_t first[DISC_SECTOR], label[DISC_SECTOR];
+    int fd = open(device, O_RDONLY | O_CLOEXEC);
+    int read = fd >= 0 && pread(fd, first, DISC_SECTOR, 0) == DISC_SECTOR && pread(fd, label, DISC_SECTOR, 16 * DISC_SECTOR) == DISC_SECTOR;
+    if (fd >= 0) close(fd);
+    if (!read) return 0;
+    /* an ISO 9660 or a UDF volume, or a Mac partition map for the sectors of a disc */
+    return !memcmp(label + 1, "CD001", 5) || !memcmp(label + 1, "BEA01", 5) || (!memcmp(first, "ER", 2) && first[2] == DISC_SECTOR >> 8 && !first[3]);
+}
+
 int disc_open(struct disc *d, const char *device, uint64_t bytes)
 {
     memset(d, 0, sizeof(*d));

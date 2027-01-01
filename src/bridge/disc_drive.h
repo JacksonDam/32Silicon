@@ -22,6 +22,7 @@ struct disc_answer {
 };
 
 int disc_is_dvd(uint64_t bytes);
+int disc_is_whole(const char *device); /* whether the device holds all of a disc, by what a disc begins with */
 int disc_open(struct disc *d, const char *device, uint64_t bytes);
 void disc_close(struct disc *d);
 void disc_command(struct disc *d, const uint8_t *command, void *data, uint32_t length, struct disc_answer *answer);

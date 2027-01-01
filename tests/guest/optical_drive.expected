@@ -42,5 +42,29 @@ read past the end: 0, status 2, sense 5 2100
 unknown command: 0, status 2, sense 5 2000
 released 0
 destroyed 0
+s32 whole disc.dmg: attached
+media IOCDMedia, 110
+in IODVDServices
+found 7
+described as IOCDMedia, CD-ROM
+plug-in 0
+interface 0
+inquiry: 0, status 0: 05 80 05 02 1f
+ready: 0, status 0
+contents: 0, status 0: 00 12 01 01 00 14 01 00 00 00 00 00 00 14 aa 00 00 00 08 00
+contents as times: 0, status 0: 00 0a 01 01 00 14 aa 00 00 00 1d 17
+configuration: 0, status 0: 00 00 00 3c 00 00 00 08
+structure: 0, status 2, sense 5 6400: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+disc: 0, status 0: 00 20 0e 01 01 01 01 20
+track: 0, status 0: 00 22 01 01 00 04 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 08 00
+available 1, obtained 0, again e00002c5
+read: 0, status 0: 01 43 44 00 30 30 31 01
+2048 bytes, 2048
+read past the end: 0, status 2, sense 5 2100
+unknown command: 0, status 2, sense 5 2000
+released 0
+destroyed 0
+s32 disk.dmg: attached
+media IOMedia, 100
 s32 test.img: attached
 media IOMedia, 100

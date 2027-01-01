@@ -237,14 +237,41 @@ static NSNumber *number(io_object_t of, NSString *key)
     return [value isKindOfClass:[NSNumber class]] ? value : nil;
 }
 
+static int device_of(io_service_t media, char *device, size_t room)
+{
+    id name = [(id)IORegistryEntryCreateCFProperty(media, CFSTR("BSD Name"), NULL, 0) autorelease];
+    return [name isKindOfClass:[NSString class]] && snprintf(device, room, "/dev/r%s", [name UTF8String]) < (int)room;
+}
+
+/* Any image in a format for discs, and one in Apple's format for all disks if it holds a whole disc */
+static int is_disc(io_service_t media)
+{
+    char device[64];
+    NSString *format = [[image_path(media) pathExtension] lowercaseString];
+    if (!format || ![number(media, @"Whole") boolValue]) return 0;
+    return [@[ @"cdr", @"iso", @"toast" ] containsObject:format] || ([format isEqual:@"dmg"] && device_of(media, device, sizeof(device)) && disc_is_whole(device));
+}
+
 int iokit_disc_kind(io_service_t media)
 {
-    if (made(media, NOTHING) || !media || !IOObjectConformsTo(media, "IOMedia")) return 0;
-    @autoreleasepool {
-        NSArray *discs = @[ @"cdr", @"iso", @"toast" ];
-        if (![number(media, @"Whole") boolValue] || ![discs containsObject:[[image_path(media) pathExtension] lowercaseString] ?: @""]) return 0;
-        return disc_is_dvd([number(media, @"Size") unsignedLongLongValue]) ? 2 : 1;
+    static struct {
+        uint64_t id;
+        int kind;
+    } known[64];
+    static unsigned next;
+    uint64_t id = 0;
+    if (!media || made(media, NOTHING) || !IOObjectConformsTo(media, "IOMedia") || IORegistryEntryGetRegistryEntryID(media, &id) != KERN_SUCCESS) return 0;
+    pthread_mutex_lock(&lock);
+    unsigned k = 0;
+    while (k < 64 && known[k].id != id) ++k;
+    if (k == 64) @autoreleasepool {
+        k = next++ % 64;
+        known[k].id = id;
+        known[k].kind = !is_disc(media) ? 0 : disc_is_dvd([number(media, @"Size") unsignedLongLongValue]) ? 2 : 1;
     }
+    int kind = known[k].kind;
+    pthread_mutex_unlock(&lock);
+    return kind;
 }
 
 /* The driver of the drive that the disc is in, whose parent is the drive, or NULL for what is no disc. */
@@ -314,11 +341,10 @@ int iokit_drive(uint32_t service, char *device, size_t room, uint64_t *bytes)
     io_service_t media = o ? media_of(o) : 0;
     if (!media) return 0;
     @autoreleasepool {
-        NSString *name = [(id)IORegistryEntryCreateCFProperty(media, CFSTR("BSD Name"), NULL, 0) autorelease];
+        int named = device_of(media, device, room);
         *bytes = [number(media, @"Size") unsignedLongLongValue];
         IOObjectRelease(media);
-        snprintf(device, room, "/dev/r%s", [name UTF8String] ?: "");
-        return name && *bytes;
+        return named && *bytes;
     }
 }
 
@@ -1049,7 +1075,7 @@ static void iterate(struct gcall *c, unsigned out, int parents, int all)
     R32(c, (uint32_t)r);
 }
 
-static int is_disc(struct gcall *c, int all)
+static int has_drive_above(struct gcall *c, int all)
 {
     @autoreleasepool {
         return in_plane(c) && (all ? is_on_disc(A(c, 0)) : driver_of(A(c, 0)) != NULL);
@@ -1058,7 +1084,7 @@ static int is_disc(struct gcall *c, int all)
 
 BRIDGE(b_IORegistryEntryGetParentIterator)
 {
-    if (made(A(c, 0), ENTRY) || is_disc(c, 0)) iterate(c, 2, 1, 0);
+    if (made(A(c, 0), ENTRY) || has_drive_above(c, 0)) iterate(c, 2, 1, 0);
     else R32(c, (uint32_t)IORegistryEntryGetParentIterator(A(c, 0), AS(c, 1), AP(c, 2)));
 }
 
@@ -1071,7 +1097,7 @@ BRIDGE(b_IORegistryEntryGetChildIterator)
 BRIDGE(b_IORegistryEntryCreateIterator)
 {
     int parents = (A(c, 2) & kIORegistryIterateParents) != 0, all = (A(c, 2) & kIORegistryIterateRecursively) != 0;
-    if (made(A(c, 0), ENTRY) || (parents && is_disc(c, all))) iterate(c, 3, parents, all);
+    if (made(A(c, 0), ENTRY) || (parents && has_drive_above(c, all))) iterate(c, 3, parents, all);
     else R32(c, (uint32_t)IORegistryEntryCreateIterator(A(c, 0), AS(c, 1), A(c, 2), AP(c, 3)));
 }
 
