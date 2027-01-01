@@ -562,6 +562,7 @@ static void app_print_files(NSApplication *self, SEL _cmd, NSApplication *sender
 }
 
 static void does_nothing(id self, SEL _cmd, id sender) {}
+static BOOL returns_no(id self, SEL _cmd) { return NO; }
 
 static NSString *net_service_information(NSNetService *self, SEL _cmd)
 {
@@ -730,7 +731,6 @@ static unsigned long long dom_file_size(id self, SEL _cmd)
     return ((unsigned long long (*)(id, SEL))objc_msgSend)(self, sel_registerName("size"));
 }
 static id returns_nil(id self, SEL _cmd) { return nil; }
-static BOOL returns_no(id self, SEL _cmd) { return NO; }
 
 static void filter_finish(NSPanel *self, SEL _cmd, id sender)
 {
@@ -797,6 +797,8 @@ void objc_longtail_init(void)
     add_method(objc_lookUpClass("NSWindow"), sel_registerName("_setWindowContextForCurrentThread:"), (IMP)does_nothing, "v@:@");
     add_class_method(objc_lookUpClass("NSScreen"), sel_registerName("_resetScreens"), (IMP)does_nothing, "v@:");
     add_method(objc_lookUpClass("NSMenu"), sel_registerName("submenuAction:"), (IMP)does_nothing, "v@:@");
+    /* the cell of a window button asks this of the button that holds it, which is a plain one in programs that copy the cell */
+    add_method(objc_lookUpClass("NSControl"), sel_registerName("supportsAnimatingSizeChanges"), (IMP)returns_no, "B@:");
     Class service = objc_lookUpClass("NSNetService"), cookies = objc_lookUpClass("NSHTTPCookieStorage");
     add_method(service, sel_registerName("protocolSpecificInformation"), (IMP)net_service_information, "@@:");
     add_method(service, sel_registerName("setProtocolSpecificInformation:"), (IMP)net_service_set_information, "v@:@");
