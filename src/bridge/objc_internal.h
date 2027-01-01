@@ -196,6 +196,7 @@ void objc_class_begin(uint32_t cls, uint32_t super);
 void objc_class_finish(struct gclass *cls);
 void objc_class_forget(struct gclass *cls);
 uint32_t objc_twin_with_extra(id object, uint32_t extra);
+void objc_copy_fields(id object, id copy);
 void objc_set_mutation_handler(uint32_t handler);
 void objc_runtime_more_register(void);
 void objc_sync_app(void);

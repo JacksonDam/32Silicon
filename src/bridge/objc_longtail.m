@@ -5,6 +5,7 @@
 
 #include "game_center.h"
 #include "longtail.h"
+#include "objc_internal.h"
 #include "window.h"
 
 #include <mach-o/dyld.h>
@@ -786,8 +787,26 @@ static void image_added(const struct mach_header *header, intptr_t slide) { late
 
 void objc_longtail_image_loaded(void) { late_classes(); }
 
+/* These classes copy an object with NSCopyObject, and so the fields of a subclass too. Those of the program's classes are in
+   its half of the object. */
+static void copy_fields_too(const char *name)
+{
+    Class cls = objc_lookUpClass(name);
+    Method method = cls ? class_getInstanceMethod(cls, @selector(copyWithZone:)) : NULL;
+    if (!method) return;
+    id (*original)(id, SEL, NSZone *) = (id(*)(id, SEL, NSZone *))method_getImplementation(method);
+    IMP imp = imp_implementationWithBlock(^id(id self, NSZone *zone) {
+        id copy = original(self, @selector(copyWithZone:), zone);
+        objc_copy_fields(self, copy);
+        return copy;
+    });
+    class_replaceMethod(cls, @selector(copyWithZone:), imp, method_getTypeEncoding(method));
+}
+
 void objc_longtail_init(void)
 {
+    static const char *const bitwise[] = {"NSCell", "NSImage", "NSImageRep", "NSAnimation"};
+    for (unsigned k = 0; k < sizeof(bitwise) / sizeof(bitwise[0]); ++k) copy_fields_too(bitwise[k]);
     add_method(objc_lookUpClass("NSFont"), @selector(positionOfGlyph:withRelation:toBaseGlyph:totalAdvancement:metricsExist:),
                (IMP)font_position, "{CGPoint=dd}@:IQI^{CGSize=dd}^c");
     add_method(objc_lookUpClass("NSApplication"), sel_registerName("application:printFiles:"), (IMP)app_print_files, "v@:@@");
