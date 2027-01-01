@@ -3718,11 +3718,49 @@ static uint8_t flag_code(uint16_t rd, uint16_t wr)
     return (uint8_t)(r | w << 4);
 }
 
+/* which words near esp the code looked at so far has written; a ret that takes one of them is a jump */
+struct stack_look { int32_t esp; uint64_t written; };
+
+static void stack_mark(struct stack_look *s, int32_t at)
+{
+    if (at >= -128 && at < 128) s->written |= 1ull << ((at + 128) >> 2);
+}
+
+static int stack_marked(const struct stack_look *s)
+{
+    return s->esp >= -128 && s->esp < 128 && (s->written >> ((s->esp + 128) >> 2) & 1);
+}
+
+static void stack_note(struct stack_look *s, const struct insn *i)
+{
+    uint32_t op = i->op;
+    int memory = i->has_modrm && i->mod != 3, size = i->pfx & PFX_66 ? 2 : 4;
+    if (op == 0xc9 || (op == 0x8b && i->reg == R_ESP) || (op == 0x89 && !memory && i->rm == R_ESP) ||
+        (op == 0x8d && i->reg == R_ESP && !(i->base == R_ESP && i->index == 0xff))) {
+        *s = (struct stack_look){0};
+    } else if (op == 0x8d && i->reg == R_ESP) {
+        s->esp += i->disp;
+    } else if ((op >= 0x50 && op <= 0x57) || op == 0x68 || op == 0x6a || op == 0x9c || (op == 0xff && i->reg == 6)) {
+        s->esp -= size;
+        stack_mark(s, s->esp);
+    } else if ((op >= 0x58 && op <= 0x5f) || op == 0x9d || op == 0x8f) {
+        s->esp += size;
+    } else if (op == 0x60 || op == 0x61) {
+        s->esp += (op == 0x60 ? -8 : 8) * size;
+    } else if ((op == 0x81 || op == 0x83) && !memory && i->rm == R_ESP && (i->reg == 0 || i->reg == 5)) {
+        int32_t by = op == 0x83 ? (int8_t)i->imm : (int32_t)i->imm;
+        s->esp += i->reg ? -by : by;
+    } else if (memory && i->base == R_ESP && i->index == 0xff &&
+               ((op < 0x38 && (op & 7) < 2) || ((op == 0x81 || op == 0x83) && i->reg != 7) || op == 0x87 || op == 0x89 || op == 0xc7)) {
+        stack_mark(s, s->esp + i->disp);
+    }
+}
+
 /* compiled code keeps no flags live across a call or a return, except across the calls that only read the
    program counter: one to the next instruction, or to a mov (%esp), reg; ret thunk */
 static int flags_dead_after(const struct uop *u, uop_fn *fn)
 {
-    if (fn == op_ret) return (flags_abi & 2) != 0;
+    if (fn == op_ret) return (flags_abi & 2) && !u->cc;
     if (fn == op_call) {
         uint32_t to = u->br.target;
         if (!(flags_abi & 1) || to == u->next) return 0;
@@ -3742,6 +3780,7 @@ static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32
     uint32_t pc = start, known = *length_of;
     unsigned n = 0;
     int ended = 0;
+    struct stack_look look = {0};
 
     if ((gmem_enforced || start < GMEM_PAGE) && gmem_page_prot(start) <= 0) {
         c->exc_addr = start;
@@ -3763,6 +3802,8 @@ static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32
         x->eip = pc;
         x->next = in.next;
         int kind = select_uop(x, &info[n], &in);
+        if (x->fn == op_ret) x->cc = (uint8_t)stack_marked(&look);
+        else stack_note(&look, &in);
         pc = in.next;
         if (kind == SEL_SKIP) continue;
         ++n;

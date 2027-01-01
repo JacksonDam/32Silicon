@@ -5988,7 +5988,7 @@ static void j_look(struct jctx *j, uint32_t eip, uint32_t len)
 }
 
 /* the flags the code at eip reads before it writes them, from its static code pages; all of them when unsure */
-static uint16_t jit_live_in(struct jctx *j, uint32_t eip, int depth)
+static uint16_t jit_live_in(struct jctx *j, uint32_t eip, struct stack_look look, int depth)
 {
     uint16_t live = 0, written = 0;
     for (unsigned count = 0; count < 16; ++count) {
@@ -6002,6 +6002,8 @@ static uint16_t jit_live_in(struct jctx *j, uint32_t eip, int depth)
         u.eip = eip;
         u.next = in.next;
         int kind = select_uop(&u, &bi, &in);
+        if (u.fn == op_ret) u.cc = (uint8_t)stack_marked(&look);
+        else stack_note(&look, &in);
         eip = in.next;
         if (kind == SEL_SKIP) continue;
         live |= (uint16_t)(bi.rd & ~written);
@@ -6009,9 +6011,9 @@ static uint16_t jit_live_in(struct jctx *j, uint32_t eip, int depth)
         if ((written & F_ARITH) == F_ARITH) return live;
         if (kind != SEL_END) continue;
         if (flags_dead_after(&u, u.fn)) return live;
-        if (depth < 2 && u.fn == op_jmp) return live | (uint16_t)(jit_live_in(j, u.br.target, depth + 1) & ~written);
+        if (depth < 2 && u.fn == op_jmp) return live | (uint16_t)(jit_live_in(j, u.br.target, look, depth + 1) & ~written);
         if (depth < 2 && bi.jcc)
-            return live | (uint16_t)((jit_live_in(j, u.br.target, depth + 1) | jit_live_in(j, u.next, depth + 1)) & ~written);
+            return live | (uint16_t)((jit_live_in(j, u.br.target, look, depth + 1) | jit_live_in(j, u.next, look, depth + 1)) & ~written);
         break;
     }
     return live | (uint16_t)(F_ARITH & ~written);
@@ -6024,11 +6026,14 @@ static void jit_lz_plan(struct jctx *j, const struct block *b, unsigned n)
     const struct uop *lu = &b->uops[n - 1];
     const struct jdesc *ld = jd_find(last);
     unsigned lk = ld ? ld->kind : K_NONE;
+    struct stack_look look = {0};
+    struct insn in;
+    for (uint32_t pc = b->start; pc - b->start < b->len && interp_decode(pc, &in) > 0; pc = in.next) stack_note(&look, &in);
     if (flags_dead_after(lu, last)) j->lout = 0;
     else if (lk == K_JCC || lk == K_FC || lk == K_FCOMIS || lk == K_JECXZ || lk == K_LOOP)
-        j->lout = jit_live_in(j, lu->br.target, 0) | jit_live_in(j, lu->next, 0);
-    else if (lk == K_JMP) j->lout = jit_live_in(j, lu->br.target, 0);
-    else if (lk == K_EXIT) j->lout = jit_live_in(j, lu->next, 0);
+        j->lout = jit_live_in(j, lu->br.target, look, 0) | jit_live_in(j, lu->next, look, 0);
+    else if (lk == K_JMP) j->lout = jit_live_in(j, lu->br.target, look, 0);
+    else if (lk == K_EXIT) j->lout = jit_live_in(j, lu->next, look, 0);
     else j->lout = F_ARITH;
     uint16_t live = j->lout;
     for (unsigned k = n; k-- > 0;) {
