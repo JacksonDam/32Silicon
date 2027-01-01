@@ -26,7 +26,7 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_wheres_waldo_clock, &fix_wheres_waldo_video_levels,
                                                &fix_wheres_waldo_wide_picture, &fix_age_of_empires_3_shaders,
                                                &fix_zuma_revenge_name_box, &fix_zuma_revenge_title_bar,
-                                               &fix_shank_film_edge, &fix_shank_picture_shape,
+                                               &fix_shank_film_edge, &fix_shank_picture_shape, &fix_shank_lost_time,
                                                &fix_scrabble_journey_scenery};
 
 /* These look for their code once more when a program that came wrapped, as from Steam, has unpacked itself. */
