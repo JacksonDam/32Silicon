@@ -34,6 +34,7 @@ struct cport {
     CGImageRef image;
     int drawn; /* since the image was made */
     struct pixels *pixels;
+    double resized_at;
 };
 
 static uint32_t control_for_ns(id ns);
@@ -67,6 +68,8 @@ enum { SCOPE_NONE = kWindowActivationScopeNone, SCOPE_INDEPENDENT = kWindowActiv
        SCOPE_ALL = kWindowActivationScopeAll };
 
 #define ATTR(bit) ((uint64_t)1 << ((bit) - 1))
+
+#define RESIZE_REST 0.25
 
 @interface S32CarbonView : NSView {
     IOSurfaceRef surfaces[3];
@@ -3638,7 +3641,10 @@ static int begin_context(uint32_t port_ref)
             release_pixels(pixels, NULL);
             return memFullErr;
         }
-        if (port->context) CGContextRelease(port->context);
+        if (port->context) {
+            port->resized_at = CACurrentMediaTime();
+            CGContextRelease(port->context);
+        }
         port->context = context;
         port->pixels = pixels;
         qd_window_pixels(port_ref, pixels->at, (int32_t)row, (int)width, (int)height);
@@ -5932,15 +5938,18 @@ BRIDGE(b_NMRemove)
 - (void)keyDown:(NSEvent *)event { (void)event; }
 - (void)keyUp:(NSEvent *)event { (void)event; }
 - (void)flagsChanged:(NSEvent *)event { (void)event; }
-/* The pixels go to the layer as they are. Through drawRect: macOS would draw them once more, and the program would wait for it. */
+/* The pixels go to the layer as they are. Through drawRect: macOS would draw them once more, and the program would wait for it.
+   With two pixels per point that drawing gives a sharper picture, so there they only do while the window changes its size. */
 - (BOOL)wantsUpdateLayer
 {
-    static int off = -1;
-    if (off < 0) off = getenv("S32_WINDOW_SURFACE") && !atoi(getenv("S32_WINDOW_SURFACE"));
+    static int mode = -1;
+    if (mode < 0) mode = getenv("S32_WINDOW_SURFACE") ? atoi(getenv("S32_WINDOW_SURFACE")) : 1;
     struct cwindow *w = carbon_window(self.windowRef);
-    struct cport *port = w && !w->dialog && !off ? port_for(w->port) : NULL;
-    return port && port->context;
+    struct cport *port = w && !w->dialog && mode ? port_for(w->port) : NULL;
+    if (!port || !port->context) return NO;
+    return (mode == 1 && [[self window] backingScaleFactor] <= 1) || CACurrentMediaTime() - port->resized_at < RESIZE_REST;
 }
+- (void)drawSharp { [self setNeedsDisplay:YES]; }
 - (void)updateLayer
 {
     struct cwindow *w = carbon_window(self.windowRef);
@@ -5976,12 +5985,25 @@ BRIDGE(b_NMRemove)
     size_t from_row = CGBitmapContextGetBytesPerRow(port->context), row = IOSurfaceGetBytesPerRow(surface);
     IOSurfaceLock(surface, 0, NULL);
     uint8_t *to = IOSurfaceGetBaseAddress(surface);
-    for (size_t y = 0; y < height; ++y) memcpy(to + y * row, from + y * from_row, width * 4);
+    for (size_t y = 0; y < height; ++y) {
+        memcpy(to + y * row, from + y * from_row, width * 4);
+        /* the edge once more: a display with two pixels per point mixes neighbours */
+        if (sw > width) memcpy(to + y * row + width * 4, from + y * from_row + width * 4 - 4, 4);
+    }
+    if (sh > height) memcpy(to + height * row, to + (height - 1) * row, (sw > width ? width + 1 : width) * 4);
     IOSurfaceUnlock(surface, 0, NULL);
     CALayer *layer = [self layer];
     [layer setContentsRect:CGRectMake(0, 0, (double)width / sw, (double)height / sh)];
     [layer setMagnificationFilter:s32_display_sharp() ? kCAFilterNearest : kCAFilterLinear];
     [layer setContents:(id)surface];
+    if (CACurrentMediaTime() - port->resized_at >= RESIZE_REST) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(drawSharp) object:nil];
+    [self performSelector:@selector(drawSharp) withObject:nil afterDelay:RESIZE_REST inModes:@[NSRunLoopCommonModes]];
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window
+{
+    if (!window) [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [super viewWillMoveToWindow:window];
 }
 - (void)dealloc
 {
@@ -5993,6 +6015,7 @@ BRIDGE(b_NMRemove)
 {
     struct cwindow *w = carbon_window(self.windowRef);
     if (!w) return;
+    [[self layer] setContentsRect:CGRectMake(0, 0, 1, 1)];
     if (w->dialog) {
         [[NSColor windowBackgroundColor] setFill];
         NSRectFill(dirty);
