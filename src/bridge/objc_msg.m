@@ -4299,6 +4299,9 @@ static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, u
     call_guest_method(p, m, gself, args, &out);
     uintptr_t result = (uintptr_t)host_code_word(p->hret_code, &out);
     if (_cmd == @selector(window:willUseFullScreenPresentationOptions:)) result = s32_unlocked_presentation(result);
+    /* AppKit asks a slider's cell for its view while the slider is released, to keep a weak reference to it */
+    if (result && _cmd == @selector(controlView) && !((BOOL(*)(id, SEL))objc_msgSend)((id)result, sel_registerName("allowsWeakReference")))
+        result = 0;
     if (!result && _cmd == @selector(makeBackingLayer)) {
         /* AppKit stops the program at nil, which Unity 5 answers when it draws with OpenGL */
         IMP imp = [self isKindOfClass:[NSView class]] ? objc_native_imp(self, _cmd) : NULL;
