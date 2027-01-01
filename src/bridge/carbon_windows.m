@@ -4137,13 +4137,44 @@ static int int_named(NSXMLElement *element, NSString *name, int fallback)
     return s ? [s intValue] : fallback;
 }
 
+/* Interface Builder wrote the four bytes of a code as Mac Roman text, also those that XML doesn't allow, as in a command
+   that is a small number. Those are replaced for the parser. */
+enum { RAW_BYTE = 0xe000 };
+
+static NSData *parsable(NSData *data)
+{
+    static const char opening[] = "<ostype", closing[] = "</ostype";
+    const uint8_t *from = [data bytes], *end = from + [data length];
+    NSMutableData *out = [NSMutableData dataWithCapacity:[data length]];
+    int inside = 0;
+    for (const uint8_t *p = from; p < end; ++p) {
+        if (*p == '<') {
+            if ((size_t)(end - p) > sizeof(closing) && !memcmp(p, closing, sizeof(closing) - 1)) inside = 0;
+            else if ((size_t)(end - p) > sizeof(opening) && !memcmp(p, opening, sizeof(opening) - 1)) inside = 1;
+        }
+        if (*p >= 32 || (!inside && (*p == '\t' || *p == '\n' || *p == '\r'))) {
+            [out appendBytes:p length:1];
+        } else if (inside) {
+            const uint8_t stands[3] = {0xee, 0x80, (uint8_t)(0x80 | *p)};
+            [out appendBytes:stands length:3];
+        }
+    }
+    return out;
+}
+
 static uint32_t ostype_named(NSXMLElement *element, NSString *name)
 {
     NSString *s = string_named(element, name);
-    const char *text = [s UTF8String];
-    if (!text || strlen(text) < 4) return 0;
-    return ((uint32_t)(uint8_t)text[0] << 24) | ((uint32_t)(uint8_t)text[1] << 16) | ((uint32_t)(uint8_t)text[2] << 8) |
-           (uint8_t)text[3];
+    if ([s length] < 4) return 0;
+    uint32_t code = 0;
+    for (NSUInteger k = 0; k < 4; ++k) {
+        unichar c = [s characterAtIndex:k];
+        uint8_t byte = '?';
+        if (c >= RAW_BYTE && c < RAW_BYTE + 32) byte = (uint8_t)(c - RAW_BYTE);
+        else CFStringGetBytes((CFStringRef)s, CFRangeMake((CFIndex)k, 1), kCFStringEncodingMacRoman, '?', false, &byte, 1, NULL);
+        code = code << 8 | byte;
+    }
+    return code;
 }
 
 static int rect_named(NSXMLElement *element, NSString *name, int16_t r[4])
@@ -4174,7 +4205,7 @@ static int32_t open_nib(NSString *bundle, CFStringRef name, uint32_t out)
         s32_debug("CreateNibReference: no Carbon nib named %s", [(NSString *)name UTF8String]);
         return kIBCarbonRuntimeCantFindNibFile;
     }
-    NSXMLDocument *document = [[NSXMLDocument alloc] initWithData:data options:0 error:nil];
+    NSXMLDocument *document = [[NSXMLDocument alloc] initWithData:parsable(data) options:0 error:nil];
     if (!document) return kIBCarbonRuntimeCantFindNibFile;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     NSArray *tables = [document nodesForXPath:@"//dictionary[@name='nameTable']" error:nil];
@@ -4260,8 +4291,12 @@ static void nib_control_details(struct cnib *nib, NSXMLElement *e, struct ctl_ni
     n->maximum = int_named(e, @"maximumValue", 100);
     n->value = child_named(e, @"selectedItem") ? int_named(e, @"selectedItem", 1) : int_named(e, @"initialValue", 0);
     n->ticks = int_named(e, @"numTickMarks", 0);
-    n->icon_creator = (uint32_t)int_named(e, @"iconCreator", 0);
-    n->icon_type = (uint32_t)int_named(e, @"iconType", 0);
+    n->icon_creator = (uint32_t)int_named(e, @"iconCreator", int_named(e, @"creator", 0));
+    n->icon_type = (uint32_t)int_named(e, @"iconType", int_named(e, @"contentResID", 0));
+    n->hilite = int_named(e, @"hiliteStyle", -1);
+    n->selection = int_named(e, @"selectionFlags", -1);
+    n->column_width = int_named(e, @"columnWidth", 0);
+    n->fixed_widths = child_named(e, @"variableWidthColumns") && !bool_named(e, @"variableWidthColumns");
     n->direction = int_named(e, @"direction", 0);
     n->features = (uint32_t)int_named(e, @"featureBits", 0);
     n->title_kind = int_named(e, @"titleType", CTL_NIB_TITLE_TEXT);
@@ -4285,6 +4320,25 @@ static struct ctl_nib_tab *nib_tabs(NSXMLElement *e, int *count)
         }
     }
     return tabs;
+}
+
+static struct ctl_nib_column *nib_columns(NSXMLElement *e, int *count)
+{
+    NSArray *items = [child_named(e, @"listViewColumns") elementsForName:@"object"];
+    struct ctl_nib_column *columns = calloc([items count] + 1, sizeof(*columns));
+    *count = (int)[items count];
+    for (int k = 0; k < *count; ++k) {
+        NSXMLElement *item = [items objectAtIndex:(NSUInteger)k];
+        columns[k] = (struct ctl_nib_column){
+            .property = ostype_named(item, @"propertyID"),
+            .type = child_named(item, @"propertyType") ? ostype_named(item, @"propertyType") : 'text',
+            .flags = (uint32_t)int_named(item, @"propertyFlags", 0),
+            .minimum = (uint16_t)int_named(item, @"minWidth", 0),
+            .maximum = (uint16_t)int_named(item, @"maxWidth", 0),
+            .order = (uint16_t)int_named(item, @"sortOrder", 0),
+            .title = (CFStringRef)string_named(item, @"titleString")};
+    }
+    return columns;
 }
 
 /* The radio buttons of a group, a row of titles at a time, in cells that share its bounds. */
@@ -4396,6 +4450,8 @@ static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *co
         int is_tab = [cls isEqualToString:@"IBCarbonTab"];
         struct ctl_nib_tab *tabs = is_tab ? nib_tabs(e, &more.ntabs) : NULL;
         more.tabs = tabs;
+        struct ctl_nib_column *columns = nib_columns(e, &more.ncolumns);
+        more.columns = columns;
         if ([cls isEqualToString:@"IBCarbonHIView"]) more.class_id = (CFStringRef)string_named(e, @"classID");
         if (more.class_id) more.init_event = nib_init_event(e);
         struct hiobject *v = ctl_nib_view(w->ref, container, cls ? cls : @"", r, (CFStringRef)title,
@@ -4406,6 +4462,7 @@ static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *co
         if (menu) menu_release(menu);
         if (more.init_event) carbon_event_release(more.init_event);
         free(tabs);
+        free(columns);
         if (!v) continue;
         if ([cls isEqualToString:@"IBCarbonRadioGroup"]) {
             int16_t cells[4] = {0, 0, (int16_t)(r[2] - r[0]), (int16_t)(r[3] - r[1])};

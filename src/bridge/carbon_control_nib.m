@@ -26,6 +26,12 @@ struct hiobject *ctl_nib_view(uint32_t window, struct hiobject *container, NSStr
     else if ([cls isEqualToString:@"IBCarbonTab"]) kind = ctl_kind_for_code(kControlKindTabs);
     else if ([cls isEqualToString:@"IBCarbonRadioGroup"]) kind = ctl_kind_for_code(kControlKindRadioGroup);
     else if ([cls isEqualToString:@"IBCarbonRoundButton"]) kind = ctl_kind_for_code(kControlKindRoundButton);
+    else if ([cls isEqualToString:@"IBCarbonSeparator"]) kind = ctl_kind_for_code(kControlKindSeparator);
+    else if ([cls isEqualToString:@"IBCarbonLittleArrows"]) kind = ctl_kind_for_code(kControlKindLittleArrows);
+    else if ([cls isEqualToString:@"IBCarbonChasingArrows"]) kind = ctl_kind_for_code(kControlKindChasingArrows);
+    else if ([cls isEqualToString:@"IBCarbonRelevanceBar"]) kind = ctl_kind_for_code(kControlKindRelevanceBar);
+    else if ([cls isEqualToString:@"IBCarbonIcon"]) kind = ctl_kind_for_code(kControlKindIcon);
+    else if ([cls isEqualToString:@"IBCarbonDBListView"]) kind = ctl_kind_for_code(kControlKindDataBrowser);
     else if ([cls isEqualToString:@"IBCarbonGroupBox"])
         kind = ctl_kind_for_code(more->title_kind == CTL_NIB_TITLE_CHECK   ? kControlKindCheckGroupBox
                                  : more->title_kind == CTL_NIB_TITLE_POPUP ? kControlKindPopupGroupBox

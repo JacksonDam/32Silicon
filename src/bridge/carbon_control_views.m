@@ -3042,6 +3042,23 @@ static void clamp_range(struct hiobject *v, int32_t value, int32_t minimum, int3
     ctl_set_range(v, value < minimum ? minimum : value > maximum ? maximum : value, minimum, maximum);
 }
 
+static void nib_content(uint8_t content[6], const struct ctl_nib *n)
+{
+    uint32_t info = gcalloc(1, 6), ref = gcalloc(1, 4);
+    uint32_t value = (uint16_t)n->content_id;
+    if (n->content_type == kControlContentIconRef)
+        value = DG("_GetIconRef", (uint32_t)-32768 /* kOnSystemDisk */, n->icon_creator, n->icon_type, ref) ? 0 : gr32(ref);
+    if (value) {
+        gw16(info, (uint16_t)n->content_type);
+        if (n->content_type == kControlContentIconRef) gw32(info + 2, value);
+        else gw16(info + 2, (uint16_t)value);
+        set_content(content, info);
+        if (n->content_type == kControlContentIconRef) DG("_ReleaseIconRef", value);
+    }
+    gfree(info);
+    gfree(ref);
+}
+
 void ctl_nib_configure(struct hiobject *v, const struct ctl_nib *n)
 {
     struct cview *cv = cvw(v);
@@ -3090,23 +3107,16 @@ void ctl_nib_configure(struct hiobject *v, const struct ctl_nib *n)
         tabs_set_count(v, n->ntabs);
         break;
     }
-    case kControlKindRoundButton: {
-        uint32_t info = gcalloc(1, 6), ref = gcalloc(1, 4);
-        uint32_t value = (uint16_t)n->content_id;
-        if (n->content_type == kControlContentIconRef)
-            value = DG("_GetIconRef", (uint32_t)-32768 /* kOnSystemDisk */, n->icon_creator, n->icon_type, ref) ? 0 : gr32(ref);
-        if (value) {
-            gw16(info, (uint16_t)n->content_type);
-            if (n->content_type == kControlContentIconRef) gw32(info + 2, value);
-            else gw16(info + 2, (uint16_t)value);
-            set_content(((struct round_data *)kd(v))->content, info);
-            if (n->content_type == kControlContentIconRef) DG("_ReleaseIconRef", value);
-        }
-        gfree(info);
-        gfree(ref);
+    case kControlKindRoundButton:
+        nib_content(((struct round_data *)kd(v))->content, n);
         ctl_set_range(v, 0, 0, 1);
         break;
-    }
+    case kControlKindIcon:
+        nib_content(imgc_of(v)->content, n);
+        if (n->content_type != kControlContentIconRef) imgc_of(v)->res_id = n->content_id;
+        break;
+    case kControlKindLittleArrows:
+    case kControlKindRelevanceBar: clamp_range(v, n->value, n->minimum, n->maximum); break;
     case kControlKindPicture: imgc_of(v)->picture = n->content_id ? carbon_get_resource('PICT', n->content_id) : 0; break;
     case kControlKindGroupBox:
     case kControlKindCheckGroupBox:
@@ -3122,6 +3132,7 @@ void ctl_nib_configure(struct hiobject *v, const struct ctl_nib *n)
         }
         break;
     }
+    case kControlKindDataBrowser: db_nib_configure(v, n); break;
     default: break;
     }
 }
