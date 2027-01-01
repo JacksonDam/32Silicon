@@ -2335,8 +2335,12 @@ def check_start_file(shop):
             raise SystemExit(f'the start files are wrong: {files(folder)}')
         root = folder.resolve()
         wanted = 7, [f'{root}/hl2_osx|{root}/hl2_osx|{root}|1|-steam|-game|some|-steam|two words']
-        if play(folder, 'game.exe') != wanted:
-            raise SystemExit(f'the start file did {play(folder, "game.exe")}, not {wanted}')
+        patched = (folder / 'hl2.sh').read_bytes()
+        for script_now in (patched, SCRIPT.replace('NAME', 'GAME_DEBUGGER').encode(), SCRIPT.replace('NAME', 'DEBUGGER').encode()):
+            (folder / 'hl2.sh').write_bytes(script_now)
+            if play(folder, 'game.exe') != wanted:
+                raise SystemExit(f'the start file did {play(folder, "game.exe")}, not {wanted}')
+        (folder / 'hl2.sh').write_bytes(patched)
         lines = [line for line in shop.run(TOOL, '--scan').splitlines() if '/Play Button' in line]
         if len(lines) != 1 or '\tpatched' not in lines[0]:
             raise SystemExit(f'the scan is wrong about a game with start files: {lines}')

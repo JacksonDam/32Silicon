@@ -38,7 +38,8 @@ enum SteamLaunchSettings {
 }
 
 /// Steam's launch settings have no Mac entry for some of Valve's games. Its Play button then takes entry 0, a Windows one,
-/// and ends with "Missing game executable". A script with that name can start the Mac game.
+/// and ends with "Missing game executable". A script with that name can start the Mac game. After that error Steam also puts
+/// back Valve's start script, which starts the game with the program in GAME_DEBUGGER, or DEBUGGER in some games.
 enum SteamStartFile {
     private static let head = "#!/bin/bash\n# Made by 32Silicon. Steam's Play button looks for a file with this name; it starts the Mac game.\n"
 
@@ -52,7 +53,13 @@ enum SteamStartFile {
               let start = launches.first(where: { $0.program == script })?.arguments,
               let name = launches.first(where: { $0.number == 0 })?.program, !name.contains("/"), !name.contains("\\"),
               start.range(of: "^[A-Za-z0-9 _-]*$", options: .regularExpression) != nil else { return }
-        let text = head + "cd \"$(dirname \"$0\")\" || exit\nexec ./\(script) \(start) \"$@\"\n"
+        let runtime = "./32Silicon/32Silicon"
+        let text = head + """
+            cd "$(dirname "$0")" || exit
+            export GAME_DEBUGGER=\(runtime) DEBUGGER=\(runtime)
+            exec ./\(script) \(start) "$@"
+
+            """
         let file = directory.appendingPathComponent(name)
         guard !FileManager.default.fileExists(atPath: file.path) || isOurs(file) else { return }
         try Data(text.utf8).write(to: file, options: .atomic)
