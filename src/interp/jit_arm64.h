@@ -5293,8 +5293,6 @@ static void jit_gen_stubs(struct ithread *t)
     EB(jit_stub_indirect);
     jit_stub_stale = HERE();
     E(a_ldst(3, 0, 1, JX, OFS(jit_stale_code)));
-    E(a_movw(0, A_MOVZ, 1, 1, 0));
-    E(a_ldst(2, 0, 1, JX, OFS(jit_stale)));
     EB(jit_stub_indirect);
     /* the helpers called through here are integer code, so FPCR is left as it is */
     jit_stub_pure = HERE();
@@ -5828,7 +5826,6 @@ static void jit_reset(struct ithread *t)
     t->jit_patch = NULL;
     t->jit_slot = NULL;
     t->jit_resume = 0;
-    t->jit_stale = 0;
     t->jit_stale_code = NULL;
     for (unsigned k = 0; k < JRAS_SIZE; ++k) {
         t->jras[k].eip = ~UINT64_C(0);
@@ -6892,9 +6889,8 @@ static void jit_run(struct ithread *t, void *code)
 /* Enters a translation straight from the target cache; the code checks its own bytes. */
 static int jit_fast_dispatch(struct ithread *t, uint32_t eip)
 {
-    if (t->jit_patch || t->jit_slot || t->jit_stale) {
-        JSTAT_EV(t->jit_stale ? 2 : 1);
-        t->jit_stale = 0;
+    if (t->jit_patch || t->jit_slot || t->jit_stale_code) {
+        JSTAT_EV(t->jit_stale_code ? 2 : 1);
         return 0;
     }
     struct jjc_entry *e = jit_target(t, eip);

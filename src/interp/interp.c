@@ -124,7 +124,6 @@ struct ithread {
     uint8_t flags_kept;
     const struct jmap *fx_chain;
     uint32_t jit_on;
-    uint32_t jit_stale;
     uint32_t *jit_stale_code;
     struct jjc_entry *jjc;
     unsigned jjc_bits, jjc_filled;
