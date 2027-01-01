@@ -1,0 +1,11 @@
+way 0: 0 refused, pictures 1be0a800, error 0
+way 1: 0 refused, pictures 61715800, error 0
+way 2: 0 refused, pictures a7020800, error 0
+with a buffer another context uses
+way 0: 0 refused, pictures 1be0a800, error 0
+way 1: 0 refused, pictures 61715800, error 0
+way 2: 0 refused, pictures a7020800, error 0
+with a worker
+way 0: 0 refused, pictures 1be0a800, error 0
+way 1: 0 refused, pictures 61715800, error 0
+way 2: 0 refused, pictures a7020800, error 0

@@ -32,10 +32,15 @@ struct dead_storage {
 };
 
 enum { STORAGE_CLASSES = 18, STORAGE_TRIES = 8 };
+enum { MOST_DEAD = 512 << 20, MOST_WAITING = 256 << 20, MOST_HANDED = 128 << 20 };
 
 /* What buffers had before they got new memory: in the order of that while the GPU may still use it, by size after it. */
 struct mgl_storage {
     struct dead_storage *oldest, *newest, *ready[STORAGE_CLASSES];
+    struct dead_storage *foreign; /* last used by another context, whose serials are ahead of this one's */
+    size_t waiting;        /* bytes from oldest to newest */
+    _Atomic size_t handed; /* bytes the program's thread took that the worker hasn't come to */
+    uint32_t last;         /* where the buffer was that got new memory; its contents may still have to be copied */
     pthread_mutex_t lock; /* ready: with a gl worker, the program's thread takes from there as well */
 };
 
@@ -75,20 +80,27 @@ static void settle_storage(struct mgl_ctx *ctx, struct mgl_storage *s)
         struct dead_storage *d = s->oldest;
         s->oldest = d->next;
         if (!s->oldest) s->newest = NULL;
+        s->waiting -= d->reserved;
+        storage_ready(s, d);
+    }
+    for (struct dead_storage **p = &s->foreign; *p;) {
+        struct dead_storage *d = *p;
+        if (!mgl_serial_done(ctx, d->serial)) {
+            p = &d->next;
+            continue;
+        }
+        *p = d->next;
         storage_ready(s, d);
     }
 }
 
-void mgl_collect_storage(struct mgl_ctx *ctx)
+static void free_ready(struct mgl_ctx *ctx, struct mgl_storage *s, unsigned frames, size_t most)
 {
-    struct mgl_storage *s = ctx->storage;
-    if (!s) return;
-    settle_storage(ctx, s);
     pthread_mutex_lock(&s->lock);
     for (int k = 0; k < STORAGE_CLASSES; ++k)
         for (struct dead_storage **p = &s->ready[k]; *p;) {
             struct dead_storage *d = *p;
-            if (ctx->frames - d->frame > 120 || __atomic_load_n(&dead_bytes, __ATOMIC_RELAXED) > (512u << 20)) {
+            if (d->guest != s->last && (ctx->frames - d->frame > frames || __atomic_load_n(&dead_bytes, __ATOMIC_RELAXED) > most)) {
                 *p = d->next;
                 free_dead(d);
             } else {
@@ -98,12 +110,32 @@ void mgl_collect_storage(struct mgl_ctx *ctx)
     pthread_mutex_unlock(&s->lock);
 }
 
+void mgl_collect_storage(struct mgl_ctx *ctx)
+{
+    struct mgl_storage *s = ctx->storage;
+    if (!s) return;
+    settle_storage(ctx, s);
+    free_ready(ctx, s, 120, MOST_DEAD);
+}
+
+/* A program that refills a large buffer for every draw would have all of its memory waiting for the GPU. */
+static void limit_storage(struct mgl_ctx *ctx, struct mgl_storage *s)
+{
+    settle_storage(ctx, s);
+    if (s->waiting > MOST_WAITING)
+        while (s->oldest && s->waiting > MOST_WAITING / 2) {
+            mgl_wait_serial(ctx, s->oldest->serial);
+            settle_storage(ctx, s);
+        }
+    if (__atomic_load_n(&dead_bytes, __ATOMIC_RELAXED) > MOST_DEAD) free_ready(ctx, s, 120, MOST_DEAD);
+}
+
 void mgl_drop_storage(struct mgl_ctx *ctx)
 {
     struct mgl_storage *s = ctx->storage;
     if (!s) return;
-    for (int k = -1; k < STORAGE_CLASSES; ++k)
-        for (struct dead_storage *d = k < 0 ? s->oldest : s->ready[k], *next; d; d = next) {
+    for (int k = -2; k < STORAGE_CLASSES; ++k)
+        for (struct dead_storage *d = k == -2 ? s->foreign : k < 0 ? s->oldest : s->ready[k], *next; d; d = next) {
             next = d->next;
             free_dead(d);
         }
@@ -161,13 +193,18 @@ static void retire_storage(struct mgl_ctx *ctx, struct mgl_buffer *b)
     d->mtl = b->mtl;
     d->guest = b->guest;
     d->reserved = b->reserved;
+    s->last = d->guest;
     __atomic_fetch_add(&dead_bytes, d->reserved, __ATOMIC_RELAXED);
     if (mgl_serial_done(ctx, d->serial)) {
         storage_ready(s, d);
+    } else if (d->serial > ctx->serial) {
+        d->next = s->foreign;
+        s->foreign = d;
     } else {
         if (s->newest) s->newest->next = d;
         else s->oldest = d;
         s->newest = d;
+        s->waiting += d->reserved;
     }
     b->mtl = nil;
     b->data = NULL;
@@ -214,8 +251,14 @@ void mgl_buffer_storage(struct mgl_ctx *ctx, struct mgl_buffer *b, GLsizeiptr si
     mgl_buffer_resolve(ctx, b, 0);
     retire_storage(ctx, b);
     b->size = size;
-    if (ctx->storage) settle_storage(ctx, ctx->storage);
+    if (ctx->storage) limit_storage(ctx, ctx->storage);
     struct dead_storage *d = find_storage(ctx, size);
+    if (!d && ctx->storage) {
+        mgl_finish(ctx);
+        settle_storage(ctx, ctx->storage);
+        free_ready(ctx, ctx->storage, 0, 0);
+        d = find_storage(ctx, size);
+    }
     if (d) {
         put_storage(b, d);
         tell(b);
@@ -232,7 +275,9 @@ void mgl_w_storage(struct mgl_ctx *ctx) { storage_begin(ctx); }
 
 void *mgl_w_new_storage(struct mgl_ctx *ctx, GLsizeiptr size, void **memory)
 {
+    if (atomic_load(&ctx->storage->handed) > MOST_HANDED) return NULL;
     struct dead_storage *d = find_storage(ctx, size);
+    if (d) atomic_fetch_add(&ctx->storage->handed, d->reserved);
     *memory = d ? g2h(d->guest) : NULL;
     return d;
 }
@@ -240,6 +285,7 @@ void *mgl_w_new_storage(struct mgl_ctx *ctx, GLsizeiptr size, void **memory)
 void mgl_w_give_storage(struct mgl_ctx *ctx, GLenum target, GLsizeiptr size, GLenum usage, void *storage)
 {
     struct mgl_buffer *b = mgl_bound_buffer(ctx, target);
+    atomic_fetch_sub(&ctx->storage->handed, ((struct dead_storage *)storage)->reserved);
     if (!b) {
         storage_ready(ctx->storage, storage);
         __atomic_fetch_add(&dead_bytes, ((struct dead_storage *)storage)->reserved, __ATOMIC_RELAXED);
@@ -248,7 +294,7 @@ void mgl_w_give_storage(struct mgl_ctx *ctx, GLenum target, GLsizeiptr size, GLe
     }
     mgl_buffer_resolve(ctx, b, 0);
     retire_storage(ctx, b);
-    settle_storage(ctx, ctx->storage);
+    limit_storage(ctx, ctx->storage);
     put_storage(b, storage);
     b->size = size;
     b->mapped = 0;
