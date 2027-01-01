@@ -98,11 +98,18 @@ static void unwrap_converter(struct converter *k)
     free(k);
 }
 
+/* GarageBand 3 leaves the channels of its AAC format at 0 and means those of the source, which today is an error */
+static void fill_channels(const AudioStreamBasicDescription *in, AudioStreamBasicDescription *out)
+{
+    if (!out->mChannelsPerFrame && out->mFormatID != kAudioFormatLinearPCM) out->mChannelsPerFrame = in->mChannelsPerFrame;
+}
+
 BRIDGE(b_AudioConverterNew)
 {
     AudioStreamBasicDescription in, out;
     memcpy(&in, AP(c, 0), sizeof(in));
     memcpy(&out, AP(c, 1), sizeof(out));
+    fill_channels(&in, &out);
     AudioConverterRef host = NULL;
     OSStatus s = AudioConverterNew(&in, &out, &host);
     struct converter *k = s ? NULL : wrap_converter(host, 1);
@@ -124,6 +131,7 @@ BRIDGE(b_AudioConverterNewSpecific)
         return;
     }
     memcpy(classes, AP(c, 3), count * sizeof(*classes));
+    fill_channels(&in, &out);
     AudioConverterRef host = NULL;
     OSStatus s = AudioConverterNewSpecific(&in, &out, count, classes, &host);
     free(classes);

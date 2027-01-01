@@ -1,0 +1,4 @@
+two channels: new 0, output 0 has 2 channels, 1024 frames a packet, layouts 0 0, encoded 0: 4 packets, with sound
+none named, two in the source: new 0, output 0 has 2 channels, 1024 frames a packet, layouts 0 0, encoded 0: 4 packets, with sound
+none named, one in the source: new 0, output 0 has 1 channels, 1024 frames a packet, layouts 0 0, encoded 0: 4 packets, with sound
+none named in PCM: refused
