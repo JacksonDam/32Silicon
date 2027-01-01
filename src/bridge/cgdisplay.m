@@ -833,7 +833,7 @@ static NSWindow *largest_window(void)
     NSWindow *game = nil;
     CGFloat area = 0;
     for (NSWindow *w in [NSApp windows]) {
-        if (s32_display_is_shield(w) || ![w isVisible]) continue;
+        if (s32_display_is_shield(w) || ![w isVisible] || s32_cgl_gone_with_picture(w)) continue;
         NSRect f = [w frame];
         if (f.size.width * f.size.height > area) {
             area = f.size.width * f.size.height;
@@ -1036,6 +1036,7 @@ void s32_display_check_cover(void)
         for (NSWindow *w in [NSApp windows]) now |= s32_display_covered_by(w) && (switched || hides_menu_bar(w));
     }
     if (strip) follow_menu_bar();
+    s32_cgl_show_uncovered_windows();
     if (shield_on && covers_stay() && ![NSApp isActive]) place_shield();
     else if (shield_on) place_bars(largest_window());
     square_corners(shield_on && switched ? largest_window() : nil);

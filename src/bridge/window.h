@@ -18,6 +18,8 @@ int s32_cgl_is_fullscreen_window(NSWindow *window);
 NSWindow *s32_cgl_new_fullscreen_window(void);
 void s32_cgl_show_fullscreen_window(NSWindow *window);
 int s32_cgl_fullscreen_contexts(void);
+int s32_cgl_gone_with_picture(NSWindow *window); /* transparent while another program is in front */
+void s32_cgl_show_uncovered_windows(void);
 void s32_gl_views_follow_mode(void);
 int s32_cgl_is_surface_view(NSView *view);
 int s32_nsopengl_draws_in(NSView *view);

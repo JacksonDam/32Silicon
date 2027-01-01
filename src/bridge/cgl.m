@@ -1270,11 +1270,13 @@ static void place_view(struct cgl_ctx *ctx, NSView *parent, NSRect frame, int fi
 }
 
 static int fullscreen_contexts;
+static _Atomic int windows_gone; /* with the picture, while another program is in front */
 
 static void leave_fullscreen(struct cgl_ctx *ctx)
 {
     if (ctx->fullscreen && ctx->picture_aspect > 0) s32_display_set_picture_aspect(0);
     if (ctx->fullscreen) __atomic_sub_fetch(&fullscreen_contexts, 1, __ATOMIC_RELAXED);
+    if (ctx->fullscreen && windows_gone) s32_main_turn(^{ s32_cgl_show_uncovered_windows(); });
     ctx->fullscreen = 0;
     ctx->picture_decided = 0;
     ctx->picture_aspect = 0;
@@ -1360,18 +1362,34 @@ static void hide_covered_windows(void)
         objc_setAssociatedObject(w, &gone_with_picture, @[@([w alphaValue]), @([w ignoresMouseEvents])], OBJC_ASSOCIATION_RETAIN);
         [w setAlphaValue:0];
         [w setIgnoresMouseEvents:YES];
+        windows_gone = 1;
     }
+}
+
+int s32_cgl_gone_with_picture(NSWindow *window) { return objc_getAssociatedObject(window, &gone_with_picture) != nil; }
+
+/* The transparency a program sets while another one is in front stays. */
+static void show_again(NSWindow *w)
+{
+    NSArray *was = objc_getAssociatedObject(w, &gone_with_picture);
+    if (!was) return;
+    if ([w alphaValue] == 0) [w setAlphaValue:[was[0] doubleValue]];
+    [w setIgnoresMouseEvents:[was[1] boolValue]];
+    objc_setAssociatedObject(w, &gone_with_picture, nil, OBJC_ASSOCIATION_RETAIN);
 }
 
 static void show_covered_windows(void)
 {
-    for (NSWindow *w in [NSApp windows]) {
-        NSArray *was = objc_getAssociatedObject(w, &gone_with_picture);
-        if (!was) continue;
-        [w setAlphaValue:[was[0] doubleValue]];
-        [w setIgnoresMouseEvents:[was[1] boolValue]];
-        objc_setAssociatedObject(w, &gone_with_picture, nil, OBJC_ASSOCIATION_RETAIN);
-    }
+    for (NSWindow *w in [NSApp windows]) show_again(w);
+    windows_gone = 0;
+}
+
+/* A game may go back to a window while another program is in front. */
+void s32_cgl_show_uncovered_windows(void)
+{
+    if (!windows_gone || s32_cgl_fullscreen_contexts()) return;
+    for (NSWindow *w in [NSApp windows])
+        if ([w isVisible] && !s32_display_covered_by(w)) show_again(w);
 }
 
 static void follow_leaving(void)
