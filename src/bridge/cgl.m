@@ -312,6 +312,7 @@ extern int mgl_ties;
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 static struct cgl_ctx *contexts;
 int s32_gl_vdf_live;
+static int memory_live; /* contexts that draw into memory of the program */
 
 static uint32_t object_size(void)
 {
@@ -1124,6 +1125,7 @@ static void leave_offscreen(struct cgl_ctx *ctx)
     if (!ctx->vdf.offscreen_base) return;
     gmem_unwatch(&ctx->memory);
     ctx->vdf.offscreen_base = 0;
+    __atomic_sub_fetch(&memory_live, 1, __ATOMIC_RELAXED);
 }
 
 static void view_release(struct cgl_ctx *ctx)
@@ -1398,6 +1400,7 @@ void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowby
     leave_offscreen(ctx);
     leave_fullscreen(ctx);
     ctx->vdf.offscreen_base = base;
+    if (base) __atomic_add_fetch(&memory_live, 1, __ATOMIC_RELAXED);
     attach_vdf(ctx, width, height);
     ctx->vdf.offscreen_rowbytes = rowbytes;
     ctx->vdf.offscreen_left = 0;
@@ -1739,6 +1742,15 @@ void s32_gl_flushed(void)
 #endif
     if (!ctx->mgl && s32_surface_textures && single_buffered(ctx)) show_surface(ctx);
     copy_out(ctx, ctx->vdf.offscreen_left);
+}
+
+/* QuickDraw is about to read the memory at base. Apple's software renderer drew straight into a program's memory, so a program
+   may copy its picture from there without glFlush or glFinish (Director's Shockwave 3D does). */
+void s32_gl_memory_read(uint32_t base)
+{
+    if (!base || !__atomic_load_n(&memory_live, __ATOMIC_RELAXED)) return;
+    struct cgl_ctx *ctx = current_record();
+    if (ctx && ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base == base) copy_out(ctx, 1);
 }
 
 int s32_mgl_dump_texture(void *opaque, unsigned name, const char *path);
