@@ -25,7 +25,8 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_equilibrio_full_screen, &fix_mini_ninjas_pointer, &fix_mini_ninjas_pause, &fix_steady_frames,
                                                &fix_wheres_waldo_clock, &fix_wheres_waldo_video_levels,
                                                &fix_wheres_waldo_wide_picture, &fix_age_of_empires_3_shaders,
-                                               &fix_zuma_revenge_name_box, &fix_zuma_revenge_title_bar};
+                                               &fix_zuma_revenge_name_box, &fix_zuma_revenge_title_bar,
+                                               &fix_scrabble_journey_scenery};
 
 /* These look for their code once more when a program that came wrapped, as from Steam, has unpacked itself. */
 static const struct game_fix *const unpacked_fixes[] = {&fix_popcap_sound_release, &fix_aspyr_first_display, &fix_age_of_empires_3_shaders};
