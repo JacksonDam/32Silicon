@@ -2030,6 +2030,8 @@ typedef uintptr_t (*int_msg)(void *, SEL, uintptr_t, uintptr_t, uintptr_t, uintp
 static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t *arena, size_t *offsets,
                   void *hret, id *exception)
 {
+    NSInvocation *volatile held = nil;
+    int failed = 0;
     @try {
         if (p->fast) {
             uintptr_t w[6] = {0};
@@ -2045,8 +2047,12 @@ static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t
             }
             memcpy(hret, &r, sizeof(r));
         } else {
-            NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:p->htypes];
-            NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+            NSMethodSignature *signature;
+            NSInvocation *invocation;
+            @autoreleasepool { /* a thread of the program may never empty its own pool; what the method returns still goes there */
+                signature = [NSMethodSignature signatureWithObjCTypes:p->htypes];
+                held = invocation = [[NSInvocation invocationWithMethodSignature:signature] retain];
+            }
             [invocation setTarget:target];
             [invocation setSelector:sel];
             for (int i = 0; i < p->nargs && (NSUInteger)(i + 2) < [signature numberOfArguments]; ++i) {
@@ -2059,9 +2065,10 @@ static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t
         }
     } @catch (id e) {
         *exception = [[e retain] autorelease];
-        return -1;
+        failed = -1;
     }
-    return 0;
+    [held release];
+    return failed;
 }
 
 static void call_host_simple(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
