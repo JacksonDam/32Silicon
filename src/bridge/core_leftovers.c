@@ -3,6 +3,7 @@
 #include "bridge.h"
 #include "cf.h"
 #include "handles.h"
+#include "ls_open.h"
 #include "objc.h"
 #include "qt_internal.h"
 #include "../cpu/cpu.h"
@@ -11,6 +12,7 @@
 
 #include <dispatch/dispatch.h>
 #include <sched.h>
+#include <signal.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <time.h>
@@ -400,11 +402,11 @@ BRIDGE(b_GetComponentPublicResourceList)
 
 static int is_self(uint32_t psn) { return psn && gr32(psn) == 0 && gr32(psn + 4) == kCurrentProcess; }
 
-BRIDGE(b_WakeUpProcess) { R32(c, is_self(A(c, 0)) ? noErr : (uint32_t)procNotFound); }
+BRIDGE(b_WakeUpProcess) { R32(c, is_self(A(c, 0)) || s32_opened_process(A(c, 0), 0) ? noErr : (uint32_t)procNotFound); }
 
 BRIDGE(b_KillProcess)
 {
-    if (!is_self(A(c, 0))) FAIL(c, procNotFound);
+    if (!is_self(A(c, 0))) FAIL(c, s32_opened_process(A(c, 0), SIGTERM) ? noErr : procNotFound);
     call_bridge("_ExitToShell", NULL, 0);
     R32(c, noErr);
 }

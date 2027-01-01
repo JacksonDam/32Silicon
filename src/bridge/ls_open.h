@@ -10,3 +10,9 @@ const char *s32_runtime_path(void);
 int s32_is_guest_program(const char *path);
 char **s32_tool_arguments(const char *path, char **args);
 int s32_start_program(const char *path, char **argv, char **envp, pid_t *pid);
+
+/* Whether s32_start_program started this process and it still runs; with a signal, it gets that too. */
+int s32_started_program(pid_t pid, int signal);
+
+/* The same for a process serial number at psn that this program got when it opened another one: the process or 0. */
+pid_t s32_opened_process(uint32_t psn, int signal);

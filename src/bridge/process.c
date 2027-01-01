@@ -584,6 +584,34 @@ char *s32_shell_command(const char *command)
     return NULL;
 }
 
+static struct {
+    pthread_mutex_t lock;
+    pid_t pids[64];
+} started = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static int note_started(pid_t from, pid_t to)
+{
+    int found = 0;
+    pthread_mutex_lock(&started.lock);
+    for (int k = 0; k < 64 && !found; ++k) {
+        if (started.pids[k] != from) continue;
+        started.pids[k] = to;
+        found = 1;
+    }
+    pthread_mutex_unlock(&started.lock);
+    return found;
+}
+
+int s32_started_program(pid_t pid, int signal)
+{
+    int found = 0;
+    pthread_mutex_lock(&started.lock);
+    for (int k = 0; k < 64 && pid > 0 && !found; ++k) found = started.pids[k] == pid;
+    if (found) found = !kill(pid, signal);
+    pthread_mutex_unlock(&started.lock);
+    return found;
+}
+
 int s32_start_program(const char *path, char **argv, char **envp, pid_t *pid)
 {
     posix_spawn_file_actions_t actions;
@@ -601,8 +629,12 @@ int s32_start_program(const char *path, char **argv, char **envp, pid_t *pid)
     posix_spawnattr_destroy(&attr);
     if (err) return err;
     *pid = spawn.pid;
+    note_started(0, spawn.pid);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
         int status;
+        siginfo_t info;
+        waitid(P_PID, (id_t)spawn.pid, &info, WEXITED | WNOWAIT); // nobody else can have its number until waitpid
+        note_started(spawn.pid, 0);
         waitpid(spawn.pid, &status, 0);
     });
     return 0;

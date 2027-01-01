@@ -12,12 +12,14 @@
 
 #import <AppKit/AppKit.h>
 #include <limits.h>
+#include <pthread.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
+extern OSStatus host_GetProcessPID(const ProcessSerialNumber *, pid_t *) __asm("_GetProcessPID");
 extern OSStatus host_LSOpenApplication(const LSApplicationParameters *, ProcessSerialNumber *) __asm("_LSOpenApplication");
 extern OSStatus host_FSPathMakeRef(const UInt8 *, FSRef *, Boolean *) __asm("_FSPathMakeRef");
 
@@ -116,6 +118,33 @@ static OSStatus start_guest(struct launch *l, const char *program)
     return noErr;
 }
 
+static struct {
+    pthread_mutex_t lock;
+    uint32_t numbers[64];
+    unsigned next;
+} opened = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void note_opened(uint32_t number)
+{
+    pthread_mutex_lock(&opened.lock);
+    opened.numbers[opened.next++ % 64] = number;
+    pthread_mutex_unlock(&opened.lock);
+}
+
+pid_t s32_opened_process(uint32_t psn, int signal)
+{
+    uint32_t number = psn && !gr32(psn) ? gr32(psn + 4) : 0;
+    if (!number) return 0;
+    if (s32_started_program((pid_t)number, signal)) return (pid_t)number;
+    int found = 0;
+    pthread_mutex_lock(&opened.lock);
+    for (int k = 0; k < 64 && !found; ++k) found = opened.numbers[k] == number;
+    pthread_mutex_unlock(&opened.lock);
+    ProcessSerialNumber host = {0, number};
+    pid_t pid = 0;
+    return found && !host_GetProcessPID(&host, &pid) && pid > 0 && !kill(pid, signal) ? pid : 0;
+}
+
 static OSStatus start_host(struct launch *l)
 {
     if (s32_headless()) {
@@ -135,6 +164,7 @@ static OSStatus start_host(struct launch *l)
     ProcessSerialNumber number = {0, 0};
     OSStatus err = host_LSOpenApplication(&p, &number);
     l->number = number.lowLongOfPSN;
+    if (!err) note_opened(l->number);
     return err;
 }
 

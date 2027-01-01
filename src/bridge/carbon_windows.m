@@ -6,6 +6,7 @@
 #include "cgdisplay.h"
 #include "cocoa_display.h"
 #include "image_data.h"
+#include "ls_open.h"
 #include "screen_memory.h"
 #include "thread_alert.h"
 #include "window_surface.h"
@@ -5616,9 +5617,9 @@ BRIDGE(b_GetProcessForPID)
 
 BRIDGE(b_GetProcessPID)
 {
-    int mine = process_is_mine(A(c, 0));
-    if (A(c, 1) && mine) gw32(A(c, 1), (uint32_t)getpid());
-    R32(c, mine ? noErr : (uint32_t)procNotFound);
+    pid_t pid = process_is_mine(A(c, 0)) ? getpid() : s32_opened_process(A(c, 0), 0);
+    if (A(c, 1) && pid) gw32(A(c, 1), (uint32_t)pid);
+    R32(c, pid ? noErr : (uint32_t)procNotFound);
 }
 
 BRIDGE(b_GetProcessBundleLocation)
