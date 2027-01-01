@@ -344,6 +344,10 @@ static void write_context(uint32_t uc, uint32_t mc, uint32_t mask, const struct 
     memcpy(g2h(mc + 12 + 64 + 8), s->fx, sizeof(s->fx));
 }
 
+static _Thread_local struct signal_return last_return;
+
+const struct signal_return *s32_signal_last_return(void) { return &last_return; }
+
 static uint32_t read_context(uint32_t uc, struct cpu_state *s)
 {
     uint32_t mc = gr32(uc + 28);
@@ -353,6 +357,7 @@ static uint32_t read_context(uint32_t uc, struct cpu_state *s)
     s->fs = gr16(mc + 12 + 56);
     s->gs = gr16(mc + 12 + 60);
     memcpy(s->fx, g2h(mc + 12 + 64 + 8), sizeof(s->fx));
+    last_return = (struct signal_return){s->eip, s->regs[4], last_return.count + 1, clock_gettime_nsec_np(CLOCK_UPTIME_RAW)};
     return gr32(uc + 4);
 }
 

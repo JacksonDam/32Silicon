@@ -8,4 +8,6 @@ called from _calls
 guest fault: a return to an address without code
   eip=cdeff4b1 ?
 handled, the last one in the code
-ended 0, stack 3, code 1, newest 3
+ended 0, stack 3, code 1, newest 3, without a signal 3
+the last of 1 signals here 
+went on at cdeff4b1 
