@@ -4322,8 +4322,35 @@ static void j_nan_check_x0(struct jctx *j, unsigned idx)
 #include "jit_x87.h"
 #include "jit_fx.h"
 
+/* x87_ip and x87_data, when this is the last x87 instruction of the block or the next one stores them */
+static void j_x87_note(struct jctx *j, const struct uop *u)
+{
+    const struct insn *in = &u->in;
+    int ip = !x87_controls(in), data = ip && in->mod != 3, shown = 0;
+    if (in->op == 0xdb && in->mod == 3 && in->reg == 4 && in->rm == 3) { /* fninit */
+        jw(j, a_ldst(2, 0, JZR, JX, COFS(x87_ip)));
+        jw(j, a_ldst(2, 0, JZR, JX, COFS(x87_data)));
+    }
+    if (in->seg == S_FS || in->seg == S_GS) return;
+    for (unsigned k = j->uop_index + 1; k < j->b->nuop && (ip || data) && !shown; ++k) {
+        const struct uop *v = &j->b->uops[k];
+        if (v->fn != op_x87 && v->fn != op_sse) continue;
+        if (x87_shows_pointers(&v->in)) shown = 1;
+        else if (v->fn == op_x87 && !x87_controls(&v->in)) {
+            ip = 0;
+            if (v->in.mod != 3) data = 0;
+        }
+    }
+    if (!shown && !j->t->x87_kept) return;
+    if (data) jw(j, a_ldst(2, 0, j_ea_insn(j, in), JX, COFS(x87_data)));
+    if (!ip) return;
+    j_mov32(j, 1, u->eip);
+    jw(j, a_ldst(2, 0, 1, JX, COFS(x87_ip)));
+}
+
 static int j_x87(struct jctx *j, const struct uop *u, uop_fn *fn)
 {
+    j_x87_note(j, u);
     const struct insn *in = &u->in;
     unsigned op = in->op, reg = in->reg, rm = in->rm, ea = 0, k;
     int mem = in->mod != 3;

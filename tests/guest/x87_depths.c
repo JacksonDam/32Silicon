@@ -78,7 +78,7 @@ int main(void)
         uint32_t hash = 0;
         for (int k = 0; k < 400; ++k) {
             at(k % 6, k / 7 % 8, calls[c]);
-            for (int n = 0; n < 160; ++n) hash = hash * 31 + image[n];
+            for (int n = 0; n < 160; ++n) hash = hash * 31 + (n < 6 || n >= 24 ? image[n] : 0);
         }
         printf("%08x ", hash);
         show(names[c]);

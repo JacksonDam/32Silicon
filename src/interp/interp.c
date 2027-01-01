@@ -122,6 +122,7 @@ struct ithread {
     struct fx_entry { uint8_t top, empty; uint16_t cw; } fx_seen;
     int jit_rz;                 /* translated x87 code may leave FPCR rounding toward zero */
     uint8_t flags_kept;
+    uint8_t x87_kept; /* translated code leaves x87_ip and x87_data right */
     const struct jmap *fx_chain;
     uint32_t jit_on;
     uint32_t *jit_stale_code;
@@ -1902,10 +1903,16 @@ SLOW_HANDLER(op_generic_end)
     return 0;
 }
 
+static void x87_seen(struct icpu *c)
+{
+    if (TH(c)->jit_on && !TH(c)->x87_kept) interp_raise(c, EXC_X87_SEEN, 0);
+}
+
 SLOW_HANDLER(op_x87)
 {
     MARK();
     undo_note(TH(c), u);
+    if (x87_shows_pointers(&u->in)) x87_seen(c);
     x87_exec(c, &u->in);
     NEXT();
 }
@@ -1913,6 +1920,7 @@ SLOW_HANDLER(op_x87)
 SLOW_HANDLER(op_sse)
 {
     MARK();
+    if (x87_shows_pointers(&u->in)) x87_seen(c);
     if (!sse_exec(c, &u->in)) interp_raise(c, EXC_UD, u->in.op);
     NEXT();
 }
@@ -4279,7 +4287,12 @@ void interp_arrive(struct icpu *c, int why)
     split_leave();
     t->jit_frame = NULL;
     if (why == LEVEL_FAULT && s32_fault_handlers) undo_apply(t);
-    if (why == LEVEL_FAULT && (c->exc == EXC_STEP || stepped(t))) {
+    if (why == LEVEL_FAULT && c->exc == EXC_X87_SEEN) {
+        if (t->cur) c->insn_eip = t->cur->eip;
+        c->eip = c->insn_eip;
+        t->x87_kept = 1;
+        arena_reset(t);
+    } else if (why == LEVEL_FAULT && (c->exc == EXC_STEP || stepped(t))) {
         if (t->cur) c->insn_eip = t->cur->eip;
         t->cur = NULL;
         c->stepping = 1;

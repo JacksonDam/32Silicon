@@ -1,0 +1,15 @@
+after fninit: there, no segment, opcode 000, operand there, no segment
+fldz: there, code, opcode 1ee, operand there, no segment
+fldl: there, code, opcode 500, operand there, data
+faddl: there, code, opcode 400, operand there, data
+fchs after it: there, code, opcode 1e0, operand there, data
+control instructions after fabs: there, code, opcode 1e1, operand there, data
+a jump later: there, code, opcode 500, operand there, data
+5000 times: 5000 right, 5000 operands
+fnsave: there, code, opcode 500, operand there, data
+after fnsave: there, no segment, opcode 000, operand there, no segment
+after frstor: there, code, opcode 500, operand there, data
+after fldenv: there, code, opcode 500, operand there, data
+fxsave: there, code, opcode 500, operand there, data
+the short form: 1 1
+the address from the stack: 1

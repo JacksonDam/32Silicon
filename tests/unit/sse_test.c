@@ -27,6 +27,8 @@
 
 uint8_t *gmem_base;
 
+struct x87_pointers x87_pointers(const struct icpu *c) { return (struct x87_pointers){c->x87_ip, c->x87_data, 0, 0, 0}; }
+
 static sigjmp_buf emu_jb;
 
 void interp_raise(struct icpu *c, int exception, uint32_t info)

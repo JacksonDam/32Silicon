@@ -44,6 +44,7 @@ enum {
     EXC_INT3 = 0x101,
     EXC_INT = 0x102,
     EXC_STEP = 0x103, /* popf or iret sets the trap flag */
+    EXC_X87_SEEN = 0x104, /* the program looks at where its last x87 instruction was */
 };
 
 enum {
@@ -125,7 +126,7 @@ struct icpu {
     uint32_t lf_res;
     uint32_t lf_a;
     uint32_t lf_cin;
-    uint32_t lf_spare[2];
+    uint32_t x87_ip, x87_data; /* the last x87 instruction, and the last operand of one in memory */
     uint32_t seg_base[6];
     uint16_t seg_sel[6];
     struct x87_state fpu;
@@ -244,6 +245,21 @@ static inline void interp_set_arith_flags(struct icpu *c, uint32_t flags)
 
 void x87_reset(struct x87_state *f);
 void x87_exec(struct icpu *c, const struct insn *i);
+/* an instruction that leaves x87_ip and x87_data alone */
+static inline int x87_controls(const struct insn *i)
+{
+    if (i->mod != 3) return (i->op == 0xd9 && i->reg >= 4) || (i->op == 0xdd && i->reg >= 4);
+    return (i->op == 0xdb && i->reg == 4) || (i->op == 0xdf && i->reg == 4 && !i->rm);
+}
+static inline int x87_shows_pointers(const struct insn *i)
+{
+    return i->mod != 3 && ((i->op == 0xd9 && i->reg == 6) || (i->op == 0xdd && i->reg == 6) || (i->op == 0x1ae && !i->reg));
+}
+struct x87_pointers {
+    uint32_t ip, data;
+    uint16_t cs, ds, op;
+};
+struct x87_pointers x87_pointers(const struct icpu *c);
 void x87_push(struct icpu *c, double value);
 double x87_pop(struct icpu *c);
 double x87_st0(const struct icpu *c);

@@ -1716,6 +1716,7 @@ int main(int argc, char **argv)
         jd_page = mmap(NULL, 4096, PROT_NONE, MAP_ANON | MAP_PRIVATE, -1, 0);
         (void)*(volatile char *)jd_page;
     }
+    __asm__ volatile("fxsave _jd_last"); /* the opcode is right from the second one on */
     for (unsigned k = 0; k < sizeof(jd_cases) / sizeof(jd_cases[0]); ++k) {
         for (unsigned run = 0; run < %d; ++run) {
             pthread_t thread;

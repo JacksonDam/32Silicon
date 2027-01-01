@@ -1,0 +1,15 @@
+after fninit: there, no segment, opcode 000, operand there, data
+fldz: nowhere, no segment, opcode 000, operand there, data
+fldl: nowhere, no segment, opcode 000, operand nowhere, data
+faddl: nowhere, no segment, opcode 000, operand nowhere, data
+fchs after it: nowhere, no segment, opcode 000, operand nowhere, data
+control instructions after fabs: nowhere, no segment, opcode 000, operand nowhere, data
+a jump later: nowhere, no segment, opcode 000, operand nowhere, data
+5000 times: 0 right, 0 operands
+fnsave: nowhere, no segment, opcode 000, operand nowhere, data
+after fnsave: there, no segment, opcode 000, operand there, data
+after frstor: nowhere, no segment, opcode 000, operand nowhere, data
+after fldenv: nowhere, no segment, opcode 000, operand nowhere, data
+fxsave: nowhere, no segment, opcode 000, operand nowhere, data
+the short form: 0 0
+the address from the stack: 0
