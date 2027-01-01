@@ -170,8 +170,10 @@ enum MadeApps {
     /// and into some folders, so apps there are only updated when they are dropped on the window.
     private static func started() -> [URL] {
         let fileManager = FileManager.default
-        let home = fileManager.homeDirectoryForCurrentUser.path
-        let asking = (override == nil ? ["/Volumes/"] : []) + ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map { "\(home)/\($0)/" }
+        let home = fileManager.homeDirectoryForCurrentUser
+        let asking = (override == nil ? ["/Volumes/"] : []) + [home.path, Shell.realPath(home)].flatMap { home in
+            ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map { "\(home)/\($0)/" }
+        }
         return linkFolders.flatMap { folder -> [URL] in
             ((try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []).sorted().compactMap { name in
                 guard let path = try? fileManager.destinationOfSymbolicLink(atPath: folder.appendingPathComponent(name).path),
