@@ -2373,6 +2373,7 @@ static void copy_bits(uint32_t src_bits, uint32_t dst_bits, uint32_t sr_address,
 {
     struct qt_pixels src, dst;
     if (!sr_address || !dr_address || !qt_bitmap_pixels(src_bits, &src)) return;
+    s32_gl_memory_read(src.base_guest);
     uint32_t current = qt_current_port();
     struct qd_port *target = port_of_bitmap(dst_bits);
     int to_current = target && target->ref == current;
