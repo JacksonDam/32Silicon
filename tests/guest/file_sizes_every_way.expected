@@ -1,0 +1,53 @@
+stat: 56098
+lstat: 56098
+fstat: 56098
+lseek: 56098
+lseek back: 0
+read: 56098
+pread: 56000
+mmap: 1
+getattrlist: 56098
+ftell: 56098
+fread: 56098
+ftello: 56098
+FSPathMakeRef: 0
+FSGetCatalogInfo: 56098
+FSOpenFork: 0
+FSGetForkSize: 56098
+FSReadFork: 56098
+FSReadFork result: -39
+FSOpenFork without a name: 0
+FSpOpenDF: 0
+GetEOF: 56098
+FSRead: 56098
+CFURLCreateDataAndProperties: 1
+its data: 56098
+its error: 0
+kCFURLFileLength: 56098
+read before opening: -1
+CFReadStreamOpen: 1
+CFReadStreamRead: 56098
+at its end: 0
+CFURLGetFSRef: 1
+fileSize: 56098
+NSFileSize: 56098
+contentsAtPath: 56098
+dataWithContentsOfFile: 56098
+dataWithContentsOfMappedFile: 56098
+dataWithContentsOfURL: 56098
+mutable: 56098
+seekToEndOfFile: 56098
+offsetInFile: 56098
+readDataToEndOfFile: 56098
+readDataOfLength: 1000
+readDataOfLength of the most: 56000
+readDataOfLength of INT_MAX: 56000
+availableData: 56098
+unopened read: -1
+stream read: 56098
+stream end: 0
+dataWithBytes: NSInvalidArgumentException
+dataWithLength: NSInvalidArgumentException
+increaseLengthBy: NSInvalidArgumentException
+subdataWithRange: NSRangeException
+getBytes: 97
