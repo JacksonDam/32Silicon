@@ -39,6 +39,7 @@ void atsui_more_register(void);
 void atsfont_register(void);
 int s32_font_family_instance(uint32_t font, int16_t *family, int *style);
 int s32_font_list(uint32_t **refs);
+uint32_t s32_font_list_changes(void);
 int s32_font_family_list(int16_t **ids);
 uint32_t s32_font_generation(uint32_t font, int16_t family, int which);
 

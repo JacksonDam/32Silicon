@@ -6,6 +6,7 @@
 #include "qd_internal.h"
 
 #include <math.h>
+#include <pthread.h>
 #include <stdlib.h>
 
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
@@ -879,26 +880,50 @@ static uint32_t font_from_string(CFStringRef s, uint32_t code)
 
 static int font_list(uint32_t **out);
 
+/* Some programs ask for the same few names with every line they draw, and a name that no font has means reading them all. */
+static uint32_t searched_by_name(const uint8_t *bytes, uint32_t length, const uint32_t how[4])
+{
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct searched { uint32_t how[4], length, changes, font; uint8_t bytes[128]; } known[64];
+    static unsigned next;
+    struct searched *k, *end = known + sizeof(known) / sizeof(known[0]);
+    uint32_t *fonts = NULL, font = 0, changes = s32_font_list_changes();
+    pthread_mutex_lock(&lock);
+    for (k = known; k < end; ++k)
+        if (k->changes == changes && k->length == length && !memcmp(k->how, how, sizeof(k->how)) && !memcmp(k->bytes, bytes, length)) break;
+    if (k < end) font = k->font;
+    pthread_mutex_unlock(&lock);
+    if (k < end) return font;
+    int n = font_list(&fonts);
+    for (int f = 0; f < n && !font; ++f)
+        if (font_has_name(fonts[f], bytes, length, how[0], how[1], how[2], how[3])) font = fonts[f];
+    free(fonts);
+    if (length > sizeof(k->bytes)) return font;
+    pthread_mutex_lock(&lock);
+    k = &known[next++ % (sizeof(known) / sizeof(known[0]))];
+    memcpy(k->how, how, sizeof(k->how));
+    memcpy(k->bytes, bytes, length);
+    k->length = length;
+    k->changes = changes;
+    k->font = font;
+    pthread_mutex_unlock(&lock);
+    return font;
+}
+
 BRIDGE(b_ATSUFindFontFromName)
 {
-    uint32_t name = A(c, 0), length = A(c, 1), code = A(c, 2), platform = A(c, 3), script = A(c, 4), language = A(c, 5);
+    uint32_t name = A(c, 0), length = A(c, 1), how[4] = {A(c, 2), A(c, 3), A(c, 4), A(c, 5)}, code = how[0];
     if (!name || !A(c, 6)) FAIL(c, paramErr);
     const uint8_t *bytes = g2h(name);
     uint32_t font = 0;
     if (code == kFontFullName || code == kFontFamilyName || code == kFontPostscriptName) {
-        CFStringEncoding enc = platform == kFontMacintoshPlatform ? kCFStringEncodingMacRoman : kCFStringEncodingUTF16BE;
+        CFStringEncoding enc = how[1] == kFontMacintoshPlatform ? kCFStringEncodingMacRoman : kCFStringEncodingUTF16BE;
         CFStringRef s = CFStringCreateWithBytes(NULL, bytes, (CFIndex)length, enc, false);
         uint32_t guess = s ? font_from_string(s, code) : 0;
         if (s) CFRelease(s);
-        if (guess && font_has_name(guess, bytes, length, code, platform, script, language)) font = guess;
+        if (guess && font_has_name(guess, bytes, length, code, how[1], how[2], how[3])) font = guess;
     }
-    if (!font) {
-        uint32_t *fonts = NULL;
-        int n = font_list(&fonts);
-        for (int k = 0; k < n && !font; ++k)
-            if (font_has_name(fonts[k], bytes, length, code, platform, script, language)) font = fonts[k];
-        free(fonts);
-    }
+    if (!font) font = searched_by_name(bytes, length, how);
     gw32(A(c, 6), font);
     R32(c, font ? noErr : (uint32_t)kATSUInvalidFontErr);
 }

@@ -117,6 +117,7 @@ static int family_count, family_capacity;
 static int system_family = -1, application_family = -1;
 static int16_t next_id = FIRST_DYNAMIC_ID;
 static uint32_t generation = 1;
+static uint32_t list_changes = 1; /* every font that becomes active or stops being so */
 static UniChar mac_roman[256];
 
 static int find_family(CFStringRef name)
@@ -176,6 +177,7 @@ static int add_face(uint32_t ref, CFStringRef postscript, CFStringRef family, CF
     f->width = number(traits, kCTFontWidthTrait);
     f->generation = generation;
     f->active = 1;
+    ++list_changes;
     f->lowest = -1;
     families[f->family].generation = generation;
     return face_count++;
@@ -403,6 +405,7 @@ void s32_font_retire(uint32_t font)
     int k = find_face(font);
     if (k >= 0 && !s32_font_installed(faces[k].postscript)) {
         faces[k].active = 0;
+        ++list_changes;
         faces[k].generation = ++generation;
         families[faces[k].family].generation = generation;
     }
@@ -1667,6 +1670,7 @@ BRIDGE(b_FMDeactivateFonts)
     for (CFIndex i = 0; i < CFArrayGetCount(act->urls); ++i)
         CTFontManagerUnregisterFontsForURL(CFArrayGetValueAtIndex(act->urls, i), kCTFontManagerScopeProcess, NULL);
     ++generation;
+    ++list_changes;
     for (int i = 0; i < act->count; ++i) {
         faces[act->faces[i]].active = 0;
         families[faces[act->faces[i]].family].generation = generation;
@@ -1773,6 +1777,15 @@ int s32_font_list(uint32_t **refs)
     free(items);
     pthread_mutex_unlock(&lock);
     *refs = out;
+    return n;
+}
+
+uint32_t s32_font_list_changes(void)
+{
+    ensure();
+    pthread_mutex_lock(&lock);
+    uint32_t n = list_changes;
+    pthread_mutex_unlock(&lock);
     return n;
 }
 
