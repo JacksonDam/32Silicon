@@ -8,6 +8,7 @@
 #include "../log.h"
 
 #include <math.h>
+#include <objc/runtime.h>
 #include <pthread.h>
 #include <time.h>
 
@@ -308,13 +309,23 @@ void carbon_event_release(uint32_t event)
 
 static void event_retain(struct cevent *e) { __atomic_add_fetch(&e->refs, 1, __ATOMIC_RELAXED); }
 
+static __thread int posting_quietly;
+
+/* for what the runtime posts itself: it doesn't end RunCurrentEventLoop */
+void carbon_post_quietly(id event, int at_start)
+{
+    ++posting_quietly;
+    [NSApp postEvent:event atStart:at_start != 0];
+    --posting_quietly;
+}
+
 void carbon_wake_main(void)
 {
     s32_event_poll_reset();
     if (!NSApp) return;
     NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
                                       timestamp:0 windowNumber:0 context:nil subtype:0x5332 data1:0 data2:0];
-    [NSApp postEvent:wake atStart:NO];
+    carbon_post_quietly(wake, 0);
 }
 
 static int cocoa_waits(void);
@@ -2073,6 +2084,8 @@ void carbon_cocoa_event(id event, void (^send)(void))
     ++cocoa_turns;
 }
 
+static int left_in_queue(NSEvent *event);
+
 static int pump_event(double wait, int for_updates)
 {
     if (!pthread_main_np()) {
@@ -2101,6 +2114,7 @@ static int pump_event(double wait, int for_updates)
         s32_event_poll_done(ns != nil, UINT32_MAX);
         if (!ns) return 0;
         if ([ns type] == NSEventTypeApplicationDefined && [ns subtype] == 0x5332) return 1;
+        if (left_in_queue(ns)) return 1;
         if (hot_keys && ([ns type] == NSEventTypeKeyDown || [ns type] == NSEventTypeKeyUp) &&
             carbon_hot_key([ns keyCode], [ns type] == NSEventTypeKeyDown, carbon_modifiers([ns modifierFlags])))
             return 1;
@@ -2211,6 +2225,67 @@ void carbon_loop_stop(CFRunLoopRef loop)
     if (stops) __atomic_store_n(&l->stopped_level, __atomic_load_n(&l->wait_level, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
     pthread_mutex_unlock(&events_lock);
     if (stops) evloop_wake(l);
+}
+
+enum { WAIT_RUN = 2 }; /* event_wait in RunCurrentEventLoop */
+
+static void (*original_post_event)(id, SEL, NSEvent *, BOOL);
+static struct {
+    int set;
+    NSEventType type;
+    NSTimeInterval time;
+} ended_by;
+
+/* On macOS an event that is posted to AppKit during RunCurrentEventLoop ends it, unless another wait is going on inside it, and stays
+   in the queue. -[NSApplication abortModal] and stopModal post one, and programs count on that. */
+static void post_event(id app, SEL sel, NSEvent *event, BOOL at_start)
+{
+    struct evloop *l = &main_events;
+    int ends = event && !posting_quietly && __atomic_load_n(&l->event_wait, __ATOMIC_SEQ_CST) == WAIT_RUN && !s32_guest_waits();
+    if (ends) {
+        CFStringRef mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+        ends = !mode || CFEqual(mode, kCFRunLoopDefaultMode);
+        if (mode) CFRelease(mode);
+    }
+    if (ends) {
+        pthread_mutex_lock(&events_lock);
+        if (!ended_by.set) {
+            ended_by.type = [event type];
+            ended_by.time = [event timestamp];
+            ended_by.set = 1;
+        }
+        __atomic_store_n(&l->stopped_level, __atomic_load_n(&l->wait_level, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
+        pthread_mutex_unlock(&events_lock);
+    }
+    original_post_event(app, sel, event, at_start);
+}
+
+static int left_in_queue(NSEvent *event)
+{
+    pthread_mutex_lock(&events_lock);
+    int found = ended_by.set && ended_by.type == [event type] && ended_by.time == [event timestamp];
+    pthread_mutex_unlock(&events_lock);
+    if (!found) return 0;
+    s32_event_poll_reset();
+    carbon_post_quietly(event, 1);
+    return 1;
+}
+
+static void forget_ending(void)
+{
+    pthread_mutex_lock(&events_lock);
+    ended_by.set = 0;
+    pthread_mutex_unlock(&events_lock);
+}
+
+static void watch_posts(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod([NSApplication class], @selector(postEvent:atStart:));
+        original_post_event = (void (*)(id, SEL, NSEvent *, BOOL))method_getImplementation(m);
+        method_setImplementation(m, (IMP)post_event);
+    });
 }
 
 static int wait_stopped(struct evloop *l)
@@ -2329,7 +2404,8 @@ BRIDGE(b_RunCurrentEventLoop)
 {
     struct evloop *l = this_evloop();
     double deadline = now_seconds() + (AD(c, 0) < 0 ? 1e9 : AD(c, 0));
-    int stopped = 0, outer = carbon_loop_enter(1);
+    if (l == &main_events) watch_posts();
+    int stopped = 0, outer = carbon_loop_enter(WAIT_RUN);
     l->quit = 0;
     ensure_dispatcher();
     if (l != &main_events) present_from_main();
@@ -2346,6 +2422,7 @@ BRIDGE(b_RunCurrentEventLoop)
         if (remaining <= 0) break;
     }
     carbon_loop_leave(outer);
+    if (l == &main_events) forget_ending();
     int quit = l->quit || stopped;
     l->quit = 0;
     R32(c, quit ? (uint32_t)eventLoopQuitErr : (uint32_t)eventLoopTimedOutErr);

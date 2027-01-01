@@ -2607,6 +2607,7 @@ static void surface_redraw(id target, const NSRect *rect)
 }
 
 static int guest_waits; /* the main thread is in a nextEventMatchingMask: of the program */
+int s32_guest_waits(void) { return __atomic_load_n(&guest_waits, __ATOMIC_RELAXED); }
 
 @interface S32PostedEvents : NSObject
 @end

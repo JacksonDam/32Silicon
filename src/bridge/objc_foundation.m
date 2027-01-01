@@ -1002,8 +1002,8 @@ static void see_that_it_is_active(int rounds, int ask)
         } else if (++unnoticed == 4) {
             unnoticed = 0;
             s32_debug("appkit: in front, but the program was not told; telling it");
-            [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeAppKitDefined location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:0
-                                                 context:nil subtype:NSEventSubtypeApplicationActivated data1:0 data2:0] atStart:NO];
+            carbon_post_quietly([NSEvent otherEventWithType:NSEventTypeAppKitDefined location:NSZeroPoint modifierFlags:0 timestamp:0
+                                               windowNumber:0 context:nil subtype:NSEventSubtypeApplicationActivated data1:0 data2:0], 0);
         }
         if (rounds > 1) see_that_it_is_active(rounds - 1, ask);
     });

@@ -1,0 +1,16 @@
+nothing: -9875, left:
+posted last: -9876 early, left: 7
+posted first: -9876 early, left: 7
+a key: -9876 early, left: key
+stopModal: -9876 early, left: modal
+stopModalWithCode: -9876 early, left: modal
+abortModal: -9876 early, left: modal
+stop: -9875, left:
+another thread: -9876 early, left: 7
+a Carbon event: -9875, left:
+posted before: -9875
+once: -9876, then -9875
+a loop inside: -9875, itself -9876
+nextEvent inside: -9875, left:
+itself 7
+ReceiveNextEvent: 0, left:
