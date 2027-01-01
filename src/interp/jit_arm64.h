@@ -1779,6 +1779,26 @@ static void j_nzcv_lazy(struct jctx *j)
     j->nzcv = 1;
 }
 
+/* Only N and Z of the same: every lazy kind keeps them in its result. */
+static void j_nz_lazy(struct jctx *j)
+{
+    jw(j, a_ldp(0, 1, 0, 3, JX, (int)COFS(lf_word)));
+    jw(j, a_bfm(0, BF_UBFM, 1, 0, 8, 15));
+    jw(j, a_addr(0, AS_SUB, 1, JZR, 1, SH_LSL, 3));
+    jw(j, a_shv(0, 0, 3, 3, 1));
+    jw(j, a_bfm(0, BF_UBFM, 0, 0, 0, 7));
+    uint32_t *lazy_kind = j->p;
+    jw(j, a_cbz(1, 0, 0));
+    jw(j, a_ldst(2, 1, 0, JX, COFS(eflags)));
+    jw(j, a_rmif(0, 4, 12));
+    uint32_t *done = j->p;
+    jw(j, a_b(0));
+    *lazy_kind = a_cbz(1, jdist(lazy_kind, j->p), 0);
+    jw(j, a_logr(0, LG_ANDS, 0, JZR, 3, 3, 0, 0));
+    *done = a_b(jdist(done, j->p));
+    j->nzcv = 0;
+}
+
 /* Rebuilds NZCV from the lazy fields an earlier uop of this block stored. */
 static int j_renzcv(struct jctx *j)
 {
@@ -1883,6 +1903,10 @@ static int j_cond(struct jctx *j, unsigned cc)
         jw(j, a_logi(0, LG_ANDS, JZR, 0, enc));
         j->nzcv = 0;
         return (cc & 1) ? CNE : CEQ;
+    }
+    if (j->fk == FK_UNKNOWN && ((cc >> 1) == 2 || (cc >> 1) == 4)) {
+        j_nz_lazy(j);
+        return cmap_sub[cc];
     }
     if (j->fk == FK_UNKNOWN && cmap_sub[cc] != JC_NONE) {
         j_nzcv_lazy(j);
