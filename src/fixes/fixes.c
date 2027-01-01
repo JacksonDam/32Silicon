@@ -27,8 +27,12 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_wheres_waldo_wide_picture, &fix_age_of_empires_3_shaders,
                                                &fix_zuma_revenge_name_box, &fix_zuma_revenge_title_bar};
 
+/* These look for their code once more when a program that came wrapped, as from Steam, has unpacked itself. */
+static const struct game_fix *const unpacked_fixes[] = {&fix_popcap_sound_release, &fix_aspyr_first_display, &fix_age_of_empires_3_shaders};
+
 static const struct windows_fix *const windows_fixes[] = {&fix_max_payne_3_film, &fix_max_payne_3_memory};
 static int enabled;
+static struct gimage *program;
 
 uint32_t fixes_code_hash(uint32_t address, uint32_t length)
 {
@@ -109,6 +113,7 @@ unsigned fixes_imports(struct gimage *image, uint32_t (*replacement)(const char 
 
 static void observe(struct gimage *image)
 {
+    if (image->filetype == MH_EXECUTE) program = image;
     const char *base = strrchr(image->path, '/');
     base = base ? base + 1 : image->path;
     for (size_t k = 0; k < sizeof(fixes) / sizeof(fixes[0]); ++k) {
@@ -121,6 +126,9 @@ void fixes_executable(uint32_t address, uint32_t length)
     for (size_t k = 0; enabled && k < sizeof(windows_fixes) / sizeof(windows_fixes[0]); ++k) {
         if (windows_fixes[k]->code - address < length) windows_fixes[k]->apply();
     }
+    const struct gsection *text = enabled && program ? loader_section(program, "__TEXT", "__text") : NULL;
+    if (!text || address > text->addr || (uint64_t)address + length < (uint64_t)text->addr + text->size) return;
+    for (size_t k = 0; k < sizeof(unpacked_fixes) / sizeof(unpacked_fixes[0]); ++k) unpacked_fixes[k]->apply(program);
 }
 
 void fixes_init(void)

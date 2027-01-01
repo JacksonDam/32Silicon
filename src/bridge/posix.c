@@ -1692,7 +1692,9 @@ static void protect_range(struct gcall *c, uint32_t address, uint32_t size, uint
         R32(c, KERN_PROTECTION_FAILURE);
         return;
     }
-    R32(c, gmem_protect(address, size, (int)prot & GPROT_RWX) == 0 ? KERN_SUCCESS : KERN_INVALID_ADDRESS);
+    int failed = gmem_protect(address, size, (int)prot & GPROT_RWX);
+    if (!failed && prot & GPROT_X) fixes_executable(address, size);
+    R32(c, failed ? KERN_INVALID_ADDRESS : KERN_SUCCESS);
 }
 
 BRIDGE(b_vm_protect) { protect_range(c, A(c, 1), A(c, 2), A(c, 4)); }
