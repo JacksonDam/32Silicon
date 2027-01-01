@@ -172,7 +172,7 @@ static const char *find_text(const char *text, const char *wanted)
 #else
 #define find_text strstr
 #endif
-LEAF(strstr, hret(find_text(gp(a[0]), gp(a[1]))))
+LEAF(strstr, hret(find_text(g2h(a[0]), g2h(a[1]))))
 BRIDGE(b_strcasestr) { R32(c, hret(strcasestr(AS(c, 0), AS(c, 1)))); }
 BRIDGE(b_strnstr) { R32(c, hret(strnstr(AS(c, 0), AS(c, 1), A(c, 2)))); }
 BRIDGE(b_strpbrk) { R32(c, hret(strpbrk(AS(c, 0), AS(c, 1)))); }

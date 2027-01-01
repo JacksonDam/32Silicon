@@ -522,7 +522,7 @@ Measured with `tests/bench/eventbench.m` (`tools/bench.py`), with in-process thr
 
 ### Text searches (`libc.c`)
 
-- Mini Ninjas looks for a name in the whole text of a shader (up to 4200 letters) with `strstr`, about 1100 times a frame, which was 10% of its main thread. `strstr` now compares the first and the last letter of the wanted text at 16 places at a time and looks closer only where both fit: 997 → 201 ns for such a search.
+- Mini Ninjas looks for a name in the whole text of a shader (up to 4200 letters) with `strstr`, about 1100 times a frame, which was 10% of its main thread. `strstr` now compares the first and the last letter of the wanted text at 16 places at a time and looks closer only where both fit: 1300 → 240 ns for such a search on an M4. The first 16 letters are looked at together, which is all of a short text, and the rest is measured in growing steps, so that a program that reads a long text line by line doesn't measure all of it for every line. On Intel it is still macOS's.
 - With its two game fixes (see [Game fixes](game-fixes.md)) Mini Ninjas went from 42 to about 80 fps in a cave level and from 57 to about 115 fps in a bamboo level, standing still, on an M5 Max.
 
 ### GL state (`gl.c`)
