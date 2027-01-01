@@ -1,4 +1,5 @@
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import <Carbon/Carbon.h>
 #include <objc/runtime.h>
 
@@ -144,7 +145,25 @@ BRIDGE(b_NSDictionaryOfVariableBindings)
     R32(c, objc_to_guest(found));
 }
 
+/* Not documented. Programs give the window's number, its frame and two corner radii, each after a word that was always 0. */
+BRIDGE(b_NSShapeRoundedWindow)
+{
+    NSWindow *window = [NSApp windowWithWindowNumber:(int32_t)A(c, 0)];
+    NSView *all = [[window contentView] superview];
+    CGFloat top = AF(c, 3), bottom = AF(c, 5);
+    R32(c, 0);
+    if (!all || !(top >= 0) || !(bottom >= 0)) return;
+    [all setWantsLayer:YES];
+    CALayer *layer = [all layer];
+    layer.cornerRadius = MAX(top, bottom);
+    layer.maskedCorners = (top > 0 ? kCALayerMinXMaxYCorner | kCALayerMaxXMaxYCorner : 0) | (bottom > 0 ? kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner : 0);
+    layer.masksToBounds = YES;
+    [window invalidateShadow];
+}
+ON_MAIN(b_NSShapeRoundedWindow)
+
 static const struct bridge_def defs[] = {
+    BFN("__NSShapeRoundedWindow", b_NSShapeRoundedWindow_main),
     BFN("__NSDictionaryOfVariableBindings", b_NSDictionaryOfVariableBindings),
     BFN("_NSHFSTypeCodeFromFileType", b_NSHFSTypeCodeFromFileType),
     BFN("_NSFileTypeForHFSTypeCode", b_NSFileTypeForHFSTypeCode),
