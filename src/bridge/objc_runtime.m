@@ -577,6 +577,17 @@ uint32_t objc_twin_with_extra(id object, uint32_t extra)
     return block;
 }
 
+void objc_copy_fields(id object, id copy)
+{
+    if (!copy || copy == object || object_getClass(copy) != object_getClass(object)) return;
+    struct gclass *g = gclass_for_host_class(object_getClass(object));
+    if (!g || g->meta || g->instance_size <= 4) return;
+    uint32_t from = twin_guest(object), to = twin_guest(copy);
+    if (!from || !to) return;
+    memcpy(g2h(to + 4), g2h(from + 4), g->instance_size - 4);
+    twin_refresh(to);
+}
+
 id twin_host(uint32_t guest)
 {
     if (!guest) return nil;

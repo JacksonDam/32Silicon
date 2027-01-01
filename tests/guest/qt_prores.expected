@@ -1,0 +1,15 @@
+find 0 decompressor, info 0 Apple ProRes 422 accuracy 80, listed 1
+  sequence 0 0, bars right
+  film 0 0, bars right
+find 0 decompressor, info 0 Apple ProRes 422 (HQ) accuracy 80, listed 1
+  sequence 0 0, bars right
+  film 0 0, bars right
+find 0 decompressor, info 0 Apple ProRes 422 (LT) accuracy 80, listed 1
+  sequence 0 0, bars right
+  film 0 0, bars right
+find 0 decompressor, info 0 Apple ProRes 422 (Proxy) accuracy 80, listed 1
+  sequence 0 0, bars right
+  film 0 0, bars right
+find 0 decompressor, info 0 Apple ProRes 4444 accuracy 80, listed 1
+  sequence 0 0, bars right
+  film 0 0, bars right

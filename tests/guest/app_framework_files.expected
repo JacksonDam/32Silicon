@@ -1,0 +1,74 @@
+among CoreFoundation's bundles 1, among the frameworks 1
+before main by NSBundle's identifier 239
+before main 239
+before main by identifier 239
+among the frameworks 1 1, among the bundles 0
+the main bundle among the bundles 1
+Foundation by identifier 1
+the main bundle by identifier 1
+nobody's 1
+the same bundle 1
+bundleForClass: Words To Find.plist
+  UTF8String 239
+  fileSystemRepresentation 239
+  cString 239
+  lossyCString 239
+  getCString 239
+  getFileSystemRepresentation 239
+  CFStringGetCString 239
+  CFStringGetCStringPtr 239
+  in UTF-8 1, in the system's encoding 1
+bundleWithIdentifier: Words To Find.plist
+  UTF8String 239
+  fileSystemRepresentation 239
+  cString 239
+  lossyCString 239
+  getCString 239
+  getFileSystemRepresentation 239
+  CFStringGetCString 239
+  CFStringGetCStringPtr 239
+  in UTF-8 1, in the system's encoding 1
+whole name: Words To Find.plist
+  UTF8String 239
+  fileSystemRepresentation 239
+  cString 239
+  lossyCString 239
+  getCString 239
+  getFileSystemRepresentation 239
+  CFStringGetCString 239
+  CFStringGetCStringPtr 239
+  in UTF-8 1, in the system's encoding 1
+resourcePath: Words To Find.plist
+  UTF8String 239
+  fileSystemRepresentation 239
+  cString 239
+  lossyCString 239
+  getCString 239
+  getFileSystemRepresentation 239
+  CFStringGetCString 239
+  CFStringGetCStringPtr 239
+  in UTF-8 1, in the system's encoding 1
+bundlePath: Words To Find.plist
+  UTF8String 239
+  fileSystemRepresentation 239
+  cString 239
+  lossyCString 239
+  getCString 239
+  getFileSystemRepresentation 239
+  CFStringGetCString 239
+  CFStringGetCStringPtr 239
+  in UTF-8 1, in the system's encoding 1
+core bundle 1
+resource: 1
+  representation 239
+  relative representation 1
+  FSRef 239
+  copied path 239
+  data 239
+resource with its ending: 1
+  representation 239
+  relative representation 1
+  FSRef 239
+  copied path 239
+  data 239
+words 1

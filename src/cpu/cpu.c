@@ -464,6 +464,12 @@ void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint
     unsigned calls = 0;
     for (unsigned k = 0; k < WORDS && gmem_is_mapped(from + k * 4, 4); ++k)
         fprintf(s32_log_stream(), "%s%08x%s", k % 8 ? " " : k ? "\n    " : "  stack from 32 bytes below esp\n    ", gr32(from + k * 4), k == WORDS - 1 ? "\n" : "");
+    const struct signal_return *last = s32_signal_last_return();
+    if (last->count)
+        fprintf(s32_log_stream(), "  the last of %u signals here went on at %08x with esp=%08x, %.3f ms ago\n", last->count, last->eip, last->esp,
+                (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - last->at) / 1e6);
+    else
+        fprintf(s32_log_stream(), "  no signal ended in this thread\n");
     if (gmem_is_mapped(regs[4], 4)) print_code(seen[calls++] = gr32(regs[4]), 96, 160);
     for (unsigned k = 0; k < WORDS && calls < CALLS && gmem_is_mapped(from + k * 4, 4); ++k) {
         uint32_t address = gr32(from + k * 4);

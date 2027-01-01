@@ -45,7 +45,7 @@ void s32_gl_forget_bindings(void);
 void s32_gl_forget_textures(void);
 void s32_gl_present_scaled(GLuint fbo, int width, int height, int shown_width, int shown_height, GLint guest[2]);
 void s32_gl_present_scaled_done(const GLint guest[2]);
-void s32_gl_view_attached(CGLContextObj host, int width, int height, int mode_width, int mode_height);
+void s32_gl_view_attached(CGLContextObj host, NSView *view, int width, int height, int mode_width, int mode_height);
 void s32_gl_view_entered(CGLContextObj host);
 int s32_gl_presents_scaled(CGLContextObj host);
 

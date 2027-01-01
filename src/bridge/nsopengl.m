@@ -186,7 +186,7 @@ static void note_view_size(NSOpenGLContext *context, NSView *view)
     NSSize size = view ? [view convertSizeToBacking:[view bounds].size] : NSZeroSize, mode = NSZeroSize;
     NSWindow *window = [view window];
     if (window && s32_mode_scaled(window)) mode = [view convertRect:[view bounds] toView:[window contentView]].size;
-    s32_gl_view_attached([context CGLContextObj], (int)lround(size.width), (int)lround(size.height), (int)lround(mode.width), (int)lround(mode.height));
+    s32_gl_view_attached([context CGLContextObj], view, (int)lround(size.width), (int)lround(size.height), (int)lround(mode.width), (int)lround(mode.height));
 }
 
 

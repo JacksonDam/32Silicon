@@ -1,0 +1,14 @@
+cell: 41 2.5 words 1 3 -4
+the copy is another 1, tag 12, title title
+the first still has 41
+a copy of a copy: 41 2.5 words 1 3 -4
+the field of the subclass 99
+with its copyWithZone:: 7 2.5 words 1 3 -4
+super gave it 41
+the label is kept, cleared 1
+cleared 2
+a cell of a matrix: 41 2.5 words 1 3 -4
+image: 41 2.5 words 1 3 -4
+image rep: 41 2.5 words 1 3 -4
+bitmap: 41 2.5 words 1 3 -4
+animation: 41 2.5 words 1 3 -4

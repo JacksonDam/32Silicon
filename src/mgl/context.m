@@ -748,6 +748,8 @@ void mgl_present(struct mgl_ctx *ctx)
 }
 
 void mgl_present_texture(struct mgl_ctx *ctx, id<MTLTexture> dst);
+unsigned s32_cgl_look(void);
+void s32_cgl_looked(id place, unsigned number, const uint8_t *pixels, size_t count, int bgra);
 
 static void frames_ahead(struct mgl_ctx *ctx)
 {
@@ -956,6 +958,31 @@ static int every_frame_off(void)
     return off;
 }
 
+static void look_at_picture(struct mgl_ctx *ctx, CAMetalLayer *layer)
+{
+    enum { WIDTH = 256, HEIGHT = 144 };
+    unsigned number = s32_cgl_look();
+    if (!number) return;
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:layer.pixelFormat width:WIDTH height:HEIGHT mipmapped:NO];
+    d.usage = MTLTextureUsageRenderTarget;
+    d.storageMode = MTLStorageModePrivate;
+    id<MTLTexture> small = [ctx->device newTextureWithDescriptor:d];
+    id<MTLBuffer> copy = [ctx->device newBufferWithLength:WIDTH * HEIGHT * 4 options:MTLResourceStorageModeShared];
+    if (small && copy) {
+        mgl_present_texture(ctx, small);
+        [mgl_blit_encoder(ctx) copyFromTexture:small sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0)
+                                    sourceSize:MTLSizeMake(WIDTH, HEIGHT, 1) toBuffer:copy destinationOffset:0
+                        destinationBytesPerRow:WIDTH * 4 destinationBytesPerImage:WIDTH * HEIGHT * 4];
+        mgl_end_blit(ctx);
+        [mgl_command_buffer(ctx) addCompletedHandler:^(id<MTLCommandBuffer> done) {
+            (void)done;
+            s32_cgl_looked(layer, number, copy.contents, WIDTH * HEIGHT, layer.pixelFormat == MTLPixelFormatBGRA8Unorm);
+        }];
+    }
+    [small release];
+    [copy release];
+}
+
 /* sync: 1 waits for the display, more is how many microseconds a frame then stays at least, 0 and -1 (covering the screen) don't wait */
 void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int height, int sync)
 {
@@ -990,6 +1017,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
         mgl_gpu_frame(ctx);
         if (ctx->shown) mgl_shown_draw(ctx);
         int show = ctx->fb0_color && width > 0 && height > 0;
+        if (show) look_at_picture(ctx, layer);
         ctx->presented_later = show && !sync;
         if (show && !sync) {
             present_later(ctx, layer, width, height, changed, every);

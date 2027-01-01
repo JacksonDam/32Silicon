@@ -30,7 +30,8 @@ uint32_t moved[16], jumped;
     X(addl, "addl %ecx, %eax") X(addw, "addw %cx, %ax") X(addb, "addb %cl, %al")                               \
     X(adcl, "stc\n adcl %ecx, %eax") X(sbbl, "stc\n sbbl %ecx, %eax") X(subl, "subl %ecx, %eax")               \
     X(incl, "stc\n incl %eax") X(decl, "clc\n decl %eax") X(incw, "stc\n incw %ax") X(negl, "negl %eax")       \
-    X(xorl, "xorl %ecx, %eax") X(shll, "shll $1, %eax") X(sarl, "sarl $1, %eax") X(btl, "cmpl %ecx, %eax\n btl $3, %eax")
+    X(xorl, "xorl %ecx, %eax") X(shll, "shll $1, %eax") X(sarl, "sarl $1, %eax") X(btl, "cmpl %ecx, %eax\n btl $3, %eax") \
+    X(sbbw, "stc\n sbbw %cx, %ax") X(adcb, "stc\n adcb %cl, %al") X(decb, "stc\n decb %al") X(shlw, "shlw $1, %ax")
 KINDS(BODY)
 
 static void check(const char *name, void (*t)(void), void (*s)(void), void (*m)(void), void (*j)(void))

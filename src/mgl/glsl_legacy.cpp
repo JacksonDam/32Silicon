@@ -331,6 +331,41 @@ const struct {
     {"noise3", "mgl_noise3"}, {"noise4", "mgl_noise4"}, {"mgl_fetch4", "mgl_fetch4"},
 };
 
+/* what EXT_gpu_shader4 adds to texture1D, shadow2D and so on, for shaders that ask for it */
+const struct {
+    const char *from, *texture, *rect, *shadow;
+} shader4_endings[] = {
+    {"Offset", "textureOffset", "mgl_rectOffset", "mgl_shadowOffset"},
+    {"ProjOffset", "textureProjOffset", "mgl_rectProjOffset", "mgl_shadowProjOffset"},
+    {"LodOffset", "textureLodOffset", nullptr, "mgl_shadowLodOffset"},
+    {"ProjLodOffset", "textureProjLodOffset", nullptr, "mgl_shadowProjLodOffset"},
+    {"Grad", "textureGrad", "mgl_rectGrad", "mgl_shadowGrad"},
+    {"ProjGrad", "textureProjGrad", "mgl_rectProjGrad", "mgl_shadowProjGrad"},
+    {"GradOffset", "textureGradOffset", "mgl_rectGradOffset", nullptr},
+    {"ProjGradOffset", "textureProjGradOffset", nullptr, nullptr},
+};
+
+const char *shader4_function(const std::string &name)
+{
+    static const char *const sizes[] = {"1D", "2D", "3D", "Cube", "1DArray", "2DArray"};
+    if (name == "textureSize2DRect") return "mgl_rectSize";
+    if (name == "texelFetch2DRect") return "mgl_rectFetch";
+    if (name == "texture1DArray" || name == "texture2DArray") return "texture";
+    for (const char *z : sizes) {
+        std::string size = z;
+        if (name == "textureSize" + size) return "textureSize";
+        if (name == "texelFetch" + size && size != "Cube") return "texelFetch";
+        if (name == "texelFetch" + size + "Offset" && size != "Cube") return "texelFetchOffset";
+        for (const auto &e : shader4_endings) {
+            if (name == "texture" + size + e.from) return e.texture;
+            if ((size == "1D" || size == "2D") && name == "shadow" + size + e.from) return e.shadow;
+        }
+    }
+    for (const auto &e : shader4_endings)
+        if (name == std::string("texture2DRect") + e.from) return e.rect;
+    return nullptr;
+}
+
 const char *const later_names[] = {
     "texture", "textureProj", "textureLod", "textureOffset", "texelFetch", "texelFetchOffset", "textureProjOffset",
     "textureLodOffset", "textureProjLod", "textureProjLodOffset", "textureGrad", "textureGradOffset",
@@ -363,7 +398,11 @@ const char *const vulkan_names[] = {
 
 const char renamed[] = "_mgl";
 
-const char *const gpu_shader4_names[] = {"uint", "uvec2", "uvec3", "uvec4", "flat", "noperspective"};
+const char *const gpu_shader4_names[] = {
+    "uint", "uvec2", "uvec3", "uvec4", "flat", "noperspective", "isampler1D", "isampler2D", "isampler3D", "isamplerCube",
+    "usampler1D", "usampler2D", "usampler3D", "usamplerCube", "sampler1DArray", "sampler2DArray", "isampler1DArray",
+    "isampler2DArray", "usampler1DArray", "usampler2DArray", "sampler1DArrayShadow", "sampler2DArrayShadow",
+};
 
 const char *const stripped_extensions[] = {
     "GL_ARB_shader_texture_lod", "GL_ARB_texture_rectangle", "GL_EXT_gpu_shader4", "GL_ARB_draw_buffers",
@@ -410,6 +449,33 @@ std::string wrapper_source(const std::string &name, int stage)
     if (name == "mgl_rectProjGrad")
         return "vec4 mgl_rectProjGrad(sampler2D s, vec4 c, vec2 x, vec2 y)\n"
                "{\n    vec2 z = vec2(textureSize(s, 0));\n    return textureGrad(s, c.xy / c.w / z, x / z, y / z);\n}\n";
+    if (name == "mgl_rectSize") return "ivec2 mgl_rectSize(sampler2D s, int l) { return textureSize(s, l); }\n"
+                                       "ivec2 mgl_rectSize(sampler2D s) { return textureSize(s, 0); }\n";
+    if (name == "mgl_rectFetch") return "vec4 mgl_rectFetch(sampler2D s, ivec2 c) { return texelFetch(s, c, 0); }\n";
+    if (name == "mgl_rectOffset")
+        return "vec4 mgl_rectOffset(sampler2D s, vec2 c, ivec2 o) { return texture(s, (c + vec2(o)) / vec2(textureSize(s, 0))); }\n";
+    if (name == "mgl_rectProjOffset")
+        return "vec4 mgl_rectProjOffset(sampler2D s, vec3 c, ivec2 o) { return texture(s, (c.xy / c.z + vec2(o)) / vec2(textureSize(s, 0))); }\n"
+               "vec4 mgl_rectProjOffset(sampler2D s, vec4 c, ivec2 o) { return texture(s, (c.xy / c.w + vec2(o)) / vec2(textureSize(s, 0))); }\n";
+    if (name == "mgl_rectGradOffset")
+        return "vec4 mgl_rectGradOffset(sampler2D s, vec2 c, vec2 x, vec2 y, ivec2 o)\n"
+               "{\n    vec2 z = vec2(textureSize(s, 0));\n    return textureGrad(s, (c + vec2(o)) / z, x / z, y / z);\n}\n";
+    if (name == "mgl_shadowOffset" || name == "mgl_shadowProjOffset") {
+        bool proj = name == "mgl_shadowProjOffset";
+        std::string type = proj ? "vec4" : "vec3", divide = proj ? "    c.xyz /= c.w;\n" : "";
+        return "vec4 " + name + "(sampler1DShadow s, " + type + " c, int o)\n{\n" + divide +
+               "    return mgl_DepthColor(texture(s, vec3(c.x + float(o) / float(textureSize(s, 0)), c.yz)));\n}\n"
+               "vec4 " + name + "(sampler2DShadow s, " + type + " c, ivec2 o)\n{\n" + divide +
+               "    return mgl_DepthColor(texture(s, vec3(c.xy + vec2(o) / vec2(textureSize(s, 0)), c.z)));\n}\n";
+    }
+    if (name == "mgl_shadowLodOffset" || name == "mgl_shadowProjLodOffset") {
+        bool proj = name == "mgl_shadowProjLodOffset";
+        std::string type = proj ? "vec4" : "vec3", divide = proj ? "    c.xyz /= c.w;\n" : "";
+        return "vec4 " + name + "(sampler1DShadow s, " + type + " c, float l, int o)\n{\n" + divide +
+               "    return mgl_DepthColor(textureLod(s, vec3(c.x + float(o) / float(textureSize(s, int(l))), c.yz), l));\n}\n"
+               "vec4 " + name + "(sampler2DShadow s, " + type + " c, float l, ivec2 o)\n{\n" + divide +
+               "    return mgl_DepthColor(textureLod(s, vec3(c.xy + vec2(o) / vec2(textureSize(s, int(l))), c.z), l));\n}\n";
+    }
     if (name == "mgl_shadowRect")
         return "vec4 mgl_shadowRect(sampler2DShadow s, vec3 c)\n"
                "{\n    return mgl_DepthColor(texture(s, vec3(c.xy / vec2(textureSize(s, 0)), c.z)));\n}\n";
@@ -440,9 +506,11 @@ std::string wrapper_source(const std::string &name, int stage)
         return "vec4 mgl_shadowProjLod(sampler1DShadow s, vec4 c, float l) { return mgl_DepthColor(textureProjLod(s, c, l)); }\n"
                "vec4 mgl_shadowProjLod(sampler2DShadow s, vec4 c, float l) { return mgl_DepthColor(textureProjLod(s, c, l)); }\n";
     if (name == "mgl_shadowGrad")
-        return "vec4 mgl_shadowGrad(sampler2DShadow s, vec3 c, vec2 x, vec2 y) { return mgl_DepthColor(textureGrad(s, c, x, y)); }\n";
+        return "vec4 mgl_shadowGrad(sampler1DShadow s, vec3 c, float x, float y) { return mgl_DepthColor(textureGrad(s, c, x, y)); }\n"
+               "vec4 mgl_shadowGrad(sampler2DShadow s, vec3 c, vec2 x, vec2 y) { return mgl_DepthColor(textureGrad(s, c, x, y)); }\n";
     if (name == "mgl_shadowProjGrad")
-        return "vec4 mgl_shadowProjGrad(sampler2DShadow s, vec4 c, vec2 x, vec2 y) { return mgl_DepthColor(textureProjGrad(s, c, x, y)); }\n";
+        return "vec4 mgl_shadowProjGrad(sampler1DShadow s, vec4 c, float x, float y) { return mgl_DepthColor(textureProjGrad(s, c, x, y)); }\n"
+               "vec4 mgl_shadowProjGrad(sampler2DShadow s, vec4 c, vec2 x, vec2 y) { return mgl_DepthColor(textureProjGrad(s, c, x, y)); }\n";
     if (name == "mgl_noise1")
         return "float mgl_noise1(float x) { return 0.0; }\nfloat mgl_noise1(vec2 x) { return 0.0; }\n"
                "float mgl_noise1(vec3 x) { return 0.0; }\nfloat mgl_noise1(vec4 x) { return 0.0; }\n";
@@ -535,8 +603,9 @@ rewriter::rewriter(int stage, const std::string &source, unsigned extra) : stage
     compat_ = profile == "compatibility";
     for (size_t k = 0; k < toks_.size(); ++k) {
         const token &t = toks_[k];
-        if (t.k == DIRECTIVE && directive_word(t.text, nullptr) == "extension" &&
-            t.text.find("GL_EXT_gpu_shader4") != std::string::npos)
+        size_t after = 0;
+        if (t.k == DIRECTIVE && directive_word(t.text, &after) == "extension" &&
+            (t.text.find("GL_EXT_gpu_shader4") != std::string::npos || (words(t.text.substr(after) + " none")[0] == "all")))
             gpu_shader4_ = true;
         if (t.k == DIRECTIVE && directive_word(t.text, nullptr) == "extension" &&
             t.text.find("GL_EXT_bindable_uniform") != std::string::npos)
@@ -629,6 +698,10 @@ std::string rewriter::ident(size_t &k, size_t end)
             if (!strncmp(f.to, "mgl_", 4)) wrappers_.insert(f.to);
             return f.to;
         }
+    if (const char *to = gpu_shader4_ ? shader4_function(name) : nullptr) {
+        if (!strncmp(to, "mgl_", 4)) wrappers_.insert(to);
+        return to;
+    }
     if (LISTED(vulkan_names, name)) return name + renamed;
     if (name == "ftransform" && stage_ == MGL_VERTEX && k + 2 < end && toks_[k + 1].text == "(" && toks_[k + 2].text == ")") {
         k += 2;

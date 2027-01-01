@@ -5,6 +5,7 @@
 
 #include "game_center.h"
 #include "longtail.h"
+#include "objc_internal.h"
 #include "window.h"
 
 #include <mach-o/dyld.h>
@@ -562,6 +563,7 @@ static void app_print_files(NSApplication *self, SEL _cmd, NSApplication *sender
 }
 
 static void does_nothing(id self, SEL _cmd, id sender) {}
+static BOOL returns_no(id self, SEL _cmd) { return NO; }
 
 static NSString *net_service_information(NSNetService *self, SEL _cmd)
 {
@@ -730,7 +732,6 @@ static unsigned long long dom_file_size(id self, SEL _cmd)
     return ((unsigned long long (*)(id, SEL))objc_msgSend)(self, sel_registerName("size"));
 }
 static id returns_nil(id self, SEL _cmd) { return nil; }
-static BOOL returns_no(id self, SEL _cmd) { return NO; }
 
 static void filter_finish(NSPanel *self, SEL _cmd, id sender)
 {
@@ -786,8 +787,26 @@ static void image_added(const struct mach_header *header, intptr_t slide) { late
 
 void objc_longtail_image_loaded(void) { late_classes(); }
 
+/* These classes copy an object with NSCopyObject, and so the fields of a subclass too. Those of the program's classes are in
+   its half of the object. */
+static void copy_fields_too(const char *name)
+{
+    Class cls = objc_lookUpClass(name);
+    Method method = cls ? class_getInstanceMethod(cls, @selector(copyWithZone:)) : NULL;
+    if (!method) return;
+    id (*original)(id, SEL, NSZone *) = (id(*)(id, SEL, NSZone *))method_getImplementation(method);
+    IMP imp = imp_implementationWithBlock(^id(id self, NSZone *zone) {
+        id copy = original(self, @selector(copyWithZone:), zone);
+        objc_copy_fields(self, copy);
+        return copy;
+    });
+    class_replaceMethod(cls, @selector(copyWithZone:), imp, method_getTypeEncoding(method));
+}
+
 void objc_longtail_init(void)
 {
+    static const char *const bitwise[] = {"NSCell", "NSImage", "NSImageRep", "NSAnimation"};
+    for (unsigned k = 0; k < sizeof(bitwise) / sizeof(bitwise[0]); ++k) copy_fields_too(bitwise[k]);
     add_method(objc_lookUpClass("NSFont"), @selector(positionOfGlyph:withRelation:toBaseGlyph:totalAdvancement:metricsExist:),
                (IMP)font_position, "{CGPoint=dd}@:IQI^{CGSize=dd}^c");
     add_method(objc_lookUpClass("NSApplication"), sel_registerName("application:printFiles:"), (IMP)app_print_files, "v@:@@");
@@ -797,6 +816,8 @@ void objc_longtail_init(void)
     add_method(objc_lookUpClass("NSWindow"), sel_registerName("_setWindowContextForCurrentThread:"), (IMP)does_nothing, "v@:@");
     add_class_method(objc_lookUpClass("NSScreen"), sel_registerName("_resetScreens"), (IMP)does_nothing, "v@:");
     add_method(objc_lookUpClass("NSMenu"), sel_registerName("submenuAction:"), (IMP)does_nothing, "v@:@");
+    /* the cell of a window button asks this of the button that holds it, which is a plain one in programs that copy the cell */
+    add_method(objc_lookUpClass("NSControl"), sel_registerName("supportsAnimatingSizeChanges"), (IMP)returns_no, "B@:");
     Class service = objc_lookUpClass("NSNetService"), cookies = objc_lookUpClass("NSHTTPCookieStorage");
     add_method(service, sel_registerName("protocolSpecificInformation"), (IMP)net_service_information, "@@:");
     add_method(service, sel_registerName("setProtocolSpecificInformation:"), (IMP)net_service_set_information, "v@:@");

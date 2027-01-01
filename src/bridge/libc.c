@@ -1,3 +1,6 @@
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 #include "bridge.h"
 #include "../loader/loader.h"
 #include "../log.h"
@@ -123,7 +126,53 @@ BRIDGE(b_strxfrm)
 }
 LEAF(strchr, hret(strchr(gp(a[0]), (int)a[1])))
 LEAF(strrchr, hret(strrchr(gp(a[0]), (int)a[1])))
-LEAF(strstr, hret(strstr(gp(a[0]), gp(a[1]))))
+#ifdef __aarch64__
+static inline uint64_t places_of(uint8x16_t equal)
+{
+    return vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(equal), 4)), 0) & 0x8888888888888888ull;
+}
+
+/* strstr that looks for the first and the last letter of the text at 16 places at a time: games search whole shaders for a
+   name on every draw, and macOS's goes letter by letter. Like macOS's it reads no page after the one where the text is found. */
+static const char *find_text(const char *text, const char *wanted)
+{
+    if (!*wanted) return text;
+    uint8x16_t first = vdupq_n_u8((uint8_t)*wanted);
+    size_t size = 0, k = 0;
+    if (((uintptr_t)text & 4095) <= 4096 - 16) { /* most texts are short */
+        uint8x16_t letters = vld1q_u8((const uint8_t *)text);
+        for (uint64_t found = places_of(vorrq_u8(vceqq_u8(first, letters), vceqzq_u8(letters))); found; found &= found - 1) {
+            const char *place = text + (__builtin_ctzll(found) >> 2);
+            size_t same = 0;
+            while (wanted[same] && place[same] == wanted[same]) ++same;
+            if (!wanted[same]) return place;
+            if (!place[same]) return NULL;
+        }
+        size = k = 16;
+    }
+    size_t length = strlen(wanted);
+    uint8x16_t last = vdupq_n_u8((uint8_t)wanted[length - 1]);
+    for (size_t step = 64;; step = step < 4096 ? step * 4 : step) {
+        size_t page = 4096 - ((uintptr_t)(text + size) & 4095), block = step < page ? step : page, more = strnlen(text + size, block);
+        size += more;
+        size_t places = size < length ? 0 : size - length + 1;
+        for (; k + 16 <= places; k += 16) {
+            const uint8_t *at = (const uint8_t *)text + k;
+            uint64_t found = places_of(vandq_u8(vceqq_u8(first, vld1q_u8(at)), vceqq_u8(last, vld1q_u8(at + length - 1))));
+            for (; found; found &= found - 1) {
+                const char *place = text + k + (__builtin_ctzll(found) >> 2);
+                if (!memcmp(place, wanted, length)) return place;
+            }
+        }
+        for (; k < places; ++k)
+            if (text[k] == *wanted && !memcmp(text + k, wanted, length)) return text + k;
+        if (more < block) return NULL;
+    }
+}
+#else
+#define find_text strstr
+#endif
+LEAF(strstr, hret(find_text(g2h(a[0]), g2h(a[1]))))
 BRIDGE(b_strcasestr) { R32(c, hret(strcasestr(AS(c, 0), AS(c, 1)))); }
 BRIDGE(b_strnstr) { R32(c, hret(strnstr(AS(c, 0), AS(c, 1), A(c, 2)))); }
 BRIDGE(b_strpbrk) { R32(c, hret(strpbrk(AS(c, 0), AS(c, 1)))); }

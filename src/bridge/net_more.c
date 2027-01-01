@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "longtail.h"
+#include "../host.h"
 #include "../log.h"
 
 #include <arpa/inet.h>
@@ -66,6 +67,40 @@ int s32_host_resolvable(const char *host)
     return !s32_network_disabled() || !host || numeric_host(host) || s32_host_is_loopback(host);
 }
 
+/* An interface, "1" for the newest tunnel or "0". A program that uses the C library alone has no settings, so that it stays without
+   the frameworks. */
+static const char *wanted_vpn(void)
+{
+    static _Atomic int setting = -1;
+    const char *text = getenv("S32_VPN");
+    if (text && *text) return text;
+    if (setting < 0 && s32_host) setting = s32_host->saved_setting("PlayOverVPN", 0) != 0;
+    return setting > 0 ? "1" : "0";
+}
+
+/* Most VPNs make a point-to-point interface, some, such as ZeroTier, an Ethernet called feth. */
+static int is_tunnel(const struct ifaddrs *i)
+{
+    return !(i->ifa_flags & IFF_LOOPBACK) && ((i->ifa_flags & IFF_POINTOPOINT) || !strncmp(i->ifa_name, "feth", 4));
+}
+
+/* The tunnel that a program is to take for the Mac's network, if that is asked for and one with an IPv4 address is up */
+int s32_vpn(char name[IFNAMSIZ])
+{
+    const char *wanted = wanted_vpn();
+    struct ifaddrs *all;
+    unsigned newest = 0;
+    if (!strcmp(wanted, "0") || getifaddrs(&all) != 0) return 0;
+    for (struct ifaddrs *i = all; i; i = i->ifa_next) {
+        if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET || !(i->ifa_flags & IFF_UP)) continue;
+        if (strcmp(wanted, "1") ? strcmp(wanted, i->ifa_name) != 0 : !is_tunnel(i)) continue;
+        unsigned index = if_nametoindex(i->ifa_name);
+        if (index > newest) newest = index, strlcpy(name, i->ifa_name, IFNAMSIZ);
+    }
+    freeifaddrs(all);
+    return newest != 0;
+}
+
 /* macOS can hold back a lookup of this Mac's own name until someone allows the local network, and games ask at start. */
 struct hostent *s32_own_host(const char *host)
 {
@@ -75,13 +110,15 @@ struct hostent *s32_own_host(const char *host)
     static __thread char *addresses[MOST + 1], *aliases[1];
     static __thread struct hostent own;
     struct ifaddrs *all;
+    char tunnel[IFNAMSIZ];
     if (!host || !*host || gethostname(name, sizeof(name)) != 0) return NULL;
     name[sizeof(name) - 1] = 0;
     if (strcasecmp(host, name) || getifaddrs(&all) != 0) return NULL;
-    int n = 0;
+    int n = 0, vpn = s32_vpn(tunnel);
     for (struct ifaddrs *i = all; i && n < MOST; i = i->ifa_next) {
         if (!i->ifa_addr || i->ifa_addr->sa_family != AF_INET) continue;
-        if (!(i->ifa_flags & IFF_UP) || !(i->ifa_flags & IFF_MULTICAST) || (i->ifa_flags & IFF_POINTOPOINT)) continue;
+        if (vpn ? strcmp(i->ifa_name, tunnel) != 0
+                : !(i->ifa_flags & IFF_UP) || !(i->ifa_flags & IFF_MULTICAST) || (i->ifa_flags & IFF_POINTOPOINT)) continue;
         found[n] = ((struct sockaddr_in *)(void *)i->ifa_addr)->sin_addr;
         addresses[n] = (char *)&found[n];
         ++n;

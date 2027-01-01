@@ -881,6 +881,17 @@ static uint32_t font_from_string(CFStringRef s, uint32_t code)
 static int font_list(uint32_t **out);
 
 /* Some programs ask for the same few names with every line they draw, and a name that no font has means reading them all. */
+static uint32_t guessed_by_name(const uint8_t *bytes, uint32_t length, const uint32_t how[4])
+{
+    uint32_t code = how[0];
+    if (code != kFontFullName && code != kFontFamilyName && code != kFontPostscriptName) return 0;
+    CFStringEncoding enc = how[1] == kFontMacintoshPlatform ? kCFStringEncodingMacRoman : kCFStringEncodingUTF16BE;
+    CFStringRef s = CFStringCreateWithBytes(NULL, bytes, (CFIndex)length, enc, false);
+    uint32_t guess = s ? font_from_string(s, code) : 0;
+    if (s) CFRelease(s);
+    return guess && font_has_name(guess, bytes, length, code, how[1], how[2], how[3]) ? guess : 0;
+}
+
 static uint32_t searched_by_name(const uint8_t *bytes, uint32_t length, const uint32_t how[4])
 {
     static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -894,7 +905,8 @@ static uint32_t searched_by_name(const uint8_t *bytes, uint32_t length, const ui
     if (k < end) font = k->font;
     pthread_mutex_unlock(&lock);
     if (k < end) return font;
-    int n = font_list(&fonts);
+    font = guessed_by_name(bytes, length, how);
+    int n = font ? 0 : font_list(&fonts);
     for (int f = 0; f < n && !font; ++f)
         if (font_has_name(fonts[f], bytes, length, how[0], how[1], how[2], how[3])) font = fonts[f];
     free(fonts);
@@ -912,18 +924,9 @@ static uint32_t searched_by_name(const uint8_t *bytes, uint32_t length, const ui
 
 BRIDGE(b_ATSUFindFontFromName)
 {
-    uint32_t name = A(c, 0), length = A(c, 1), how[4] = {A(c, 2), A(c, 3), A(c, 4), A(c, 5)}, code = how[0];
+    uint32_t name = A(c, 0), how[4] = {A(c, 2), A(c, 3), A(c, 4), A(c, 5)};
     if (!name || !A(c, 6)) FAIL(c, paramErr);
-    const uint8_t *bytes = g2h(name);
-    uint32_t font = 0;
-    if (code == kFontFullName || code == kFontFamilyName || code == kFontPostscriptName) {
-        CFStringEncoding enc = how[1] == kFontMacintoshPlatform ? kCFStringEncodingMacRoman : kCFStringEncodingUTF16BE;
-        CFStringRef s = CFStringCreateWithBytes(NULL, bytes, (CFIndex)length, enc, false);
-        uint32_t guess = s ? font_from_string(s, code) : 0;
-        if (s) CFRelease(s);
-        if (guess && font_has_name(guess, bytes, length, code, how[1], how[2], how[3])) font = guess;
-    }
-    if (!font) font = searched_by_name(bytes, length, how);
+    uint32_t font = searched_by_name(g2h(name), A(c, 1), how);
     gw32(A(c, 6), font);
     R32(c, font ? noErr : (uint32_t)kATSUInvalidFontErr);
 }

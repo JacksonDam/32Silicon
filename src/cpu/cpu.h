@@ -136,6 +136,13 @@ int cpu_signal_here(void *context, int system_call);
 int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s);
 /* Runs the handler for a fault inside a host function: 0 when none takes it, 2 when it changed s. */
 int s32_signal_fault_nested(struct gthread *t, struct cpu_fault *f, struct cpu_state *s);
+
+/* where the thread's last signal handler left off */
+struct signal_return {
+    uint32_t eip, esp, count;
+    uint64_t at;
+};
+const struct signal_return *s32_signal_last_return(void);
 extern int s32_fault_handlers;
 void interp_bridge_return(uint32_t eip);
 /* around the start of another runtime that handles faults, and then for each fault that is not the program's */

@@ -1,0 +1,16 @@
+sizes 32 8, numbers c0086924 c0206921 c0206925 c0206923 c0206911
+not asked for
+  as it is: list 1, en0 1
+an interface that is not there
+  as it is: list 1, en0 1
+a name
+  list: whole entries 1, fits into 640 bytes 1, loopback 1, others 0, hardware address 1, the tunnel's address 1, cut 1
+  en0: address 1, mask 1, broadcast 1, flags 1, its real name 1
+  the Mac's name: the same address 1, no other 1
+  the Mac's name: the same address 1, no other 1
+  a closed socket: -1 1
+the newest tunnel
+  list: whole entries 1, fits into 640 bytes 1, loopback 1, others 0, hardware address 1, the tunnel's address 1, cut 1
+  en0: address 1, mask 1, broadcast 1, flags 1, its real name 1
+  the Mac's name: the same address 1, no other 1
+  the Mac's name: the same address 1, no other 1

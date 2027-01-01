@@ -337,6 +337,42 @@ BUNDLE_URL(builtInPlugInsURL)
 }
 @end
 
+/* Old programs add and remove objects of an array while an enumerator walks over it, which went by index then. Today's reads
+   16 objects ahead without keeping them, and throws when the array has changed. */
+@interface S32ArrayEnumerator : NSEnumerator {
+    NSArray *array;
+    NSUInteger next;
+}
+@end
+
+@implementation S32ArrayEnumerator
+- (id)initWithArray:(NSArray *)list
+{
+    if ((self = [super init])) array = [list retain];
+    return self;
+}
+- (id)nextObject
+{
+    if (next < [array count]) return [array objectAtIndex:next++];
+    [array release];
+    array = nil;
+    return nil;
+}
+- (void)dealloc
+{
+    [array release];
+    [super dealloc];
+}
+@end
+
+@implementation NSArray (S32Enumerator)
+- (NSEnumerator *)s32_objectEnumerator
+{
+    if (![self isKindOfClass:[NSMutableArray class]]) return [self objectEnumerator];
+    return [[[S32ArrayEnumerator alloc] initWithArray:self] autorelease];
+}
+@end
+
 @implementation NSSavePanel (S32Path)
 - (NSURL *)s32_URL
 {
@@ -2917,8 +2953,8 @@ static void finish_launching(id self, SEL _cmd)
     s32_nsopengl_launched();
 }
 
-static IMP original_set_presentation, original_presentation;
-static NSApplicationPresentationOptions asked_locks;
+static IMP original_set_presentation, original_presentation, original_set_menu_bar;
+static NSApplicationPresentationOptions asked_locks, asked_bar;
 
 static const NSApplicationPresentationOptions locks =
     NSApplicationPresentationDisableProcessSwitching | NSApplicationPresentationDisableForceQuit |
@@ -2995,6 +3031,21 @@ static void set_presentation(id self, SEL _cmd, NSApplicationPresentationOptions
     ((void (*)(id, SEL, NSApplicationPresentationOptions))original_set_presentation)(self, _cmd,
                                                                                      s32_unlocked_presentation(options));
     asked_locks = options & locks;
+    asked_bar = options & (NSApplicationPresentationHideMenuBar | NSApplicationPresentationAutoHideMenuBar);
+    s32_display_check_cover();
+}
+
+static void set_menu_bar(id self, SEL _cmd, BOOL visible)
+{
+    ((void (*)(id, SEL, BOOL))original_set_menu_bar)(self, _cmd, visible);
+    asked_bar = visible ? 0 : NSApplicationPresentationHideMenuBar;
+    s32_display_check_cover();
+}
+
+/* AppKit's answers also count the user's setting that hides it in every program. */
+int s32_menu_bar_hidden_by_program(void)
+{
+    return asked_bar != 0;
 }
 
 static NSApplicationPresentationOptions presentation(id self, SEL _cmd)
@@ -3706,6 +3757,7 @@ void objc_foundation_register(void)
     original_set_presentation = replace(objc_getClass("NSApplication"), @selector(setPresentationOptions:),
                                         (IMP)set_presentation);
     original_presentation = replace(objc_getClass("NSApplication"), @selector(presentationOptions), (IMP)presentation);
+    original_set_menu_bar = replace(object_getClass(objc_getClass("NSMenu")), @selector(setMenuBarVisible:), (IMP)set_menu_bar);
     install_full_screen();
     install_window_frames();
     objc_defaults_install();

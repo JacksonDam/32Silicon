@@ -1,0 +1,23 @@
+open: 1
+end: 56098
+begin: 0
+read: 56098
+same: 1
+good: 1
+ten before the end: 56088
+position: 1234
+byte: 1
+difference: 54863
+at the end: 56098
+buffer end: 56098
+buffer position: 100
+bytes left at least: 1
+iterated: 56098
+after the end: 56098
+missing opens: 0
+missing end: -1
+written: 56102
+longer: 56102
+stdio: 56102
+fgetpos: 56102
+rewound: 0
