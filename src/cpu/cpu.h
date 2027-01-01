@@ -41,6 +41,7 @@ enum {
 struct gthread {
     uint32_t stack_low;
     uint32_t stack_high;
+    int stack_given; /* the program's memory */
     uint32_t sp;
     uint32_t errno_cell;
     uint32_t tsd;
@@ -93,6 +94,7 @@ struct gthread *gthread_current(void);
 struct gthread *gthread_attach(void);
 uint32_t gthread_main_stack_high(void);
 struct gthread *gthread_attach_sized(uint32_t stack_size);
+struct gthread *gthread_attach_on(uint32_t stack_high, uint32_t stack_size);
 void gthread_detach(void);
 struct gthread *gthread_signal_current(void);
 void gthread_hold_signals(void);

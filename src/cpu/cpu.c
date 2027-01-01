@@ -29,7 +29,7 @@ static void thread_destructor(void *opaque)
     if (!t) return;
     s32_signals_thread_removed(t);
     if (backend && backend->thread_free) backend->thread_free(t);
-    if (t->stack_low) gmem_unmap(t->stack_low - 0x10000, t->stack_high - t->stack_low + 0x10000);
+    if (t->stack_low && !t->stack_given) gmem_unmap(t->stack_low - 0x10000, t->stack_high - t->stack_low + 0x10000);
     if (t->tsd && !t->keep_tsd) gfree(t->tsd);
     if (t->errno_cell) gfree(t->errno_cell);
     if (self == t) self = NULL;
@@ -106,17 +106,23 @@ struct gthread *gthread_current(void)
     return self;
 }
 
-static struct gthread *attach_with_stack(uint32_t stack_size)
+static struct gthread *attach_with_stack(uint32_t stack_size, uint32_t given)
 {
     struct gthread *t = calloc(1, sizeof(*t));
     if (!t) s32_fatal("out of host memory for a guest thread");
-    stack_size = (stack_size + 0xffff) & ~0xffffu;
-    uint32_t region = gmem_map_top_down(stack_size + 0x10000, GMEM_STACK_TOP, GPROT_RW);
-    if (!region) s32_fatal("out of guest address space for a thread stack");
-    gmem_note(region, stack_size + 0x10000, GKIND_STACK);
-    gmem_protect(region, 0x10000, GPROT_NONE);
-    t->stack_low = region + 0x10000;
-    t->stack_high = region + 0x10000 + stack_size;
+    if (given) {
+        t->stack_given = 1;
+        t->stack_low = given - stack_size;
+        t->stack_high = given;
+    } else {
+        stack_size = (stack_size + 0xffff) & ~0xffffu;
+        uint32_t region = gmem_map_top_down(stack_size + 0x10000, GMEM_STACK_TOP, GPROT_RW);
+        if (!region) s32_fatal("out of guest address space for a thread stack");
+        gmem_note(region, stack_size + 0x10000, GKIND_STACK);
+        gmem_protect(region, 0x10000, GPROT_NONE);
+        t->stack_low = region + 0x10000;
+        t->stack_high = region + 0x10000 + stack_size;
+    }
     t->tsd = gcalloc(1, 0x480);
     t->errno_cell = gcalloc(1, 16);
     if (!t->tsd || !t->errno_cell) s32_fatal("out of guest memory for thread state");
@@ -137,14 +143,19 @@ uint32_t gthread_main_stack_high(void) { return main_stack_high; }
 struct gthread *gthread_attach(void)
 {
     if (self) return self;
-    return attach_with_stack(main_stack_size);
+    return attach_with_stack(main_stack_size, 0);
 }
 
 struct gthread *gthread_attach_sized(uint32_t stack_size)
 {
     if (self) return self;
     if (stack_size < 0x40000) stack_size = 0x40000;
-    return attach_with_stack(stack_size);
+    return attach_with_stack(stack_size, 0);
+}
+
+struct gthread *gthread_attach_on(uint32_t stack_high, uint32_t stack_size)
+{
+    return self ? self : attach_with_stack(stack_size, stack_high);
 }
 
 struct gthread *gthread_signal_current(void)

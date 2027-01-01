@@ -29,6 +29,7 @@ enum {
     OWN_COND = 0x434f4e44,
     OWN_RWLOCK = 0x52574c4b,
     ATTR_SIG = 0x54485244,
+    ATTR_STACKADDR = 16, /* its upper end */
     ATTR_QOS = 36, /* the class, and 256 times the relative priority */
     MUTEXATTR_SIG = 0x4d415452,
     MUTEXATTR_TYPE = 4,
@@ -655,6 +656,7 @@ struct start_context {
     uint32_t argument;
     uint32_t caller;
     uint32_t stack_size;
+    uint32_t stack_high; /* 0 unless the program brings the stack */
     uint32_t id_at;
     int detached;
     int32_t qos;
@@ -780,7 +782,7 @@ static void *thread_main(void *opaque)
     guest_created = 1;
     __atomic_add_fetch(&running_threads, 1, __ATOMIC_SEQ_CST);
     struct start_context *context = opaque;
-    struct gthread *t = gthread_attach_sized(context->stack_size);
+    struct gthread *t = context->stack_high ? gthread_attach_on(context->stack_high, context->stack_size) : gthread_attach_sized(context->stack_size);
     uint32_t function = context->function, argument = context->argument;
     t->start_function = function;
     t->start_argument = argument;
@@ -914,6 +916,7 @@ static void create_thread(struct gcall *c, int suspended)
     context->argument = A(c, 3);
     context->caller = c->ret;
     context->stack_size = stack_size;
+    if (attr) context->stack_high = gr32(attr + ATTR_STACKADDR);
     context->detached = detached;
     if (attr) context->qos = (int32_t)gr32(attr + ATTR_QOS);
     if (suspended && semaphore_create(mach_task_self(), &context->suspended, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS) {
@@ -1176,7 +1179,6 @@ BRIDGE(b_get_stackaddr_np)
 }
 enum {
     ATTR_GUARD = 12,
-    ATTR_STACKADDR = 16,
     ATTR_INHERIT = 20,
     ATTR_POLICY = 24,
     ATTR_PRIORITY = 28,
