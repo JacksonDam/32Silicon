@@ -664,7 +664,7 @@ struct mgl_build *mgl_program_stage(struct mgl_program *p, int stage, id<MTLFunc
     return b;
 }
 
-/* Each link has a number of its own, and what is kept for a link is found by it. gone has a bit for each number that no program has any more. */
+/* Each link has another number, and what is kept for a link is found by it. gone has a bit for each number that no program has any more. */
 static pthread_mutex_t gone_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t *gone;
 static unsigned gone_words, gone_count;

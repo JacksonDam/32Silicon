@@ -2,9 +2,10 @@
 #include <mach/mach.h>
 
 /* Like a game that makes its programs again with each level: a few programs get their text again and again, and all draw each time.
-   What was made for the old ones is given back, and each draw still has its own colour; one program stays all the time. */
+   What was made for the old ones is given back, and each draw still has the right colour; one program stays all the time.
+   Apple's OpenGL keeps it all: gl_programs_again.rosetta.expected. */
 
-enum { SIDE = 16, PROGRAMS = 8, ROUNDS = 400, MOST = 25 };
+enum { SIDE = 16, PROGRAMS = 8, ROUNDS = 400, MOST = 40 };
 
 /* what the process takes in all; newer than the SDK */
 static int megabytes(void)

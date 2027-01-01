@@ -881,7 +881,7 @@ static int logic_format(MTLPixelFormat f)
 static int usable(struct mgl_program *p);
 
 /* Some games make their programs again with each level. The pipelines of the old ones are never found again, so now and then they go.
-   What is recorded or on its way to the GPU holds its own. */
+   What is recorded or on its way to the GPU keeps those it needs. */
 static void drop_gone_pipelines(struct mgl_ctx *ctx)
 {
     enum { MANY = 64 };
