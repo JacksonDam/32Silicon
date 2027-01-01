@@ -337,6 +337,42 @@ BUNDLE_URL(builtInPlugInsURL)
 }
 @end
 
+/* Old programs add and remove objects of an array while an enumerator walks over it, which went by index then. Today's reads
+   16 objects ahead without keeping them, and throws when the array has changed. */
+@interface S32ArrayEnumerator : NSEnumerator {
+    NSArray *array;
+    NSUInteger next;
+}
+@end
+
+@implementation S32ArrayEnumerator
+- (id)initWithArray:(NSArray *)list
+{
+    if ((self = [super init])) array = [list retain];
+    return self;
+}
+- (id)nextObject
+{
+    if (next < [array count]) return [array objectAtIndex:next++];
+    [array release];
+    array = nil;
+    return nil;
+}
+- (void)dealloc
+{
+    [array release];
+    [super dealloc];
+}
+@end
+
+@implementation NSArray (S32Enumerator)
+- (NSEnumerator *)s32_objectEnumerator
+{
+    if (![self isKindOfClass:[NSMutableArray class]]) return [self objectEnumerator];
+    return [[[S32ArrayEnumerator alloc] initWithArray:self] autorelease];
+}
+@end
+
 @implementation NSSavePanel (S32Path)
 - (NSURL *)s32_URL
 {

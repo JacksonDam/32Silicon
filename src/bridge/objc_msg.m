@@ -191,6 +191,7 @@ static const struct special specials[] = {
      "s32_URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"},
     {"initByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:", SP_REPLACE, 0, -1,
      "s32_initByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"},
+    {"objectEnumerator", SP_REPLACE, 0, -1, "s32_objectEnumerator"},
     {"bundlePath", SP_REPLACE, 0, -1, "s32_bundlePath"},
     {"resourcePath", SP_REPLACE, 0, -1, "s32_resourcePath"},
     {"executablePath", SP_REPLACE, 0, -1, "s32_executablePath"},
