@@ -3023,15 +3023,17 @@ static id<MTLTexture> raw_view(id<MTLTexture> t)
 
 static void resolve_color(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTexture> to, int level, int slice)
 {
-    MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
-    d.colorAttachments[0].texture = from;
-    d.colorAttachments[0].loadAction = MTLLoadActionLoad;
-    d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
-    d.colorAttachments[0].resolveTexture = to;
-    d.colorAttachments[0].resolveLevel = (NSUInteger)level;
-    d.colorAttachments[0].resolveSlice = (NSUInteger)slice;
-    stop_blitting(ctx);
-    [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+    @autoreleasepool {
+        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+        d.colorAttachments[0].texture = from;
+        d.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        d.colorAttachments[0].resolveTexture = to;
+        d.colorAttachments[0].resolveLevel = (NSUInteger)level;
+        d.colorAttachments[0].resolveSlice = (NSUInteger)slice;
+        stop_blitting(ctx);
+        [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+    }
 }
 
 /* A level of a texture as a picture that can be read while the texture is written, with one sample a pixel. */
@@ -3586,6 +3588,19 @@ struct mgl_readback {
     struct mgl_readback *next;
 };
 
+/* A program may read into a buffer again and again before it looks there, or never look: no more than this waits for it. */
+enum { MOST_READ = 64 << 20 };
+
+static void read_later(struct mgl_ctx *ctx, struct mgl_buffer *b, struct mgl_readback *r)
+{
+    size_t waiting = 0;
+    for (const struct mgl_readback *k = b->readbacks; k; k = k->next) waiting += k->staging.length;
+    if (waiting >= MOST_READ) mgl_buffer_resolve(ctx, b, 1);
+    struct mgl_readback **end = (struct mgl_readback **)&b->readbacks;
+    while (*end) end = &(*end)->next;
+    *end = r;
+}
+
 void mgl_buffer_resolve(struct mgl_ctx *ctx, struct mgl_buffer *b, int keep)
 {
     struct mgl_readback *r = b->readbacks;
@@ -3657,8 +3672,7 @@ void mgl_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLe
         r->type = type;
         r->offset = (uintptr_t)(out - ctx->pack_buffer->data);
         r->serial = ctx->serial;
-        r->next = ctx->pack_buffer->readbacks;
-        ctx->pack_buffer->readbacks = r;
+        read_later(ctx, ctx->pack_buffer, r);
         ctx->flush_soon = 1;
         return;
     }
