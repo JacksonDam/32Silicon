@@ -530,6 +530,56 @@ BRIDGE(b_SecKeychainRemoveCallback)
     R32(c, (uint32_t)SecKeychainRemoveCallback(code));
 }
 
+/* A newer root certificate of Apple's, "Apple Root CA - G2", when a program searches for "Apple Root CA". */
+static int is_newer_root(CFTypeRef item, CFStringRef wanted)
+{
+    CFStringRef name = NULL;
+    if (CFGetTypeID(item) != SecCertificateGetTypeID() || SecCertificateCopyCommonName((SecCertificateRef)item, &name) || !name) return 0;
+    CFIndex length = CFStringGetLength(wanted);
+    int newer = CFStringHasPrefix(name, wanted) && CFStringFindWithOptions(name, CFSTR(" - G"), CFRangeMake(length, CFStringGetLength(name) - length), kCFCompareAnchored, NULL);
+    CFRelease(name);
+    return newer;
+}
+
+/* Programs from before 2014 search for the one certificate whose subject has "Apple Root CA" in it, and take the first or the
+   last they get. Today there are three, in no useful order. */
+static OSStatus copy_matching(CFDictionaryRef query, CFTypeRef *out)
+{
+    CFTypeRef wanted = query ? CFDictionaryGetValue(query, kSecMatchSubjectContains) : NULL;
+    OSStatus s = SecItemCopyMatching(query, out);
+    if (s != errSecSuccess || !out || !*out || !wanted || !CFEqual(wanted, CFSTR("Apple Root CA"))) return s;
+    int several = CFGetTypeID(*out) == CFArrayGetTypeID();
+    if (!several && !is_newer_root(*out, wanted)) return s;
+    CFTypeRef found = several ? CFRetain(*out) : NULL;
+    if (!several) {
+        CFMutableDictionaryRef all = CFDictionaryCreateMutableCopy(NULL, 0, query);
+        CFDictionarySetValue(all, kSecMatchLimit, kSecMatchLimitAll);
+        if (SecItemCopyMatching(all, &found) != errSecSuccess) found = NULL;
+        CFRelease(all);
+        if (!found) return s;
+    }
+    CFMutableArrayRef kept = CFArrayCreateMutable(NULL, 0, &kCFTypeArrayCallBacks);
+    for (CFIndex k = 0; k < CFArrayGetCount(found); ++k) {
+        CFTypeRef item = CFArrayGetValueAtIndex(found, k);
+        if (!is_newer_root(item, wanted)) CFArrayAppendValue(kept, item);
+    }
+    CFRelease(found);
+    if (CFArrayGetCount(kept)) {
+        CFRelease(*out);
+        *out = several ? CFRetain(kept) : CFRetain(CFArrayGetValueAtIndex(kept, 0));
+    }
+    CFRelease(kept);
+    return s;
+}
+
+BRIDGE(b_SecItemCopyMatching)
+{
+    CFTypeRef found = NULL;
+    OSStatus s = copy_matching(CFA(c, 0), A(c, 1) ? &found : NULL);
+    if (A(c, 1)) gw32(A(c, 1), found ? cf_give(found) : 0);
+    R32(c, (uint32_t)s);
+}
+
 static const struct bridge_def defs[] = {
     BFN("_SecKeychainFindGenericPassword", b_SecKeychainFindGenericPassword),
     BFN("_SecKeychainFindInternetPassword", b_SecKeychainFindInternetPassword),
@@ -551,6 +601,7 @@ static const struct bridge_def defs[] = {
     BFN("_SecKeychainItemImport", b_SecKeychainItemImport),
     BFN("_SecItemExport", b_SecItemExport),
     BFN("_SecItemImport", b_SecItemImport),
+    BFN("_SecItemCopyMatching", b_SecItemCopyMatching),
     BFN("_SecKeychainSetDomainDefault", b_SecKeychainSetDomainDefault),
     BFN("_SecKeychainSetDomainSearchList", b_SecKeychainSetDomainSearchList),
     BFN("_SecKeychainAddCallback", b_SecKeychainAddCallback),
