@@ -836,12 +836,19 @@ static NSWindow *largest_window(void)
     return game;
 }
 
+/* A window that fills the screen needs its title bar where only the user's setting hides the menu bar. */
+static int wants_full_screen(NSWindow *game)
+{
+    return switched || captured || [game level] > NSMainMenuWindowLevel || s32_menu_bar_hidden_by_program();
+}
+
 /* The room around a picture, where the parts of a game's windows that lie outside its screen would show: often a title bar. */
 static void place_bars(NSWindow *game)
 {
     NSRect all = main_display_frame(), p = picture_frame();
-    int title = s32_display_strip() > 0 && game && [game styleMask] & NSWindowStyleMaskTitled && NSMaxY([game frame]) > NSMaxY(p) + 0.5; /* beside the camera */
-    int on = shield_on && switched && game && (s32_mode_window_spills(game) || title || (natural_size && !NSContainsRect([game frame], all)));
+    int above = s32_display_strip() > 0 && game && [game styleMask] & NSWindowStyleMaskTitled && NSMaxY([game frame]) > NSMaxY(p) + 0.5;
+    int title = above && (switched || (s32_display_covered_by(game) && wants_full_screen(game))); /* beside the camera, in any mode */
+    int on = shield_on && game && (title || (switched && (s32_mode_window_spills(game) || (natural_size && !NSContainsRect([game frame], all)))));
     NSRect sides[4] = {
         {{NSMinX(all), NSMaxY(p)}, {NSWidth(all), NSMaxY(all) - NSMaxY(p)}},
         {{NSMinX(all), NSMinY(all)}, {NSWidth(all), NSMinY(p) - NSMinY(all)}},
@@ -967,27 +974,25 @@ void s32_display_order_cover(void)
     s32_main_turn(^{ place_shield(); });
 }
 
-static void show_shield(int on)
+static void update_shield(void)
 {
-    s32_main_turn(^{
-        shield_on = on;
-        if (!on) {
-            [shield orderOut:nil];
-            place_bars(nil);
-            return;
-        }
-        if (!shield) {
-            [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:nil
-                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield(); }];
-            [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification object:nil
-                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); check_order_soon(); }];
-            [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidResignActiveNotification object:nil
-                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); }];
-            shield = black_window();
-        }
-        place_shield();
-        check_order_soon();
-    });
+    shield_on = captured || covered;
+    if (!shield_on) {
+        [shield orderOut:nil];
+        place_bars(nil);
+        return;
+    }
+    if (!shield) {
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:nil
+                                                           queue:nil usingBlock:^(NSNotification *n) { place_shield(); }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification object:nil
+                                                           queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); check_order_soon(); }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidResignActiveNotification object:nil
+                                                           queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); }];
+        shield = black_window();
+    }
+    place_shield();
+    check_order_soon();
 }
 
 int s32_display_covered_by(NSWindow *window)
@@ -1030,24 +1035,23 @@ void s32_display_check_cover(void)
     if (shield_on) check_order();
     if (now == covered) return;
     covered = now;
-    if (!captured) show_shield(covered);
+    if (!captured) update_shield(); /* at once: until then the title bar shows */
 }
 
 static void capture(void)
 {
-    if (!captured && !covered) show_shield(1);
-    if (!captured) {
-        s32_screen_memory_hold(1);
-        if (!s32_headless()) s32_main_turn(^{ s32_make_room_when_left(); });
-    }
+    if (captured) return;
     captured = 1;
+    s32_main_turn(^{ update_shield(); });
+    s32_screen_memory_hold(1);
+    if (!s32_headless()) s32_main_turn(^{ s32_make_room_when_left(); });
 }
 
 static int release_capture(void)
 {
     if (!captured) return 0;
-    if (!covered) show_shield(0);
     captured = 0;
+    s32_main_turn(^{ update_shield(); });
     s32_screen_memory_hold(0);
     ensure_native();
     set_mode(native_mode);

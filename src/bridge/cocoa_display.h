@@ -26,5 +26,6 @@ NSPoint s32_host_screen_point(NSPoint guest);
 int s32_mode_window_fills(NSWindow *window); /* the screen of the mode the program switched to */
 int s32_mode_window_spills(NSWindow *window); /* over the edges of that screen */
 void s32_make_room_when_left(void);          /* from now on, while another program is in front */
+int s32_menu_bar_hidden_by_program(void);
 
 #endif
