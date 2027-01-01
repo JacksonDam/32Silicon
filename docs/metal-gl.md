@@ -139,7 +139,9 @@ fetched at pinned tags into `vendor/` by `tools/fetch_shader_tools.py` and
 built into a static library. Loose uniforms are gathered into one uniform
 block per stage (glslang's relaxed Vulkan rules), so `glUniform*` writes a
 CPU copy that is bound with `setVertexBytes`/`setFragmentBytes` or a ring
-buffer at draw time. ARB programs (`arb_program.cpp`) and the fixed function
+buffer at draw time. Names in older shaders that later versions or Vulkan's rules made
+words of the language (`texture`, `sample`, `sampler`, ...) get the ending `_mgl` for the
+compiler; the program asks for and is told the names it wrote. ARB programs (`arb_program.cpp`) and the fixed function
 (`ffpgen.m`) are written as GLSL and take the same way.
 
 Metal needs 10 to 50 ms for a shader it has never seen, and games link hundreds of

@@ -342,8 +342,26 @@ const char *const later_names[] = {
     "sampler2DArray", "isampler1DArray", "isampler2DArray", "usampler1DArray", "usampler2DArray",
     "sampler1DArrayShadow", "sampler2DArrayShadow", "samplerCubeShadow", "samplerBuffer", "isamplerBuffer",
     "usamplerBuffer", "sampler2DMS", "isampler2DMS", "usampler2DMS", "sampler2DMSArray", "isampler2DMSArray",
-    "usampler2DMSArray", "isampler2DRect", "usampler2DRect", "EmitVertex", "EndPrimitive",
+    "usampler2DMSArray", "isampler2DRect", "usampler2DRect", "EmitVertex", "EndPrimitive", "samplerCubeArray",
+    "isamplerCubeArray", "usamplerCubeArray", "samplerCubeArrayShadow", "image1D", "image2D", "image3D", "image2DRect",
+    "imageCube", "imageBuffer", "image1DArray", "image2DArray", "imageCubeArray", "image2DMS", "image2DMSArray", "iimage2D",
+    "uimage2D", "common", "partition", "active", "filter", "case", "dmat2", "dmat3", "dmat4", "dmat2x2", "dmat2x3", "dmat2x4",
+    "dmat3x2", "dmat3x3", "dmat3x4", "dmat4x2", "dmat4x3", "dmat4x4",
 };
+
+/* words of Vulkan's GLSL, which glslang reads, and not of OpenGL's */
+const char *const vulkan_names[] = {
+    "sampler", "samplerShadow", "texture1D", "texture2D", "texture3D", "textureCube", "texture1DArray", "texture2DArray",
+    "textureCubeArray", "texture2DRect", "textureBuffer", "texture2DMS", "texture2DMSArray", "itexture1D", "itexture2D",
+    "itexture3D", "itextureCube", "itexture1DArray", "itexture2DArray", "itextureCubeArray", "itexture2DRect",
+    "itextureBuffer", "itexture2DMS", "itexture2DMSArray", "utexture1D", "utexture2D", "utexture3D", "utextureCube",
+    "utexture1DArray", "utexture2DArray", "utextureCubeArray", "utexture2DRect", "utextureBuffer", "utexture2DMS",
+    "utexture2DMSArray", "subpassInput", "subpassInputMS", "isubpassInput", "isubpassInputMS", "usubpassInput",
+    "usubpassInputMS", "attachmentEXT", "iattachmentEXT", "uattachmentEXT", "samplerExternalOES", "debugPrintfEXT", "shared",
+    "superp",
+};
+
+const char renamed[] = "_mgl";
 
 const char *const gpu_shader4_names[] = {"uint", "uvec2", "uvec3", "uvec4", "flat", "noperspective"};
 
@@ -495,6 +513,7 @@ public:
 private:
 
     std::string expression(size_t a, size_t b);
+    bool is_later(const std::string &name) const;
     std::string ident(size_t &k, size_t end);
     std::string directive(const token &t);
     std::string bindable(size_t &k, size_t end);
@@ -589,6 +608,11 @@ bool rewriter::redeclaration(size_t k, size_t end, size_t *stop) const
     return true;
 }
 
+bool rewriter::is_later(const std::string &name) const
+{
+    return version_ < 130 && !compat_ && LISTED(later_names, name) && !(gpu_shader4_ && LISTED(gpu_shader4_names, name));
+}
+
 std::string rewriter::ident(size_t &k, size_t end)
 {
     const std::string &name = toks_[k].text;
@@ -599,20 +623,22 @@ std::string rewriter::ident(size_t &k, size_t end)
         if (k + 1 < end && toks_[k + 1].text == "int") ++k;
         return "uint";
     }
-    if (version_ < 130 && !compat_ && LISTED(later_names, name) && !(gpu_shader4_ && LISTED(gpu_shader4_names, name)))
-        return name + "_mgl";
+    if (is_later(name)) return name + renamed;
     for (const auto &f : texture_functions)
         if (name == f.from) {
             if (!strncmp(f.to, "mgl_", 4)) wrappers_.insert(f.to);
             return f.to;
         }
+    if (LISTED(vulkan_names, name)) return name + renamed;
     if (name == "ftransform" && stage_ == MGL_VERTEX && k + 2 < end && toks_[k + 1].text == "(" && toks_[k + 2].text == ")") {
         k += 2;
         inputs_.insert("mgl_Vertex");
         return "(mgl_ModelViewProjectionMatrix * mgl_Vertex)";
     }
     if (name == "sampler2DRect" || name == "sampler2DRectShadow") {
-        if (k + 1 < end && toks_[k + 1].k == IDENT) rect_.insert(toks_[k + 1].text);
+        if (k + 1 < end && toks_[k + 1].k == IDENT)
+            rect_.insert(is_later(toks_[k + 1].text) || LISTED(vulkan_names, toks_[k + 1].text) ? toks_[k + 1].text + renamed
+                                                                                                : toks_[k + 1].text);
         return name == "sampler2DRect" ? "sampler2D" : "sampler2DShadow";
     }
     if (const block *b = find_block_type(name)) {
@@ -948,6 +974,55 @@ std::string rewrite(int stage, const std::string &source, unsigned extra_outputs
     r.idle_ = idle_outputs;
     std::string out = r.run();
     if (rect) rect->insert(r.rect_.begin(), r.rect_.end());
+    return out;
+}
+
+std::string rename_vulkan_words(const std::string &source)
+{
+    std::string out;
+    size_t from = 0;
+    int depth = 0, layout = 0;
+    for (size_t i = 0, n = source.size(); i < n;) {
+        const unsigned char c = (unsigned char)source[i];
+        if (c == '/' && i + 1 < n && (source[i + 1] == '/' || source[i + 1] == '*')) {
+            const bool line = source[i + 1] == '/';
+            const size_t end = source.find(line ? "\n" : "*/", i + 2);
+            i = end == std::string::npos ? n : end + (line ? 0 : 2);
+        } else if (isalpha(c) || c == '_') {
+            const size_t start = i;
+            while (i < n && (isalnum((unsigned char)source[i]) || source[i] == '_')) ++i;
+            const std::string word = source.substr(start, i - start);
+            if (word == "layout") layout = depth + 1;
+            if (!LISTED(vulkan_names, word) || (layout && word == "shared")) continue;
+            out.append(source, from, i - from);
+            out += renamed;
+            from = i;
+        } else {
+            while (i < n && isalnum((unsigned char)source[i])) ++i;
+            if (c == '(') ++depth;
+            if (c == ')' && depth-- == layout) layout = 0;
+            if (i < n && !isalnum(c)) ++i;
+        }
+    }
+    return from ? out.append(source, from, std::string::npos) : source;
+}
+
+std::string given_name(const std::string &name)
+{
+    const size_t n = strlen(renamed);
+    std::string out;
+    for (size_t at = 0; at < name.size();) {
+        size_t end = name.find_first_of(".[", at + 1);
+        if (end == std::string::npos) end = name.size();
+        std::string part = name.substr(at, end - at);
+        const size_t dot = part[0] == '.', size = part.size();
+        if (size > n + dot && part.compare(size - n, n, renamed) == 0) {
+            const std::string word = part.substr(dot, size - n - dot);
+            if (LISTED(later_names, word) || LISTED(vulkan_names, word)) part.resize(size - n);
+        }
+        out += part;
+        at = end;
+    }
     return out;
 }
 

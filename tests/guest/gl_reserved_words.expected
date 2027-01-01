@@ -1,0 +1,39 @@
+sampler: found, listed, 204 102 0
+samplerShadow: found, listed, 204 102 0
+sample: found, listed, 204 102 0
+texture: found, listed, 204 102 0
+texelFetch: found, listed, 204 102 0
+textureSize: found, listed, 204 102 0
+texture2DMS: found, listed, 204 102 0
+textureBuffer: found, listed, 204 102 0
+itexture2D: found, listed, 204 102 0
+subpassInput: found, listed, 204 102 0
+image2D: found, listed, 204 102 0
+imageBuffer: found, listed, 204 102 0
+shared: found, listed, 204 102 0
+common: found, listed, 204 102 0
+partition: found, listed, 204 102 0
+active: found, listed, 204 102 0
+filter: found, listed, 204 102 0
+superp: found, listed, 204 102 0
+case: found, listed, 204 102 0
+dmat3: found, listed, 204 102 0
+samplerCubeArray: found, listed, 204 102 0
+flat: found, listed, 204 102 0
+smooth: found, listed, 204 102 0
+round: found, listed, 204 102 0
+layout: found, listed, 204 102 0
+patch: found, listed, 204 102 0
+attachmentEXT: found, listed, 204 102 0
+program 1, attribute 5
+204 153 102
+150 sampler: found
+150 samplerShadow: found
+150 texture2D: found
+150 texture2DMS: found
+150 itexture2D: found
+150 subpassInput: found
+150 shared: found
+150 superp: found
+150 attachmentEXT: found
+error 0

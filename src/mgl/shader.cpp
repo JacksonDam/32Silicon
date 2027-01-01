@@ -112,6 +112,7 @@ static std::string prepared(int stage, const char *source, unsigned extra, std::
     std::string text = source;
     drop_unused_subroutine_types(text);
     if (mgl_glsl::legacy_source(text, nullptr)) return mgl_glsl::rewrite(stage, text, extra, rect, idle);
+    text = mgl_glsl::rename_vulkan_words(text);
     size_t at = text.find("#version");
     if (at == std::string::npos) return "#version 150\n" + text;
     int version = atoi(text.c_str() + at + 8);
@@ -859,10 +860,10 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                 int count = location_count(c, t);
                 int location = explicit_location(text[MGL_VERTEX], "in", name);
                 for (int k = 0; location < 0 && k < nattributes; ++k)
-                    if (name == attributes[k].name) location = attributes[k].location;
+                    if (mgl_glsl::given_name(name) == attributes[k].name) location = attributes[k].location;
                 if (location < 0) location = legacy_attribute(name);
                 mgl_sl_attribute a = {};
-                a.name = copy(name);
+                a.name = copy(mgl_glsl::given_name(name));
                 a.type = scalar_type(t);
                 a.array = t.array.empty() ? 1 : (int)t.array[0];
                 a.kind = attribute_kind(t);
@@ -913,7 +914,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                 std::string name = c.get_name(r.id);
                 int location = -1;
                 for (int k = 0; k < noutputs; ++k)
-                    if (name == outputs[k].name) location = outputs[k].location;
+                    if (mgl_glsl::given_name(name) == outputs[k].name) location = outputs[k].location;
                 if (location < 0) location = explicit_location(text[MGL_FRAGMENT], "out", name);
                 if (location < 0 && name == "mgl_FragColor") location = 0;
                 if (location < 0) location = legacy_location(name, "mgl_FragData", 0);
@@ -921,7 +922,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                 next = location + 1;
                 c.set_decoration(r.id, spv::DecorationLocation, (uint32_t)location);
                 mgl_sl_attribute a = {};
-                a.name = copy(name);
+                a.name = copy(mgl_glsl::given_name(name));
                 a.location = location;
                 a.type = scalar_type(c.get_type(r.type_id));
                 a.kind = attribute_kind(c.get_type(r.type_id));
@@ -960,7 +961,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
         out->blocks = (mgl_sl_block *)calloc(nblocks ? nblocks : 1, sizeof(mgl_sl_block));
         for (int k = 0; k < nblocks; ++k) {
             auto &b = link.blocks[link.block_order[k]];
-            out->blocks[k].name = copy(link.block_order[k]);
+            out->blocks[k].name = copy(mgl_glsl::given_name(link.block_order[k]));
             out->blocks[k].size = b.first;
             out->blocks[k].bindable = is_bindable(link.block_order[k]);
             for (int s = 0; s < MGL_STAGES; ++s) out->blocks[k].used[s] = b.second[s];
@@ -970,7 +971,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
         for (int k = 0; k < out->nuniforms; ++k) {
             const uniform_entry &u = link.uniforms[link.uniform_order[k]];
             mgl_sl_uniform &o = out->uniforms[k];
-            o.name = copy(link.uniform_order[k]);
+            o.name = copy(mgl_glsl::given_name(link.uniform_order[k]));
             o.type = u.type;
             o.array = u.array;
             o.stride = u.stride;
