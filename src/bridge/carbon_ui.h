@@ -237,7 +237,8 @@ struct cwindow {
     struct hiobject *content_view;
     int framed; /* the root view is one of the program and covers the whole window */
     int see_through; /* the program took away kWindowIsOpaque: what it does not draw stays transparent */
-    int owed[2]; /* down and right, see move_others() */
+    int untold[2]; /* down and right, see move_others() */
+    unsigned placed; /* counts what keeps it from following, see followers_of() */
     struct hiobject *root_control;
     struct hiobject *focus_view;
     int16_t focus_part;

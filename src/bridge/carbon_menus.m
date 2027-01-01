@@ -3098,7 +3098,7 @@ BRIDGE(b_SetRootMenu)
     R32(c, noErr);
 }
 
-int carbon_menu_bar_height(void) { return menu_bar_visible() ? menu_bar_height() : 0; }
+int carbon_menu_bar_height(void) { return menu_bar_visible() ? menu_bar_edge() : 0; }
 
 BRIDGE(b_GetMBarHeight) { R32(c, (uint32_t)(int32_t)carbon_menu_bar_height()); }
 

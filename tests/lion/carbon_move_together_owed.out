@@ -1,0 +1,103 @@
+== without a frame
+nothing else
+  at once                a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b set to where it seems to be
+  b changing 8 from 100,270 200x80 to 200,320 200x80
+  b changed 8 from 100,270 200x80 to 200,320 200x80
+  at once                a 200,200 200x100  b 200,320 200x80  port 200,320 region 200,320
+  after the event loop   a 200,200 200x100  b 200,320 200x80  port 200,320 region 200,320
+b set to where it goes
+  b changing 0 from 100,270 200x80 to 100,270 200x80
+  at once                a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b set elsewhere
+  b changing 8 from 100,270 200x80 to 300,400 200x80
+  b changed 8 from 100,270 200x80 to 300,400 200x80
+  at once                a 300,280 200x100  b 300,400 200x80  port 300,400 region 300,400
+  after the event loop   a 300,280 200x100  b 300,400 200x80  port 300,400 region 300,400
+b sized
+  b changing 4 from 100,270 200x80 to 100,270 250x90
+  b changed 4 from 100,270 200x80 to 100,270 250x90
+  at once                a 100,150 200x100  b 100,270 250x90  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 250x90  port 100,270 region 100,270
+b moved to where it seems to be
+  b changing 8 from 100,270 200x80 to 200,320 200x80
+  b changed 8 from 100,270 200x80 to 200,320 200x80
+  at once                a 200,200 200x100  b 200,320 200x80  port 200,320 region 200,320
+  after the event loop   a 200,200 200x100  b 200,320 200x80  port 200,320 region 200,320
+b moved elsewhere
+  b changing 8 from 100,270 200x80 to 300,400 200x80
+  b changed 8 from 100,270 200x80 to 300,400 200x80
+  at once                a 300,280 200x100  b 300,400 200x80  port 300,400 region 300,400
+  after the event loop   a 300,280 200x100  b 300,400 200x80  port 300,400 region 300,400
+a set again
+  a changing 8 from 100,150 200x100 to 90,140 200x100
+  a changed 8 from 100,150 200x100 to 90,140 200x100
+  at once                a 90,140 200x100  b 90,260 200x80  port 90,260 region 90,260
+  after the event loop   a 90,140 200x100  b 90,260 200x80  port 90,260 region 90,260
+b hidden and shown
+  at once                a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b selected
+  at once                a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b brought to the front
+  at once                a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+== with a frame
+nothing else
+  at once                a 100,150 200x100  b 200,320 200x80  port 100,270 region 100,270
+  b changed 9 from 200,320 200x80 to 100,270 200x80
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b set to where it seems to be
+  b changing 8 from 100,270 200x80 to 200,320 200x80
+  b changed 8 from 100,270 200x80 to 200,320 200x80
+  at once                a 100,150 200x100  b 200,320 200x80  port 200,320 region 200,320
+  a changed 9 from 100,150 200x100 to 200,200 200x100
+  after the event loop   a 200,200 200x100  b 200,320 200x80  port 200,320 region 200,320
+b set to where it goes
+  b changing 0 from 100,270 200x80 to 100,270 200x80
+  at once                a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b set elsewhere
+  b changing 8 from 100,270 200x80 to 300,400 200x80
+  b changed 8 from 100,270 200x80 to 300,400 200x80
+  at once                a 100,150 200x100  b 300,400 200x80  port 300,400 region 300,400
+  a changed 9 from 100,150 200x100 to 300,280 200x100
+  after the event loop   a 300,280 200x100  b 300,400 200x80  port 300,400 region 300,400
+b sized
+  b changing 4 from 100,270 200x80 to 100,270 250x90
+  b changed 4 from 100,270 200x80 to 100,270 250x90
+  at once                a 100,150 200x100  b 100,270 250x90  port 100,270 region 100,270
+  after the event loop   a 100,150 200x100  b 100,270 250x90  port 100,270 region 100,270
+b moved to where it seems to be
+  b changing 8 from 100,270 200x80 to 200,320 200x80
+  b changed 8 from 100,270 200x80 to 200,320 200x80
+  at once                a 100,150 200x100  b 200,320 200x80  port 200,320 region 200,320
+  a changed 9 from 100,150 200x100 to 200,200 200x100
+  after the event loop   a 200,200 200x100  b 200,320 200x80  port 200,320 region 200,320
+b moved elsewhere
+  b changing 8 from 100,270 200x80 to 300,400 200x80
+  b changed 8 from 100,270 200x80 to 300,400 200x80
+  at once                a 100,150 200x100  b 300,400 200x80  port 300,400 region 300,400
+  a changed 9 from 100,150 200x100 to 300,280 200x100
+  after the event loop   a 300,280 200x100  b 300,400 200x80  port 300,400 region 300,400
+a set again
+  a changing 8 from 100,150 200x100 to 90,140 200x100
+  a changed 8 from 100,150 200x100 to 90,140 200x100
+  at once                a 90,140 200x100  b 200,320 200x80  port 90,260 region 90,260
+  b changed 9 from 200,320 200x80 to 90,260 200x80
+  after the event loop   a 90,140 200x100  b 90,260 200x80  port 90,260 region 90,260
+b hidden and shown
+  at once                a 100,150 200x100  b 200,320 200x80  port 100,270 region 100,270
+  b changed 9 from 200,320 200x80 to 100,270 200x80
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b selected
+  at once                a 100,150 200x100  b 200,320 200x80  port 100,270 region 100,270
+  b changed 9 from 200,320 200x80 to 100,270 200x80
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270
+b brought to the front
+  at once                a 100,150 200x100  b 200,320 200x80  port 100,270 region 100,270
+  b changed 9 from 200,320 200x80 to 100,270 200x80
+  after the event loop   a 100,150 200x100  b 100,270 200x80  port 100,270 region 100,270

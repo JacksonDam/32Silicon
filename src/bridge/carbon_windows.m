@@ -2208,34 +2208,95 @@ static uint32_t bounds_attributes(const int16_t old[4], const int16_t now[4], ui
     return attrs;
 }
 
-static int moves_owed;
+static int moves_untold;
+
+static void tell_bounds_changed(struct cwindow *w, const int16_t original[4], const int16_t old[4], const int16_t now[4], uint32_t attributes)
+{
+    uint32_t ref = w->ref, event = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanged, nil);
+    carbon_event_set_param(event, kEventParamDirectObject, typeWindowRef, 4, &ref);
+    carbon_event_set_param(event, kEventParamAttributes, typeUInt32, 4, &attributes);
+    put_rect_param(event, kEventParamOriginalBounds, original);
+    put_rect_param(event, kEventParamPreviousBounds, old);
+    put_rect_param(event, kEventParamCurrentBounds, now);
+    carbon_send(event, w->target, 0);
+    carbon_event_release(event);
+}
+
+static void seen_before(const struct cwindow *w, int16_t r[4])
+{
+    for (int e = 0; e < 4; ++e) r[e] = (int16_t)(r[e] - w->untold[e & 1]);
+}
 
 void carbon_settle_moves(void)
 {
-    if (!moves_owed) return;
-    moves_owed = 0;
+    if (!moves_untold) return;
+    moves_untold = 0;
+    uint32_t moved[64];
+    int n = 0;
     for (struct cwindow *w = window_list; w; w = w->next) {
-        if (w->disposed || (!w->owed[0] && !w->owed[1])) continue;
-        for (int e = 0; e < 4; ++e) w->guest[e] = (int16_t)(w->guest[e] + w->owed[e & 1]);
-        w->owed[0] = w->owed[1] = 0;
-        apply_geometry(w);
+        if (w->disposed || (!w->untold[0] && !w->untold[1])) continue;
+        if (n < 64) moved[n++] = w->ref;
+        else w->untold[0] = w->untold[1] = 0;
+    }
+    for (int k = 0; k < n; ++k) {
+        struct cwindow *w = carbon_window(moved[k]);
+        if (!w || (!w->untold[0] && !w->untold[1])) continue;
+        int16_t old[4], now[4];
+        memcpy(now, w->guest, 8);
+        memcpy(old, w->guest, 8);
+        seen_before(w, old);
+        w->untold[0] = w->untold[1] = 0;
+        tell_bounds_changed(w, old, old, now, kWindowBoundsChangeUserDrag | kWindowBoundsChangeOriginChanged);
     }
 }
 
-/* The others follow when the program is back in its event loop, and get no event for it. */
-static void move_others(struct cwindow *w, const int16_t old[4])
+static int told_at_once(const struct cwindow *w)
 {
-    int by[2] = {w->guest[0] - old[0], w->guest[1] - old[1]};
-    struct cgroup *group = by[0] || by[1] ? group_with(w, kWindowGroupAttrMoveTogether) : NULL;
-    if (!group) return;
-    w->owed[0] = w->owed[1] = 0;
+    return !(w->attributes & kWindowCompositingAttribute) &&
+           (w->window_class == kSimpleWindowClass || w->window_class == kPlainWindowClass || w->window_class == kOverlayWindowClass);
+}
+
+/* Who follows is settled before the program hears that a window is about to change: what it places from that event, or takes out of the
+   group even for a moment, stays where it is. */
+struct followers {
+    int n;
+    struct { uint32_t ref; unsigned placed; } window[];
+};
+
+static struct followers *followers_of(struct cwindow *w)
+{
+    struct cgroup *group = group_with(w, kWindowGroupAttrMoveTogether);
+    if (!group) return NULL;
+    int n = 0;
+    for (struct cwindow *o = window_list; o; o = o->next) ++n;
+    struct followers *f = malloc(sizeof(*f) + (size_t)n * sizeof(f->window[0]));
+    f->n = 0;
     for (struct cwindow *o = window_list; o; o = o->next) {
         if (o == w || o->disposed || group_with(o, kWindowGroupAttrMoveTogether) != group) continue;
-        o->owed[0] += by[0];
-        o->owed[1] += by[1];
+        f->window[f->n].ref = o->ref;
+        f->window[f->n++].placed = o->placed;
     }
-    if (moves_owed) return;
-    moves_owed = 1;
+    return f;
+}
+
+/* They follow at once. Those with a frame say so, and get their event, when the program is back in its event loop. */
+static void move_others(struct cwindow *w, const int16_t old[4], struct followers *f)
+{
+    int by[2] = {w->guest[0] - old[0], w->guest[1] - old[1]}, untold = 0;
+    w->untold[0] = w->untold[1] = 0;
+    for (int k = 0; f && (by[0] || by[1]) && k < f->n; ++k) {
+        struct cwindow *o = carbon_window(f->window[k].ref);
+        if (!o || o->placed != f->window[k].placed) continue;
+        for (int e = 0; e < 4; ++e) o->guest[e] = (int16_t)(o->guest[e] + by[e & 1]);
+        apply_geometry(o);
+        if (told_at_once(o)) continue;
+        o->untold[0] += by[0];
+        o->untold[1] += by[1];
+        untold = 1;
+    }
+    free(f);
+    if (!untold || moves_untold) return;
+    moves_untold = 1;
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ carbon_settle_moves(); });
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
@@ -2245,12 +2306,10 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
     int16_t old[4], now[4];
     memcpy(old, w->guest, 8);
     memcpy(now, want, 8);
-    if (!memcmp(now, old, 8)) {
-        if (front) carbon_window_select(w);
-        return 0;
-    }
+    if (!memcmp(now, old, 8) && extra) return 0;
     uint32_t ref = w->ref;
     uint32_t attrs = bounds_attributes(old, now, extra);
+    struct followers *others = followers_of(w);
     uint32_t changing = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanging, nil);
     carbon_event_set_param(changing, kEventParamDirectObject, typeWindowRef, 4, &ref);
     carbon_event_set_param(changing, kEventParamAttributes, typeUInt32, 4, &attrs);
@@ -2260,12 +2319,21 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
     int32_t status = carbon_send(changing, w->target, 0);
     if (status == noErr) carbon_event_get_param(changing, kEventParamCurrentBounds, typeQDRectangle, 8, now);
     carbon_event_release(changing);
-    if (!carbon_window(ref) || !memcmp(now, old, 8)) return 0;
+    if (!carbon_window(ref) || !memcmp(now, old, 8)) free(others);
+    if (!carbon_window(ref)) return 0;
+    if (!memcmp(now, old, 8)) {
+        w->untold[0] = w->untold[1] = 0;
+        if (front) carbon_window_select(w);
+        return 0;
+    }
     attrs = bounds_attributes(old, now, extra);
+    int16_t from[4];
+    memcpy(from, w->guest, 8);
     memcpy(w->guest, now, 8);
+    w->placed++;
     resize_port(w);
     apply_geometry(w);
-    move_others(w, old);
+    move_others(w, from, others);
     if (front) carbon_window_select(w);
     if (!carbon_window(ref)) return 1;
     int grew = now[2] - now[0] > old[2] - old[0] || now[3] - now[1] > old[3] - old[1];
@@ -2285,14 +2353,7 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
         wm_rgn_free(exposed);
         wm_rgn_free(keep);
     }
-    uint32_t changed = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanged, nil);
-    carbon_event_set_param(changed, kEventParamDirectObject, typeWindowRef, 4, &ref);
-    carbon_event_set_param(changed, kEventParamAttributes, typeUInt32, 4, &attrs);
-    put_rect_param(changed, kEventParamOriginalBounds, (extra & (kWindowBoundsChangeUserDrag | kWindowBoundsChangeUserResize)) ? w->original : old);
-    put_rect_param(changed, kEventParamPreviousBounds, old);
-    put_rect_param(changed, kEventParamCurrentBounds, now);
-    carbon_send(changed, w->target, 0);
-    carbon_event_release(changed);
+    tell_bounds_changed(w, (extra & (kWindowBoundsChangeUserDrag | kWindowBoundsChangeUserResize)) ? w->original : old, old, now, attrs);
     return 1;
 }
 
@@ -2764,6 +2825,7 @@ BRIDGE(b_GetWindowBounds)
     } else {
         status = region_rect(w, code, r);
     }
+    if (status == noErr && !rect_empty(r)) seen_before(w, r);
     if (status == noErr) write_rect(A(c, 2), r);
     R32(c, (uint32_t)(int32_t)status);
 }
@@ -2856,6 +2918,15 @@ static void guest_display_size(double *width, double *height)
     *height = size.height;
 }
 
+/* How far the menu bar reaches down in the program's coordinates, which begin below a camera in the display. */
+int menu_bar_edge(void)
+{
+    double edge = menu_bar_height() - s32_display_strip();
+    NSScreen *screen = s32_headless() || s32_display_mode_switched() ? nil : [[NSScreen screens] firstObject];
+    if (screen) edge = fmax(edge, NSMaxY(s32_screen_area(screen)) - NSMaxY([screen visibleFrame]));
+    return (int)lround(fmax(edge, 0));
+}
+
 static void available_bounds(int16_t out[4])
 {
     double width = 0, height = 0;
@@ -2868,12 +2939,9 @@ static void available_bounds(int16_t out[4])
     NSScreen *screen = [[NSScreen screens] firstObject];
     if (!screen) return;
     NSRect full = s32_screen_area(screen), visible = NSIntersectionRect([screen visibleFrame], full);
-    out[0] = (int16_t)lround(NSMaxY(full) - NSMaxY(visible));
     out[1] = (int16_t)lround(visible.origin.x - full.origin.x);
     out[2] = (int16_t)lround(NSMaxY(full) - visible.origin.y);
     out[3] = (int16_t)lround(NSMaxX(visible) - full.origin.x);
-    if (!menu_bar_visible()) out[0] = 0;
-    else if (out[0] < 22) out[0] = 22;
 }
 
 static void standard_state(struct cwindow *w, int16_t out[4])
@@ -3252,6 +3320,8 @@ BRIDGE(b_ChangeWindowGroupAttributes)
         R32(c, (uint32_t)windowGroupInvalidErr);
         return;
     }
+    for (struct cwindow *w = window_list; w && (A(c, 2) & g->attributes & kWindowGroupAttrMoveTogether); w = w->next)
+        for (struct cgroup *k = w->group; k; k = k->parent) w->placed += k == g;
     g->attributes = (g->attributes | A(c, 1)) & ~A(c, 2);
     R32(c, noErr);
 }
@@ -3269,6 +3339,7 @@ BRIDGE(b_SetWindowGroup)
         return;
     }
     if (w->group != g) {
+        w->placed++;
         int from_below = 0;
         for (struct cgroup *k = g; k && k->parent && !from_below; k = k->parent) {
             for (struct cgroup *own = w->group; own; own = own->parent) {
@@ -3320,7 +3391,7 @@ BRIDGE(b_FindWindow)
     if (A(c, 1)) gw32(A(c, 1), 0);
     double width = 0, height = 0;
     guest_display_size(&width, &height);
-    if (v >= 0 && v < menu_bar_height() && h >= 0 && h < width && carbon_menu_bar_visible()) {
+    if (carbon_menu_bar_hit(h, v) && h < width) {
         R32(c, inMenuBar);
         return;
     }
@@ -5980,19 +6051,12 @@ static void host_bounds_changed(struct cwindow *w, uint32_t user)
     sync_from_host(w);
     if (!memcmp(old, w->guest, 8)) return;
     resize_port(w);
-    move_others(w, old);
+    move_others(w, old, followers_of(w));
     if (w->guest[2] - w->guest[0] > old[2] - old[0] || w->guest[3] - w->guest[1] > old[3] - old[1])
         carbon_invalidate_window(w);
     uint32_t attrs = bounds_attributes(old, w->guest, user);
     uint32_t ref = w->ref;
-    uint32_t changed = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanged, nil);
-    carbon_event_set_param(changed, kEventParamDirectObject, typeWindowRef, 4, &ref);
-    carbon_event_set_param(changed, kEventParamAttributes, typeUInt32, 4, &attrs);
-    put_rect_param(changed, kEventParamOriginalBounds, old);
-    put_rect_param(changed, kEventParamPreviousBounds, old);
-    put_rect_param(changed, kEventParamCurrentBounds, w->guest);
-    carbon_send(changed, w->target, 0);
-    carbon_event_release(changed);
+    tell_bounds_changed(w, old, old, w->guest, attrs);
     if (carbon_window(ref)) carbon_window_notify(w);
 }
 
@@ -6834,6 +6898,7 @@ BRIDGE(b_HIWindowGetBounds)
         R32(c, (uint32_t)(int32_t)status);
         return;
     }
+    if (space != kHICoordSpaceWindow) seen_before(w, r);
     double dh = 0, dv = 0;
     if (space == kHICoordSpaceWindow) {
         double left, top;
@@ -8027,7 +8092,7 @@ static void drag_window(struct cwindow *w, double sh, double sv, const int16_t *
     int16_t title[4];
     int titled = region_rect(w, kWindowTitleBarRgn, title) == noErr && !rect_empty(title);
     int bounded = limit && limit[1] < limit[3] && limit[0] < limit[2];
-    int menu_bar = carbon_menu_bar_height(), top = titled ? title[0] : start[0];
+    int menu_bar = carbon_menu_bar_visible() ? carbon_menu_bar_height() : INT16_MIN, top = titled ? title[0] : start[0];
     for (;;) {
         int kind = carbon_track_next(1, -1, 0, 0, &t);
         if (!carbon_window(ref)) return;
@@ -8037,7 +8102,7 @@ static void drag_window(struct cwindow *w, double sh, double sv, const int16_t *
             if (titled) dv = (int16_t)MAX(MIN(dv, limit[2] - title[2]), limit[0] - title[0]);
             else dv = (int16_t)(MIN(MAX(sv + dv, limit[0]), limit[2] - 1) - sv);
         }
-        if (menu_bar && top >= menu_bar && top + dv < menu_bar) dv = (int16_t)(menu_bar - top);
+        if (top >= menu_bar && top + dv < menu_bar) dv = (int16_t)(menu_bar - top);
         int16_t r[4] = {(int16_t)(start[0] + dv), (int16_t)(start[1] + dh), (int16_t)(start[2] + dv), (int16_t)(start[3] + dh)};
         int done = kind == TRACK_UP || kind == TRACK_RELEASED;
         set_content_bounds(w, r, kWindowBoundsChangeUserDrag);

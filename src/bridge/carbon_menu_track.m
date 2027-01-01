@@ -139,7 +139,7 @@ static int top_slot(struct menu *m)
 
 static struct menu *title_at(double h, double v, int *slot_out)
 {
-    if (!menu_bar_visible() || v < 0 || v >= menu_bar_height() || h < 0) return NULL;
+    if (!carbon_menu_bar_hit(h, v)) return NULL;
     int slot = 0;
     for (int k = 0; k < menu_top_count(); ++k) {
         struct menu *t = menu_top(k);
@@ -155,7 +155,8 @@ static struct menu *title_at(double h, double v, int *slot_out)
 
 int carbon_menu_bar_hit(double h, double v)
 {
-    return menu_bar_visible() && v >= 0 && v < menu_bar_height() && h >= 0;
+    int edge = menu_bar_edge();
+    return menu_bar_visible() && v >= edge - menu_bar_height() && v < edge && h >= 0;
 }
 
 static struct menu *reach(struct menu *from, struct menu *target, int depth)
@@ -391,7 +392,7 @@ static void session_point(struct session *s, double h, double v)
             menu_session_leave_item(s);
             if (s->cancelled) return;
             s->under_title = t;
-            if (!(s->nopen && s->open[0].m == t)) menu_session_open(s, t, menu_bar_height() + 4, 100.0 * slot, 0);
+            if (!(s->nopen && s->open[0].m == t)) menu_session_open(s, t, menu_bar_edge() + 4, 100.0 * slot, 0);
             return;
         }
     }
@@ -1137,7 +1138,7 @@ void carbon_menu_command_unhandled(uint32_t event)
     pending.taken = 0;
     pending.menu = ref;
     pending.index = index;
-    double h = 100.0 * slot + 50, v = menu_bar_height() / 2.0;
+    double h = 100.0 * slot + 50, v = menu_bar_edge() - menu_bar_height() / 2.0;
     uint32_t modifiers = input_modifiers(), app = carbon_application_target(), one = 1;
     pending.down = carbon_mouse_event(kEventMouseDown, h, v, kEventMouseButtonPrimary, modifiers, 1);
     carbon_event_set_param(pending.down, kEventParamPostTarget, typeEventTargetRef, 4, &app);

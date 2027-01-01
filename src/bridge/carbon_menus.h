@@ -173,6 +173,7 @@ void menu_insert(struct menu *m, int16_t before);
 void menu_set_bar(uint32_t handle);
 uint32_t menu_bar_handle(struct menu **menus, int n);
 int menu_bar_height(void);
+int menu_bar_edge(void);
 uint32_t menu_event(uint32_t kind, struct menu *m, uint32_t context);
 int32_t menu_send(uint32_t event, struct menu *m, uint32_t options);
 int32_t menu_send_populate(struct menu *m, uint32_t context, uint32_t command, int has_command);
@@ -256,5 +257,6 @@ int32_t menu_apply_definition(struct menu *m, const uint32_t spec[3]);
 
 enum { kMenuBarShownEvent = 2000, kMenuBarHiddenEvent = 2001 };
 int carbon_menu_bar_height(void);
+int carbon_menu_bar_hit(double h, double v);
 
 #endif

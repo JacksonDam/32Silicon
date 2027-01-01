@@ -1,0 +1,6 @@
+menu bar 0, room from 0, desktop from 0
+below the menu bar: frame 100,0, content 100,22 400x200
+its title is found as 4
+zoomed: frame 100,0, content 100,22 600x400
+constrained: frame 100,0, content 100,22 600x400
+hidden: menu bar 0, room from 0

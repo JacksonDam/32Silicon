@@ -1,0 +1,115 @@
+== without a frame
+nothing done
+  at once                a 100,150 300x110  b 100,270 200x80, truly 100,270
+  after the event loop   a 100,150 300x110  b 100,270 200x80, truly 100,270
+b set
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set to where it is, not together meanwhile
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+not together for a moment
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+no longer together
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+together from then on
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+b set from the event after, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+== compositing
+nothing done
+  at once                a 100,150 300x110  b 200,320 200x80, truly 100,270
+  b changed 9 to 100,270
+  after the event loop   a 100,150 300x110  b 100,270 200x80, truly 100,270
+b set
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set to where it is, not together meanwhile
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+not together for a moment
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+no longer together
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+together from then on
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+b set from the event after, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+== compositing, a group with more in common
+nothing done
+  at once                a 100,150 300x110  b 200,320 200x80, truly 100,270
+  b changed 9 to 100,270
+  after the event loop   a 100,150 300x110  b 100,270 200x80, truly 100,270
+b set
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set to where it is, not together meanwhile
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+not together for a moment
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+no longer together
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+together from then on
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+b set from the event after, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+== with a frame
+nothing done
+  at once                a 100,150 300x110  b 200,320 200x80, truly 100,270
+  b changed 9 to 100,270
+  after the event loop   a 100,150 300x110  b 100,270 200x80, truly 100,270
+b set
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300
+b set to where it is, not together meanwhile
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+not together for a moment
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+no longer together
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+together from then on
+  at once                a 100,150 300x110  b 200,320 200x80, truly 200,320
+  after the event loop   a 100,150 300x110  b 200,320 200x80, truly 200,320
+b set from the event after, not together meanwhile
+  b changed c to 150,300
+  at once                a 100,150 300x110  b 150,300 260x80, truly 150,300
+  after the event loop   a 100,150 300x110  b 150,300 260x80, truly 150,300

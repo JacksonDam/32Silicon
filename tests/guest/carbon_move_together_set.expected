@@ -1,0 +1,36 @@
+without a frame
+start                                        a 200,200 200x100  b 200,320 200x80  c 420,200
+a set                                        a 100,150 300x100  b 100,270 200x80  c 320,150
+  after the event loop                       a 100,150 300x100  b 100,270 200x80  c 320,150
+a set, no longer together                    a 100,150 300x100  b 100,270 200x80  c 320,150
+  after the event loop                       a 100,150 300x100  b 100,270 200x80  c 320,150
+a set, then b and c, no longer together      a 100,150 300x100  b 100,250 300x80  c 400,100
+  after the event loop                       a 100,150 300x100  b 100,250 300x80  c 400,100
+the same, and together again                 a 100,150 300x100  b 100,250 300x80  c 400,100
+  after the event loop                       a 100,150 300x100  b 100,250 300x80  c 400,100
+a set, b where it still was                  a 100,150 300x100  b 200,320 200x80  c 320,150
+  after the event loop                       a 100,150 300x100  b 200,320 200x80  c 320,150
+a set, then b, together                      a 100,130 300x100  b 100,250 300x80  c 320,130
+  after the event loop                       a 100,130 300x100  b 100,250 300x80  c 320,130
+b and c set from a's event, together         a 180,100 300x100  b 180,220 300x80  c 400,100
+  after the event loop                       a 180,100 300x100  b 180,220 300x80  c 400,100
+b and c set from a's event, not together     a 100,150 300x100  b 100,250 300x80  c 400,100
+  after the event loop                       a 100,150 300x100  b 100,250 300x80  c 400,100
+with a frame
+start                                        a 200,200 200x100  b 200,320 200x80  c 420,200
+a set                                        a 100,150 300x100  b 200,320 200x80  c 420,200
+  after the event loop                       a 100,150 300x100  b 100,270 200x80  c 320,150
+a set, no longer together                    a 100,150 300x100  b 200,320 200x80  c 420,200
+  after the event loop                       a 100,150 300x100  b 100,270 200x80  c 320,150
+a set, then b and c, no longer together      a 100,150 300x100  b 100,250 300x80  c 400,100
+  after the event loop                       a 100,150 300x100  b 100,250 300x80  c 400,100
+the same, and together again                 a 100,150 300x100  b 100,250 300x80  c 400,100
+  after the event loop                       a 100,150 300x100  b 100,250 300x80  c 400,100
+a set, b where it still was                  a 100,150 300x100  b 200,320 200x80  c 420,200
+  after the event loop                       a 100,150 300x100  b 200,320 200x80  c 320,150
+a set, then b, together                      a 100,150 300x100  b 100,250 300x80  c 420,200
+  after the event loop                       a 100,130 300x100  b 100,250 300x80  c 320,130
+b and c set from a's event, together         a 100,150 300x100  b 100,250 300x80  c 400,100
+  after the event loop                       a 180,100 300x100  b 180,220 300x80  c 400,100
+b and c set from a's event, not together     a 100,150 300x100  b 100,250 300x80  c 400,100
+  after the event loop                       a 100,150 300x100  b 100,250 300x80  c 400,100

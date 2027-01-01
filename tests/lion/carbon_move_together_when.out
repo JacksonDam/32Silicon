@@ -1,0 +1,12 @@
+moved by SetWindowBounds, others in the same order: at once, after the event loop
+simple                    x.xx.......  xxxxxxxxxxx
+simple, compositing       x.xx.......  xxxxxxxxxxx
+plain                     x.xx.......  xxxxxxxxxxx
+overlay                   x.xx.......  xxxxxxxxxxx
+document                  x.xx.......  xxxxxxxxxxx
+document, all attributes  x.xx.......  xxxxxxxxxxx
+document, compositing     x.xx.......  xxxxxxxxxxx
+document, no title bar    x.xx.......  xxxxxxxxxxx
+floating                  x.xx.......  xxxxxxxxxxx
+utility                   x.xx.......  xxxxxxxxxxx
+movable modal             x.xx.......  xxxxxxxxxxx

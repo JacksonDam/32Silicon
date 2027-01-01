@@ -188,7 +188,7 @@ void menu_def_opened(struct session *s, struct frame *f)
     if (s->kind != SESSION_BAR && m == s->root && f->level == 0) {
         double w, h;
         display_size(&w, &h);
-        double avail[4] = {menu_bar_height(), 0, h, w};
+        double avail[4] = {menu_bar_edge(), 0, h, w};
         write_rect(rect, avail);
         gw16(which, (uint16_t)s->popup_item);
         menu_def_call(m, kMenuPopUpMsg, rect, pack_point(s->popup_top, s->popup_left), which);
@@ -357,7 +357,7 @@ int32_t menu_def_size(struct menu *m, uint32_t event)
         double w, h;
         display_size(&w, &h);
         uint32_t rect = gcalloc(1, 8), which = gcalloc(1, 4);
-        menu_def_call(m, kMenuSizeMsg, rect, pack_point(w, h - menu_bar_height()), which);
+        menu_def_call(m, kMenuSizeMsg, rect, pack_point(w, h - menu_bar_edge()), which);
         gfree(rect);
         gfree(which);
         float size[2] = {(float)m->width, (float)m->height};
