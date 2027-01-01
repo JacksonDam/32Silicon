@@ -880,6 +880,9 @@ def check_resource_forks(shop):
         (file / '..namedfork/rsrc').write_bytes(bytes(k * 7 % 251 for k in range(size)))
         subprocess.run(['/usr/bin/xattr', '-wx', 'com.apple.FinderInfo', kind, file], check=True)
     (shelf / 'Fork Files/Locked').chmod(0o444)
+    folders = {'Fork Game.app': '00 ' * 8 + '20 00' + ' 00' * 22, 'Fork Files': '00 ' * 8 + '04 00' + ' 00' * 22}
+    for name, info in folders.items():
+        subprocess.run(['/usr/bin/xattr', '-wx', 'com.apple.FinderInfo', info, shelf / name], check=True)
 
     def look(folder, when):
         for name, size in files.items():
@@ -890,6 +893,10 @@ def check_resource_forks(shop):
             info = subprocess.run(['/usr/bin/xattr', '-px', 'com.apple.FinderInfo', file], capture_output=True, text=True).stdout
             if info.split() != kind.replace('5054424E', '50 54 42 4E').replace('3F3F3F3F', '3F 3F 3F 3F').split():
                 raise SystemExit(f"{when}: the Finder's information of {name} is {info}")
+        for name, wanted in folders.items():
+            info = subprocess.run(['/usr/bin/xattr', '-px', 'com.apple.FinderInfo', folder / name], capture_output=True, text=True).stdout
+            if info.split() != wanted.split():
+                raise SystemExit(f"{when}: the Finder's information of the folder {name} is {info}")
         if (folder / 'Fork Files/Locked').stat().st_mode & 0o777 != 0o444:
             raise SystemExit(f'{when}: a file is not locked any more')
 
