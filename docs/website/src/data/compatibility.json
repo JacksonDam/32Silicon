@@ -1,7 +1,7 @@
 [
   {"name": "12 is Better Than 6", "kind": "game", "publisher": "HypeTrain Digital", "status": "trouble", "version": "Steam", "note": "Starts, but the picture is larger than the window.", "seen": "report"},
   {"name": "7 Grand Steps: What Ancients Begat", "kind": "game", "publisher": "Mousechief", "status": "no", "version": "Steam", "note": "Stops with a Python error at the start.", "seen": "report"},
-  {"name": "Age of Empires III", "kind": "game", "publisher": "MacSoft", "status": "plays", "since": "0.5.0", "version": "Trial", "note": "Version 0.5.3 adds a setting for playing over a VPN.", "seen": "tests", "issues": [148]},
+  {"name": "Age of Empires III", "kind": "game", "publisher": "MacSoft", "status": "plays", "since": "0.5.0", "version": "Disc", "note": "The retail version, updated to 1.0.6, works with LAN and VPN multiplayer, and so does the trial. The Asian Dynasties and The WarChiefs run too, after a separate script made them into apps. Version 0.5.3 adds a setting for playing over a VPN.", "seen": "report", "issues": [148]},
   {"name": "Age of Wonders III", "kind": "game", "publisher": "Paradox Interactive", "status": "plays", "since": "0.1.5", "version": "Steam", "seen": "tests", "issues": [24]},
   {"name": "Airport Madness: World Edition", "kind": "game", "publisher": "Big Fat Simulations", "status": "plays", "since": "0.5.2", "version": "Steam", "seen": "report"},
   {"name": "Alien Spidy", "kind": "game", "publisher": "Kasedo Games", "status": "plays", "since": "0.5.2", "version": "Steam", "seen": "report"},
