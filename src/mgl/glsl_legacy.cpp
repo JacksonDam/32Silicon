@@ -627,6 +627,7 @@ std::string rewriter::ident(size_t &k, size_t end)
     }
     if (name == "gl_MaxLights" || name == "gl_MaxClipPlanes" || name == "gl_MaxTextureUnits" || name == "gl_MaxTextureCoords")
         return "8";
+    if (name == "gl_MaxCombinedTextureImageUnits") return "16";
     if (name == "gl_FragData" && stage_ == MGL_FRAGMENT) {
         if (frag_data_dynamic_) return "mgl_FragData";
         int index = atoi(toks_[k + 2].text.c_str());

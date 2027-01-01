@@ -5,5 +5,11 @@ several in a line      compiled 1 1 linked 1  255 51 153 204  error 0
 macros and conditions  compiled 1 1 linked 1  0 255 102 255  error 0
 size at the type       compiled 1 1 linked 1  255 51 204 204  error 0
 fragment output        compiled 1 1 linked 1  0 102 204 255  error 0
+gl_MaxDrawBuffers      compiled 1 1 linked 1  255 0 153 255  error 0
+more than can be used  compiled 1 1 linked 1  153 51 255 255  error 0
+limits                 compiled 1 1 linked 1  8 16 16 16  error 0
+more limits            compiled 1 1 linked 1  8 80 128 128  error 0
 an input               compiled 0 1 linked 0  51 51 51 51  error 0
 varying                compiled 1 1 linked 1  255 0 153 255  error 0
+limits of 1.20         compiled 1 1 linked 1  8 8 8 16  error 0
+more limits of 1.20    compiled 1 1 linked 1  16 16 128 8  error 0

@@ -138,13 +138,26 @@ static char *copy(const std::string &s)
     return strdup(s.c_str());
 }
 
+/* The limits that shaders see with Apple's compiler. */
+static const TBuiltInResource *limits()
+{
+    static const TBuiltInResource ours = [] {
+        TBuiltInResource r = *GetDefaultResources();
+        r.maxLights = r.maxTextureUnits = r.maxTextureCoords = r.maxDrawBuffers = 8;
+        r.maxVertexAttribs = r.maxTextureImageUnits = r.maxVertexTextureImageUnits = 16;
+        r.maxVaryingFloats = r.maxVaryingComponents = 128;
+        return r;
+    }();
+    return &ours;
+}
+
 static std::string preprocessed(glslang::TShader &shader, const std::string &text, EShMessages wanted)
 {
     const char *strings[1] = {text.c_str()};
     std::string out;
     glslang::TShader::ForbidIncluder includes;
     shader.setStrings(strings, 1);
-    return shader.preprocess(GetDefaultResources(), 110, ENoProfile, false, false, wanted, &out, includes) ? out : text;
+    return shader.preprocess(limits(), 110, ENoProfile, false, false, wanted, &out, includes) ? out : text;
 }
 
 static std::unique_ptr<glslang::TShader> parsed(int stage, std::string &text, bool *ok)
@@ -154,7 +167,7 @@ static std::unique_ptr<glslang::TShader> parsed(int stage, std::string &text, bo
         const char *strings[1] = {text.c_str()};
         shader->setStrings(strings, 1);
         configure(*shader, language(stage));
-        *ok = shader->parse(GetDefaultResources(), 150, ENoProfile, false, false, messages);
+        *ok = shader->parse(limits(), 150, ENoProfile, false, false, messages);
         if (*ok || again || !strstr(shader->getInfoLog(), "'out' :  cannot initialize")) return shader;
         glslang::TShader plain(language(stage));
         configure(plain, language(stage));
@@ -243,7 +256,7 @@ static bool one_output(const char *source, unsigned *idle)
     glslang::TProgram program;
     shader.setStrings(strings, 1);
     configure(shader, EShLangFragment);
-    if (!shader.parse(GetDefaultResources(), 150, ENoProfile, false, false, messages)) return true;
+    if (!shader.parse(limits(), 150, ENoProfile, false, false, messages)) return true;
     program.addShader(&shader);
     if (!program.link(messages) || !program.mapIO()) return true;
     std::vector<uint32_t> spirv;
@@ -636,6 +649,20 @@ static std::string without_depth_output(const std::string &msl)
     return out;
 }
 
+/* A program may declare more than the eight outputs that Metal has, as long as it does not use the others. */
+static std::string eight_outputs(std::string msl)
+{
+    for (size_t at = msl.find(" [[color("); at != std::string::npos; at = msl.find(" [[color(", at + 1)) {
+        if (atoi(msl.c_str() + at + strlen(" [[color(")) < 8) continue;
+        const size_t name = msl.find_last_of(" \t", at - 1) + 1, line = msl.rfind('\n', at);
+        const std::string use = "\n    out." + msl.substr(name, at - name) + " = ";
+        msl.erase(line, msl.find('\n', at) - line);
+        for (size_t k = msl.find(use); k != std::string::npos; k = msl.find(use, k)) msl.erase(k, msl.find('\n', k + 1) - k);
+        at = line - 1;
+    }
+    return msl;
+}
+
 static std::string broadcast_output(const std::string &msl, unsigned mask)
 {
     size_t at = msl.find(" [[color(0)]];");
@@ -919,7 +946,8 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                 common.vertex.fixup_clipspace = true;
             }
             c.set_common_options(common);
-            out->msl[s] = copy(varyings.applied(clamped_references(upright_points(without_empty_padding(c.compile())))));
+            std::string msl = varyings.applied(clamped_references(upright_points(without_empty_padding(c.compile()))));
+            out->msl[s] = copy(s == MGL_FRAGMENT ? eight_outputs(msl) : msl);
             for (auto &sc : c.get_specialization_constants())
                 if (s == MGL_FRAGMENT && sc.constant_id == 0 && c.get_name(sc.id) == "mgl_alpha_testing") out->alpha_test = 1;
             if (s == MGL_FRAGMENT) {

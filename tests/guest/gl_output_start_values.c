@@ -92,6 +92,22 @@ int main(void)
     draw("fragment output",
          "#version 150\n" CORNER "void main() { gl_Position = corner(); }\n",
          "#version 150\nout vec4 c = vec4(0.0, 0.4, 0.8, 1.0);\nvoid main() { if (gl_FragCoord.x > 100.0) c = vec4(1.0); }\n");
+    draw("gl_MaxDrawBuffers",
+         "#version 150\n" CORNER "void main() { gl_Position = corner(); }\n",
+         "#version 150\nout vec4 FragData[gl_MaxDrawBuffers];\n"
+         "void main() { for (int k = 0; k < gl_MaxDrawBuffers; ++k) FragData[k] = vec4(1.0, 0.2 * float(k), 0.6, 1.0); }\n");
+    draw("more than can be used",
+         "#version 150\n" CORNER "void main() { gl_Position = corner(); }\n",
+         "#version 150\nout vec4 FragData[20];\nvoid main() { FragData[0] = vec4(0.6, 0.2, 1.0, 1.0); }\n");
+    draw("limits",
+         "#version 150\nflat out vec4 v;\n" CORNER
+         "void main() { v = vec4(gl_MaxDrawBuffers, gl_MaxVertexAttribs, gl_MaxTextureImageUnits, gl_MaxVertexTextureImageUnits); "
+         "gl_Position = corner(); }\n",
+         "#version 150\nflat in vec4 v;\nout vec4 c;\nvoid main() { c = v / 255.0; }\n");
+    draw("more limits",
+         "#version 150\n" CORNER "void main() { gl_Position = corner(); }\n",
+         "#version 150\nout vec4 c;\nvoid main() { c = vec4(gl_MaxClipDistances, gl_MaxCombinedTextureImageUnits, gl_MaxVaryingComponents, "
+         "gl_MaxFragmentUniformComponents / 32) / 255.0; }\n");
     draw("an input",
          "#version 150\nin vec4 p = vec4(0.5);\nvoid main() { gl_Position = p; }\n",
          "#version 150\nout vec4 c;\nvoid main() { c = vec4(1.0); }\n");
@@ -102,5 +118,13 @@ int main(void)
     draw("varying",
          "#version 120\nvarying vec4 v = vec4(1.0, 0.0, 0.6, 1.0);\nvoid main() { gl_Position = gl_Vertex; }\n",
          "#version 120\nvarying vec4 v;\nvoid main() { gl_FragColor = v; }\n");
+    draw("limits of 1.20",
+         "#version 120\nvarying vec4 v;\nvoid main() { v = vec4(gl_MaxDrawBuffers, gl_MaxTextureCoords, gl_MaxLights, gl_MaxVertexAttribs); "
+         "gl_Position = gl_Vertex; }\n",
+         "#version 120\nvarying vec4 v;\nvoid main() { gl_FragColor = v / 255.0; }\n");
+    draw("more limits of 1.20",
+         "#version 120\nvoid main() { gl_Position = gl_Vertex; }\n",
+         "#version 120\nvoid main() { gl_FragColor = vec4(gl_MaxTextureImageUnits, gl_MaxCombinedTextureImageUnits, gl_MaxVaryingFloats, "
+         "gl_MaxTextureUnits) / 255.0; }\n");
     return 0;
 }
