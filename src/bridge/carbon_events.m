@@ -328,11 +328,10 @@ void carbon_wake_main(void)
     carbon_post_quietly(wake, 0);
 }
 
-static int cocoa_waits(void);
 
 static void wake_if_waiting(CFRunLoopTimerRef timer, void *info)
 {
-    if (cocoa_waits() && (main_events.count || carbon_update_waits())) carbon_wake_main();
+    if (carbon_cocoa_waits() && (main_events.count || carbon_update_waits())) carbon_wake_main();
 }
 
 /* AppKit does not run the run loop while it has an event, and every wakeup is one. A Cocoa program whose handlers ask for the next
@@ -541,7 +540,7 @@ static int post_to(struct evloop *l, uint32_t event, int priority)
         queue_insert(l, event);
     }
     pthread_mutex_unlock(&events_lock);
-    if (free_to_post && l == &main_events && pthread_main_np() && cocoa_waits()) wake_with_timers();
+    if (free_to_post && l == &main_events && pthread_main_np() && carbon_cocoa_waits()) wake_with_timers();
     else if (free_to_post) evloop_wake(l);
     return free_to_post;
 }
@@ -2005,7 +2004,7 @@ static struct sleep {
 static int cocoa_turns = 1; /* counts what carbon_cocoa_event took */
 
 /* AppKit waits for the events of a Cocoa program, and no Carbon loop of the program does */
-static int cocoa_waits(void)
+int carbon_cocoa_waits(void)
 {
     return (s32_cocoa_loop || [NSApp isRunning]) && !main_events.app_loops && !main_events.event_wait;
 }
@@ -2024,7 +2023,7 @@ static void before_sleep(CFRunLoopObserverRef observer, CFRunLoopActivity activi
     if (showing) return;
     if (!sleeping.waits) {
         static int asked;
-        if (!cocoa_waits()) return;
+        if (!carbon_cocoa_waits()) return;
         int waits = main_events.count || carbon_update_waits();
         if (waits && asked != cocoa_turns) {
             asked = cocoa_turns;
@@ -2073,7 +2072,7 @@ static void dispatch_waiting(void)
    asked for in the meantime waits until the run loop has had its turn. */
 void carbon_cocoa_event(id event, void (^send)(void))
 {
-    if (!pthread_main_np() || event == translated || !cocoa_waits() || (!main_events.count && !carbon_windows())) {
+    if (!pthread_main_np() || event == translated || !carbon_cocoa_waits() || (!main_events.count && !carbon_windows())) {
         send();
         return;
     }

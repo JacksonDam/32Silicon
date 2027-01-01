@@ -440,6 +440,7 @@ void carbon_wake_main(void);
 void carbon_post_quietly(id event, int at_start);
 void carbon_watch_sleep(void);
 void carbon_cocoa_event(id event, void (^send)(void));
+int carbon_cocoa_waits(void);
 void carbon_modal_window_gone(uint32_t window);
 int carbon_windows_need_present(void);
 int s32_cooperative_thread(void);

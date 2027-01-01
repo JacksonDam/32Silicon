@@ -6306,6 +6306,7 @@ static void full_screen_step(NSWindow *window, uint32_t kind)
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
     (void)sender;
+    if (carbon_cocoa_waits()) return NSTerminateNow;
     carbon_post_application_event(kEventAppQuit);
     return NSTerminateCancel;
 }
