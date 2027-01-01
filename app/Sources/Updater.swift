@@ -21,6 +21,7 @@ enum Updater {
         if game.isExecutable {
             outcome.remark = addMissingFiles(to: game, progress: progress)
             try updateExecutable(game, in: work, progress: progress)
+            try? SteamStartFile.add(for: game.app)
             return outcome
         }
         let fresh = work.item(game.app.lastPathComponent)

@@ -31,7 +31,7 @@ struct SteamGame: Identifiable {
         self.app = app
         self.title = title
         self.state = state
-        self.startsFromSteam = startsFromSteam
+        self.startsFromSteam = startsFromSteam || state == .patched && !SteamStartFile.all(in: app.deletingLastPathComponent()).isEmpty
         let folder = app.pathExtension == "app" ? app.appendingPathComponent("Contents/SharedSupport") : app.deletingLastPathComponent()
         origin = state == .patched || state == .exported ? .of(folder.appendingPathComponent("32Silicon")) : .thisVersion
         realPath = Shell.realPath(app)
@@ -375,6 +375,7 @@ enum SteamPatcher {
             guard case .ready = game.state else { throw ToolError("\(game.title) can't be patched: \(game.status).") }
             let remark = try SteamMissingFiles.add(to: game, progress: progress)
             try patchExecutable(game, progress: progress)
+            try? SteamStartFile.add(for: game.app)
             return remark
         }
         let fileManager = FileManager.default
@@ -557,6 +558,7 @@ enum SteamPatcher {
             if let script = StartScript.find(for: game.app, patched: true) {
                 _ = try fileManager.replaceItemAt(script.url, withItemAt: script.original)
                 try? fileManager.removeItem(at: script.runtime)
+                for file in SteamStartFile.all(in: game.app.deletingLastPathComponent()) { try? fileManager.removeItem(at: file) }
                 removeSupport(support)
                 return nil
             }

@@ -2296,6 +2296,65 @@ def check_launch_folder(shop):
     print('launch folder passed')
 
 
+def check_start_file(shop):
+    """Steam's Play button looks for a Windows program when a game has no Mac entry, and finds a script of that name"""
+    program = shop.build('player', PLAYER)
+    store = shop.root / 'steam/appcache/appinfo'
+    store.mkdir(parents=True, exist_ok=True)
+
+    def entry(name, arguments, system):
+        return dict(executable=name, arguments=arguments, config=dict(oslist=system) if system else {})
+
+    def game(name, id, entries):
+        folder = shop.common / name
+        folder.mkdir()
+        shutil.copy2(program, folder / 'hl2_osx')
+        (folder / 'hl2.sh').write_text(SCRIPT.replace('NAME', 'GAME_DEBUGGER'))
+        (folder / 'hl2.sh').chmod(0o755)
+        (folder / 'kept.exe').write_text('kept')
+        (shop.common.parent / f'appmanifest_{id}.acf').write_text(
+            f'"AppState"\n{{\n\t"appid"\t\t"{id}"\n\t"name"\t\t"{name}"\n\t"installdir"\t\t"{name}"\n}}\n')
+        config = dict(launch={str(n): e for n, e in enumerate(entries)})
+        (store / f'appinfo_{id % 256:02x}.vdf').write_bytes(app_info({id: dict(common=dict(name=name), config=config)}))
+        return folder
+
+    def files(folder):
+        return sorted(f.name for f in folder.iterdir())
+
+    def play(folder, name):
+        result = subprocess.run([folder / name, '-steam', 'two words'], capture_output=True, text=True, cwd='/', timeout=60, env=shop.env)
+        return result.returncode, result.stdout.splitlines()[-1:]
+
+    windows = [entry('game.exe', '-steam', 'windows'), entry('game.sh', '-steam', 'linux'), entry('game_win64.exe', '-steam', 'windows')]
+    script = entry('hl2.sh', '-steam -game some', 'linux')
+    folder = game('Play Button', 2000, windows + [script])
+    before = files(folder)
+    for _ in range(2):
+        shop.run(TOOL, '--patch', folder / 'hl2_osx')
+        if files(folder) != sorted(before + ['32Silicon', 'game.exe']):
+            raise SystemExit(f'the start files are wrong: {files(folder)}')
+        root = folder.resolve()
+        wanted = 7, [f'{root}/hl2_osx|{root}/hl2_osx|{root}|1|-steam|-game|some|-steam|two words']
+        if play(folder, 'game.exe') != wanted:
+            raise SystemExit(f'the start file did {play(folder, "game.exe")}, not {wanted}')
+        lines = [line for line in shop.run(TOOL, '--scan').splitlines() if '/Play Button' in line]
+        if len(lines) != 1 or '\tpatched' not in lines[0]:
+            raise SystemExit(f'the scan is wrong about a game with start files: {lines}')
+        shop.run(TOOL, '--restore', folder / 'hl2_osx')
+        if files(folder) != before:
+            raise SystemExit(f'restoring left {files(folder)}')
+
+    for name, id, entries in (('On A Mac', 2001, windows + [script, entry('hl2.sh', '-steam', 'macos')]), ('Everywhere', 2002, windows + [script, entry('hl2.sh', '', None)]),
+                              ('No Script', 2003, windows), ('There Already', 2005, [entry('kept.exe', '', 'windows'), script]),
+                              ('In A Folder', 2006, [entry('bin\\tool.exe', '', 'windows'), script]), ('Odd Words', 2004, windows + [entry('hl2.sh', '-game `id`', 'linux')])):
+        folder = game(name, id, entries)
+        before = files(folder)
+        shop.run(TOOL, '--patch', folder / 'hl2_osx')
+        if files(folder) != sorted(before + ['32Silicon']) or (folder / 'kept.exe').read_text() != 'kept':
+            raise SystemExit(f'{name} got start files: {files(folder)}')
+    print('start files passed')
+
+
 STEAM = r'''#!/bin/sh
 here=$(dirname "$0")
 [ "$1" = +download_depot ] || while :; do sleep 1; done
@@ -2561,7 +2620,7 @@ system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", 
 
 
 def main():
-    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_start_file, check_starter, check_shell, check_projector, check_settings, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
