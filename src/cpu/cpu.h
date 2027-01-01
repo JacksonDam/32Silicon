@@ -154,6 +154,8 @@ int s32_fault_offered(int sig, siginfo_t *info, void *context); /* 1 when it has
 int s32_fault_came_back(siginfo_t *info); /* for the start of our handlers: 1 when they have to return at once */
 /* Leaves the innermost host calls and goes on with s in the innermost run of guest code. */
 __attribute__((noreturn)) void cpu_resume(const struct cpu_state *s);
+void cpu_breakpoints(struct gthread *t, const uint32_t values[8]);
+void s32_debug_status(uint32_t bits);
 /* Whether a jump of the program to esp leaves behind so many callbacks and handlers that their part of the host stack must go. */
 int cpu_many_left(uint32_t esp);
 

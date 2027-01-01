@@ -255,6 +255,11 @@ int cpu_thread_state(struct gthread *t, uint32_t regs[16], uint8_t fx[288])
     return t && backend && backend->thread_state ? backend->thread_state(t, regs, fx) : -1;
 }
 
+void cpu_breakpoints(struct gthread *t, const uint32_t values[8])
+{
+    if (backend->breakpoints) backend->breakpoints(t, values);
+}
+
 void cpu_resume(const struct cpu_state *s)
 {
     struct gthread *t = gthread_attach();

@@ -251,7 +251,7 @@ static uint32_t task_of(uint32_t thread)
     return task;
 }
 
-/* The debug registers of a thread, here or in another program: kept for those who ask, without an effect. */
+/* The debug registers of a thread, here or in another program: kept for those who ask. */
 int s32_thread_debug_state(uint32_t thread, uint32_t values[8], int set)
 {
     static pthread_mutex_t kept_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -281,4 +281,13 @@ int s32_thread_debug_state(uint32_t thread, uint32_t values[8], int set)
     pthread_mutex_unlock(&kept_lock);
     free(all);
     return r;
+}
+
+/* what the processor says of a breakpoint or step the calling thread came to */
+void s32_debug_status(uint32_t bits)
+{
+    uint64_t me = 0;
+    pthread_threadid_np(NULL, &me);
+    for (unsigned k = 0; k < DEBUG_KEPT; ++k)
+        if (debug_kept[k].thread == me) debug_kept[k].values[6] = 0xffff0ff0u | bits;
 }
