@@ -15,6 +15,7 @@
 #include "../log.h"
 #include "../record.h"
 
+#import <IOSurface/IOSurface.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -32,6 +33,7 @@ struct cport {
     CGContextRef context;
     CGImageRef image;
     int drawn; /* since the image was made */
+    struct pixels *pixels;
 };
 
 static uint32_t control_for_ns(id ns);
@@ -66,7 +68,9 @@ enum { SCOPE_NONE = kWindowActivationScopeNone, SCOPE_INDEPENDENT = kWindowActiv
 
 #define ATTR(bit) ((uint64_t)1 << ((bit) - 1))
 
-@interface S32CarbonView : NSView
+@interface S32CarbonView : NSView {
+    IOSurfaceRef surfaces[3];
+}
 @property(nonatomic) uint32_t windowRef;
 @end
 
@@ -3567,10 +3571,40 @@ static void port_flush(struct cport *port)
     if (!s32_headless()) [w->content setNeedsDisplay:YES];
 }
 
+struct pixels {
+    uint32_t at;
+    size_t row, height; /* the room there is, more than a resized window fills */
+    _Atomic unsigned users;
+};
+
 static void release_pixels(void *info, void *data)
 {
     (void)data;
-    gfree((uint32_t)(uintptr_t)info);
+    struct pixels *p = info;
+    if (--p->users) return;
+    gfree(p->at);
+    free(p);
+}
+
+static struct pixels *new_pixels(size_t width, size_t height, int resized)
+{
+    size_t spare = resized ? 256 : 0, row = ((width + spare) * 4 + 31) & ~(size_t)31;
+    if (row > 0x3fe0) row = (width * 4 + 31) & ~(size_t)31;
+    struct pixels *p = calloc(1, sizeof(*p));
+    if (!p) return NULL;
+    p->at = gmemalign_as_is(16, row * (height + spare));
+    if (!p->at) {
+        free(p);
+        return NULL;
+    }
+    p->row = row;
+    p->height = height + spare;
+    return p;
+}
+
+static int fits(const struct pixels *p, size_t width, size_t height)
+{
+    return p && width * 4 <= p->row && height <= p->height && p->row * p->height <= 4 * width * 4 * height + (1 << 20);
 }
 
 static int begin_context(uint32_t port_ref)
@@ -3582,29 +3616,32 @@ static int begin_context(uint32_t port_ref)
     size_t width = gw > 0 ? (size_t)gw : 1, height = gh > 0 ? (size_t)gh : 1;
     if (!port->context || CGBitmapContextGetWidth(port->context) != width ||
         CGBitmapContextGetHeight(port->context) != height) {
-        size_t row = (width * 4 + 31) & ~(size_t)31;
-        uint32_t pixels = gmemalign(16, row * height);
+        int stays = fits(port->context ? port->pixels : NULL, width, height);
+        struct pixels *pixels = stays ? port->pixels : new_pixels(width, height, port->context != NULL);
         if (!pixels) return memFullErr;
-        memset(g2h(pixels), 0, row * height);
-        if (port->context) {
-            uint8_t *old = CGBitmapContextGetData(port->context);
-            size_t old_row = CGBitmapContextGetBytesPerRow(port->context);
-            size_t ow = CGBitmapContextGetWidth(port->context), oh = CGBitmapContextGetHeight(port->context);
-            size_t cw = ow < width ? ow : width, ch = oh < height ? oh : height;
-            for (size_t y = 0; y < ch; ++y) memcpy((uint8_t *)g2h(pixels) + y * row, old + y * old_row, cw * 4);
+        uint8_t *now = g2h(pixels->at), *old = port->context ? CGBitmapContextGetData(port->context) : NULL;
+        size_t row = pixels->row, old_row = old ? CGBitmapContextGetBytesPerRow(port->context) : 0;
+        size_t ow = old ? CGBitmapContextGetWidth(port->context) : 0, oh = old ? CGBitmapContextGetHeight(port->context) : 0;
+        size_t cw = ow < width ? ow : width, ch = oh < height ? oh : height;
+        for (size_t y = 0; y < height; ++y) {
+            size_t kept = y < ch ? cw * 4 : 0;
+            if (kept && !stays) memcpy(now + y * row, old + y * old_row, kept);
+            memset(now + y * row + kept, 0, width * 4 - kept);
         }
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGContextRef context = CGBitmapContextCreateWithData(g2h(pixels), width, height, 8, row, space,
+        ++pixels->users;
+        CGContextRef context = CGBitmapContextCreateWithData(now, width, height, 8, row, space,
                                                              kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host,
-                                                             release_pixels, (void *)(uintptr_t)pixels);
+                                                             release_pixels, pixels);
         CGColorSpaceRelease(space);
         if (!context) {
-            gfree(pixels);
+            release_pixels(pixels, NULL);
             return memFullErr;
         }
         if (port->context) CGContextRelease(port->context);
         port->context = context;
-        qd_window_pixels(port_ref, pixels, (int32_t)row, (int)width, (int)height);
+        port->pixels = pixels;
+        qd_window_pixels(port_ref, pixels->at, (int32_t)row, (int)width, (int)height);
     }
     qd_window_record_size(port_ref, (int)width, (int)height);
     return noErr;
@@ -5895,6 +5932,63 @@ BRIDGE(b_NMRemove)
 - (void)keyDown:(NSEvent *)event { (void)event; }
 - (void)keyUp:(NSEvent *)event { (void)event; }
 - (void)flagsChanged:(NSEvent *)event { (void)event; }
+/* The pixels go to the layer as they are. Through drawRect: macOS would draw them once more, and the program would wait for it. */
+- (BOOL)wantsUpdateLayer
+{
+    static int off = -1;
+    if (off < 0) off = getenv("S32_WINDOW_SURFACE") && !atoi(getenv("S32_WINDOW_SURFACE"));
+    struct cwindow *w = carbon_window(self.windowRef);
+    struct cport *port = w && !w->dialog && !off ? port_for(w->port) : NULL;
+    return port && port->context;
+}
+- (void)updateLayer
+{
+    struct cwindow *w = carbon_window(self.windowRef);
+    struct cport *port = w ? port_for(w->port) : NULL;
+    if (!port || !port->context) return;
+    size_t width = CGBitmapContextGetWidth(port->context), height = CGBitmapContextGetHeight(port->context);
+    IOSurfaceRef *slot = NULL;
+    for (int k = 0; k < 3; ++k)
+        if (!surfaces[k] || !IOSurfaceIsInUse(surfaces[k])) slot = &surfaces[k];
+    if (!slot) slot = &surfaces[0];
+    IOSurfaceRef surface = *slot;
+    size_t sw = surface ? IOSurfaceGetWidth(surface) : 0, sh = surface ? IOSurfaceGetHeight(surface) : 0;
+    if (!surface || IOSurfaceIsInUse(surface) || sw < width || sh < height || sw * sh > 2 * width * height + (1 << 18)) {
+        size_t spare = surface ? 256 : 0;
+        sw = width + spare;
+        sh = height + spare;
+        NSDictionary *about = @{(id)kIOSurfaceWidth: @(sw), (id)kIOSurfaceHeight: @(sh), (id)kIOSurfaceBytesPerElement: @4,
+                                (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA')};
+        if (surface) CFRelease(surface);
+        surface = *slot = IOSurfaceCreate((CFDictionaryRef)about);
+        if (!surface) {
+            [[self layer] setContentsRect:CGRectMake(0, 0, 1, 1)];
+            [[self layer] setContents:(id)port_image(port)];
+            return;
+        }
+        CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CFPropertyListRef space = CGColorSpaceCopyPropertyList(srgb);
+        IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space);
+        CFRelease(space);
+        CGColorSpaceRelease(srgb);
+    }
+    const uint8_t *from = CGBitmapContextGetData(port->context);
+    size_t from_row = CGBitmapContextGetBytesPerRow(port->context), row = IOSurfaceGetBytesPerRow(surface);
+    IOSurfaceLock(surface, 0, NULL);
+    uint8_t *to = IOSurfaceGetBaseAddress(surface);
+    for (size_t y = 0; y < height; ++y) memcpy(to + y * row, from + y * from_row, width * 4);
+    IOSurfaceUnlock(surface, 0, NULL);
+    CALayer *layer = [self layer];
+    [layer setContentsRect:CGRectMake(0, 0, (double)width / sw, (double)height / sh)];
+    [layer setMagnificationFilter:s32_display_sharp() ? kCAFilterNearest : kCAFilterLinear];
+    [layer setContents:(id)surface];
+}
+- (void)dealloc
+{
+    for (int k = 0; k < 3; ++k)
+        if (surfaces[k]) CFRelease(surfaces[k]);
+    [super dealloc];
+}
 - (void)drawRect:(NSRect)dirty
 {
     struct cwindow *w = carbon_window(self.windowRef);
