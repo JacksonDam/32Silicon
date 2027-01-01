@@ -32,6 +32,7 @@
 #include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -2952,6 +2953,13 @@ static int steam_restart_allowed(const char *app)
     return 1;
 }
 
+/* Games mount disk images and start helpers this way. */
+static void note_command(const char *command)
+{
+    static _Atomic int noted;
+    if (atomic_fetch_add(&noted, 1) < 20) s32_note("the program ran %s", command);
+}
+
 BRIDGE(b_system)
 {
     const char *command = AS(c, 0);
@@ -2973,6 +2981,8 @@ BRIDGE(b_system)
         s32_warn("the shell could not run %s", command);
     else if (command && status)
         s32_record_note("ran %s, which ended with status %d", command, WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
+    else if (command)
+        note_command(command);
     R32(c, (uint32_t)status);
 }
 BRIDGE(b_fork)

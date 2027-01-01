@@ -801,10 +801,11 @@ int s32_gl_presents_scaled(CGLContextObj host)
     return ctx && ctx->scaled;
 }
 
-void s32_gl_view_attached(CGLContextObj host, int width, int height, int mode_width, int mode_height)
+void s32_gl_view_attached(CGLContextObj host, NSView *view, int width, int height, int mode_width, int mode_height)
 {
     struct cgl_ctx *ctx = s32_cgl_from_host(host);
     if (!ctx) return;
+    if (!ctx->mgl) objc_storeWeak(&ctx->shown_in, view);
     pthread_mutex_lock(&lock);
     ctx->view_size[0] = width;
     ctx->view_size[1] = height;
@@ -1862,7 +1863,7 @@ void s32_gl_shot(const char *path)
     free(atomic_exchange(&shot_path, *path ? strdup(path) : NULL));
 }
 
-static void dump_frame(struct cgl_ctx *ctx, const char *path)
+static uint8_t *read_frame(struct cgl_ctx *ctx, GLsizei *width, GLsizei *height)
 {
     GLsizei w, h;
     if (ctx->kind == DRAWABLE_VDF) {
@@ -1880,10 +1881,11 @@ static void dump_frame(struct cgl_ctx *ctx, const char *path)
             size[0] = (GLint)s.width;
             size[1] = (GLint)s.height;
         }
+        if (!size[0]) memcpy(size, ctx->view_size, sizeof(size));
         w = size[0];
         h = size[1];
     }
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) return NULL;
     GLint read = 0, buffer = 0, pack = 0, alignment = 4, row_length = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &read);
     glGetIntegerv(GL_READ_BUFFER, &buffer);
@@ -1902,6 +1904,16 @@ static void dump_frame(struct cgl_ctx *ctx, const char *path)
     glBindBuffer(GL_PIXEL_PACK_BUFFER_ARB, (GLuint)pack);
     if (ctx->kind != DRAWABLE_VDF) glReadBuffer((GLenum)buffer);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, (GLuint)read);
+    *width = w;
+    *height = h;
+    return pixels;
+}
+
+static void dump_frame(struct cgl_ctx *ctx, const char *path)
+{
+    GLsizei w, h;
+    uint8_t *pixels = read_frame(ctx, &w, &h);
+    if (!pixels) return;
     s32_gl_write_png(path, w, h, pixels);
     s32_debug("gl: wrote a frame to %s", path);
     free(pixels);
@@ -2050,6 +2062,58 @@ static void follow_canvas(struct cgl_ctx *ctx)
     ctx->picture_aspect = aspect;
     s32_display_set_picture_aspect(aspect);
     layout_fullscreen(ctx);
+}
+
+/* A black screen may be a black picture or one that nobody sees: three times in a run the log says which. */
+unsigned s32_cgl_look(void)
+{
+    static _Atomic unsigned pictures;
+    unsigned number = atomic_fetch_add(&pictures, 1) + 1;
+    return (number == 300 || number == 900 || number == 3000) && s32_log_in_file() ? number : 0;
+}
+
+static const char *one_colour(const uint8_t *pixels, size_t count, int bgra, char *out, size_t size)
+{
+    uint8_t low[3] = {255, 255, 255}, high[3] = {0, 0, 0};
+    for (size_t k = 0; k < count; ++k) {
+        for (int n = 0; n < 3; ++n) {
+            low[n] = MIN(low[n], pixels[4 * k + (size_t)n]);
+            high[n] = MAX(high[n], pixels[4 * k + (size_t)n]);
+        }
+    }
+    for (int n = 0; n < 3; ++n)
+        if (high[n] - low[n] > 2) return "has more than one colour";
+    snprintf(out, size, "is all of one colour, %02x%02x%02x", high[bgra ? 2 : 0], high[1], high[bgra ? 0 : 2]);
+    return out;
+}
+
+/* place: the view or the layer that shows the picture */
+void s32_cgl_looked(id place, unsigned number, const uint8_t *pixels, size_t count, int bgra)
+{
+    char room[64], *what = strdup(one_colour(pixels, count, bgra, room, sizeof(room)));
+    [place retain];
+    s32_main_turn(^{
+        static char last[200];
+        char text[200], before[80] = "";
+        id view = place;
+        while ([view isKindOfClass:[CALayer class]]) view = [[view delegate] isKindOfClass:[NSView class]] ? [view delegate] : (id)[view superlayer];
+        NSWindow *window = [(NSView *)view window];
+        for (NSNumber *n in window && [window isVisible] ? [NSWindow windowNumbersWithOptions:0] : @[]) {
+            NSWindow *w = [NSApp windowWithWindowNumber:[n integerValue]];
+            if (w == window) break;
+            NSRect both = NSIntersectionRect([w frame], [window frame]);
+            if (both.size.width * both.size.height * 2 < [window frame].size.width * [window frame].size.height) continue;
+            snprintf(before, sizeof(before), ", behind %s of %.0fx%.0f", s32_display_is_shield(w) ? "the black cover" : "another of its windows",
+                     [w frame].size.width, [w frame].size.height);
+            break;
+        }
+        snprintf(text, sizeof(text), "%s, %s%s", what, !window ? "it is in no window" : ![window isVisible] ? "its window is hidden" :
+                 [window occlusionState] & NSWindowOcclusionStateVisible ? "its window can be seen" : "its window can't be seen", before);
+        if (strcmp(text, last)) s32_note("picture %u %s", number, text);
+        snprintf(last, sizeof(last), "%s", text);
+        free(what);
+        [place release];
+    });
 }
 
 static int waits_for_display(const struct cgl_ctx *ctx) { return forced_sync() >= 0 ? forced_sync() : ctx->swap_interval != 0; }
@@ -2235,6 +2299,15 @@ static void show(struct cgl_ctx *ctx)
         GLint waits, sync = forced_sync();
         if (sync >= 0 && !CGLGetParameter(ctx->host, kCGLCPSwapInterval, &waits) && waits != sync)
             CGLSetParameter(ctx->host, kCGLCPSwapInterval, &sync);
+        unsigned number = s32_cgl_look();
+        if (number) with_current(ctx, ^{
+            GLsizei w, h;
+            uint8_t *pixels = read_frame(ctx, &w, &h);
+            id view = ctx->view ? [ctx->view retain] : objc_loadWeakRetained(&ctx->shown_in);
+            if (pixels) s32_cgl_looked(view, number, pixels, (size_t)w * (size_t)h, 0);
+            [view release];
+            free(pixels);
+        });
         CGLFlushDrawable(ctx->host);
         if (scaled) with_current(ctx, ^{ s32_gl_present_scaled_done(guest); });
     }

@@ -577,7 +577,10 @@ BRIDGE(b_FSMakeFSRefUnicode)
     char path[PATH_MAX];
     struct stat st;
     int32_t err = child_path(A(c, 0), A(c, 1), A(c, 2), 0, path, sizeof(path));
-    if (!err && stat(path, &st) != 0) err = errno_to_oserr(errno);
+    if (!err && stat(path, &st) != 0) {
+        err = errno_to_oserr(errno);
+        s32_note_missing(path);
+    }
     if (err) {
         R32(c, (uint32_t)err);
         return;
