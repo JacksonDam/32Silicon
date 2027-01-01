@@ -209,6 +209,10 @@ bits in `ctx->detour` (`variants.m`), and a draw tests that word once.
   only at the arrays its vertex stage reads (`mgl_arrays_read`), and at edge flags only for the
   outlines of polygons. An attribute that a shader declares and never reads has no place, as with
   Apple's OpenGL (tests `gl_dead_arrays` and `gl_feedback_arrays`).
+- Metal leaves the contents of a new texture undefined, and macOS fills them with magenta.
+  With Apple's OpenGL a texture defined without data is black and transparent, or opaque
+  where its format has no alpha. `clear_empty` (`objects.m`) clears the colour levels that
+  nothing has filled before their first use (test `gl_unfilled_textures`).
 - Depths to compare with are kept between 0 and 1 as GL does for 16 and 24 bits;
   textures of 32 bits get a variant that leaves them alone. Another variant
   applies `GL_DEPTH_TEXTURE_MODE` to `shadow2D`.

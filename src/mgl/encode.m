@@ -60,6 +60,7 @@ enum {
     OP_WAIT,
     OP_COMPLETED,
     OP_COMPUTE,
+    OP_PASS,
 };
 
 struct glcall {
@@ -586,6 +587,19 @@ void mgl_encode_compute(id<MTLCommandBuffer> cmd, void (^encode)(id<MTLComputeCo
     [held release];
 }
 
+/* a pass that only clears */
+void mgl_encode_pass(id<MTLCommandBuffer> cmd, MTLRenderPassDescriptor *d)
+{
+    if (![(id)cmd isKindOfClass:[S32CommandProxy class]]) {
+        [[cmd renderCommandEncoderWithDescriptor:d] endEncoding];
+        return;
+    }
+    S32CommandProxy *proxy = (S32CommandProxy *)cmd;
+    id held = [d copy];
+    put_obj(proxy->x, OP_PASS, held, (NSUInteger)proxy->slot, 0);
+    [held release];
+}
+
 static id target_of(struct mgl_exec *x, int target)
 {
     switch (target) {
@@ -724,6 +738,10 @@ static int execute(struct mgl_exec *x, const struct header *h)
         [a->invocation release];
         break;
     }
+    case OP_PASS:
+        [[x->cmd[o->a] renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)o->obj] endEncoding];
+        [o->obj release];
+        break;
     case OP_COMPUTE:
         @autoreleasepool {
             compute(x->cmd[o->a], (void (^)(id<MTLComputeCommandEncoder>))o->obj);

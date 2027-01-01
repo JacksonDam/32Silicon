@@ -138,6 +138,8 @@ struct mgl_texture {
     int resolve_at[8][2];
     int resolve_count, resolve_last;
     int mtl_levels;
+    uint16_t filled[6], empty[6]; /* the levels of each face with a content, and those to clear before their first use */
+    int any_empty;
     uint64_t used_serial;
     uint64_t written_serial;
     void *written_by;
@@ -765,6 +767,7 @@ void mgl_end_pass(struct mgl_ctx *ctx);
 id<MTLBlitCommandEncoder> mgl_blit_encoder_from(struct mgl_ctx *ctx, const char *from);
 #define mgl_blit_encoder(ctx) mgl_blit_encoder_from(ctx, __func__)
 id<MTLBlitCommandEncoder> mgl_upload_encoder(struct mgl_ctx *ctx);
+int mgl_pass_ahead(struct mgl_ctx *ctx, MTLRenderPassDescriptor *d);
 int mgl_upload_inline(void);
 id<MTLCommandBuffer> mgl_command_buffer(struct mgl_ctx *ctx);
 id<MTLBuffer> mgl_transient(struct mgl_ctx *ctx, const void *bytes, NSUInteger size, NSUInteger *offset);

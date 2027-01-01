@@ -500,6 +500,23 @@ int mgl_upload_inline(void)
     return value;
 }
 
+/* A pass on a texture that nothing has used yet: it can come before the drawing that is already recorded. Returns 0 if it doesn't. */
+int mgl_pass_ahead(struct mgl_ctx *ctx, MTLRenderPassDescriptor *d)
+{
+    @autoreleasepool {
+        if (!ctx->cmd || mgl_upload_inline()) {
+            mgl_encode_pass(mgl_between_passes(ctx), d);
+            return 0;
+        }
+        (void)mgl_upload_encoder(ctx);
+        [ctx->upload_blit endEncoding];
+        [ctx->upload_blit release];
+        ctx->upload_blit = nil;
+        mgl_encode_pass(ctx->upload_cmd, d);
+        return 1;
+    }
+}
+
 static void commit_uploads(struct mgl_ctx *ctx)
 {
     if (!ctx->upload_cmd) return;
