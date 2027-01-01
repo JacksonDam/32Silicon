@@ -41,6 +41,9 @@ struct mgl_cache {
 id mgl_cache_get(struct mgl_cache *c, const void *key, uint32_t size);
 void mgl_cache_put(struct mgl_cache *c, const void *key, uint32_t size, id value);
 void mgl_cache_clear(struct mgl_cache *c);
+/* for what only these links of programs can use (0 for none), and its removal when one of them is gone */
+void mgl_cache_put_for(struct mgl_cache *c, const void *key, uint32_t size, id value, unsigned serial, unsigned other);
+void mgl_cache_drop_gone(struct mgl_cache *c);
 
 struct mgl_names {
     uint32_t *keys;
@@ -577,6 +580,7 @@ struct mgl_ctx {
     id<MTLDepthStencilState> bound_ds;
     unsigned dirty;
     struct mgl_cache pipe_cache, ds_cache;
+    unsigned pipes_checked; /* how many links were gone when pipe_cache was last looked through */
     id<MTLBuffer> visibility;
     uint32_t visibility_next;
     int visibility_on;
@@ -958,6 +962,8 @@ int mgl_capture_find(const struct mgl_capture *c, const char *name, int element)
 int mgl_vertex_program(struct mgl_ctx *ctx, struct mgl_program **out);
 float *mgl_capture_vertices(struct mgl_ctx *ctx, struct mgl_program *p, GLint first, GLsizei count, GLsizei instances);
 unsigned mgl_next_program_serial(void);
+unsigned mgl_program_serials_gone(void);
+int mgl_program_serial_gone(unsigned serial);
 void mgl_program_index(struct mgl_program *p);
 int mgl_program_uniform(const struct mgl_program *p, const char *name);
 uint64_t mgl_matrix_serial(const struct mgl_ctx *ctx);

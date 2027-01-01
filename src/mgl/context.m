@@ -1021,6 +1021,7 @@ struct mgl_cache_entry {
     uint32_t size;
     void *key;
     id value;
+    unsigned serials[2];
 };
 
 static uint64_t hash_bytes(const void *key, uint32_t size)
@@ -1046,7 +1047,9 @@ id mgl_cache_get(struct mgl_cache *c, const void *key, uint32_t size)
     }
 }
 
-void mgl_cache_put(struct mgl_cache *c, const void *key, uint32_t size, id value)
+void mgl_cache_put(struct mgl_cache *c, const void *key, uint32_t size, id value) { mgl_cache_put_for(c, key, size, value, 0, 0); }
+
+void mgl_cache_put_for(struct mgl_cache *c, const void *key, uint32_t size, id value, unsigned serial, unsigned other)
 {
     if ((c->count + 1) * 2 > c->capacity) {
         struct mgl_cache_entry *old = c->slots;
@@ -1069,7 +1072,31 @@ void mgl_cache_put(struct mgl_cache *c, const void *key, uint32_t size, id value
     c->slots[k].key = malloc(size);
     memcpy(c->slots[k].key, key, size);
     c->slots[k].value = [value retain];
+    c->slots[k].serials[0] = serial;
+    c->slots[k].serials[1] = other;
     ++c->count;
+}
+
+void mgl_cache_drop_gone(struct mgl_cache *c)
+{
+    struct mgl_cache_entry *old = c->slots;
+    if (!c->count) return;
+    uint32_t mask = c->capacity - 1;
+    c->slots = calloc(c->capacity, sizeof(*c->slots));
+    for (uint32_t k = 0; k < c->capacity; ++k) {
+        struct mgl_cache_entry *e = &old[k];
+        if (!e->key) continue;
+        if ((e->serials[0] && mgl_program_serial_gone(e->serials[0])) || (e->serials[1] && mgl_program_serial_gone(e->serials[1]))) {
+            free(e->key);
+            [e->value release];
+            --c->count;
+            continue;
+        }
+        uint32_t j = (uint32_t)e->hash & mask;
+        while (c->slots[j].key) j = (j + 1) & mask;
+        c->slots[j] = *e;
+    }
+    free(old);
 }
 
 void mgl_cache_clear(struct mgl_cache *c)

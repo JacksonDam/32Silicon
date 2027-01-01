@@ -880,6 +880,20 @@ static int logic_format(MTLPixelFormat f)
 
 static int usable(struct mgl_program *p);
 
+/* Some games make their programs again with each level. The pipelines of the old ones are never found again, so now and then they go.
+   What is recorded or on its way to the GPU holds its own. */
+static void drop_gone_pipelines(struct mgl_ctx *ctx)
+{
+    enum { MANY = 64 };
+    unsigned now = mgl_program_serials_gone();
+    if (now - ctx->pipes_checked < MANY) return;
+    ctx->pipes_checked = now;
+    mgl_cache_drop_gone(&ctx->pipe_cache);
+    if (ctx->pipeline_memo) memset(ctx->pipeline_memo, 0, sizeof(struct pipeline_memo));
+    ctx->bound_pipeline = nil; /* another one may get its address */
+    ctx->dirty |= MGL_DIRTY_PIPELINE;
+}
+
 static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_program *p, struct mgl_program *fp,
                                            const struct targets *t)
 {
@@ -942,6 +956,7 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
         memo->state[memo->last % PIPELINE_MEMOS] = state;
         return state;
     }
+    drop_gone_pipelines(ctx);
     int ahead = !key.points && !key.clip && mgl_ahead_on(ctx);
     ctx->ahead_wanted = 1;
     if (!ahead && !(usable(p) && (!fp || usable(fp)))) return nil;
@@ -983,7 +998,7 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
         id made = mgl_ahead_begin(ctx, d, p, fp, text, key.alpha_test);
         free(text);
         [d release];
-        mgl_cache_put(&ctx->pipe_cache, &key, sizeof(key), made);
+        mgl_cache_put_for(&ctx->pipe_cache, &key, sizeof(key), made, key.serial, key.fragment_serial);
         [made release];
         return made;
     }
@@ -996,7 +1011,7 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
         mgl_log("the pipeline for %s failed: %s", p->title, error.localizedDescription.UTF8String);
         return nil;
     }
-    mgl_cache_put(&ctx->pipe_cache, &key, sizeof(key), state);
+    mgl_cache_put_for(&ctx->pipe_cache, &key, sizeof(key), state, key.serial, key.fragment_serial);
     [state release];
     memo->key[++memo->last % PIPELINE_MEMOS] = key;
     memo->state[memo->last % PIPELINE_MEMOS] = state;
@@ -1784,6 +1799,7 @@ static id<MTLRenderPipelineState> capture_pipeline(struct mgl_ctx *ctx, struct m
     fill_attrs(ctx, p, key.attrs);
     id<MTLRenderPipelineState> state = mgl_cache_get(&ctx->pipe_cache, &key, sizeof(key));
     if (state) return state;
+    drop_gone_pipelines(ctx);
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = c->function;
     d.rasterizationEnabled = NO;
@@ -1796,7 +1812,7 @@ static id<MTLRenderPipelineState> capture_pipeline(struct mgl_ctx *ctx, struct m
         mgl_log("the capture pipeline for %s failed: %s", p->title, error.localizedDescription.UTF8String);
         return nil;
     }
-    mgl_cache_put(&ctx->pipe_cache, &key, sizeof(key), state);
+    mgl_cache_put_for(&ctx->pipe_cache, &key, sizeof(key), state, key.serial, 0);
     [state release];
     return state;
 }

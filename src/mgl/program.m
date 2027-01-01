@@ -422,8 +422,11 @@ void mgl_glBindFragDataLocationEXT(GLuint program, GLuint color, const GLchar *n
     mgl_glBindFragDataLocation(program, color, name);
 }
 
+static void serial_gone(unsigned serial);
+
 static void clear_link(struct mgl_program *p)
 {
+    if (p->serial) serial_gone(p->serial);
     mgl_transform_unlink(p);
     forget_index(p);
     p->building = 0;
@@ -661,10 +664,42 @@ struct mgl_build *mgl_program_stage(struct mgl_program *p, int stage, id<MTLFunc
     return b;
 }
 
+/* Each link has a number of its own, and what is kept for a link is found by it. gone has a bit for each number that no program has any more. */
+static pthread_mutex_t gone_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t *gone;
+static unsigned gone_words, gone_count;
+
 unsigned mgl_next_program_serial(void)
 {
     static unsigned serials;
     return __atomic_add_fetch(&serials, 1, __ATOMIC_RELAXED);
+}
+
+static void serial_gone(unsigned serial)
+{
+    unsigned word = serial / 32;
+    pthread_mutex_lock(&gone_lock);
+    if (word >= gone_words) {
+        unsigned words = word < 32 ? 64 : word * 2;
+        gone = realloc(gone, words * sizeof(*gone));
+        memset(gone + gone_words, 0, (words - gone_words) * sizeof(*gone));
+        gone_words = words;
+    }
+    if (!(gone[word] & 1u << serial % 32)) {
+        gone[word] |= 1u << serial % 32;
+        __atomic_add_fetch(&gone_count, 1, __ATOMIC_RELAXED);
+    }
+    pthread_mutex_unlock(&gone_lock);
+}
+
+unsigned mgl_program_serials_gone(void) { return __atomic_load_n(&gone_count, __ATOMIC_RELAXED); }
+
+int mgl_program_serial_gone(unsigned serial)
+{
+    pthread_mutex_lock(&gone_lock);
+    int is = serial / 32 < gone_words && (gone[serial / 32] >> serial % 32 & 1);
+    pthread_mutex_unlock(&gone_lock);
+    return is;
 }
 
 int mgl_program_link_sources(struct mgl_ctx *ctx, struct mgl_program *p, const char *vs, const char *fs)
