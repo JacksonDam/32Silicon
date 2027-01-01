@@ -836,6 +836,34 @@ def check_colon_paths(shop):
     print('folders named with colons passed')
 
 
+def check_settings_app(shop):
+    """a game opens ./Setup.app, which lies beside it, when it has no settings yet; only the PowerPC half may have the name as text.
+    Setup shows a picture from a folder that the game doesn't name"""
+    named = shop.build('settings', 'int puts(const char *);\nint main(void) { return puts("./Setup.app") < 0; }\n')
+    setup = shop.build('settings_setup', 'int puts(const char *);\nint main(void) { return puts("/SetupFiles/setup.jpg") < 0; }\n')
+    intel = shop.build('settings_intel', 'int main(void) { return 0; }\n').read_bytes()
+    power = struct.pack('>7I', 0xfeedface, 18, 0, 2, 0, 0, 0) + b'\0./Setup.app\0'
+    both = shop.root / 'settings_both'
+    both.write_bytes(struct.pack('>12I', 0xcafebabe, 2, 18, 0, 4096, len(power), 12, 7, 3, 8192, len(intel), 12).ljust(4096, b'\0')
+                     + power.ljust(4096, b'\0') + intel)
+    both.chmod(0o755)
+    for title, program in (('Set Game', named), ('Both Game', both)):
+        shelf = shop.app(title, program).parent.parent.rename(shop.common / f'{title} Folder')
+        for name in ('Setup', 'Uninstall'):
+            shutil.copytree(shelf / f'{title}.app', shelf / f'{name}.app', symlinks=True)
+        shutil.copy2(setup, shelf / 'Setup.app/Contents/MacOS/Game')
+        for name in ('SetupFiles', 'Other Files'):
+            (shelf / name).mkdir()
+            (shelf / name / 'setup.jpg').write_text('1')
+        exported = shop.root / f'Exported {title}.app'
+        shop.run(TOOL, '--export', shelf / f'{title}.app', exported)
+        beside = sorted(path.name for path in (exported / 'Contents/SharedSupport/32Silicon/Guest').iterdir())
+        if beside != [f'{title}.app', 'Setup.app', 'SetupFiles']:
+            raise SystemExit(f'in the exported app: {beside}')
+        shutil.rmtree(exported)
+    print('an app that the program names passed')
+
+
 def check_resource_forks(shop):
     """programs of the Mac OS 9 days keep pictures and sounds in resource forks, and types in the Finder's information"""
     program = shop.build('forks', 'int puts(const char *);\nint main(void) { return puts(":Fork Files:Graphics") < 0; }\n')
@@ -2487,7 +2515,7 @@ system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", 
 
 
 def main():
-    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))
