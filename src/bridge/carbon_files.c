@@ -167,10 +167,43 @@ void s32_node_moved(const char *from, const char *to)
     pthread_mutex_unlock(&lock);
 }
 
+/* realpath looks at every folder on the way, and some programs ask for the same few files each time they draw. */
+static int resolved_path(const char *in, char resolved[PATH_MAX])
+{
+    enum { KNOWN = 128 };
+    static pthread_mutex_t known_lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { char *in, *out; uint64_t until; ino_t inode; dev_t device; struct timespec changed; } known[KNOWN];
+    struct stat st;
+    if (*in != '/' || lstat(in, &st) != 0 || !S_ISREG(st.st_mode)) return realpath(in, resolved) != NULL;
+    uint32_t hash = 2166136261u;
+    for (const char *p = in; *p; ++p) hash = (hash ^ (uint8_t)*p) * 16777619u;
+    unsigned k = hash % KNOWN;
+    uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    pthread_mutex_lock(&known_lock);
+    int found = known[k].in && now < known[k].until && known[k].inode == st.st_ino && known[k].device == st.st_dev &&
+                !memcmp(&known[k].changed, &st.st_ctimespec, sizeof(st.st_ctimespec)) && !strcmp(known[k].in, in);
+    if (found) strlcpy(resolved, known[k].out, PATH_MAX);
+    pthread_mutex_unlock(&known_lock);
+    if (found) return 1;
+    if (!realpath(in, resolved)) return 0;
+    char *name = strdup(in), *path = strdup(resolved);
+    pthread_mutex_lock(&known_lock);
+    free(known[k].in);
+    free(known[k].out);
+    known[k].in = name;
+    known[k].out = path;
+    known[k].until = name && path ? now + NSEC_PER_SEC : 0;
+    known[k].inode = st.st_ino;
+    known[k].device = st.st_dev;
+    known[k].changed = st.st_ctimespec;
+    pthread_mutex_unlock(&known_lock);
+    return 1;
+}
+
 void s32_canonical(const char *in, char *out, size_t size)
 {
     char resolved[PATH_MAX];
-    if (realpath(in, resolved)) {
+    if (resolved_path(in, resolved)) {
         strlcpy(out, resolved, size);
     } else {
         char parent[PATH_MAX];

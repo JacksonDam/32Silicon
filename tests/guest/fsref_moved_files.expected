@@ -1,0 +1,8 @@
+first: one/file
+again: one/file
+other folder: two/file
+other case: two/File
+gone: none
+new: two/File
+link: one/file
+changed link: two/File
