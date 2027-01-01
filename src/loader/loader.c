@@ -689,10 +689,9 @@ static void build_exports(struct gimage *image)
 
 static uint32_t lookup_depth(struct gimage *image, const char *name, int depth);
 
-static const struct gexport *find_export(const struct gimage *image, const char *name)
+static const struct gexport *find_hashed(const struct gimage *image, const char *name, uint32_t hash)
 {
     if (!image->export_capacity) return NULL;
-    uint32_t hash = export_hash(name);
     uint32_t h = hash & (image->export_capacity - 1);
     while (image->exports[h].name) {
         if (image->exports[h].hash == hash && !strcmp(image->exports[h].name, name)) return &image->exports[h];
@@ -701,11 +700,16 @@ static const struct gexport *find_export(const struct gimage *image, const char 
     return NULL;
 }
 
+static const struct gexport *find_export(const struct gimage *image, const char *name)
+{
+    return image->export_capacity ? find_hashed(image, name, export_hash(name)) : NULL;
+}
+
 static uint32_t coalesced_lookup(const char *name, uint32_t fallback)
 {
-    uint32_t first_weak = 0;
+    uint32_t first_weak = 0, hash = export_hash(name);
     for (struct gimage *image = loader_images; image; image = image->next) {
-        const struct gexport *e = find_export(image, name);
+        const struct gexport *e = find_hashed(image, name, hash);
         if (!e || e->reexport_from || e->reexport_name) continue;
         if (!e->weak) return e->address;
         if (!first_weak) first_weak = e->address;
@@ -715,8 +719,9 @@ static uint32_t coalesced_lookup(const char *name, uint32_t fallback)
 
 static uint32_t weak_adjusted(const char *name, uint32_t address)
 {
+    uint32_t hash = export_hash(name);
     for (struct gimage *image = loader_images; image; image = image->next) {
-        const struct gexport *e = find_export(image, name);
+        const struct gexport *e = find_hashed(image, name, hash);
         if (e && !e->reexport_from && !e->reexport_name && e->address == address) {
             return e->weak ? coalesced_lookup(name, address) : address;
         }
