@@ -636,9 +636,16 @@ std::string rewriter::ident(size_t &k, size_t end)
         return "(mgl_ModelViewProjectionMatrix * mgl_Vertex)";
     }
     if (name == "sampler2DRect" || name == "sampler2DRectShadow") {
-        if (k + 1 < end && toks_[k + 1].k == IDENT)
-            rect_.insert(is_later(toks_[k + 1].text) || LISTED(vulkan_names, toks_[k + 1].text) ? toks_[k + 1].text + renamed
-                                                                                                : toks_[k + 1].text);
+        size_t at = k + 1;
+        while (toks_[at].k == IDENT) {
+            const std::string &one = toks_[at].text;
+            rect_.insert(is_later(one) || LISTED(vulkan_names, one) ? one + renamed : one);
+            int depth = 0;
+            for (++at; toks_[at].k != END && (depth || (toks_[at].text != "," && toks_[at].text != ";" && toks_[at].text != ")")); ++at)
+                depth += toks_[at].text == "[" || toks_[at].text == "(" ? 1 : toks_[at].text == "]" || toks_[at].text == ")" ? -1 : 0;
+            if (toks_[at].text != "," || toks_[at + 1].k != IDENT || toks_[at + 2].k == IDENT) break;
+            ++at;
+        }
         return name == "sampler2DRect" ? "sampler2D" : "sampler2DShadow";
     }
     if (const block *b = find_block_type(name)) {
