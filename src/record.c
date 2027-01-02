@@ -610,6 +610,12 @@ void s32_record_exit_from(const char *how, int status, const char *where)
         snprintf(line, sizeof(line), "32silicon:   %s\n", shaders);
         log_line(line);
     }
+    shaders[0] = 0;
+    if (!r.helper[0] && s32_host && s32_host->mouse) s32_host->mouse(shaders, sizeof(shaders));
+    if (shaders[0]) {
+        snprintf(line, sizeof(line), "32silicon:   %s\n", shaders);
+        log_line(line);
+    }
     if (early) log_notes();
 }
 

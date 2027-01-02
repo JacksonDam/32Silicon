@@ -225,7 +225,10 @@ int s32_pointer_now(double *h, double *v)
 BRIDGE(b_CGEventGetLocation)
 {
     CGEventRef event = event_arg(c, 0);
-    return_point(c, event ? to_guest(CGEventGetLocation(event)) : CGPointZero);
+    CGPoint p = event ? to_guest(CGEventGetLocation(event)) : CGPointZero;
+    if (event && (CGEventGetType(event) == kCGEventNull || (CGEventGetType(event) >= kCGEventMouseMoved && CGEventGetType(event) <= kCGEventRightMouseDragged)))
+        s32_mouse_read(S32_MOUSE_PLACE, p.x, p.y);
+    return_point(c, p);
 }
 
 BRIDGE(b_CGEventGetUnflippedLocation)

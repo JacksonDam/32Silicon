@@ -170,6 +170,7 @@ const struct s32_host s32_host_table = {
     .steady_frames = s32_cgl_steady_frames,
     .saved_setting = s32_saved_setting,
     .title_bar_height = s32_title_bar_height,
+    .mouse = s32_mouse_describe,
     .main_run_loop = s32_main_run_loop,
     .gl_leaves = bridge_gl_leaves,
     .gl_leaf_count = &bridge_gl_leaf_count,

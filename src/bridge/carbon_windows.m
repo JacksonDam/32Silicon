@@ -188,7 +188,15 @@ NSPoint s32_host_screen_point(NSPoint guest)
     s32_display_mode(NULL, &height, NULL);
     double x = p.x, y = height - p.y;
     s32_display_hold_pointer(&x, &y);
+    s32_mouse_read(S32_MOUSE_PLACE, x, y);
     return NSMakePoint(x, height - y);
+}
+
+- (CGFloat)s32_guestDeltaX
+{
+    CGFloat x = [self deltaX];
+    if ([self type] != NSEventTypeScrollWheel) s32_mouse_read(S32_MOUSE_DELTA, x, [self deltaY]);
+    return x;
 }
 @end
 
@@ -3476,6 +3484,7 @@ BRIDGE(b_GetMouse)
     double h, v;
     s32_picture_due(0);
     carbon_live_mouse(&h, &v);
+    s32_mouse_read(S32_MOUSE_PLACE, h, v);
     if (!A(c, 0)) return;
     gw16(A(c, 0), (uint16_t)(int16_t)lround(v));
     gw16(A(c, 0) + 2, (uint16_t)(int16_t)lround(h));

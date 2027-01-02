@@ -1198,6 +1198,23 @@ BRIDGE(b_CGCursorIsVisible)
     R32(c, !cursor_hidden && !obscured);
 }
 
+enum { MOUSE_JUMP = 300 };
+static _Atomic unsigned mouse_put, mouse_left, mouse_detached, mouse_reads[S32_MOUSE_WAYS], mouse_jumps[S32_MOUSE_WAYS], mouse_elsewhere;
+static _Atomic double mouse_put_x, mouse_put_y;
+
+void s32_mouse_read(int way, double x, double y)
+{
+    if (!mouse_put && !mouse_detached) return;
+    if (way == S32_MOUSE_PLACE) {
+        if (!mouse_put) return;
+        x -= mouse_put_x;
+        y -= mouse_put_y;
+        if (!pthread_main_np()) ++mouse_elsewhere;
+    }
+    ++mouse_reads[way];
+    if (fabs(x) > MOUSE_JUMP || fabs(y) > MOUSE_JUMP) ++mouse_jumps[way];
+}
+
 static _Atomic int pointer_detached;
 static int detach_hid_cursor;
 static int came_back;
@@ -1248,6 +1265,7 @@ static void reattach_at_exit(void)
 BRIDGE(b_CGAssociateMouseAndMouseCursorPosition)
 {
     pointer_detached = !A(c, 0);
+    if (pointer_detached) ++mouse_detached;
     if (!s32_headless()) {
         static dispatch_once_t once;
         dispatch_once(&once, ^{
@@ -1266,9 +1284,24 @@ BRIDGE(b_CGAssociateMouseAndMouseCursorPosition)
     R32(c, kCGErrorSuccess);
 }
 
+static _Atomic int warps_without_pause;
+
+void s32_mouse_describe(char *out, size_t size)
+{
+    static const char *const ways[] = {"places", "deltas of events", "last deltas", "devices"};
+    out[0] = 0;
+    if (mouse_put + mouse_detached < 20) return;
+    int n = snprintf(out, size, "mouse: put back x%u (%u left out), detached x%u, the pause after it %s; read", mouse_put, mouse_left, mouse_detached,
+                     warps_without_pause ? "off" : "on");
+    int found = 0;
+    for (int k = 0; k < S32_MOUSE_WAYS && n < (int)size; ++k)
+        if (mouse_reads[k]) n += snprintf(out + n, size - (size_t)n, "%s %s x%u (%u far)", found++ ? "," : "", ways[k], mouse_reads[k], mouse_jumps[k]);
+    if (!found && n < (int)size) n += snprintf(out + n, size - (size_t)n, " in no known way");
+    if (mouse_elsewhere && n < (int)size) snprintf(out + n, size - (size_t)n, ", x%u on another thread", mouse_elsewhere);
+}
+
 /* macOS ignores the mouse for a quarter of a second after a warp. A game that puts the pointer back for every picture turns
    that off first, or its mouse look stands still. */
-static _Atomic int warps_without_pause;
 
 BRIDGE(b_CGSetLocalEventsSuppressionInterval)
 {
@@ -1291,6 +1324,8 @@ static void warp_now(CGPoint to)
         s32_display_to_guest(to.x, to.y, &h, &v);
         s32_hid_warp(h, v, to.x, to.y, ^{ CGWarpMouseCursorPosition(to); });
         if (warps_without_pause && !pointer_detached) CGAssociateMouseAndMouseCursorPosition(true);
+    } else {
+        ++mouse_left;
     }
     carbon_live_mouse_moved();
 }
@@ -1312,6 +1347,9 @@ static void warp(double x, double y)
     struct mode m = current();
     x = fmin(fmax(x, 0), m.width - 1.0);
     y = fmin(fmax(y, 0), m.height - 1.0);
+    mouse_put_x = x;
+    mouse_put_y = y;
+    ++mouse_put;
     if (s32_headless() || s32_input_scripted()) {
         s32_hid_warp(x, y, x, y, ^{
             s32_input_hold_point(x, y);
@@ -1355,6 +1393,7 @@ BRIDGE(b_CGGetLastMouseDelta)
     int32_t dx = 0, dy = 0;
     if (!s32_headless() && !s32_input_scripted()) CGGetLastMouseDelta(&dx, &dy);
     else s32_input_script_take_delta(&dx, &dy);
+    s32_mouse_read(S32_MOUSE_LAST_DELTA, dx, dy);
     if (A(c, 0)) gw32(A(c, 0), (uint32_t)dx);
     if (A(c, 1)) gw32(A(c, 1), (uint32_t)dy);
 }
