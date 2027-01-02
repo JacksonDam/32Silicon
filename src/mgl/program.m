@@ -1002,8 +1002,15 @@ GLint mgl_glGetFragDataLocation(GLuint program, const GLchar *name)
     CTXV(-1);
     struct mgl_program *p = program_named(ctx, program);
     if (!p || !p->linked) return -1;
-    for (int k = 0; k < p->sl.noutputs; ++k)
-        if (!strcmp(p->sl.outputs[k].name, name)) return p->sl.outputs[k].location;
+    for (int k = 0; k < p->sl.noutputs; ++k) {
+        const struct mgl_sl_attribute *o = &p->sl.outputs[k];
+        const size_t n = strlen(o->name);
+        int element = 0, end = 0;
+        if (strncmp(o->name, name, n)) continue;
+        if (!name[n]) return o->location;
+        if (o->array && o->location >= 0 && sscanf(name + n, "[%d]%n", &element, &end) == 1 && end && !name[n + (size_t)end])
+            return element >= 0 && element < o->array ? o->location + element : -1;
+    }
     return -1;
 }
 

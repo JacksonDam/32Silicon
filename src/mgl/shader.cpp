@@ -248,6 +248,58 @@ static unsigned written_outputs(const std::vector<uint32_t> &words)
     return written;
 }
 
+/* The elements that a shader writes of each output, as bits; an output that is no array has one. */
+static std::map<uint32_t, uint32_t> written_elements(const std::vector<uint32_t> &words)
+{
+    std::map<uint32_t, uint32_t> written, constants, length, pointed, variable;
+    std::map<uint32_t, std::pair<uint32_t, uint32_t>> parts;
+    auto all = [&](uint32_t output) { return length[output] >= 32 ? ~0u : (1u << length[output]) - 1; };
+    auto write = [&](uint32_t id) {
+        auto part = parts.find(id);
+        if (part != parts.end()) written[part->second.first] |= part->second.second;
+        else if (variable.count(id)) written[id] |= all(id);
+    };
+    for (size_t at = 5; at < words.size(); at += words[at] >> 16) {
+        const uint32_t *w = &words[at];
+        const uint32_t n = w[0] >> 16;
+        if (!n || at + n > words.size()) break;
+        switch (w[0] & 0xffff) {
+        case spv::OpConstant: constants[w[2]] = w[3]; break;
+        case spv::OpTypeArray: length[w[1]] = constants[w[3]]; break;
+        case spv::OpTypePointer: pointed[w[1]] = w[3]; break;
+        case spv::OpVariable: {
+            if (w[3] != spv::StorageClassOutput) break;
+            auto array = length.find(pointed[w[1]]);
+            variable[w[2]] = array != length.end();
+            length[w[2]] = array != length.end() ? array->second : 1;
+            written[w[2]] = 0;
+            break;
+        }
+        case spv::OpInBoundsAccessChain:
+        case spv::OpAccessChain: {
+            auto part = parts.find(w[3]);
+            if (part != parts.end()) {
+                parts[w[2]] = part->second;
+            } else if (variable.count(w[3])) {
+                auto index = constants.find(w[4]);
+                const bool known = variable[w[3]] && index != constants.end() && index->second < 32;
+                parts[w[2]] = {w[3], known ? 1u << index->second : all(w[3])};
+            }
+            break;
+        }
+        case spv::OpStore:
+        case spv::OpCopyMemory: write(w[1]); break;
+        case spv::OpFunctionCall:
+            for (uint32_t k = 4; k < n; ++k) write(w[k]);
+            break;
+        case spv::OpExtInst:
+            for (uint32_t k = 5; k < n; ++k) write(w[k]);
+            break;
+        }
+    }
+    return written;
+}
+
 /* A shader may name both gl_FragColor and gl_FragData, as long as it writes only one of them. */
 static bool one_output(const char *source, unsigned *idle)
 {
@@ -499,6 +551,14 @@ static int explicit_location(const std::string &s, const char *keyword, const st
     return -1;
 }
 
+static size_t word_at(const std::string &s, const std::string &word)
+{
+    auto letter = [&](size_t k) { return k < s.size() && (isalnum((unsigned char)s[k]) || s[k] == '_'); };
+    size_t at = s.find(word);
+    while (at != std::string::npos && ((at && letter(at - 1)) || letter(at + word.size()))) at = s.find(word, at + 1);
+    return at;
+}
+
 static int location_count(CompilerMSL &c, const SPIRType &t)
 {
     int n = t.columns > 1 ? (int)t.columns : 1;
@@ -630,38 +690,45 @@ static std::string upright_points(std::string msl)
     return msl;
 }
 
-static std::string without_depth_output(const std::string &msl)
+/* Turns the output declared at AT into a variable of the function. */
+static bool idle_output(std::string &msl, size_t at, const std::string &variable)
 {
-    size_t at = msl.find(" [[depth(");
-    if (at == std::string::npos) return "";
-    size_t line = msl.rfind('\n', at) + 1, end = msl.find('\n', at);
-    std::string decl = msl.substr(line, at - line);
-    size_t name_at = decl.find_last_of(" \t");
-    std::string name = decl.substr(name_at + 1);
-    std::string out = msl.substr(0, line) + msl.substr(end + 1);
-    std::string from = "out." + name, to = "mgl_depth_sink";
-    for (size_t k = out.find(from); k != std::string::npos; k = out.find(from, k + to.size())) {
-        char next = k + from.size() < out.size() ? out[k + from.size()] : ' ';
+    static const std::string open = "main0_out out = {};";
+    if (msl.find(open) == std::string::npos) return false;
+    const size_t line = msl.rfind('\n', at) + 1, end = msl.find('\n', at);
+    const std::string decl = msl.substr(line, at - line);
+    const size_t name_at = decl.find_last_of(" \t");
+    const std::string from = "out." + decl.substr(name_at + 1);
+    msl.erase(line, end + 1 - line);
+    for (size_t k = msl.find(from); k != std::string::npos; k = msl.find(from, k + 1)) {
+        const char next = k + from.size() < msl.size() ? msl[k + from.size()] : ' ';
         if (isalnum((unsigned char)next) || next == '_') continue;
-        out.replace(k, from.size(), to);
+        msl.replace(k, from.size(), variable);
     }
-    size_t open = out.find("main0_out out = {};");
-    if (open == std::string::npos) return "";
-    out.insert(open + strlen("main0_out out = {};"), "\n    float mgl_depth_sink = 0.0;");
-    return out;
+    msl.insert(msl.find(open) + open.size(), "\n" + decl.substr(0, name_at) + " " + variable + " = {};");
+    return true;
 }
 
-/* A program may declare more than the eight outputs that Metal has, as long as it does not use the others. */
-static std::string eight_outputs(std::string msl)
+static std::string without_depth_output(std::string msl)
 {
-    for (size_t at = msl.find(" [[color("); at != std::string::npos; at = msl.find(" [[color(", at + 1)) {
-        if (atoi(msl.c_str() + at + strlen(" [[color(")) < 8) continue;
-        const size_t name = msl.find_last_of(" \t", at - 1) + 1, line = msl.rfind('\n', at);
-        const std::string use = "\n    out." + msl.substr(name, at - name) + " = ";
-        msl.erase(line, msl.find('\n', at) - line);
-        for (size_t k = msl.find(use); k != std::string::npos; k = msl.find(use, k)) msl.erase(k, msl.find('\n', k + 1) - k);
-        at = line - 1;
+    size_t at = msl.find(" [[depth(");
+    return at != std::string::npos && idle_output(msl, at, "mgl_depth_sink") ? msl : "";
+}
+
+/* A program may declare more than the eight outputs that Metal has, and those it never writes leave their picture alone. */
+static std::string used_outputs(std::string msl, const std::set<std::string> &idle)
+{
+    const size_t first = msl.find("struct main0_out"), last = first == std::string::npos ? first : msl.find("};", first);
+    if (last == std::string::npos) return msl;
+    int kept = 0;
+    std::vector<size_t> drop;
+    for (size_t at = msl.find(" [[", first); at < last; at = msl.find(" [[", at + 1)) {
+        const size_t name = msl.find_last_of(" \t", at - 1) + 1;
+        const bool color = !msl.compare(at, strlen(" [[color("), " [[color(");
+        if (color && (atoi(msl.c_str() + at + strlen(" [[color(")) >= 8 || idle.count(msl.substr(name, at - name)))) drop.push_back(at);
+        else ++kept;
     }
+    for (size_t k = drop.size(); k-- > (kept ? 0 : 1);) idle_output(msl, drop[k], "mgl_idle" + std::to_string(k));
     return msl;
 }
 
@@ -787,6 +854,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
     }
 
     std::unique_ptr<translator> comp[MGL_STAGES];
+    std::map<uint32_t, uint32_t> written;
     try {
         for (int s = 0; s < MGL_STAGES; ++s) {
             if (!shaders[s]) continue;
@@ -794,6 +862,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
             glslang::SpvOptions options;
             options.disableOptimizer = true;
             glslang::GlslangToSpv(*program.getIntermediate(language(s)), spirv, &options);
+            if (s == MGL_FRAGMENT) written = written_elements(spirv);
             comp[s].reset(new translator(std::move(spirv)));
         }
 
@@ -966,7 +1035,12 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
         if (comp[MGL_FRAGMENT]) {
             CompilerMSL &c = *comp[MGL_FRAGMENT];
             auto &list = res[MGL_FRAGMENT].stage_outputs;
-            int next = 0;
+            auto declared = [&](const spirv_cross::Resource &r) { return word_at(text[MGL_FRAGMENT], c.get_name(r.id)); };
+            std::stable_sort(list.begin(), list.end(), [&](const spirv_cross::Resource &a, const spirv_cross::Resource &b) {
+                return declared(a) < declared(b);
+            });
+            std::vector<int> locations;
+            uint64_t taken = 0;
             for (auto &r : list) {
                 std::string name = c.get_name(r.id);
                 int location = -1;
@@ -975,12 +1049,23 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                 if (location < 0) location = explicit_location(text[MGL_FRAGMENT], "out", name);
                 if (location < 0 && name == "mgl_FragColor") location = 0;
                 if (location < 0) location = legacy_location(name, "mgl_FragData", 0);
-                if (location < 0) location = list.size() == 1 ? 0 : next;
-                next = location + 1;
+                if (location >= 0 && location < 32) taken |= (uint64_t)written[r.id] << location;
+                locations.push_back(location);
+            }
+            for (size_t k = 0; k < list.size(); ++k) {
+                auto &r = list[k];
+                const uint64_t elements = written[r.id];
+                std::string name = c.get_name(r.id);
+                int location = locations[k];
+                if (location < 0) {
+                    for (location = 0; elements && location < 32 && (taken & elements << location);) ++location;
+                    if (location < 32) taken |= elements << location;
+                }
                 c.set_decoration(r.id, spv::DecorationLocation, (uint32_t)location);
                 mgl_sl_attribute a = {};
                 a.name = copy(mgl_glsl::given_name(name));
-                a.location = location;
+                a.location = elements || !name.compare(0, 4, "mgl_") ? location : -1;
+                a.array = c.get_type(r.type_id).array.empty() ? 0 : (int)c.get_type(r.type_id).array[0];
                 a.type = scalar_type(c.get_type(r.type_id));
                 a.kind = attribute_kind(c.get_type(r.type_id));
                 outs.push_back(a);
@@ -1006,7 +1091,16 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
             c.set_common_options(common);
             comp[s]->rename_for_metal();
             std::string msl = varyings.applied(clamped_references(upright_points(without_empty_padding(c.compile()))));
-            out->msl[s] = copy(s == MGL_FRAGMENT ? eight_outputs(msl) : msl);
+            if (s == MGL_FRAGMENT) {
+                std::set<std::string> idle;
+                for (auto &r : res[s].stage_outputs) {
+                    auto &array = c.get_type(r.type_id).array;
+                    for (uint32_t k = 0; k < (array.empty() ? 1 : array[0]); ++k)
+                        if (k > 31 || !(written[r.id] >> k & 1)) idle.insert(c.get_name(r.id) + (array.empty() ? "" : "_" + std::to_string(k)));
+                }
+                msl = used_outputs(msl, idle);
+            }
+            out->msl[s] = copy(msl);
             for (auto &sc : c.get_specialization_constants())
                 if (s == MGL_FRAGMENT && sc.constant_id == 0 && c.get_name(sc.id) == "mgl_alpha_testing") out->alpha_test = 1;
             if (s == MGL_FRAGMENT) {
