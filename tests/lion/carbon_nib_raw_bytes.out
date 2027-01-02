@@ -1,0 +1,13 @@
+nib 0, window 0
+1 push, command 0x3e9, value 0 of 0 to 0
+2 push, command 0x1389, value 0 of 0 to 0
+3 push, command 0xa, value 0 of 0 to 0
+4 push, command 0x61626f75, value 0 of 0 to 0
+5 datb, command 0, value 0 of 0 to 0
+  selection 10, hilite 1, 2 columns
+  Acti 200 to 300, within 1, order 1, title none
+  Prim 100 to 120, within 1, order 2, title First
+6 larr, command 0, value 3 of 1 to 6
+7 sepa, command 0, value 0 of 0 to 0
+8 icon, command 0, value 0 of 0 to 0
+  content 132, there 1
