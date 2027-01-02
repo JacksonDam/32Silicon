@@ -704,10 +704,15 @@ void mgl_w_wait(struct mgl_ctx *ctx, _Atomic uint32_t *count, uint32_t least);
 int mgl_gpu_passes(void);
 void mgl_gpu_note(struct mgl_ctx *ctx, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
-static inline void mgl_error(struct mgl_ctx *ctx, GLenum error)
+enum { MGL_USE_TEXTURE, MGL_USE_COPY, MGL_USE_TARGET, MGL_USE_ERROR };
+void mgl_use(int kind, const char *where, unsigned a, unsigned b); /* counts for the last lines of the log */
+
+static inline void mgl_error_in(struct mgl_ctx *ctx, GLenum error, const char *where)
 {
     if (!ctx->error) ctx->error = error;
+    mgl_use(MGL_USE_ERROR, where, error, 0);
 }
+#define mgl_error(ctx, error) mgl_error_in(ctx, error, __func__)
 
 /* where the scissor ends: at the largest number for one that reaches past it */
 static inline int mgl_scissor_end(const struct mgl_ctx *ctx, int axis)
@@ -1004,6 +1009,7 @@ enum { MGL_WORK_AGAIN = -1, MGL_WORK_SHADER, MGL_WORK_PROGRAM, MGL_WORK_RELINK, 
 int mgl_work_begin(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void mgl_work_end(int work, int kind);
 void mgl_work_describe(char *out, size_t size);
+void mgl_left_out(void); /* a draw without a program that Metal takes */
 void mgl_refused(const char *log, const char *text, const char *format, ...) __attribute__((format(printf, 3, 4)));
 void mgl_lost(const char *name); /* notes the first call that has no context */
 void mgl_dump_failed(const char *text, const char *kind, const char *error);

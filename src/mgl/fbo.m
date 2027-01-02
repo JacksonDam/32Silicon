@@ -112,6 +112,7 @@ static void attach(GLenum target, GLenum attachment, struct mgl_texture *t, GLin
         mgl_error(ctx, GL_INVALID_ENUM);
         return;
     }
+    if (t) mgl_use(MGL_USE_TARGET, NULL, t->is_renderbuffer ? 0 : t->target, t->internal);
     set_attachment(ctx, fb, slot, t, level, layer);
     if (both) set_attachment(ctx, fb, MGL_STENCIL, t, level, layer);
 }
@@ -236,7 +237,9 @@ GLenum mgl_glCheckFramebufferStatus(GLenum target)
         mgl_error(ctx, GL_INVALID_ENUM);
         return 0;
     }
-    return mgl_framebuffer_status(ctx, fb);
+    GLenum status = mgl_framebuffer_status(ctx, fb);
+    if (status != GL_FRAMEBUFFER_COMPLETE) mgl_use(MGL_USE_ERROR, __func__, status, 0);
+    return status;
 }
 
 GLenum mgl_glCheckFramebufferStatusEXT(GLenum target) { return mgl_glCheckFramebufferStatus(target); }

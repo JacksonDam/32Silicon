@@ -839,7 +839,10 @@ static int execute(struct mgl_exec *x, const struct header *h)
     }
     case OP_DRAW: {
         const struct draw_args *d = p;
-        if (x->refused) break;
+        if (x->refused) {
+            mgl_left_out();
+            break;
+        }
         if (d->instances == 1 && d->base_instance == 0)
             [x->enc drawPrimitives:d->prim vertexStart:d->start vertexCount:d->count];
         else
@@ -862,6 +865,7 @@ static int execute(struct mgl_exec *x, const struct header *h)
     case OP_DRAW_INDEXED: {
         const struct draw_indexed_args *d = p;
         if (x->refused) {
+            mgl_left_out();
             [d->buffer release];
             break;
         }

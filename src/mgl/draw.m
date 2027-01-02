@@ -1608,7 +1608,10 @@ static void compare_depths(struct mgl_ctx *ctx, struct mgl_program *fp)
 static int prepare(struct mgl_ctx *ctx)
 {
     struct mgl_program *progs[MGL_STAGES];
-    if (!choose_programs(ctx, progs, 0)) return 0;
+    if (!choose_programs(ctx, progs, 0)) {
+        mgl_left_out();
+        return 0;
+    }
     struct mgl_program *p = progs[MGL_VERTEX], *fp = progs[MGL_FRAGMENT];
     int split = fp && fp != p;
     mgl_debug_draw(ctx, p, fp);
@@ -1638,7 +1641,10 @@ static int prepare(struct mgl_ctx *ctx)
         if (p->bindables && !mgl_bindables_ready(ctx, p)) return 0;
         if (fp && fp != p && fp->bindables && !mgl_bindables_ready(ctx, fp)) return 0;
         id<MTLRenderPipelineState> state = pipeline(ctx, p, fp, t);
-        if (!state) return 0;
+        if (!state) {
+            mgl_left_out();
+            return 0;
+        }
         if (state != ctx->bound_pipeline) {
             [ctx->enc setRenderPipelineState:state];
             ctx->bound_pipeline = state;
@@ -3886,6 +3892,7 @@ static int copy_depths(struct mgl_ctx *ctx, id<MTLTexture> src, int slevel, int 
 static void copy_to_texture(struct mgl_ctx *ctx, struct mgl_texture *t, GLenum target, GLint level, int slice, GLint xoff, GLint yoff, GLint x,
                             GLint y, GLsizei w, GLsizei h)
 {
+    mgl_use(MGL_USE_COPY, NULL, t->target, t->internal);
     settle_targets(ctx);
     if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
     int slevel, sslice, depth = mgl_format_is_depth(t->format);

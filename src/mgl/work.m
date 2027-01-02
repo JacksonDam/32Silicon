@@ -2,6 +2,7 @@
 #import <QuartzCore/QuartzCore.h>
 
 #include <pthread.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -121,6 +122,68 @@ void mgl_refused(const char *log, const char *text, const char *format, ...)
     mgl_log("%s: %s", name, why);
 }
 
+/* What a program draws with and which errors it gets, for the log of a wrong picture. */
+enum { USES = 40 };
+static struct use {
+    const char *where;
+    unsigned a, b;
+    int kind;
+    _Atomic unsigned count;
+} uses[USES];
+static _Atomic int nuses;
+static _Atomic unsigned left_out;
+
+void mgl_left_out(void) { atomic_fetch_add_explicit(&left_out, 1, memory_order_relaxed); }
+
+void mgl_use(int kind, const char *where, unsigned a, unsigned b)
+{
+    int n = atomic_load_explicit(&nuses, memory_order_acquire), k = 0;
+    while (k < n && !(uses[k].a == a && uses[k].b == b && uses[k].kind == kind && uses[k].where == where)) ++k;
+    if (k == n) {
+        if (n == USES) return;
+        pthread_mutex_lock(&lock);
+        if ((k = atomic_load(&nuses)) < USES) {
+            uses[k].where = where, uses[k].a = a, uses[k].b = b, uses[k].kind = kind;
+            atomic_store_explicit(&nuses, k + 1, memory_order_release);
+        }
+        pthread_mutex_unlock(&lock);
+        if (k == USES) return;
+    }
+    atomic_fetch_add_explicit(&uses[k].count, 1, memory_order_relaxed);
+}
+
+static const char *target_name(unsigned target)
+{
+    switch (target) {
+    case GL_TEXTURE_1D: return "1D";
+    case GL_TEXTURE_2D: return "2D";
+    case GL_TEXTURE_3D: return "3D";
+    case GL_TEXTURE_CUBE_MAP: return "cube";
+    case GL_TEXTURE_RECTANGLE: return "rectangle";
+    }
+    return "array";
+}
+
+static int describe_uses(char *out, size_t size)
+{
+    static const char *const titles[] = {"textures", "copied from the picture", "drawn into", "OpenGL errors"};
+    size_t used = 0;
+    int count = atomic_load_explicit(&nuses, memory_order_acquire);
+    for (int kind = 0; kind <= MGL_USE_ERROR; ++kind) {
+        int found = 0;
+        for (int k = 0; k < count && used + 100 < size; ++k) {
+            const struct use *u = &uses[k];
+            if (u->kind != kind) continue;
+            used += (size_t)snprintf(out + used, size - used, "%s", found++ ? ", " : used ? "; " : "");
+            if (found == 1) used += (size_t)snprintf(out + used, size - used, "%s: ", titles[kind]);
+            if (u->where) used += (size_t)snprintf(out + used, size - used, "0x%04x in %.40s", u->a, strncmp(u->where, "mgl_", 4) ? u->where : u->where + 4);
+            else used += (size_t)snprintf(out + used, size - used, "%s 0x%04x", u->a ? target_name(u->a) : "buffer", u->b);
+            used += (size_t)snprintf(out + used, size - used, " x%u", atomic_load_explicit(&u->count, memory_order_relaxed));
+        }
+    }
+    return (int)used;
+}
+
 void mgl_work_describe(char *out, size_t size)
 {
     double now = CACurrentMediaTime(), longest = 0;
@@ -139,6 +202,13 @@ void mgl_work_describe(char *out, size_t size)
                      done[MGL_WORK_SHADER], done[MGL_WORK_PROGRAM], refused, done[MGL_WORK_PROGRAM] + done[MGL_WORK_RELINK], done[MGL_WORK_METAL],
                      done[MGL_WORK_PIPELINE]);
     if (slowest >= 0.5 && n < (int)size) n += snprintf(out + n, size - (size_t)n, ", the slowest step %.1f s (%s)", slowest, slowest_name);
-    if (name && n < (int)size) snprintf(out + n, size - (size_t)n, "; %d at work, the oldest for %.1f s (%s)", running, longest, name);
+    if (name && n < (int)size) n += snprintf(out + n, size - (size_t)n, "; %d at work, the oldest for %.1f s (%s)", running, longest, name);
+    unsigned missing = atomic_load_explicit(&left_out, memory_order_relaxed);
+    if (missing && n < (int)size) n += snprintf(out + n, size - (size_t)n, "; draws left out: %u", missing);
+    static const char next[] = "\n32silicon:   ";
+    if (atomic_load(&nuses) && n + 120 < (int)size) {
+        n += snprintf(out + n, size - (size_t)n, "%s", next);
+        describe_uses(out + n, size - (size_t)n);
+    }
     pthread_mutex_unlock(&lock);
 }

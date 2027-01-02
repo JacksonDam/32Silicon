@@ -2264,6 +2264,7 @@ static int define_level(struct mgl_ctx *ctx, GLenum target, GLint level, GLenum 
         mgl_error(ctx, GL_INVALID_ENUM);
         return 0;
     }
+    if (!level) mgl_use(MGL_USE_TEXTURE, NULL, t->target, internal);
     *slice = target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
                  ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                  : 0;

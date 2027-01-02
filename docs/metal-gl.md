@@ -141,7 +141,9 @@ block per stage (glslang's relaxed Vulkan rules), so `glUniform*` writes a
 CPU copy that is bound with `setVertexBytes`/`setFragmentBytes` or a ring
 buffer at draw time. Names in older shaders that later versions or Vulkan's rules made
 words of the language (`texture`, `sample`, `sampler`, ...) get the ending `_mgl` for the
-compiler; the program asks for and is told the names it wrote. ARB programs (`arb_program.cpp`) and the fixed function
+compiler; the program asks for and is told the names it wrote. So do names that mean something in
+Metal's language (`new`, `float4`, a local `dfdx`), and every function and structure without a capital:
+they would stand beside Metal's library, where a game's `rsqrt` or `log10` is ambiguous. ARB programs (`arb_program.cpp`) and the fixed function
 (`ffpgen.m`) are written as GLSL and take the same way.
 
 Metal needs 10 to 50 ms for a shader it has never seen, and games link hundreds of
@@ -152,7 +154,9 @@ first start comes after 13 instead of 46 seconds; later starts find everything i
 macOS's own cache. A program that Metal refuses therefore counts as linked until its
 first draw. The log names every shader that is refused (the first 20, then how many),
 with the compiler's first complaint and the line it is about, and every step that takes
-longer than 5 seconds (`work.m`, `S32_SLOW_SHADERS`). `S32_MGL_BUILDERS` sets the number
+longer than 5 seconds (`work.m`, `S32_SLOW_SHADERS`). When the program ends, the log counts the
+draws that were left out, the formats of the textures, of those copied from the picture and of those
+drawn into, and OpenGL's errors with the call that made them. `S32_MGL_BUILDERS` sets the number
 of threads (default: two fewer than the Mac has cores, `0`: compile while linking).
 
 That gains nothing in a game that makes a program and draws with it at once, hundreds of
