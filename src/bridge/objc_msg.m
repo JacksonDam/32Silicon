@@ -5256,6 +5256,7 @@ static int takes_all_arguments(const char *name, const char *types)
 
 void objc_install_method(Class target, struct gmethod *m, Class parent, int replace)
 {
+    s32_display_lift(); /* reads the settings with objects: before the program's methods can run in them */
     const char *name = g2h(m->sel);
     int meta = class_isMetaClass(target);
     int shadow = gclass_for_host_class(target) != NULL;
