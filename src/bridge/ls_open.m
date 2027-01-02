@@ -95,6 +95,29 @@ static OSStatus find_program(struct launch *l, char program[PATH_MAX])
     return found ? noErr : kLSNoExecutableErr;
 }
 
+enum { ONLY_NOTED = 0x40000000 }; /* headless, the first number of an application of the host: nothing runs */
+
+static struct {
+    pthread_mutex_t lock;
+    struct {
+        uint32_t number;
+        char *app;
+    } programs[64];
+    unsigned next;
+} opened = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void note_opened(uint32_t number, NSURL *app)
+{
+    pthread_mutex_lock(&opened.lock);
+    unsigned k = 0;
+    while (k < 64 && opened.programs[k].number != number) ++k;
+    if (k == 64) k = opened.next++ % 64;
+    free(opened.programs[k].app);
+    opened.programs[k].number = number;
+    opened.programs[k].app = strdup([app fileSystemRepresentation]);
+    pthread_mutex_unlock(&opened.lock);
+}
+
 static OSStatus start_guest(struct launch *l, const char *program)
 {
     if ([l->items count]) s32_warn("%s is started without the documents it was asked to open", program);
@@ -115,41 +138,78 @@ static OSStatus start_guest(struct launch *l, const char *program)
     free(envp);
     if (err) return kLSUnknownErr;
     l->number = (uint32_t)pid;
+    note_opened(l->number, l->app);
     return noErr;
 }
 
-static struct {
-    pthread_mutex_t lock;
-    uint32_t numbers[64];
-    unsigned next;
-} opened = {.lock = PTHREAD_MUTEX_INITIALIZER};
-
-static void note_opened(uint32_t number)
+static int noted_app(uint32_t number, char app[PATH_MAX])
 {
+    int found = 0;
     pthread_mutex_lock(&opened.lock);
-    opened.numbers[opened.next++ % 64] = number;
+    for (int k = 0; k < 64 && number && !found; ++k) {
+        if (opened.programs[k].number != number) continue;
+        found = 1;
+        if (app) strlcpy(app, opened.programs[k].app, PATH_MAX);
+    }
     pthread_mutex_unlock(&opened.lock);
+    return found;
+}
+
+static pid_t opened_process(uint32_t number, int signal)
+{
+    if (s32_started_program((pid_t)number, signal)) return (pid_t)number;
+    ProcessSerialNumber host = {0, number};
+    pid_t pid = 0;
+    return noted_app(number, NULL) && !host_GetProcessPID(&host, &pid) && pid > 0 && !kill(pid, signal) ? pid : 0;
 }
 
 pid_t s32_opened_process(uint32_t psn, int signal)
 {
     uint32_t number = psn && !gr32(psn) ? gr32(psn + 4) : 0;
-    if (!number) return 0;
-    if (s32_started_program((pid_t)number, signal)) return (pid_t)number;
-    int found = 0;
+    return number ? opened_process(number, signal) : 0;
+}
+
+static int runs(uint32_t number) { return number >= ONLY_NOTED ? s32_headless() : number && opened_process(number, 0); }
+
+int s32_opened_app(uint32_t number, char app[PATH_MAX]) { return runs(number) && noted_app(number, app); }
+
+uint32_t s32_next_opened(uint32_t number)
+{
+    uint32_t numbers[64];
     pthread_mutex_lock(&opened.lock);
-    for (int k = 0; k < 64 && !found; ++k) found = opened.numbers[k] == number;
+    for (int k = 0; k < 64; ++k) numbers[k] = opened.programs[k].number;
     pthread_mutex_unlock(&opened.lock);
-    ProcessSerialNumber host = {0, number};
-    pid_t pid = 0;
-    return found && !host_GetProcessPID(&host, &pid) && pid > 0 && !kill(pid, signal) ? pid : 0;
+    int k = 0;
+    while (number && k < 64 && numbers[k++] != number) {}
+    for (; k < 64; ++k)
+        if (runs(numbers[k])) return numbers[k];
+    return 0;
+}
+
+uint32_t s32_opened_number(pid_t pid)
+{
+    uint32_t number = 0;
+    while (pid > 0 && (number = s32_next_opened(number)) && (number >= ONLY_NOTED || opened_process(number, 0) != pid)) {}
+    return pid > 0 ? number : 0;
+}
+
+int s32_opened_program(uint32_t number, char program[PATH_MAX])
+{
+    char app[PATH_MAX];
+    if (!s32_opened_app(number, app)) return 0;
+    @autoreleasepool {
+        struct launch l = {.app = [NSURL fileURLWithPath:[NSString stringWithUTF8String:app]]};
+        return find_program(&l, program) == noErr;
+    }
 }
 
 static OSStatus start_host(struct launch *l)
 {
     if (s32_headless()) {
-        s32_warn("headless: not opening %s with %ld items", l->app ? [[l->app path] UTF8String] : "the default application",
-                 (long)[l->items count]);
+        static _Atomic uint32_t noted = ONLY_NOTED;
+        s32_warn("headless: not opening %s with %ld items%s%s", l->app ? [[l->app path] UTF8String] : "the default application",
+                 (long)[l->items count], [l->items count] ? ": " : "", [[l->items componentsJoinedByString:@" "] UTF8String] ?: "");
+        if (l->app && ![l->items count]) note_opened(l->number = noted++, l->app);
         return noErr;
     }
     if (l->by_url && !l->app && [l->items count] == 1)
@@ -164,8 +224,34 @@ static OSStatus start_host(struct launch *l)
     ProcessSerialNumber number = {0, 0};
     OSStatus err = host_LSOpenApplication(&p, &number);
     l->number = number.lowLongOfPSN;
-    if (!err) note_opened(l->number);
+    if (!err) note_opened(l->number, l->app);
     return err;
+}
+
+/* Launch Services hands the documents over without asking the user whether this program may control the other one. */
+OSStatus s32_open_documents(uint32_t number, const AppleEvent *event)
+{
+    char app[PATH_MAX];
+    AEDescList list = {typeNull, NULL};
+    long n = 0;
+    if (s32_started_program((pid_t)number, 0) || !s32_opened_app(number, app)) return procNotFound;
+    NSMutableArray *items = [NSMutableArray array];
+    if (!AEGetParamDesc(event, keyDirectObject, typeAEList, &list)) AECountItems(&list, &n);
+    for (long k = 1; k <= n; ++k) {
+        AEKeyword key;
+        AEDesc item = {typeNull, NULL};
+        if (!AEGetNthDesc(&list, k, typeFileURL, &key, &item)) {
+            NSMutableData *text = [NSMutableData dataWithLength:(NSUInteger)AEGetDescDataSize(&item)];
+            AEGetDescData(&item, [text mutableBytes], (Size)[text length]);
+            NSURL *url = [(NSURL *)CFURLCreateWithBytes(NULL, [text bytes], (CFIndex)[text length], kCFStringEncodingUTF8, NULL) autorelease];
+            if (url) [items addObject:url];
+        }
+        AEDisposeDesc(&item);
+    }
+    AEDisposeDesc(&list);
+    if (![items count]) return errAECoercionFail;
+    struct launch l = {.app = [NSURL fileURLWithPath:[NSString stringWithUTF8String:app]], .items = items, .flags = kLSLaunchDefaults};
+    return start_host(&l);
 }
 
 static OSStatus start(struct launch *l)

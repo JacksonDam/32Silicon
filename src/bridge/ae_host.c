@@ -2,6 +2,7 @@
 #include "bridge.h"
 #include "cf.h"
 #include "handles.h"
+#include "ls_open.h"
 #include "../log.h"
 
 #include <CoreServices/CoreServices.h>
@@ -855,12 +856,26 @@ static void copy_params(const struct ae_record *from, AEDesc *to)
     }
 }
 
+static OSStatus open_documents(const struct ae_record *e, const AppleEvent *h)
+{
+    ProcessSerialNumber number;
+    if (!e || e->cls != kCoreEventClass || e->id != kAEOpenDocuments ||
+        AEGetAttributePtr(h, keyAddressAttr, typeProcessSerialNumber, NULL, &number, sizeof(number), NULL) || number.highLongOfPSN)
+        return procNotFound;
+    return s32_open_documents(number.lowLongOfPSN, h);
+}
+
 int32_t ae_send_out(uint32_t event, uint32_t reply, int32_t mode, int32_t timeout)
 {
     struct ae_record *e = s32_ae_desc_record(event);
     AEDesc h = {typeNull, NULL}, target = {typeNull, NULL};
     OSStatus err = to_host(e, &h, 1);
     if (reply) ae_store_null(reply);
+    OSStatus opened = err ? procNotFound : open_documents(e, &h);
+    if (opened != procNotFound) {
+        AEDisposeDesc(&h);
+        return opened;
+    }
     if (!err && AEGetAttributeDesc(&h, keyAddressAttr, typeWildCard, &target) == noErr) {
         OSStatus running = AEDeterminePermissionToAutomateTarget(&target, typeWildCard, typeWildCard, false);
         if (running == procNotFound) err = procNotFound;

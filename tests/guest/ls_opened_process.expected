@@ -1,0 +1,15 @@
+before 0
+open 0, found 1, the same 1
+information 0: Helper, type APPL, signature HELP, its number 1, opened by this program 1, file name of 6 letters
+name 0 Helper, to the front 0
+for its pid 0 1
+ended: found 0, information -600, to the front -600
+viewer before 0, open 0, found 1
+information 0: Viewer, type APPL, signature VIEW, its number 1, opened by this program 1, file name of 6 letters
+name 0 Viewer, to the front 0
+one document 0
+two documents 0
+log: Viewer.app with 0 items
+log: Viewer.app with 1 items: movie.swf
+log: Viewer.app with 2 items: movie.swf second.swf
+log: Viewer.app with 0 items
