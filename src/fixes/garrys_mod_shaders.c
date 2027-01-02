@@ -50,6 +50,7 @@ enum {
     RELATIVE = 1 << 13,
     ALL = 15,
     REGISTERS = 32,
+    CONSTANTS = 256,
     DEEPEST = 32,
     MOST_CALLS = 4, /* in each other, Direct3D's limit */
     LARGEST = 1 << 17, /* text that may still grow by a call */
@@ -262,7 +263,8 @@ static void old_output(struct shader *s, struct operand *o)
     else if (o->type == R_OLD_COLOR) port = (struct port){USE_COLOR, o->number & 1, 4 + (o->number & 1), ALL};
     unsigned k = 0;
     while (k < s->outs && s->out[k].number != port.number) ++k;
-    if (k == s->outs) s->out[s->outs++] = port;
+    if (k == REGISTERS) fail(s, "outputs, more than", REGISTERS);
+    else if (k == s->outs) s->out[s->outs++] = port;
     o->type = R_OUTPUT;
     o->number = port.number;
 }
@@ -270,9 +272,10 @@ static void old_output(struct shader *s, struct operand *o)
 static const uint32_t *operand(struct shader *s, const uint32_t *at, struct operand *o, int destination)
 {
     uint32_t token = *at++, n = token & 0x7ff;
-    struct piece relative;
-    *o = (struct operand){.type = (uint8_t)((token >> 28 & 7) | (token >> 8 & 0x18)), .number = (uint8_t)n, .mask = ALL};
-    if (n > 255) fail(s, "register", n);
+    struct piece relative = {""};
+    *o = (struct operand){.type = (uint8_t)((token >> 28 & 7) | (token >> 8 & 0x18)), .mask = ALL};
+    if (n >= (o->type == R_CONST ? CONSTANTS : REGISTERS)) fail(s, "register", n);
+    else o->number = (uint8_t)n;
     if (destination) {
         o->mask = token >> 16 & ALL;
         o->saturate = token >> 20 & 1;
@@ -282,7 +285,9 @@ static const uint32_t *operand(struct shader *s, const uint32_t *at, struct oper
     }
     if (destination && !s->pixel && s->major < 3 && o->type >= R_RASTER && o->type <= R_OUTPUT) old_output(s, o);
     for (unsigned k = 0; k < 4; ++k) o->part[k] = destination ? (uint8_t)k : token >> (16 + 2 * k) & 3;
-    if (token & RELATIVE) {
+    if (token & RELATIVE && *at & RELATIVE) {
+        fail(s, "an index for an index of register kind", o->type);
+    } else if (token & RELATIVE) {
         struct operand index;
         at = operand(s, at, &index, 0);
         relative = pick(&index, 1);
@@ -534,8 +539,8 @@ static void declare(struct shader *s, const uint32_t *at)
     int out = o.type == R_OUTPUT;
     unsigned *count = out ? &s->outs : &s->ins;
     if (o.type == R_MISC || (s->pixel && s->major < 3 && o.type == R_INPUT)) return;
-    if (*count == REGISTERS) {
-        fail(s, "declarations, more than", REGISTERS);
+    if (*count == REGISTERS || o.number >= REGISTERS) {
+        fail(s, *count == REGISTERS ? "declarations, more than" : "a declaration of a register from", REGISTERS);
         return;
     }
     struct port *port = &(out ? s->out : s->in)[(*count)++];

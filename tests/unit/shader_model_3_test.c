@@ -290,6 +290,37 @@ static void expect(const char *what, int right)
     wrong += !right;
 }
 
+static int refused(const uint32_t *code)
+{
+    struct text t = {0};
+    warning[0] = 0;
+    translate(&t, code, 0x117, 0xffffffff, 0);
+    free(t.p);
+    return warning[0] != 0;
+}
+
+static void damaged(void)
+{
+    uint32_t many[1 + 3 * REGISTERS + 4] = {0xfffe0200}, *at = many + 1;
+    for (int k = 0; k < REGISTERS; ++k) {
+        *at++ = OP(DCL, 2);
+        *at++ = USE(5, 0);
+        *at++ = TO(OUT3, 0, XYZW);
+    }
+    *at++ = OP(MOV, 2);
+    *at++ = TO(OUT3, 1, XYZW);
+    *at++ = FROM(CONST, 0, AS_IT_IS);
+    *at = END;
+    expect("too many outputs are refused", refused(many));
+    const uint32_t far[] = {0xffff0300, OP(MOV, 2), TO(TEMP, 32, XYZW), FROM(CONST, 0, AS_IT_IS), END};
+    const uint32_t declared[] = {0xffff0300, OP(DCL, 2), USE(5, 0), TO(CONST, 200, XYZW), END};
+    expect("and registers that there are not", refused(far) && refused(declared));
+    uint32_t deep[5000] = {0xfffe0300, OP(MOV, 2), TO(TEMP, 0, XYZW)};
+    for (int k = 3; k < 4999; ++k) deep[k] = FROM(CONST, 0, AS_IT_IS) | BY_ADDRESS;
+    deep[4999] = END;
+    expect("and an index for an index", refused(deep));
+}
+
 int main(void)
 {
     /* the quarters of a picture: lower left and right, upper left and right; y grows downwards as in Direct3D */
@@ -326,5 +357,6 @@ int main(void)
     vertex_text = (struct text){0};
     translate(&vertex_text, points, 0x117, 0xffffffff, 0);
     draw("a point with a size", colour, quarter, GL_POINTS);
+    damaged();
     return wrong != 0;
 }
