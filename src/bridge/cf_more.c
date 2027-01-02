@@ -969,6 +969,33 @@ BRIDGE(b_CFUserNotificationCreateRunLoopSource)
     RGIVE(c, CFUserNotificationCreateRunLoopSource(ALLOC(0), n->host, notice_callout, (int32_t)A(c, 3)));
 }
 
+static CFDictionaryRef system_version(void)
+{
+    int minor, bugfix;
+    s32_os_version(&minor, &bugfix);
+    CFStringRef number = CFStringCreateWithFormat(NULL, NULL, CFSTR("10.%d.%d"), minor, bugfix);
+    CFStringRef build = CFStringCreateWithCString(NULL, s32_os_build(), kCFStringEncodingASCII);
+    CFStringRef full = CFStringCreateWithFormat(NULL, NULL, CFSTR("Version %@ (Build %@)"), number, build);
+    const void *keys[] = {CFSTR("ProductName"), CFSTR("ProductCopyright"), CFSTR("ProductVersion"), CFSTR("ProductUserVisibleVersion"),
+                          CFSTR("ProductBuildVersion"), CFSTR("ShortVersionString"), CFSTR("FullVersionString"), CFSTR("Version"), CFSTR("Build")};
+    const void *values[] = {CFSTR("Mac OS X"), CFSTR("1983-2011 Apple Inc."), number, number, build, number, full, CFSTR("Version"), CFSTR("Build")};
+    CFDictionaryRef all = CFDictionaryCreate(NULL, keys, values, sizeof(keys) / sizeof(keys[0]), &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    CFRelease(number);
+    CFRelease(build);
+    CFRelease(full);
+    return all;
+}
+
+BRIDGE(b_CFCopySystemVersionDictionary) { RGIVE(c, system_version()); }
+
+BRIDGE(b_CFCopySystemVersionString)
+{
+    CFDictionaryRef all = system_version();
+    CFTypeRef full = CFRetain(CFDictionaryGetValue(all, CFSTR("FullVersionString")));
+    CFRelease(all);
+    RGIVE(c, full);
+}
+
 static const struct bridge_def defs[] = {
     BFN("_CFCalendarComposeAbsoluteTime", b_CFCalendarComposeAbsoluteTime),
     BFN("_CFCalendarDecomposeAbsoluteTime", b_CFCalendarDecomposeAbsoluteTime),
@@ -980,6 +1007,8 @@ static const struct bridge_def defs[] = {
     BFN("_CFStringTokenizerGetCurrentSubTokens", b_CFStringTokenizerGetCurrentSubTokens),
     BFN("_CFPlugInRegisterFactoryFunction", b_CFPlugInRegisterFactoryFunction),
     BFN("_CFPlugInInstanceCreate", b_CFPlugInInstanceCreate),
+    BFN("_CFCopySystemVersionString", b_CFCopySystemVersionString),
+    BFN("__CFCopySystemVersionDictionary", b_CFCopySystemVersionDictionary),
     BFN("_CFPlugInInstanceCreateWithInstanceDataSize", b_CFPlugInInstanceCreateWithInstanceDataSize),
     BFN("_CFPlugInInstanceGetInstanceData", b_CFPlugInInstanceGetInstanceData),
     BFN("_CFPlugInInstanceGetInterfaceFunctionTable", b_CFPlugInInstanceGetInterfaceFunctionTable),
