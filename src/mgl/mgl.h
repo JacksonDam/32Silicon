@@ -505,7 +505,7 @@ struct mgl_ctx {
     unsigned fragment_variant, depth_variant;
     int points_variant, lines_variant, logic_on;
     int clip_form;
-    float clip_planes[8][4];
+    float clip_planes[12][4];
     GLenum logic_op;
     unsigned begin_layout;
 

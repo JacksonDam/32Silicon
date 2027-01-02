@@ -36,9 +36,11 @@ static NSString *clipping(const char *msl, int from, int count)
     NSUInteger close = [s rangeOfString:@")" options:NSBackwardsSearch range:line].location;
     NSRange depth = [s rangeOfString:@"    out.gl_Position.z = (out.gl_Position.z + out.gl_Position.w)" options:0
                                range:NSMakeRange(line.location, s.length - line.location)];
-    if (close == NSNotFound || depth.location == NSNotFound) return nil;
-    [s insertString:[NSString stringWithFormat:@"    for (int k = 0; k < %d; ++k) out.gl_ClipDistance[k] = dot(mgl_planes[k], %s);\n", count,
-                                               from == MGL_CLIP_VERTEX ? "mgl_ClipVertex" : "out.gl_Position"]
+    if (close == NSNotFound || depth.location == NSNotFound || (from == MGL_CLIP_EYE && !strstr(msl, "in.mgl_Vertex"))) return nil;
+    NSString *eye = [NSString stringWithFormat:@"(float4x4(mgl_planes[%d], mgl_planes[%d], mgl_planes[%d], mgl_planes[%d]) * in.mgl_Vertex)",
+                                               count, count + 1, count + 2, count + 3];
+    [s insertString:[NSString stringWithFormat:@"    for (int k = 0; k < %d; ++k) out.gl_ClipDistance[k] = dot(mgl_planes[k], %@);\n", count,
+                                               from == MGL_CLIP_EYE ? eye : from == MGL_CLIP_VERTEX ? @"mgl_ClipVertex" : @"out.gl_Position"]
             atIndex:depth.location];
     [s insertString:[NSString stringWithFormat:@"%sconstant float4 *mgl_planes [[buffer(%d)]]", [s characterAtIndex:close - 1] == '(' ? "" : ", ", MGL_CLIP_BUFFER]
             atIndex:close];
@@ -113,15 +115,12 @@ void mgl_clip_bind(struct mgl_ctx *ctx, struct mgl_program *p, int form)
 {
     const struct mgl_fixed_state *s = &ctx->ffp->s;
     int count = form == 1 ? 1 : MGL_LEGACY_CLIP_PLANES;
-    float planes[MGL_LEGACY_CLIP_PLANES][4], m[16];
+    float planes[MGL_LEGACY_CLIP_PLANES + 4][4];
     int eye = clip_source(p) == MGL_CLIP_EYE;
-    if (eye) mgl_legacy_value(ctx, MGL_B_PROJECTION_INVERSE_TRANSPOSE, 0, m);
     for (int k = 0; k < count; ++k)
-        for (int i = 0; i < 4; ++i) {
-            const float *q = s->clip[k];
-            planes[k][i] = !(s->clip_enabled >> k & 1) ? 0 : eye ? m[i] * q[0] + m[4 + i] * q[1] + m[8 + i] * q[2] + m[12 + i] * q[3] : q[i];
-        }
-    size_t size = sizeof(planes[0]) * (size_t)count;
+        for (int i = 0; i < 4; ++i) planes[k][i] = s->clip_enabled >> k & 1 ? s->clip[k][i] : 0;
+    if (eye) memcpy(planes[count], mgl_ffp_modelview(ctx), 64);
+    size_t size = sizeof(planes[0]) * (size_t)(eye ? count + 4 : count);
     if (!(ctx->dirty & MGL_DIRTY_PIPELINE) && !memcmp(ctx->clip_planes, planes, size)) return;
     memcpy(ctx->clip_planes, planes, size);
     [ctx->enc setVertexBytes:planes length:size atIndex:MGL_CLIP_BUFFER];

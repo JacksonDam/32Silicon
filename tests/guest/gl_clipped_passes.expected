@@ -1,0 +1,19 @@
+1 planes, fixed then fixed: 0 pixels differ, drawn
+1 planes, fixed then shader: 0 pixels differ, drawn
+1 planes, fixed then invariant: 0 pixels differ, drawn
+1 planes, shader then fixed: 0 pixels differ, drawn
+1 planes, shader then shader: 0 pixels differ, drawn
+1 planes, shader then invariant: 0 pixels differ, drawn
+1 planes, invariant then fixed: 0 pixels differ, drawn
+1 planes, invariant then shader: 0 pixels differ, drawn
+1 planes, invariant then invariant: 0 pixels differ, drawn
+2 planes, fixed then fixed: 0 pixels differ, drawn
+2 planes, fixed then shader: 0 pixels differ, drawn
+2 planes, fixed then invariant: 0 pixels differ, drawn
+2 planes, shader then fixed: 0 pixels differ, drawn
+2 planes, shader then shader: 0 pixels differ, drawn
+2 planes, shader then invariant: 0 pixels differ, drawn
+2 planes, invariant then fixed: 0 pixels differ, drawn
+2 planes, invariant then shader: 0 pixels differ, drawn
+2 planes, invariant then invariant: 0 pixels differ, drawn
+error 0x0000
