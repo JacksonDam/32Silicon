@@ -47,7 +47,7 @@ enum { UNKNOWN = 0x18718 - 0x186e0, LEAVES = 0x18725 - 0x186e0, END = 0x187eb - 
 static const uint32_t UNKNOWN_HASH = 0xc340a6d9;
 enum { ALPHA_APART = 206, ALPHA_SOURCE, ALPHA_TARGET, ALPHA_WAY };
 
-static uint32_t apart, alpha[3] = {2, 1, 1}, plain_factors, plain_equation;
+static uint32_t apart, alpha[3] = {2, 1, 1}, plain_factors, plain_equation, apart_factors, apart_equation;
 static uint32_t flush_states, flush_samplers, flush_vertices, flush_drawing, functions;
 
 static uint32_t vertices(uint32_t kind, uint32_t count)
@@ -107,9 +107,11 @@ BRIDGE(b_alpha_state)
     if (!plain_factors) {
         plain_factors = gr32(list + BLEND_FACTORS);
         plain_equation = gr32(list + BLEND_EQUATION);
+        apart_factors = bridge_callback(b_factors, "Garry's Mod fix: factors for alpha");
+        apart_equation = bridge_callback(b_equation, "Garry's Mod fix: a way for alpha");
     }
-    gw32(list + BLEND_FACTORS, apart ? bridge_callback(b_factors, "Garry's Mod fix: factors for alpha") : plain_factors);
-    gw32(list + BLEND_EQUATION, apart ? bridge_callback(b_equation, "Garry's Mod fix: a way for alpha") : plain_equation);
+    gw32(list + BLEND_FACTORS, apart ? apart_factors : plain_factors);
+    gw32(list + BLEND_EQUATION, apart ? apart_equation : plain_equation);
     gw8(context + FACTORS_CHANGED, 1);
     gw8(context + EQUATION_CHANGED, 1);
 }
