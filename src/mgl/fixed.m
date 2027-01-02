@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A program that multiplies its matrices itself and gives them to a shader has to get what glMultMatrix and ftransform() get. An Intel
+   Mac rounds after every product. */
+#pragma STDC FP_CONTRACT OFF
+
 #define CTX                                                                                                            \
     struct mgl_ctx *ctx = mgl_current;                                                                                 \
     if (!ctx || !ctx->ffp) return
