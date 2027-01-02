@@ -8,6 +8,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <limits.h>
 #include <mach-o/loader.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -536,9 +537,24 @@ static void *host_symbol(const char *name)
     return host_library ? dlsym(host_library, name) : NULL;
 }
 
+/* A program that is linked to the library names no folder. Steam passes its folder on in DYLD_LIBRARY_PATH. */
+static void open_steam(void)
+{
+    char path[PATH_MAX];
+    const char *folders = getenv("DYLD_LIBRARY_PATH"), *home = getenv("HOME");
+    for (size_t length; folders && *folders; folders += length + (folders[length] == ':')) {
+        length = strcspn(folders, ":");
+        snprintf(path, sizeof(path), "%.*s/steamclient.dylib", (int)length, folders);
+        if (length && access(path, R_OK) == 0 && s32_steamclient_open(path)) return;
+    }
+    snprintf(path, sizeof(path), "%s/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steamclient.dylib", home ? home : "");
+    s32_steamclient_open(path);
+}
+
 static void b_create_interface(struct gcall *c)
 {
     const char *version = AS(c, 0);
+    if (!host_library) open_steam();
     void *(*create)(const char *, int *) = (void *(*)(const char *, int *))host_symbol("CreateInterface");
     int status = 0;
     void *host = create && version ? create(version, &status) : NULL;

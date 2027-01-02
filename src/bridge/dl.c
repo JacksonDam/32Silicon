@@ -134,6 +134,12 @@ static uint32_t handle_of(const struct gimage *image)
     return image->header ? image->header : 1;
 }
 
+uint32_t bridge_steam_import(const char *name, const char *library)
+{
+    const char *file = library ? strrchr(library, '/') : NULL;
+    return file && !strcmp(file, "/steamclient.dylib") && *name == '_' ? s32_host_open()->steamclient_symbol(name + 1) : 0;
+}
+
 struct search {
     struct gimage *requester;
     int flags;

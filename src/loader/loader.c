@@ -849,6 +849,7 @@ static uint32_t resolve_symbol(struct gimage *image, const char *name, int ordin
         library = dep->name;
         if (!target) {
             uint32_t v = lookup_runtime(name);
+            if (!v) v = bridge_steam_import(name, library);
             return v ? v : bridged(name, library, weak || dep->weak);
         }
     } else {

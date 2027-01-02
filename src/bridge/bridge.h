@@ -96,6 +96,7 @@ int s32_objc_host_class_exists(const char *name);
 void bridge_register(const struct bridge_def *defs, size_t count);
 uint32_t bridge_resolve(const char *name, const char *library, int weak);
 uint32_t bridge_resolve_call(const char *name, const char *library, int weak, int later);
+uint32_t bridge_steam_import(const char *name, const char *library); /* of the steamclient.dylib a program is linked to, or 0 */
 void bridge_need_host(void);
 uint32_t bridge_fail_soft(const char *name);
 uint32_t bridge_lookup(const char *name);
