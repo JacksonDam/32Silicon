@@ -2997,6 +2997,7 @@ static void window_event(NSWindow *self, SEL _cmd, NSEvent *event)
 
 static void install_on_screen(void)
 {
+    s32_cursor_image_start();
     original_window_event = replace(objc_getClass("NSWindow"), @selector(sendEvent:), (IMP)window_event);
     original_finish_launching = replace(objc_getClass("NSApplication"), @selector(finishLaunching), (IMP)finish_launching);
     original_send_event = replace(objc_getClass("NSApplication"), @selector(sendEvent:), (IMP)send_event);

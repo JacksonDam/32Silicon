@@ -1140,13 +1140,20 @@ static void run_on_main(void (^block)(void)) { s32_main_now(block); }
 static int hidden_by_app, obscured;
 static double obscured_h, obscured_v;
 
+static void hide_on_display(int hide)
+{
+    if (hide) CGDisplayHideCursor(kCGDirectMainDisplay);
+    s32_cursor_image_hide(hide);
+    if (!hide) CGDisplayShowCursor(kCGDirectMainDisplay);
+}
+
 void s32_cursor_hide(int by_app)
 {
     if (cursor_hidden++ || s32_headless()) return;
     hidden_by_app = by_app;
     run_on_main(^{
         if (by_app) [NSCursor hide];
-        else CGDisplayHideCursor(kCGDirectMainDisplay);
+        else hide_on_display(1);
     });
 }
 
@@ -1158,7 +1165,7 @@ void s32_cursor_show(int fully)
     if (cursor_hidden || s32_headless()) return;
     run_on_main(^{
         if (hidden_by_app) [NSCursor unhide];
-        else CGDisplayShowCursor(kCGDirectMainDisplay);
+        else hide_on_display(0);
     });
 }
 
@@ -1227,8 +1234,7 @@ static void apply_association(void)
     }
     CGAssociateMouseAndMouseCursorPosition(!detach);
     if (detach != detach_hid_cursor) {
-        if (detach) CGDisplayHideCursor(kCGDirectMainDisplay);
-        else CGDisplayShowCursor(kCGDirectMainDisplay);
+        hide_on_display(detach);
         detach_hid_cursor = detach;
     }
 }

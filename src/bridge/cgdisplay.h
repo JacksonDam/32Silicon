@@ -36,6 +36,8 @@ uint32_t s32_shown_main_display(void);
 void s32_cursor_hide(int by_app);
 void s32_cursor_show(int fully);
 void s32_cursor_obscure(void);
+void s32_cursor_image_start(void);
+void s32_cursor_image_hide(int hide);
 int s32_is_display(uint32_t id);
 
 #endif
