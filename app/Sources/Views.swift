@@ -672,6 +672,15 @@ struct SettingsView: View {
             }
             .settingsGroup()
             VStack(alignment: .leading, spacing: 12) {
+                Text("Retina Mode").font(.headline)
+                Toggle("Offer the full resolution of the display", isOn: model.binding(\.retina))
+                    .toggleStyle(CheckboxToggleStyle())
+                Text("Choose the highest resolution in the \(kind) for the sharpest picture. It may run slower.")
+                    .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .settingsGroup()
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Macs with a notch").font(.headline)
                 Toggle("Fill the top area of the screen behind the notch", isOn: model.binding(\.besideCamera))
                     .toggleStyle(CheckboxToggleStyle())

@@ -959,6 +959,7 @@ static void metal_surface(struct cgl_ctx *ctx, int *sw, int *sh, int *dw, int *d
     *dw = *sw;
     *dh = *sh;
     int in_pixels = (int64_t)*sw * *sh > (int64_t)ctx->pixel_size[0] * ctx->pixel_size[1];
+    if (ctx->covers_screen && s32_display_whole()) in_pixels = 0;
     if (hud_on() && *sw > 0 && *sh > 0) in_pixels |= ctx->pixel_size[0] >= *sw && ctx->pixel_size[1] >= *sh;
     if (in_pixels && ctx->pixel_size[0] > 0) {
         *dw = ctx->pixel_size[0];
@@ -1279,9 +1280,11 @@ static void leave_fullscreen(struct cgl_ctx *ctx)
     if (ctx->fullscreen && ctx->picture_aspect > 0) s32_display_set_picture_aspect(0);
     if (ctx->fullscreen) __atomic_sub_fetch(&fullscreen_contexts, 1, __ATOMIC_RELAXED);
     if (ctx->fullscreen && windows_gone) s32_main_turn(^{ s32_cgl_show_uncovered_windows(); });
+    int left = ctx->fullscreen;
     ctx->fullscreen = 0;
     ctx->picture_decided = 0;
     ctx->picture_aspect = 0;
+    if (left) s32_display_review();
 }
 
 void s32_cgl_attach_view(struct cgl_ctx *ctx, NSView *parent, const int *rect)
@@ -1488,6 +1491,7 @@ void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program)
         ctx->borrowed = 1;
         objc_storeWeak(&ctx->program, program);
     }
+    s32_display_review();
     layout_fullscreen(ctx);
 }
 
@@ -2119,7 +2123,7 @@ static int legacy_profile(struct cgl_ctx *ctx)
 
 static double canvas_aspect(struct cgl_ctx *ctx)
 {
-    if (ctx->perspective || !s32_display_mode_switched()) return 0;
+    if (ctx->perspective || !s32_display_mode_switched() || s32_display_whole()) return 0;
     if (!ctx->picture_decided && !legacy_profile(ctx)) {
         ctx->perspective = 1;
         return 0;

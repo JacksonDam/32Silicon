@@ -52,7 +52,7 @@ struct glut_window {
     int x, y, width, height, placed;
     int want_display, want_reshape, shown, want_shown, reported_shown;
     int has_place, has_size, want_x, want_y, want_width, want_height, want_full, full, iconify;
-    int cursor, menus[3], game;
+    int cursor, menus[3], game, larger;
     NSRect windowed;
 };
 
@@ -244,6 +244,8 @@ static void leave_full_screen(struct glut_window *w)
     [NSApp setPresentationOptions:NSApplicationPresentationDefault];
     [w->window setStyleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable];
     [[w->window standardWindowButton:NSWindowCloseButton] setEnabled:w->call.close != 0];
+    if (w->larger) [w->view setBoundsSize:[w->view frame].size];
+    w->larger = 0;
     [w->window setFrame:w->windowed display:YES];
     [w->window makeFirstResponder:w->view];
 }
@@ -256,6 +258,13 @@ static void enter_full_screen(struct glut_window *w)
     [NSApp setPresentationOptions:NSApplicationPresentationHideDock | NSApplicationPresentationHideMenuBar];
     [w->window setStyleMask:NSWindowStyleMaskBorderless];
     [w->window setFrame:s32_screen_area([w->window screen] ?: [[NSScreen screens] firstObject]) display:YES];
+    if (s32_display_lift() && [[w->window screen] isEqual:[[NSScreen screens] firstObject]]) {
+        int width, height;
+        screen_size(&width, &height);
+        w->larger = 1;
+        [w->view setBoundsSize:NSMakeSize(width, height)];
+        size_changed(w);
+    }
     [w->window makeFirstResponder:w->view];
 }
 
@@ -1403,7 +1412,7 @@ BRIDGE(b_glutReportErrors)
 static void parse_game_mode(const char *text)
 {
     uint32_t width, height, depth;
-    s32_display_native(&width, &height);
+    s32_display_desktop(&width, &height);
     s32_display_mode(NULL, NULL, &depth);
     game_width = (int)width, game_height = (int)height, game_depth = (int)depth, game_rate = 60;
     int a, b, used = 0;
@@ -1428,7 +1437,7 @@ static void parse_game_mode(const char *text)
 static int game_mode_possible(void)
 {
     uint32_t sizes[128][2], width, height;
-    s32_display_native(&width, &height);
+    s32_display_desktop(&width, &height);
     if (!game_width) parse_game_mode("");
     if ((uint32_t)game_width == width && (uint32_t)game_height == height) return 1;
     int count = s32_display_sizes(sizes, 128);
@@ -1443,7 +1452,7 @@ BRIDGE(b_glutEnterGameMode)
 {
     uint32_t width, height;
     if (!game_mode_possible()) {
-        s32_display_native(&width, &height);
+        s32_display_desktop(&width, &height);
         warn("glutEnterGameMode: %dx%d is not possible.", game_width, game_height);
         game_width = (int)width, game_height = (int)height;
     }
@@ -1466,7 +1475,7 @@ BRIDGE(b_glutLeaveGameMode)
     uint32_t width, height;
     destroy_window(game_window);
     game_window = NULL;
-    s32_display_native(&width, &height);
+    s32_display_desktop(&width, &height);
     s32_display_switch(width, height, 32);
 }
 

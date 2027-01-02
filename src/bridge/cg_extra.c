@@ -1205,7 +1205,7 @@ BRIDGE(b_CGCompleteDisplayConfiguration)
 BRIDGE(b_CGRestorePermanentDisplayConfiguration)
 {
     uint32_t w, h;
-    s32_display_native(&w, &h);
+    s32_display_desktop(&w, &h);
     s32_display_switch(w, h, 32);
 }
 
@@ -1225,11 +1225,12 @@ static void mode_size(CGDisplayModeRef mode, uint32_t size[2])
     }
     size[0] = (uint32_t)CGDisplayModeGetWidth(mode);
     size[1] = (uint32_t)CGDisplayModeGetHeight(mode);
-    if ((!s32_headless() || !getenv("S32_HEADLESS_SCREEN")) && !s32_display_strip()) return;
-    uint32_t desktop[2];
+    if ((!s32_headless() || !getenv("S32_HEADLESS_SCREEN")) && !s32_display_strip() && !s32_display_retina()) return;
+    uint32_t desktop[2], told[2];
     s32_display_native(&desktop[0], &desktop[1]);
+    s32_display_desktop(&told[0], &told[1]);
     CGRect real = CGDisplayBounds(CGMainDisplayID());
-    if (is_desktop_mode(mode)) memcpy(size, desktop, sizeof(desktop));
+    if (is_desktop_mode(mode)) memcpy(size, told, sizeof(told));
     else if (s32_display_strip() && fabs(size[0] * real.size.height - size[1] * real.size.width) <= real.size.width)
         size[1] = (uint32_t)lround(size[1] * desktop[1] / real.size.height);
 }
@@ -1253,12 +1254,17 @@ BRIDGE(b_CGDisplayModeGetHeight)
 BRIDGE(b_CGDisplayModeGetPixelWidth)
 {
     CFTypeRef mode = obj(c, 0);
-    R32(c, listed_mode(mode) ? listed_int(mode, CFSTR("Width")) : is_mode(mode) ? (uint32_t)CGDisplayModeGetPixelWidth((CGDisplayModeRef)mode) : 0);
+    if (s32_display_retina()) b_CGDisplayModeGetWidth(c);
+    else R32(c, listed_mode(mode) ? listed_int(mode, CFSTR("Width")) : is_mode(mode) ? (uint32_t)CGDisplayModeGetPixelWidth((CGDisplayModeRef)mode) : 0);
 }
 
 BRIDGE(b_CGDisplayModeGetPixelHeight)
 {
     CFTypeRef mode = obj(c, 0);
+    if (s32_display_retina()) {
+        b_CGDisplayModeGetHeight(c);
+        return;
+    }
     uint32_t pixels = listed_mode(mode) ? listed_int(mode, CFSTR("Height")) : is_mode(mode) ? (uint32_t)CGDisplayModeGetPixelHeight((CGDisplayModeRef)mode) : 0;
     if (pixels && s32_display_strip() && !listed_mode(mode)) {
         uint32_t size[2];
@@ -1345,11 +1351,17 @@ static CFArrayRef copy_modes(CGDirectDisplayID display, CFTypeRef asked)
         int seen = 0;
         for (CFIndex j = 0; j < CFArrayGetCount(modes) && !seen; ++j)
             seen = same_mode(mode, (CGDisplayModeRef)CFArrayGetValueAtIndex(modes, j));
+        if (!seen && s32_display_retina() && !is_desktop_mode(mode)) {
+            uint32_t size[2], most[2];
+            mode_size(mode, size);
+            s32_display_desktop(&most[0], &most[1]);
+            seen = size[0] > most[0] || size[1] > most[1] || !memcmp(size, most, sizeof(size));
+        }
         if (!seen) CFArrayAppendValue(modes, mode);
     }
     CFRelease(all);
     uint32_t sizes[64][2], desktop[2], pixels[2], whole[2];
-    s32_display_native(&desktop[0], &desktop[1]);
+    s32_display_desktop(&desktop[0], &desktop[1]);
     s32_display_pixels(&pixels[0], &pixels[1]);
     s32_display_saved_whole(whole);
     int n = s32_is_display(display) ? s32_display_sizes(sizes, 64) : 0;
@@ -1374,7 +1386,7 @@ BRIDGE(b_CGDisplayCopyAllDisplayModes)
 BRIDGE(b_CGDisplayCopyDisplayMode)
 {
     CGDisplayModeRef mode = CGDisplayCopyDisplayMode(s32_host_display(A(c, 0)));
-    CFArrayRef modes = mode && s32_is_display(A(c, 0)) && s32_display_mode_switched() ? copy_modes(s32_host_display(A(c, 0)), NULL) : NULL;
+    CFArrayRef modes = mode && s32_is_display(A(c, 0)) && (s32_display_mode_switched() || s32_display_retina()) ? copy_modes(s32_host_display(A(c, 0)), NULL) : NULL;
     uint32_t width, height;
     s32_display_mode(&width, &height, NULL);
     for (CFIndex k = 0; modes && k < CFArrayGetCount(modes); ++k) {

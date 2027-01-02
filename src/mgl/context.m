@@ -680,21 +680,33 @@ void mgl_attach_offscreen(struct mgl_ctx *ctx, int width, int height, int depth_
     d.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     d.storageMode = MTLStorageModePrivate;
     ctx->fb0_color = [ctx->device newTextureWithDescriptor:d];
-    samples = samples > 1 ? mgl_sample_count_for(ctx, samples) : 1;
-    if (samples > 1) {
-        d.textureType = MTLTextureType2DMultisample;
-        d.sampleCount = (NSUInteger)samples;
-        d.usage = MTLTextureUsageRenderTarget;
-        ctx->fb0_ms = [ctx->device newTextureWithDescriptor:d];
-    }
     ctx->fb0_depth = nil;
     ctx->fb0_has_depth = depth_bits > 0;
     ctx->fb0_has_stencil = stencil_bits > 0;
-    if (depth_bits || stencil_bits) {
-        ctx->fb0_depth_format = stencil_bits ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatDepth32Float;
-        d.pixelFormat = ctx->fb0_depth_format;
+    if (depth_bits || stencil_bits) ctx->fb0_depth_format = stencil_bits ? MTLPixelFormatDepth32Float_Stencil8 : MTLPixelFormatDepth32Float;
+    for (samples = samples > 1 ? mgl_sample_count_for(ctx, samples) : 1;; samples = samples > 2 && [ctx->device supportsTextureSampleCount:2] ? 2 : 1) {
+        int whole = ctx->fb0_color != nil;
         d.usage = MTLTextureUsageRenderTarget;
-        ctx->fb0_depth = [ctx->device newTextureWithDescriptor:d];
+        if (samples > 1) {
+            d.textureType = MTLTextureType2DMultisample;
+            d.sampleCount = (NSUInteger)samples;
+            d.pixelFormat = MTLPixelFormatRGBA8Unorm;
+            ctx->fb0_ms = [ctx->device newTextureWithDescriptor:d];
+            whole = whole && ctx->fb0_ms;
+        }
+        if (depth_bits || stencil_bits) {
+            d.pixelFormat = ctx->fb0_depth_format;
+            ctx->fb0_depth = [ctx->device newTextureWithDescriptor:d];
+            whole = whole && ctx->fb0_depth;
+        }
+        if (whole) break;
+        mgl_log("no memory for a picture of %dx%d with %d samples", width, height, samples);
+        if (samples < 2) break;
+        [ctx->fb0_ms release];
+        [ctx->fb0_depth release];
+        ctx->fb0_ms = ctx->fb0_depth = nil;
+        d.textureType = MTLTextureType2D;
+        d.sampleCount = 1;
     }
     clear_attachments(ctx);
     ctx->fine_shown = 0;

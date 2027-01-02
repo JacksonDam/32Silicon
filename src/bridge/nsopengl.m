@@ -15,6 +15,9 @@
 #include "window_surface.h"
 #include "../gmem.h"
 
+struct cwindow *carbon_window_for_ns(NSWindow *ns);
+NSView *carbon_guest_view_for_ns(NSWindow *ns);
+
 @implementation NSOpenGLPixelFormat (S32Guest)
 - (id)s32_guestInitWithAttributes:(const NSOpenGLPixelFormatAttribute *)attributes
 {
@@ -186,6 +189,8 @@ static void note_view_size(NSOpenGLContext *context, NSView *view)
     NSSize size = view ? [view convertSizeToBacking:[view bounds].size] : NSZeroSize, mode = NSZeroSize;
     NSWindow *window = [view window];
     if (window && s32_mode_scaled(window)) mode = [view convertRect:[view bounds] toView:[window contentView]].size;
+    NSView *content = carbon_window_for_ns(window) ? carbon_guest_view_for_ns(window) : nil;
+    if (content && !NSEqualSizes([content bounds].size, [content frame].size)) mode = s32_view_points(view, [view bounds].size);
     s32_gl_view_attached([context CGLContextObj], view, (int)lround(size.width), (int)lround(size.height), (int)lround(mode.width), (int)lround(mode.height));
 }
 

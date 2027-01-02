@@ -208,7 +208,7 @@ static uint32_t new_list(int modes, uint32_t *count)
     uint32_t sizes[MAX_MODES][2];
     int n = modes ? mode_sizes(sizes) : 0;
     uint32_t native_w = 0, native_h = 0;
-    s32_display_native(&native_w, &native_h);
+    s32_display_desktop(&native_w, &native_h);
     uint32_t guest = gcalloc(1, 16 + (size_t)n * MODE_RECORD);
     if (!guest) return 0;
     gw32(guest, dmListMagic);

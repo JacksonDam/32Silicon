@@ -3148,7 +3148,7 @@ static NSApplicationPresentationOptions presentation(id self, SEL _cmd)
 }
 
 static IMP original_enter_full_screen, original_exit_full_screen;
-static char full_screen_state, full_screen_content, full_screen_mode, full_screen_before;
+static char full_screen_state, full_screen_content, full_screen_mode, full_screen_before, full_screen_whole;
 
 static BOOL headless_enter_full_screen(NSView *self, SEL _cmd, id screen, id options)
 {
@@ -3195,8 +3195,16 @@ static void restore_full_screen_mode(NSView *view)
     s32_display_switch([mode[0] unsignedIntValue], [mode[1] unsignedIntValue], [mode[2] unsignedIntValue]);
 }
 
+static void fill_whole(NSView *view, BOOL on)
+{
+    if (!s32_display_retina() || (objc_getAssociatedObject(view, &full_screen_whole) != nil) == on) return;
+    objc_setAssociatedObject(view, &full_screen_whole, on ? @YES : nil, OBJC_ASSOCIATION_RETAIN);
+    s32_mode_view_fills(on ? 1 : -1);
+}
+
 static void forget_full_screen(NSView *view, NSWindow *window)
 {
+    fill_whole(view, NO);
     objc_setAssociatedObject(view, &full_screen_state, nil, OBJC_ASSOCIATION_RETAIN);
     if (window && objc_getAssociatedObject(window, &full_screen_content) == view)
         objc_setAssociatedObject(window, &full_screen_content, nil, OBJC_ASSOCIATION_RETAIN);
@@ -3232,13 +3240,16 @@ static BOOL enter_full_screen(NSView *self, SEL _cmd, NSScreen *screen, NSDictio
     NSWindow *window = [self window];
     BOOL already = objc_getAssociatedObject(self, &full_screen_state) != nil;
     BOOL content = !already && window && [window contentView] == self;
+    if (!already && (!screen || [screen isEqual:[[NSScreen screens] firstObject]])) fill_whole(self, YES);
     switch_full_screen_mode(self, &options);
     int hides = s32_display_mode_switched() && !s32_headless();
     if (hides) s32_mode_hide(1);
     BOOL entered = ((BOOL(*)(id, SEL, NSScreen *, NSDictionary *))original_enter_full_screen)(self, _cmd, screen, options);
     if (hides) s32_mode_hide(0);
-    if (!entered && !already) restore_full_screen_mode(self);
-    else if (hides && [self window] != window) s32_mode_window_fill([self window], self);
+    if (!entered && !already) {
+        restore_full_screen_mode(self);
+        fill_whole(self, NO);
+    } else if (hides && [self window] != window) s32_mode_window_fill([self window], self);
     else if (entered && !already && !s32_headless()) {
         fit_full_screen(self);
         cover_camera_place(self);

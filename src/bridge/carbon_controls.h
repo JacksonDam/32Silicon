@@ -173,6 +173,7 @@ int carbon_views_adopt(struct cwindow *w, struct hiobject *frame);
 struct hiobject *ctl_canvas(struct cwindow *w); /* the view that the window's pixels belong to */
 void carbon_views_destroy(struct cwindow *w);
 void carbon_views_geometry(struct cwindow *w);
+void carbon_cocoa_views_fit(NSView *content);
 
 uint32_t ctl_event(uint32_t kind, struct hiobject *v);
 int32_t ctl_send(uint32_t event, struct hiobject *v);

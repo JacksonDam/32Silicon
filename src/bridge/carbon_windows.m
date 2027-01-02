@@ -163,7 +163,7 @@ void carbon_pointer_to_global(NSPoint p, double *h, double *v)
 /* Between the host's screen and the screen a program sees, both from the bottom left: they differ while it has switched the mode. */
 NSPoint s32_guest_screen_point(NSPoint host)
 {
-    if (!s32_display_mode_switched()) return host;
+    if (!s32_display_mode_switched()) return NSMakePoint(host.x, host.y + s32_display_lift());
     double h, v;
     carbon_screen_to_global(host, &h, &v);
     uint32_t height = 0;
@@ -173,7 +173,7 @@ NSPoint s32_guest_screen_point(NSPoint host)
 
 NSPoint s32_host_screen_point(NSPoint guest)
 {
-    if (!s32_display_mode_switched()) return guest;
+    if (!s32_display_mode_switched()) return NSMakePoint(guest.x, guest.y - s32_display_lift());
     uint32_t height = 0;
     s32_display_mode(NULL, &height, NULL);
     return carbon_global_to_screen(guest.x, (double)height - guest.y);
@@ -215,13 +215,28 @@ static void set_view_bounds(struct cwindow *w)
     if (size.width > 0 && size.height > 0 && !NSEqualSizes([w->content bounds].size, size)) {
         [w->content setBoundsSize:size];
     }
+    carbon_cocoa_views_fit(w->content);
+}
+
+static int covers(const struct cwindow *w, int width, int height)
+{
+    return w->guest[0] <= 1 && w->guest[1] <= 1 && w->guest[2] >= height - 1 && w->guest[3] >= width - 1;
+}
+
+/* Retina Mode: without its border, which is a point wide and would take pixels from the picture. */
+static int fills_whole(const struct cwindow *w)
+{
+    uint32_t width = 0, height = 0;
+    if (!s32_display_whole()) return 0;
+    s32_display_desktop(&width, &height);
+    return covers(w, (int)width, (int)height);
 }
 
 static void layout_content(struct cwindow *w)
 {
     if (!w || !w->container) return;
     NSRect area = [w->container bounds];
-    if (w->frameless) {
+    if (w->frameless && !fills_whole(w)) {
         area.origin.x += w->frame_widths[1];
         area.origin.y += w->frame_widths[2];
         area.size.width -= w->frame_widths[1] + w->frame_widths[3];
@@ -303,7 +318,7 @@ static void apply_geometry(struct cwindow *w)
     structure_rect(w, s);
     w->applying = 1;
     if (!host_fullscreen(w)) {
-        if (w->frameless) [w->ns setFrame:content_rect_from_qd(s[0], s[1], s[2], s[3]) display:NO];
+        if (w->frameless && !fills_whole(w)) [w->ns setFrame:content_rect_from_qd(s[0], s[1], s[2], s[3]) display:NO];
         else {
             NSRect content = content_rect_from_qd(w->guest[0], w->guest[1], w->guest[2], w->guest[3]);
             [w->ns setFrame:[w->ns frameRectForContentRect:content] display:NO];
@@ -335,14 +350,51 @@ static void sync_from_host(struct cwindow *w)
     update_views_geometry(w);
 }
 
+static void pull_in(struct cwindow *w, int16_t r[4])
+{
+    double x = r[1], y = r[0];
+    if (!s32_mode_pull_in(w ? w->ns : nil, &x, &y, r[3] - r[1], r[2] - r[0])) return;
+    const int by[2] = {(int)y - r[0], (int)x - r[1]};
+    for (int k = 0; k < 4; ++k) r[k] = (int16_t)(r[k] + by[k & 1]);
+}
+
+static void tell_bounds_changed(struct cwindow *w, const int16_t original[4], const int16_t old[4], const int16_t now[4], uint32_t attributes);
+
 static void display_changed(void *context)
 {
     (void)context;
     s32_main_now(^{
+        static int lifted = -1;
+        int lift = s32_display_lift(), returns = lift && !lifted, n = 0;
+        struct {
+            uint32_t ref;
+            int16_t old[4];
+        } moved[32];
+        lifted = lift;
         for (struct cwindow *w = window_list; w; w = w->next) {
-            if (!w->disposed) apply_geometry(w);
+            if (w->disposed) continue;
+            int16_t old[4];
+            memcpy(old, w->guest, 8);
+            if (returns) pull_in(NULL, w->guest);
+            apply_geometry(w);
+            if (!returns || !memcmp(old, w->guest, 8) || n == 32) continue;
+            moved[n].ref = w->ref;
+            memcpy(moved[n++].old, old, 8);
+        }
+        for (int k = 0; k < n; ++k) {
+            struct cwindow *w = carbon_window(moved[k].ref);
+            if (w) tell_bounds_changed(w, moved[k].old, moved[k].old, w->guest, kWindowBoundsChangeOriginChanged);
         }
     });
+}
+
+int carbon_windows_cover(int width, int height)
+{
+    for (struct cwindow *w = window_list; w; w = w->next) {
+        if (w->disposed || !w->visible) continue;
+        if (host_fullscreen(w) || covers(w, width, height)) return 1;
+    }
+    return 0;
 }
 
 static void read_rect(uint32_t address, int16_t r[4])
@@ -1586,6 +1638,7 @@ static void show_window(struct cwindow *w, int activate)
     carbon_send_window_event(w->ref, kEventWindowShowing);
     if (!carbon_window(w->ref)) return;
     w->visible = 1;
+    s32_display_review();
     if (!compositing(w)) {
         int16_t r[4];
         content_local_rect(w, r);
@@ -1623,6 +1676,7 @@ static void send_hiding(struct cwindow *w)
     carbon_send_window_event(w->ref, kEventWindowHiding);
     if (!carbon_window(w->ref)) return;
     w->visible = 0;
+    s32_display_review();
     ctl_window_shown(w, 0);
     if (!carbon_window(w->ref)) return;
     if (!s32_headless()) {
@@ -2056,6 +2110,10 @@ static struct cwindow *create_window(uint32_t window_class, uint64_t attributes,
         s32_display_add_observer(display_changed, NULL);
     }
     struct cwindow *w = calloc(1, sizeof(*w));
+    int16_t at[4];
+    memcpy(at, guest, sizeof(at));
+    pull_in(NULL, at);
+    guest = at;
     memcpy(w->guest, guest, sizeof(w->guest));
     memcpy(w->original, guest, sizeof(w->original));
     memcpy(w->user_state, guest, sizeof(w->user_state));
@@ -2314,6 +2372,7 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
     int16_t old[4], now[4];
     memcpy(old, w->guest, 8);
     memcpy(now, want, 8);
+    if (!(extra & (kWindowBoundsChangeUserDrag | kWindowBoundsChangeUserResize))) pull_in(w, now);
     if (!memcmp(now, old, 8) && extra) return 0;
     uint32_t ref = w->ref;
     uint32_t attrs = bounds_attributes(old, now, extra);
@@ -2465,7 +2524,7 @@ static void cocoa_rects(struct cocoa_window *w, int16_t content[4], int16_t stru
 {
     NSRect f = s32_mode_guest_frame(w->ns), inner = [w->ns contentRectForFrameRect:f];
     uint32_t top = 0;
-    s32_display_mode(NULL, &top, NULL);
+    s32_display_room(NULL, &top);
     int16_t s[4] = {(int16_t)lround(top - NSMaxY(f)), (int16_t)lround(NSMinX(f)), (int16_t)lround(top - NSMinY(f)), (int16_t)lround(NSMaxX(f))};
     int16_t r[4] = {(int16_t)lround(top - NSMaxY(inner)), (int16_t)lround(NSMinX(inner)), (int16_t)lround(top - NSMinY(inner)),
                     (int16_t)lround(NSMaxX(inner))};
@@ -2952,8 +3011,8 @@ int menu_bar_edge(void)
 
 static void available_bounds(int16_t out[4])
 {
-    double width = 0, height = 0;
-    guest_display_size(&width, &height);
+    uint32_t width = 0, height = 0;
+    s32_display_room(&width, &height);
     out[0] = (int16_t)carbon_menu_bar_height();
     out[1] = 0;
     out[2] = (int16_t)height;
