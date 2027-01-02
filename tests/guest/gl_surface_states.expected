@@ -1,0 +1,21 @@
+depth bounds not offered, enough units
+dxt1: 27 30 25 64, varied
+dxt1 without its last levels: 27 30 25 64, varied
+dxt3: 32 27 33 32, varied
+dxt3 without its last levels: 32 27 33 32, varied
+dxt5: 29 37 31 32, varied
+dxt5 without its last levels: 29 37 31 32, varied
+two channels: 32 32 32 32, varied
+a normal into a cube: 26 14 6 64, varied
+another local parameter: 7 14 25 64, varied
+unit 0 of sixteen: 15 18 20 22, varied
+unit 5 of sixteen: 48 34 36 39, varied
+unit 10 of sixteen: 16 18 21 24, varied
+unit 15 of sixteen: 48 35 38 40, varied
+a table of colours: 32 24 16 4, varied
+nothing yet: 0 0 0 64, flat
+level 3 from another context: 20 40 40 35, varied
+level 2 from another context: 25 22 34 34, varied
+level 1 from another context: 31 30 32 32, varied
+level 0 from another context: 30 33 31 32, varied
+error 0x0000
