@@ -281,30 +281,65 @@ BRIDGE(b_dyld_stub_binding_helper)
 BRIDGE(b_dyld_nop) { R32(c, 0); }
 BRIDGE(b_dyld_mod_term_funcs_lookup) { R32(c, 0); }
 
+/* A program in memory goes on where dyld would start it: with its arguments on the stack and nothing below them. */
+BRIDGE(b_dyld_start)
+{
+    uint32_t entry = loader_start_in_memory(c->ret, c->sp + 4);
+    if (!entry) s32_fatal("dyld was asked to start a program at 0x%08x, but there is none it can start", c->ret);
+    c->ret = entry;
+    gw32(c->sp, entry);
+    R32(c, entry);
+}
+
+/* What dyld of Mac OS X 10.4 to 10.7 knows by name, and the function it stands for. Left out is what 10.4 only had to say
+   that it is missing, and fast_stub_entry and dlord, which only some versions had. */
+#define DYLD_(name) {"__dyld_" name, "__dyld_" name}
+#define SAME(name) {"__dyld_" name, "_" name}
+static const struct {
+    const char *name, *function;
+} dyld_functions[] = {
+    SAME("dlopen"), SAME("dlsym"), SAME("dlclose"), SAME("dlerror"), SAME("dladdr"), SAME("dlopen_preflight"),
+    DYLD_("image_count"), DYLD_("get_image_header"), DYLD_("get_image_vmaddr_slide"), DYLD_("get_image_slide"),
+    DYLD_("get_image_name"), DYLD_("get_image_header_containing_address"), DYLD_("image_containing_address"),
+    {"__dyld_image_path_containing_address", "_dyld_image_path_containing_address"}, DYLD_("get_all_image_infos"),
+    SAME("_NSGetExecutablePath"), DYLD_("register_func_for_add_image"), DYLD_("register_func_for_remove_image"),
+    SAME("dyld_register_image_state_change_handler"), DYLD_("find_unwind_sections"),
+    DYLD_("make_delayed_module_initializer_calls"), DYLD_("call_module_initializers_for_dylib"), DYLD_("mod_term_funcs"),
+    DYLD_("lookup_and_bind"), DYLD_("lookup_and_bind_with_hint"), DYLD_("lookup_and_bind_fully"),
+    DYLD_("bind_fully_image_containing_address"), DYLD_("bind_objc_module"), DYLD_("link_module"),
+    {"__dyld_unlink_module", "_NSUnLinkModule"}, {"__dyld_install_handlers", "_NSInstallLinkEditErrorHandlers"},
+    {"__dyld_link_edit_error", "_NSLinkEditError"}, DYLD_("install_link_edit_symbol_handlers"),
+    DYLD_("register_binding_handler"), DYLD_("register_thread_helpers"), DYLD_("moninit"), DYLD_("launched_prebound"),
+    DYLD_("all_twolevel_modules_prebound"), DYLD_("update_prebinding"), DYLD_("shared_cache_some_image_overridden"),
+    DYLD_("fork_prepare"), DYLD_("fork_parent"), DYLD_("fork_child"), DYLD_("fork_child_final"),
+    SAME("NSAddImage"), SAME("NSAddLibrary"), SAME("NSAddLibraryWithSearching"), SAME("NSAddressOfSymbol"),
+    SAME("NSCreateObjectFileImageFromFile"), SAME("NSCreateObjectFileImageFromMemory"), SAME("NSDestroyObjectFileImage"),
+    SAME("NSFindSectionAndOffsetInObjectFileImage"), SAME("NSGetSectionDataInObjectFileImage"),
+    SAME("NSHasModInitObjectFileImage"), SAME("NSIsSymbolDefinedInObjectFileImage"), SAME("NSIsSymbolNameDefined"),
+    SAME("NSIsSymbolNameDefinedInImage"), SAME("NSIsSymbolNameDefinedWithHint"), SAME("NSLibraryNameForModule"),
+    SAME("NSLinkModule"), SAME("NSLookupAndBindSymbol"), SAME("NSLookupAndBindSymbolWithHint"), SAME("NSLookupSymbolInImage"),
+    SAME("NSLookupSymbolInModule"), SAME("NSMakePrivateModulePublic"), SAME("NSModuleForSymbol"), SAME("NSNameOfModule"),
+    SAME("NSNameOfSymbol"), SAME("NSSymbolDefinitionCountInObjectFileImage"), SAME("NSSymbolDefinitionNameInObjectFileImage"),
+    SAME("NSSymbolReferenceCountInObjectFileImage"), SAME("NSSymbolReferenceNameInObjectFileImage"),
+};
+#undef DYLD_
+#undef SAME
+enum { DYLD_FUNCTION_COUNT = sizeof(dyld_functions) / sizeof(dyld_functions[0]) };
+
+uint32_t s32_dyld_function(unsigned index)
+{
+    return index < DYLD_FUNCTION_COUNT ? bridge_lookup(dyld_functions[index].function) : 0;
+}
+
 BRIDGE(b_dyld_func_lookup)
 {
-    static const char prefix[] = "__dyld_";
-    static const char *const others[][2] = {
-        {"install_handlers", "NSInstallLinkEditErrorHandlers"}, {"link_edit_error", "NSLinkEditError"},
-        {"unlink_module", "NSUnLinkModule"},
-    };
     const char *name = AS(c, 0);
-    uint32_t address = name ? bridge_lookup(name) : 0;
-    if (!address && name) {
-        char prefixed[256];
-        snprintf(prefixed, sizeof(prefixed), "_%s", name);
-        address = bridge_lookup(prefixed);
-        if (!address && !strncmp(name, prefix, sizeof(prefix) - 1)) {
-            const char *function = name + sizeof(prefix) - 1;
-            for (size_t k = 0; k < sizeof(others) / sizeof(others[0]); ++k)
-                if (!strcmp(function, others[k][0])) function = others[k][1];
-            snprintf(prefixed, sizeof(prefixed), "_%s", function);
-            address = bridge_lookup(prefixed);
-        }
-    }
-    if (A(c, 1)) gw32(A(c, 1), address);
-    if (!address) s32_note("the program asks the dynamic linker for %s, which is not there", name ? name : "?");
-    R32(c, address ? 1 : 0);
+    unsigned k = 0;
+    while (k < DYLD_FUNCTION_COUNT && name && strcmp(dyld_functions[k].name, name)) ++k;
+    const int found = name && k < DYLD_FUNCTION_COUNT;
+    if (A(c, 1)) gw32(A(c, 1), found ? loader_dyld_function(k) : 0);
+    if (!found) s32_note("the program asks the dynamic linker for %s, which is not there", name ? name : "?");
+    R32(c, (uint32_t)found);
 }
 
 BRIDGE(b_dyld_image_count) { R32(c, loader_image_count()); }
@@ -381,6 +416,12 @@ BRIDGE(b_dyld_get_image_vmaddr_slide)
     R32(c, image ? image->slide : 0);
 }
 
+BRIDGE(b_dyld_get_image_slide)
+{
+    struct gimage *image = loader_image_at(A(c, 0));
+    R32(c, image && image->header == A(c, 0) ? image->slide : 0);
+}
+
 uint32_t s32_guest_image_name(struct gimage *image)
 {
     if (!image) return 0;
@@ -409,8 +450,29 @@ struct gimage *s32_loaded_image(const char *path)
 
 BRIDGE(b_dyld_get_image_name) { R32(c, s32_guest_image_name(loader_image_index(A(c, 0)))); }
 
+BRIDGE(b_dyld_image_path_containing_address) { R32(c, s32_guest_image_name(loader_image_at(A(c, 0)))); }
+
 static uint32_t add_image_callbacks[64];
 static int add_image_callback_count;
+
+enum { IMAGES_INITIALIZED = 50, IMAGES_TERMINATED = 60 };
+static struct {
+    uint32_t state, handler;
+} state_handlers[16];
+static int state_handler_count;
+
+static void notify_state(struct gimage *image, int gone)
+{
+    if (!state_handler_count) return;
+    uint32_t info = gcalloc(3, 4);
+    gw32(info, image->header);
+    gw32(info + 4, s32_guest_image_name(image));
+    for (int k = 0; k < state_handler_count; ++k) {
+        if ((state_handlers[k].state == IMAGES_TERMINATED) != gone) continue;
+        cpu_call(state_handlers[k].handler, (const uint32_t[]){state_handlers[k].state, 1, info}, 3);
+    }
+    gfree(info);
+}
 
 void bridge_notify_image_added(struct gimage *image)
 {
@@ -418,6 +480,7 @@ void bridge_notify_image_added(struct gimage *image)
         const uint32_t args[] = {image->header, image->slide};
         cpu_call(add_image_callbacks[k], args, 2);
     }
+    notify_state(image, 0);
 }
 
 static uint32_t remove_image_callbacks[64];
@@ -430,6 +493,7 @@ static void image_closing(struct gimage *image)
         const uint32_t args[] = {image->header, image->slide};
         cpu_call(remove_image_callbacks[k], args, 2);
     }
+    notify_state(image, 1);
 }
 
 BRIDGE(b_dyld_register_func_for_remove_image)
@@ -490,6 +554,30 @@ uint32_t s32_dyld_all_image_infos(void)
     gw32(infos + 0x14, loader_dyld_image());
     loader_unlock();
     return infos;
+}
+
+BRIDGE(b_dyld_get_all_image_infos) { R32(c, s32_dyld_all_image_infos()); }
+
+/* (state, whether all images in one call, handler). The images that are there have all been initialized. */
+BRIDGE(b_dyld_register_image_state_change_handler)
+{
+    const uint32_t state = A(c, 0), handler = A(c, 2);
+    const int batch = (uint8_t)A(c, 1) != 0;
+    if (!handler || state_handler_count == 16) return;
+    state_handlers[state_handler_count].state = state;
+    state_handlers[state_handler_count++].handler = handler;
+    const uint32_t infos = s32_dyld_all_image_infos(), count = gr32(infos + 4), array = gr32(infos + 8);
+    if (batch && state <= IMAGES_INITIALIZED) cpu_call(handler, (const uint32_t[]){state, count, array}, 3);
+    for (uint32_t k = 0; !batch && state == IMAGES_INITIALIZED && k < count; ++k)
+        cpu_call(handler, (const uint32_t[]){state, 1, array + 12 * k}, 3);
+}
+
+BRIDGE(b_dyld_moninit)
+{
+    for (struct gimage *image = loader_images; image && A(c, 0); image = image->next) {
+        const struct gsection *text = loader_section(image, "__TEXT", "__text");
+        if (text) cpu_call(A(c, 0), (const uint32_t[]){text->addr, text->addr + text->size}, 2);
+    }
 }
 
 static uint32_t lookup_any(const char *name, uint32_t *module)
@@ -734,24 +822,67 @@ BRIDGE(b_ns_get_section_data)
     R32(c, section ? header + gr32(section + 40) : 0);
 }
 
-BRIDGE(b_ns_link_module)
+/* (image, offset in it, segment's name, section's name, offset in the section) */
+BRIDGE(b_ns_find_section_and_offset)
 {
-    struct object_file_image *file = object_file(A(c, 0));
-    const char *name = AS(c, 1);
-    if (!file) {
-        R32(c, 0);
-        return;
+    uint32_t header = object_file_guest(object_file(A(c, 0))), base = 0, at = header + 28;
+    int found = 0, first = 1;
+    for (uint32_t k = 0; header && !found && k < gr32(header + 16); ++k, at += gr32(at + 4)) {
+        if (gr32(at) != LC_SEGMENT) continue;
+        if (first) base = gr32(at + 24);
+        first = 0;
+        for (uint32_t n = 0, section = at + 56; !found && n < gr32(at + 48); ++n, section += 68) {
+            uint32_t offset = base + A(c, 1) - gr32(section + 32);
+            if (offset >= gr32(section + 36)) continue;
+            found = 1;
+            if (A(c, 2)) gw32(A(c, 2), section + 16);
+            if (A(c, 3)) gw32(A(c, 3), section);
+            if (A(c, 4)) gw32(A(c, 4), offset);
+        }
     }
+    R32(c, (uint32_t)found);
+}
+
+BRIDGE(b_ns_has_mod_init)
+{
+    uint32_t header = object_file_guest(object_file(A(c, 0))), at = header + 28;
+    int found = find_command(header, LC_ROUTINES) != 0;
+    for (uint32_t k = 0; header && !found && k < gr32(header + 16); ++k, at += gr32(at + 4))
+        for (uint32_t n = 0; gr32(at) == LC_SEGMENT && n < gr32(at + 48); ++n)
+            found |= (gr32(at + 56 + 68 * n + 56) & SECTION_TYPE) == S_MOD_INIT_FUNC_POINTERS;
+    R32(c, (uint32_t)found);
+}
+
+static void link_module(struct gcall *c, const char *path, const void *bytes, size_t size, uint32_t options)
+{
     loader_lock();
     struct gimage *requester = loader_image_at(c->ret);
-    struct gimage *image = loader_load_memory(file->path ? file->path : name && *name ? name : "memory image", file->bytes, file->size,
-                                              requester ? requester : loader_main);
+    struct gimage *image = loader_load_memory(path, bytes, size, requester ? requester : loader_main);
     if (image) {
-        if (!(A(c, 2) & NSLINKMODULE_OPTION_DONT_CALL_MOD_INIT_ROUTINES)) loader_run_initializers(image);
+        if (!(options & NSLINKMODULE_OPTION_DONT_CALL_MOD_INIT_ROUTINES)) loader_run_initializers(image);
         bridge_notify_image_added(image);
     }
     loader_unlock();
     R32(c, image ? image->header : 0);
+}
+
+BRIDGE(b_ns_link_module)
+{
+    struct object_file_image *file = object_file(A(c, 0));
+    const char *name = AS(c, 1);
+    R32(c, 0);
+    if (file) link_module(c, file->path ? file->path : name && *name ? name : "memory image", file->bytes, file->size, A(c, 2));
+}
+
+/* (bytes, size, name, options), with the file's path behind the name if an option says so */
+BRIDGE(b_dyld_link_module)
+{
+    const char *name = AS(c, 2);
+    uint32_t size = memory_image_size(A(c, 0), A(c, 1));
+    if (name && A(c, 3) & NSLINKMODULE_OPTION_TRAILING_PHYS_NAME) name += strlen(name) + 1;
+    R32(c, 0);
+    if (!size || !object_file_ok(AP(c, 0), size)) return;
+    link_module(c, name && *name ? name : "memory image", AP(c, 0), size, A(c, 3));
 }
 
 uint32_t s32_bridged_library_name(uint32_t address);
@@ -3155,7 +3286,27 @@ static const struct bridge_def defs[] = {
     BFN("__dyld_stub_binding_helper", b_dyld_stub_binding_helper),
     BFN("dyld_stub_binder", b_dyld_stub_binding_helper),
     BFN("__dyld_func_lookup", b_dyld_func_lookup),
+    BFN("__dyld_start", b_dyld_start),
     BFN("__dyld_make_delayed_module_initializer_calls", b_dyld_nop),
+    BFN("__dyld_call_module_initializers_for_dylib", b_dyld_nop),
+    BFN("__dyld_bind_objc_module", b_dyld_nop),
+    BFN("__dyld_install_link_edit_symbol_handlers", b_dyld_nop),
+    BFN("__dyld_register_binding_handler", b_dyld_nop),
+    BFN("__dyld_register_thread_helpers", b_dyld_nop),
+    BFN("__dyld_launched_prebound", b_dyld_nop),
+    BFN("__dyld_all_twolevel_modules_prebound", b_dyld_nop),
+    BFN("__dyld_update_prebinding", b_dyld_nop),
+    BFN("__dyld_shared_cache_some_image_overridden", b_dyld_nop),
+    BFN("__dyld_fork_prepare", b_dyld_nop),
+    BFN("__dyld_fork_parent", b_dyld_nop),
+    BFN("__dyld_fork_child", b_dyld_nop),
+    BFN("__dyld_fork_child_final", b_dyld_nop),
+    BFN("__dyld_moninit", b_dyld_moninit),
+    BFN("__dyld_get_all_image_infos", b_dyld_get_all_image_infos),
+    BFN("_dyld_register_image_state_change_handler", b_dyld_register_image_state_change_handler),
+    BFN("_dyld_image_path_containing_address", b_dyld_image_path_containing_address),
+    BFN("__dyld_get_image_slide", b_dyld_get_image_slide),
+    BFN("__dyld_link_module", b_dyld_link_module),
     BFN("__dyld_mod_term_funcs", b_dyld_mod_term_funcs_lookup),
     BFN("__dyld_image_count", b_dyld_image_count),
     BFN("__dyld_present", b_dyld_present),
@@ -3187,6 +3338,9 @@ static const struct bridge_def defs[] = {
     BFN("_NSCreateObjectFileImageFromFile", b_ns_create_object_file_image_from_file),
     BFN("_NSDestroyObjectFileImage", b_ns_destroy_object_file_image),
     BFN("_NSLinkModule", b_ns_link_module),
+    BFN("_NSFindSectionAndOffsetInObjectFileImage", b_ns_find_section_and_offset),
+    BFN("_NSHasModInitObjectFileImage", b_ns_has_mod_init),
+    BFN("_NSMakePrivateModulePublic", b_dyld_nop),
     BFN("_NSUnLinkModule", b_ns_unlink_module),
     BFN("_NSLookupSymbolInModule", b_ns_lookup_symbol_in_module),
     BFN("_NSAddressOfSymbol", b_ns_address_of_symbol),

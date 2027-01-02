@@ -19,7 +19,7 @@ Sources in tests/guest/:
                   build/guest/NAME/NAME.dylib, for programs that load a host library
                   through a bridge
   plug_NAME/      i386 dylibs, build/guest/plug_NAME/X.dylib from each plug_NAME/X.c or X.m, for programs that load
-                  them; a first line `// needs: Y` links X to Y.dylib
+                  them; a first line `// needs: Y` links X to Y.dylib, and `// program` makes it the classic program X
   NAME.expected   expected stdout of NAME (every variant prints the same)
 
 A source whose first line is `// sdk: 10.6` compiles against the Mac OS X 10.6 SDK's
@@ -309,6 +309,10 @@ def build_plugs():
             plug = os.path.splitext(os.path.basename(src))[0]
             objects = compile_sources([src], os.path.join(OUT, 'obj', name), [])
             first = open(src).readline().split()
+            if first == ['//', 'program']:
+                link(objects, os.path.join(OUT, name, plug), 'classic', link_flags(src))
+                count += 1
+                continue
             needs = [os.path.join(OUT, name, first[2] + '.dylib')] if first[:2] == ['//', 'needs:'] else []
             link(objects + needs, os.path.join(OUT, name, plug + '.dylib'), 'compressed',
                  ['-dylib', '-install_name', '@loader_path/%s.dylib' % plug] + link_flags(src))

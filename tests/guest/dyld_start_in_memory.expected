@@ -1,0 +1,7 @@
+arguments 1, dyld's start 1
+arguments 1, set up with 1 1
+data through a pointer, 11, zeros 1
+environment 1 1, executable_path 1
+first image 1 at 0x1000, slide 0
+dladdr 1, main program's symbol 1
+exit function

@@ -6,7 +6,8 @@ an MH_DYLIB, in one of two layouts:
 
   classic     10.4/10.5 style: __IMPORT,__jump_table self-modifying stubs,
               __IMPORT,__pointers, external and local relocations, indirect
-              symbols, LC_UNIXTHREAD entering a synthesized `start`.
+              symbols, LC_UNIXTHREAD entering a synthesized `start`, or
+              that of a crt1.o among the inputs.
   compressed  10.6+ style: LC_DYLD_INFO_ONLY rebase/bind opcodes and export
               trie, __TEXT,__symbol_stub -> __DATA,__la_symbol_ptr (bound
               eagerly, no __stub_helper), LC_MAIN.
@@ -773,8 +774,6 @@ class Linker(object):
         self.dylibs.append(dylib)
 
     def load_inputs(self):
-        if not self.is_dylib and self.entry == 'thread':
-            self.objects.append(start_object())
         for spec in self.opts.dylib_files:
             if '=' in spec:
                 name, path = spec.split('=', 1)
@@ -796,6 +795,9 @@ class Linker(object):
                 self.objects.append(ObjectFile(path, data))
             else:
                 fail('%s: unsupported file type %d' % (path, filetype))
+        starts = any(s.name == 'start' and s.type & N_TYPE == N_SECT for o in self.objects for s in o.symbols)
+        if not self.is_dylib and self.entry == 'thread' and not starts:
+            self.objects.insert(0, start_object())
         for i, dylib in enumerate(self.dylibs):
             dylib.ordinal = i + 1
         if not [o for o in self.objects if o.path != '<start>']:
@@ -936,7 +938,7 @@ class Linker(object):
                 self.out_order.append(sec)
             return sec
 
-        if self.classic:
+        if self.classic and not any(sec.segname == '__DATA' and sec.sectname == '__dyld' for sec in self.kept_sections()):
             out_for('__DATA', '__dyld', S_REGULAR, 2).add(Chunk('__DATA', '__dyld', S_REGULAR, 2, 8, bytearray(8)))
         for sec in self.kept_sections():
             if sec.type == S_NON_LAZY_SYMBOL_POINTERS:

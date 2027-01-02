@@ -91,6 +91,7 @@ struct gimage {
     int inserted;
     int heap_mapping;
     int file_pages;    /* what is only read may be the file's pages */
+    int in_memory;     /* the program that ran before has loaded it */
     uint32_t shared;   /* bytes that are */
     int index;
     int permanent;    /* not from dlopen: it stays loaded, with all it needs */
@@ -153,6 +154,10 @@ void loader_each_library(void (*use)(const struct gimage *image, int closed));
 int loader_only_code_below(uint32_t end);
 unsigned loader_image_count(void);
 uint32_t loader_dyld_image(void);
+/* where things are in dyld: the first two places never changed on i386 */
+enum { DYLD_BINDER = 0x1000, DYLD_LOOKUP = 0x1008, DYLD_START = 0x1010, DYLD_FUNCTIONS = 0x1018 };
+uint32_t loader_dyld_function(unsigned index);
+uint32_t loader_start_in_memory(uint32_t address, uint32_t stack);
 struct gimage *loader_image_index(unsigned index);
 const char *loader_symbol_for(uint32_t address, uint32_t *offset);
 uint32_t loader_local_symbol(const struct gimage *image, const char *name);
