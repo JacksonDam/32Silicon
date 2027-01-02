@@ -72,28 +72,29 @@ Two Windows versions are missing from the charts. DiRT 3 needed several seconds 
 
 ## What runs
 
-32Silicon is tested and measured with these 16 games:
+About 150 games are known to play, and more than 20 apps work. We tested about half of the games, and users reported the rest. The [compatibility database](https://jacksondam.com/32Silicon/compatibility/) lists them all with notes, and also what does not work yet. Among them are:
 
 | | |
 |---|---|
-| **Valve** | Portal, Portal 2 |
-| **2K and Aspyr** | BioShock Infinite |
-| **Feral Interactive** | DiRT 3, GRID 2 |
-| **Bossa Studios** | Surgeon Simulator 2013 |
+| **Valve** | Portal, Portal 2, Half-Life, Blue Shift, Opposing Force, Half-Life: Source, Half-Life Deathmatch: Source, Half-Life 2, Episode One, Episode Two, Lost Coast, Half-Life 2: Deathmatch, Counter-Strike, Condition Zero and its Deleted Scenes, Counter-Strike: Source, Day of Defeat, Day of Defeat: Source, Deathmatch Classic, Left 4 Dead, Left 4 Dead 2, Ricochet, Team Fortress Classic, Team Fortress 2 |
+| **Feral Interactive** | Batman: Arkham Asylum, Borderlands: Game of the Year Edition, Deus Ex: Human Revolution – Director's Cut, DiRT 3, DiRT Showdown, GRID 2, LEGO Batman 2: DC Super Heroes, LEGO Star Wars: The Complete Saga, LEGO The Hobbit, LEGO The Lord of the Rings, Mafia II, Mini Ninjas, Rayman Origins, XCOM: Enemy Unknown |
+| **Aspyr** | BioShock Infinite, Call of Duty 4: Modern Warfare, Doom 3, Duke Nukem Forever, Enemy Territory: QUAKE Wars, Prey, Sid Meier's Civilization IV |
 | **PopCap** | Bejeweled 2, Bejeweled 3, Bookworm Deluxe, Chuzzle Deluxe, Feeding Frenzy, Peggle, Peggle Nights, Plants vs. Zombies, Zuma Deluxe, Zuma's Revenge |
+| **Other games** | Age of Empires III, Age of Wonders III, Amnesia: The Dark Descent, Braid, Garry's Mod, Halo: Combat Evolved, Killing Floor, Max Payne 3, Minecraft: Story Mode, Spec Ops: The Line, Surgeon Simulator 2013, The Walking Dead, Victoria 2 |
+| **Apps** | Adium 1.4, Blender 2.63, DOSBox 0.74, Firefox 45, GarageBand '06, iMovie HD 6, Keynote '09, Numbers '09, Pages '09, QuickTime Player 7, ScummVM, TextWrangler 3.5.3, VLC 1.1 |
 
-More games by Valve run too: Counter-Strike, Condition Zero and its Deleted Scenes, Counter-Strike: Source, Day of Defeat, Day of Defeat: Source, Deathmatch Classic, Half-Life, Blue Shift, Opposing Force, Half-Life: Source, Half-Life Deathmatch: Source, Half-Life 2, Episode One, Episode Two, Lost Coast, Half-Life 2: Deathmatch, Left 4 Dead, Left 4 Dead 2, Ricochet, Team Fortress Classic and Team Fortress 2.
+The same game from Steam, the Mac App Store or a disc can behave differently. The database says where that is known.
 
-Four of them need an older build, because the current one does not start on any Mac. In Steam, open the game's Properties and choose this under Betas, then patch the game:
+Speed is measured with 16 of these games: Portal, Portal 2, BioShock Infinite, DiRT 3, GRID 2, Surgeon Simulator 2013 and the ten by PopCap.
+
+Four of Valve's games need an older build, because the current one does not start on any Mac. In Steam, open the game's Properties and choose this under Betas, then patch the game:
 
 - `previous_build` for Counter-Strike: Source, Day of Defeat: Source and Half-Life Deathmatch: Source
 - `steam_legacy` for Half-Life 2: Deathmatch
 
 After patching, Steam's Play button starts them.
 
-Apps and free games that also start and work include Firefox 45, iMovie HD 6, QuickTime Player 7, Angry Birds, VLC 1.1, Adium 1.4, DOSBox 0.74, ScummVM, Battle for Wesnoth 1.8, SuperTuxKart 0.6, Neverball, Nexuiz, Sauerbraten and AssaultCube.
-
-Many others should run, because they use the same parts of macOS. 32Silicon has not been tried with most of them.
+Many more should run, because they use the same parts of macOS, but most old Mac programs have not been tried with 32Silicon.
 
 ## How it works
 
