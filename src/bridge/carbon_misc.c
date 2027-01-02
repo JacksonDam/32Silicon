@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "carbon_files.h"
 #include "handles.h"
+#include "ls_open.h"
 #include "../loader/loader.h"
 #include "../log.h"
 
@@ -163,11 +164,14 @@ BRIDGE(b_CopyProcessName)
         R32(c, (uint32_t)paramErr);
         return;
     }
-    if (!A(c, 0) || gr32(A(c, 0)) || gr32(A(c, 0) + 4) != 2) {
+    uint32_t number = A(c, 0) && !gr32(A(c, 0)) ? gr32(A(c, 0) + 4) : 0;
+    char program[PATH_MAX] = "";
+    if (number != 2 && !s32_opened_program(number, program)) {
         R32(c, (uint32_t)procNotFound);
         return;
     }
-    gw32(A(c, 1), guest_string(process_name()));
+    const char *slash = strrchr(program, '/');
+    gw32(A(c, 1), guest_string(number == 2 ? process_name() : slash ? slash + 1 : program));
     R32(c, noErr);
 }
 

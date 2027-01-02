@@ -708,9 +708,10 @@ struct low_memory {
 static struct low_memory lm;
 static pthread_once_t lm_once = PTHREAD_ONCE_INIT;
 
-void s32_process_mac_name(uint8_t out[32])
+void s32_process_mac_name(uint8_t out[32]) { s32_program_mac_name(loader_process.executable_path, out); }
+
+void s32_program_mac_name(const char *exe, uint8_t out[32])
 {
-    const char *exe = loader_process.executable_path;
     const char *base = exe ? strrchr(exe, '/') : NULL;
     base = base ? base + 1 : exe ? exe : "";
     out[0] = 0;

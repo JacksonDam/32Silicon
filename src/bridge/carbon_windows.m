@@ -5551,6 +5551,11 @@ static int app_hidden;
 
 static int process_is_mine(uint32_t psn) { return psn && !gr32(psn) && gr32(psn + 4) == kCurrentProcess; }
 
+static uint32_t other_process(uint32_t psn)
+{
+    return psn && !gr32(psn) && s32_opened_app(gr32(psn + 4), NULL) ? gr32(psn + 4) : 0;
+}
+
 static OSStatus process_status(uint32_t psn)
 {
     if (!psn || (!gr32(psn) && !gr32(psn + 4))) return paramErr;
@@ -5641,22 +5646,18 @@ BRIDGE(b_SameProcess)
 
 BRIDGE(b_GetNextProcess)
 {
-    uint32_t psn = A(c, 0);
-    if (psn && gr32(psn) == 0 && gr32(psn + 4) == 0) {
-        gw32(psn + 4, kCurrentProcess);
-        R32(c, noErr);
-        return;
-    }
+    uint32_t psn = A(c, 0), next = 0;
+    if (psn && !gr32(psn)) next = !gr32(psn + 4) ? kCurrentProcess : s32_next_opened(process_is_mine(psn) ? 0 : gr32(psn + 4));
     if (psn) {
         gw32(psn, 0);
-        gw32(psn + 4, 0);
+        gw32(psn + 4, next);
     }
-    R32(c, (uint32_t)procNotFound);
+    R32(c, next ? noErr : (uint32_t)procNotFound);
 }
 
-static uint32_t info_code(NSString *key, uint32_t fallback)
+static uint32_t info_code(NSString *bundle, NSString *key, uint32_t fallback)
 {
-    id value = [[NSBundle bundleWithPath:bundle_path()] objectForInfoDictionaryKey:key];
+    id value = [[NSBundle bundleWithPath:bundle] objectForInfoDictionaryKey:key];
     NSData *code = [value isKindOfClass:[NSString class]] ? [value dataUsingEncoding:NSMacOSRomanStringEncoding] : nil;
     return [code length] == 4 ? CFSwapInt32BigToHost(*(const uint32_t *)[code bytes]) : fallback;
 }
@@ -5666,34 +5667,38 @@ enum { PROCESS_MODE = modeCanBackground | modeGetFrontClicks | mode32BitCompatib
 
 BRIDGE(b_GetProcessInformation)
 {
-    uint32_t info = A(c, 1);
-    if (!info || !process_is_mine(A(c, 0))) {
+    uint32_t info = A(c, 1), other = other_process(A(c, 0));
+    if (!info || (!other && !process_is_mine(A(c, 0)))) {
         R32(c, (uint32_t)(info ? procNotFound : paramErr));
         return;
     }
     uint32_t name = gr32(info + 4), spec = gr32(info) >= 60 ? gr32(info + 56) : 0;
+    char app[PATH_MAX], opened[PATH_MAX];
+    const char *program = loader_process.executable_path;
+    if (other) program = s32_opened_app(other, app) && s32_opened_program(other, opened) ? opened : NULL;
     if (name) {
         uint8_t mac[32];
-        s32_process_mac_name(mac);
+        s32_program_mac_name(program, mac);
         memcpy(g2h(name), mac, (size_t)mac[0] + 1);
     }
     gw32(info + 8, 0);
-    gw32(info + 12, kCurrentProcess);
+    gw32(info + 12, other ? other : kCurrentProcess);
     @autoreleasepool {
-        gw32(info + 16, info_code(@"CFBundlePackageType", bundle_path() ? 'APPL' : 0x3f3f3f3f));
-        gw32(info + 20, info_code(@"CFBundleSignature", 0x3f3f3f3f));
+        NSString *bundle = other ? program ? [NSString stringWithUTF8String:app] : nil : bundle_path();
+        gw32(info + 16, info_code(bundle, @"CFBundlePackageType", bundle ? 'APPL' : 0x3f3f3f3f));
+        gw32(info + 20, info_code(bundle, @"CFBundleSignature", 0x3f3f3f3f));
     }
     gw32(info + 24, PROCESS_MODE);
     memset(g2h(info + 28), 0, 12);
     gw32(info + 40, 0);
-    gw32(info + 44, kSystemProcess);
+    gw32(info + 44, other ? kCurrentProcess : kSystemProcess);
     static uint32_t launched;
     if (!launched) launched = DG0("_TickCount");
     gw32(info + 48, launched);
     gw32(info + 52, 0);
-    if (spec && loader_process.executable_path) {
+    if (spec && program) {
         uint32_t ref = gcalloc(1, 80);
-        s32_fsref_store(ref, loader_process.executable_path);
+        s32_fsref_store(ref, program);
         DG("_FSGetCatalogInfo", ref, 0, 0, 0, spec, 0);
         gfree(ref);
     }
@@ -5702,12 +5707,13 @@ BRIDGE(b_GetProcessInformation)
 
 BRIDGE(b_GetProcessForPID)
 {
-    int mine = (pid_t)A(c, 0) == getpid();
-    if (A(c, 1) && mine) {
+    pid_t pid = (pid_t)A(c, 0);
+    uint32_t number = pid == getpid() ? kCurrentProcess : s32_opened_number(pid);
+    if (A(c, 1) && number) {
         gw32(A(c, 1), 0);
-        gw32(A(c, 1) + 4, kCurrentProcess);
+        gw32(A(c, 1) + 4, number);
     }
-    R32(c, mine ? noErr : (uint32_t)procNotFound);
+    R32(c, number ? noErr : (uint32_t)procNotFound);
 }
 
 BRIDGE(b_GetProcessPID)
@@ -5721,7 +5727,10 @@ BRIDGE(b_GetProcessBundleLocation)
 {
     NSString *bundle = bundle_path();
     const char *path = bundle ? [bundle fileSystemRepresentation] : loader_process.executable_path;
-    if (!process_is_mine(A(c, 0)) || !path) {
+    char app[PATH_MAX];
+    uint32_t other = other_process(A(c, 0));
+    if (other) path = s32_opened_app(other, app) ? app : NULL;
+    if ((!other && !process_is_mine(A(c, 0))) || !path) {
         R32(c, (uint32_t)procNotFound);
         return;
     }
@@ -5734,8 +5743,21 @@ BRIDGE(b_IsProcessVisible)
     R32(c, process_is_mine(A(c, 0)) && !(s32_headless() ? app_hidden : [NSApp isHidden]));
 }
 
+static void bring_other_forward(pid_t pid)
+{
+    NSRunningApplication *other = pid && !s32_headless() ? [NSRunningApplication runningApplicationWithProcessIdentifier:pid] : nil;
+    if (!other) return;
+    if (@available(macOS 14.0, *)) [NSApp yieldActivationToApplication:other];
+    [other activateWithOptions:NSApplicationActivateIgnoringOtherApps];
+}
+
 BRIDGE(b_SetFrontProcess)
 {
+    if (other_process(A(c, 0))) {
+        bring_other_forward(s32_opened_process(A(c, 0), 0));
+        R32(c, noErr);
+        return;
+    }
     OSStatus status = process_status(A(c, 0));
     if (status == noErr) bring_forward();
     R32(c, (uint32_t)status);

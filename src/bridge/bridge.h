@@ -190,6 +190,7 @@ uint32_t s32_handle_new_empty(void);
 void s32_handle_set_resource_bit(uint32_t h, int on);
 void s32_handle_set_state(uint32_t h, uint8_t set);
 void s32_process_mac_name(uint8_t out[32]);
+void s32_program_mac_name(const char *exe, uint8_t out[32]);
 uint32_t s32_rnd_seed_cell(void);
 void s32_handle_dispose(uint32_t h);
 uint32_t s32_handle_size(uint32_t h);
