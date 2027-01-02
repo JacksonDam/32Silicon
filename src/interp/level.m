@@ -100,6 +100,9 @@ uint64_t interp_call(struct gthread *g, uint32_t function, const uint32_t *args,
     if (__builtin_expect(first, 0)) interp_first_run(t);
     __attribute__((cleanup(level_end))) struct level level;
     level_begin(&level, t);
+    /* a leaf doesn't say where the stack is: the system called back from it */
+    if (!first && !g->sig_sp && !t->cur && c->insn_eip >= STUB_BASE && c->insn_eip < STUB_END) g->sp = c->r[R_ESP];
+    g->sig_sp = 0;
     uint32_t sp = level.slot = cpu_frame_top(g, count + 1);
     mw32(sp, EXIT_STUB);
     for (unsigned k = 0; k < count; ++k) mw32(sp + 4 + 4 * k, args[k]);
