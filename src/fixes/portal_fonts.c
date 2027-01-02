@@ -36,6 +36,8 @@ enum {
     LIST_COUNT = 0x20,
     LIST_ELEMENTS = 0x24,
     FONT_NAME = 0x4,
+    FONT_HEIGHT = 0x30,
+    FONT_WIDTH = 0x34,
     SLOTS = 19,
     THUNK_SIZE = 16,
     IS_EQUAL_SLOT = 0x10,
@@ -45,14 +47,14 @@ enum {
 };
 
 static const char *const methods[SLOTS] = {
-    "__ZN8COSXFontD2Ev", NULL, "__ZN8COSXFont6CreateEPKciiiii", "__ZN8COSXFont11GetCharRGBAEwiiPh",
+    "__ZN8COSXFontD2Ev", NULL, "__ZN8COSXFont6CreateEPKciiiii", NULL,
     "__ZN8COSXFont9IsEqualToEPKciiiii", "__ZN8COSXFont7IsValidEv", "__ZN8COSXFont16GetCharABCWidthsEiRiS0_S0_Pi",
     NULL, "__ZN8COSXFont9GetHeightEv", "__ZN8COSXFont18GetHeightRequestedEv", "__ZN8COSXFont9GetAscentEv",
     "__ZN8COSXFont15GetMaxCharWidthEv", "__ZN8COSXFont8GetFlagsEv", "__ZN8COSXFont13GetUnderlinedEv", NULL, NULL,
     NULL, NULL, NULL,
 };
 
-static uint32_t font_init, font_create, font_destroy, font_widths, list_grow, string_get, table;
+static uint32_t font_init, font_create, font_destroy, font_widths, font_letter, list_grow, string_get, table;
 
 static uint32_t call(uint32_t function, const uint32_t *args, unsigned count)
 {
@@ -97,6 +99,24 @@ BRIDGE(b_font_kerned_width)
     memcpy(g2h(A(c, 6)), &after, 4);
 }
 
+/* This build asks for a margin of two pixels, and GetCharRGBA reads on behind a letter's picture. */
+BRIDGE(b_font_letter)
+{
+    uint32_t font = font_of(A(c, 0)), to = A(c, 4);
+    int32_t wide = (int32_t)A(c, 2), tall = (int32_t)A(c, 3);
+    int32_t width = (int32_t)gr32(font + FONT_WIDTH), height = (int32_t)gr32(font + FONT_HEIGHT);
+    if (width > wide) width = wide;
+    if (height > tall) height = tall;
+    if (width <= 0 || height <= 0) return;
+    uint32_t letter = gcalloc((uint32_t)width * (uint32_t)height, 4);
+    const uint32_t args[] = {font, A(c, 1), (uint32_t)width, (uint32_t)height, letter};
+    call(font_letter, args, 5);
+    memset(g2h(to), 0, (size_t)wide * (size_t)tall * 4);
+    for (int32_t y = 0; y < height; ++y)
+        memcpy(g2h(to + (uint32_t)(y * wide) * 4), g2h(letter + (uint32_t)(y * width) * 4), (size_t)width * 4);
+    gfree(letter);
+}
+
 BRIDGE(b_font_covers_all) { R32(c, 1); }
 
 BRIDGE(b_font_unknown)
@@ -127,6 +147,7 @@ static uint32_t build_table(struct gimage *image)
         gw32(slots + 4 * k, thunk);
     }
     gw32(slots + 0x04, bridge_callback(b_font_delete, "Portal font fix: delete"));
+    gw32(slots + 0x0c, bridge_callback(b_font_letter, "Portal font fix: letter"));
     gw32(slots + 0x38, bridge_callback(b_font_name, "Portal font fix: name"));
     gw32(slots + 0x3c, bridge_callback(b_font_name, "Portal font fix: family name"));
     gw32(slots + 0x44, bridge_callback(b_font_kerned_width, "Portal font fix: kerned width"));
@@ -216,9 +237,10 @@ static void apply(struct gimage *image)
     font_create = loader_local_symbol(image, "__ZN8COSXFont6CreateEPKciiiii");
     font_destroy = loader_local_symbol(image, "__ZN8COSXFontD2Ev");
     font_widths = loader_local_symbol(image, "__ZN8COSXFont16GetCharABCWidthsEiRiS0_S0_Pi");
+    font_letter = loader_local_symbol(image, "__ZN8COSXFont11GetCharRGBAEwiiPh");
     list_grow = loader_local_symbol(image, "__ZN10CUtlMemoryIP13IVGuiFontImpliE4GrowEi");
     string_get = loader_local_symbol(image, "__ZNK10CUtlString3GetEv");
-    if (!font_init || !font_create || !font_destroy || !font_widths || !list_grow || !string_get) return;
+    if (!font_init || !font_create || !font_destroy || !font_widths || !font_letter || !list_grow || !string_get) return;
     table = build_table(image);
     if (!table) return;
     if (fixes_jump(broken, bridge_callback(b_create_or_find_font, "Portal font fix")) == 0)
