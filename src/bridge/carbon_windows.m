@@ -748,29 +748,54 @@ static int in_class_group(struct cwindow *w, int which)
     return 0;
 }
 
-/* Dialogs and help tags belong over floating panels. They get a level above the panels only while there are some and
-   the program is active, because such a window also covers those of other programs. */
+static int on_host(struct cwindow *w) { return w->visible && w->ns && [w->ns isVisible]; }
+
+/* A changed level brings a window to the front of it, so it is put back between its neighbours there. */
+static void host_set_level(struct cwindow **order, int n, int k, NSInteger level)
+{
+    NSWindow *ns = order[k]->ns, *front = nil, *behind = nil;
+    if ([ns level] == level) return;
+    [ns setLevel:level];
+    for (int j = k - 1; j >= 0 && !front; --j)
+        if (on_host(order[j]) && [order[j]->ns level] == level) front = order[j]->ns;
+    for (int j = k + 1; j < n && !behind; ++j)
+        if (on_host(order[j]) && [order[j]->ns level] == level) behind = order[j]->ns;
+    if (front) [ns orderWindow:NSWindowBelow relativeTo:[front windowNumber]];
+    else if (behind) [ns orderWindow:NSWindowAbove relativeTo:[behind windowNumber]];
+}
+
+static NSInteger usual_level(struct cgroup *g);
+static NSInteger given_level(struct cgroup *g);
+
+/* Dialogs, help tags and utility windows belong over floating panels. They get a level above the panels only while there
+   are some and the program is active, because such a window also covers those of other programs. The groups in front of
+   a raised dialog are raised with it, as Carbon promotes them (MacWindows.h, kWindowGroupLevelPromoted). */
 static void host_raise_dialogs(void)
 {
     if (s32_headless()) return;
     struct cwindow **order;
     int n = window_order(&order), raise = 0, was_syncing = host_syncing;
-    NSWindow *top = nil;
-    for (int k = 0; k < n; ++k) {
-        struct cwindow *o = order[k];
-        if (!o->visible || !o->ns || ![o->ns isVisible]) continue;
-        if ([o->ns level] == NSFloatingWindowLevel) raise = !host_inactive;
-        else if (!top && !in_class_group(o, GROUP_MODAL) && !in_class_group(o, GROUP_HELP)) top = o->ns;
-    }
+    for (int k = 0; k < n && !raise; ++k)
+        raise = !host_inactive && on_host(order[k]) && !in_class_group(order[k], GROUP_UTILITY) &&
+                given_level(order[k]->group) == NSFloatingWindowLevel;
     host_syncing = 1;
+    NSInteger beneath = NSIntegerMin;
     for (int k = n - 1; k >= 0; --k) {
         struct cwindow *o = order[k];
-        int modal = in_class_group(o, GROUP_MODAL);
-        if (!o->visible || !o->ns || ![o->ns isVisible] || (!modal && !in_class_group(o, GROUP_HELP))) continue;
-        NSInteger level = !raise ? NSNormalWindowLevel : modal ? NSModalPanelWindowLevel : CGWindowLevelForKey(kCGHelpWindowLevelKey);
-        if ([o->ns level] == level) continue;
-        [o->ns setLevel:level];
-        if (!raise && top) [o->ns orderWindow:NSWindowAbove relativeTo:[top windowNumber]];
+        if (!on_host(o)) continue;
+        if (in_class_group(o, GROUP_MODAL)) {
+            host_set_level(order, n, k, raise ? NSModalPanelWindowLevel : NSNormalWindowLevel);
+            if (raise) beneath = NSModalPanelWindowLevel;
+        } else if (in_class_group(o, GROUP_HELP)) {
+            host_set_level(order, n, k, raise ? CGWindowLevelForKey(kCGHelpWindowLevelKey) : NSNormalWindowLevel);
+        } else if (in_class_group(o, GROUP_UTILITY)) {
+            host_set_level(order, n, k, raise ? CGWindowLevelForKey(kCGUtilityWindowLevelKey) : NSFloatingWindowLevel);
+        } else {
+            NSInteger level = given_level(o->group);
+            int promote = beneath > level && !(o->group && (o->group->attributes & kWindowGroupAttrFixedLevel));
+            if (promote || o->promoted) host_set_level(order, n, k, promote ? beneath : level);
+            o->promoted = promote;
+        }
     }
     host_syncing = was_syncing;
     free(order);
@@ -3298,15 +3323,18 @@ static NSInteger usual_level(struct cgroup *g)
     return NSNormalWindowLevel;
 }
 
+static int level_is_given(struct cgroup *g)
+{
+    for (; g && !g->class_group; g = g->parent)
+        if (g->has_level) return 1;
+    return !g;
+}
+
+static NSInteger given_level(struct cgroup *g) { return g && level_is_given(g) ? group_level(g) : usual_level(g); }
+
 static void apply_group_level(struct cwindow *w)
 {
-    struct cgroup *g = w->group;
-    if (!g || s32_headless() || !w->ns) return;
-    for (struct cgroup *k = g; k; k = k->parent) {
-        if (k->class_group) return;
-        if (k->has_level) break;
-    }
-    [w->ns setLevel:group_level(g)];
+    if (w->group && !s32_headless() && w->ns && level_is_given(w->group)) [w->ns setLevel:group_level(w->group)];
 }
 
 static void apply_levels(void)

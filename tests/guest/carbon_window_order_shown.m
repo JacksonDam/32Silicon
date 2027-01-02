@@ -1,5 +1,6 @@
 // sdk: 10.6
-// The order of windows on the screen follows the order of their groups, whichever call brings one to the front. The windows are transparent, with one pixel inside the screen.
+// The order of windows on the screen follows the order of their groups, whichever call brings one to the front, also
+// with dialogs, panels and the lists that programs open over them. The windows are transparent, with one pixel inside the screen.
 #import <AppKit/AppKit.h>
 #include <Carbon/Carbon.h>
 #include <stdio.h>
@@ -92,6 +93,29 @@ int main(void)
     look("the document selected");
     BringToFront(document);
     look("the document to the front");
+    WindowRef panel = make("panel", kSimpleWindowClass, GetWindowGroupOfClass(kFloatingWindowClass));
+    ShowWindow(panel);
+    look("a floating panel");
+    WindowRef list = make("list", kSimpleWindowClass, GetWindowGroupOfClass(kUtilityWindowClass));
+    ShowWindow(list);
+    look("a list in the utility group");
+    BringToFront(dialog);
+    look("the dialog to the front");
+    HideWindow(list);
+    look("the list hidden");
+    WindowGroupRef lists = NULL;
+    CreateWindowGroup(0, &lists);
+    SetWindowGroup(list, lists);
+    ShowWindow(list);
+    look("the list in a group in front");
+    HideWindow(panel);
+    look("without the panel");
+    ShowWindow(panel);
+    look("with the panel");
+    HideWindow(panel);
+    SendWindowGroupBehind(lists, GetWindowGroupOfClass(kMovableModalWindowClass));
+    BringToFront(list);
+    look("its group behind the dialogs");
     [pool release];
     return 0;
 }
