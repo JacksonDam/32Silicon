@@ -2689,6 +2689,21 @@ static void collapse_window(struct cwindow *w, int collapse)
     if (carbon_window(ref)) carbon_send_window_event(ref, collapse ? kEventWindowCollapsed : kEventWindowExpanded);
 }
 
+/* A program may collapse its full screen window as it is left, and wait for kEventWindowExpanded before it goes on.
+   AppKit doesn't always put such a window into the Dock. If it isn't there, no click can expand it, so coming back does. */
+static void expand_kept_windows(void)
+{
+    for (;;) {
+        struct cwindow *w = window_list;
+        while (w && !(w->visible && w->collapsed && w->ns && ![w->ns isMiniaturized])) w = w->next;
+        if (!w) return;
+        uint32_t ref = w->ref;
+        collapse_window(w, 0);
+        w = carbon_window(ref);
+        if (w && w->collapsed) return;
+    }
+}
+
 BRIDGE(b_CollapseWindow)
 {
     struct cwindow *w = carbon_window(A(c, 0));
@@ -6318,6 +6333,7 @@ static void full_screen_step(NSWindow *window, uint32_t kind)
     host_raise_dialogs();
     post_front_switched(1);
     carbon_app_activated();
+    if (!s32_headless()) expand_kept_windows();
 }
 - (void)applicationDidResignActive:(NSNotification *)note
 {

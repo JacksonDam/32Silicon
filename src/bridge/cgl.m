@@ -1310,8 +1310,45 @@ static NSRect letterbox_in(NSRect bounds)
     return NSMakeRect(floor(f[0]), floor(f[1]), floor(f[2]), floor(f[3]));
 }
 
+/* The full screen picture is hidden while another program is in front. A window of the program's own that it covered may be
+   empty and as large as the display, and would hide the desktop, so it goes with the picture. */
+static char gone_with_picture;
+
+static void hide_covered_windows(void)
+{
+    if (!s32_cgl_fullscreen_contexts()) return;
+    for (NSWindow *w in [NSApp windows]) {
+        if (s32_cgl_is_fullscreen_window(w) || !s32_display_covered_by(w) || [w hidesOnDeactivate] || objc_getAssociatedObject(w, &gone_with_picture)) continue;
+        objc_setAssociatedObject(w, &gone_with_picture, @[@([w alphaValue]), @([w ignoresMouseEvents])], OBJC_ASSOCIATION_RETAIN);
+        [w setAlphaValue:0];
+        [w setIgnoresMouseEvents:YES];
+    }
+}
+
+static void show_covered_windows(void)
+{
+    for (NSWindow *w in [NSApp windows]) {
+        NSArray *was = objc_getAssociatedObject(w, &gone_with_picture);
+        if (!was) continue;
+        [w setAlphaValue:[was[0] doubleValue]];
+        [w setIgnoresMouseEvents:[was[1] boolValue]];
+        objc_setAssociatedObject(w, &gone_with_picture, nil, OBJC_ASSOCIATION_RETAIN);
+    }
+}
+
+static void follow_leaving(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; hide_covered_windows(); }];
+        [center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; show_covered_windows(); }];
+    });
+}
+
 NSWindow *s32_cgl_new_fullscreen_window(void)
 {
+    follow_leaving();
     NSScreen *screen = [[NSScreen screens] firstObject]; /* the main display, where the pointer is mapped */
     S32FullScreenWindow *window = [[S32FullScreenWindow alloc] initWithContentRect:[screen frame]
                                                                          styleMask:NSWindowStyleMaskBorderless

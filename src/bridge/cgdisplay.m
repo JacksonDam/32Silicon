@@ -808,6 +808,13 @@ static int covers_stay(void)
     return s32_display_strip() > 0;
 }
 
+/* Some games never take the event that tells them they are left (Equilibrio). So while the program is active, macOS is to
+   hide the black windows by itself; once the program has been told, they may stay. */
+static int hides_when_left(void)
+{
+    return !covers_stay() || [NSApp isActive];
+}
+
 static NSWindow *black_window(void)
 {
     NSWindow *window = [[S32BlackWindow alloc] initWithContentRect:main_display_frame()
@@ -864,7 +871,7 @@ static void place_bars(NSWindow *game)
             bars[k] = black_window();
             [bars[k] setCollectionBehavior:NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle]; /* at any level */
         }
-        [bars[k] setHidesOnDeactivate:!covers_stay()];
+        [bars[k] setHidesOnDeactivate:hides_when_left()];
         [bars[k] setFrame:sides[k] display:YES];
         int left = covers_stay() && ![NSApp isActive]; /* then no higher than the game, which other programs' windows may cover */
         [bars[k] setLevel:[game level] + !left];
@@ -909,7 +916,7 @@ static void place_shield(void)
     if (!shield_on) return;
     NSWindow *game = largest_window();
     [shield setFrame:main_display_frame() display:NO];
-    [shield setHidesOnDeactivate:!covers_stay()];
+    [shield setHidesOnDeactivate:hides_when_left()];
     if (s32_headless()) return;
     if (covers_stay() && ![NSApp isActive] && !lies_below(game)) {
         [shield orderOut:nil];

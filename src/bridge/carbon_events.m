@@ -566,6 +566,10 @@ void carbon_event_post(uint32_t event)
     if (e) carbon_event_post_priority(event, e->priority ? e->priority : kEventPriorityStandard);
 }
 
+/* What macOS queues when the program is hidden or shown. Dispatching one sends kEventAppHidden or kEventAppShown to the
+   handlers, so a program that reads the queue itself and also has a handler is told once. */
+enum { kEventAppWasHidden = 102, kEventAppWasShown = 103 };
+
 static struct ctarget *target_for(uint32_t ref)
 {
     struct ctarget *t = handle_is(ref) ? handle_host(ref) : NULL;
@@ -1529,6 +1533,12 @@ static int32_t application_builtin(uint32_t target, uint32_t event, void *data)
             return carbon_window_menu_command(command[1]);
         }
     }
+    if (e->cls == kEventClassApplication && (e->kind == kEventAppWasHidden || e->kind == kEventAppWasShown)) {
+        uint32_t told = carbon_event_create(kEventClassApplication, e->kind == kEventAppWasHidden ? kEventAppHidden : kEventAppShown, nil);
+        carbon_send(told, carbon_application_target(), 0);
+        carbon_event_release(told);
+        return noErr;
+    }
     if (app_standard && e->cls == kEventClassApplication && e->kind == kEventAppQuit) {
         quit_app_loops();
         return noErr;
@@ -1709,6 +1719,8 @@ void carbon_post_control_command(uint32_t command, uint32_t control, uint32_t wi
 
 void carbon_post_application_event(uint32_t kind)
 {
+    if (kind == kEventAppHidden) kind = kEventAppWasHidden;
+    if (kind == kEventAppShown) kind = kEventAppWasShown;
     uint32_t event = carbon_event_create(kEventClassApplication, kind, nil);
     carbon_event_post(event);
     carbon_event_release(event);
