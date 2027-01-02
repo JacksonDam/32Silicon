@@ -1359,6 +1359,17 @@ BRIDGE(b_CGGetLastMouseDelta)
     if (A(c, 1)) gw32(A(c, 1), (uint32_t)dy);
 }
 
+/* The newer call for the same pause. A source that only the program has is no matter of the mouse. */
+BRIDGE(b_CGEventSourceSetLocalEventsSuppressionInterval)
+{
+    CFTypeRef source = s32_cf_from_guest(A(c, 0));
+    double seconds = AD(c, 1);
+    if (!source || CFGetTypeID(source) != CGEventSourceGetTypeID()) return;
+    CGEventSourceSetLocalEventsSuppressionInterval((CGEventSourceRef)source, seconds);
+    CGEventSourceStateID state = CGEventSourceGetSourceStateID((CGEventSourceRef)source);
+    if (state == kCGEventSourceStateCombinedSessionState || state == kCGEventSourceStateHIDSystemState) warps_without_pause = seconds <= 0;
+}
+
 BRIDGE(b_CGEventSourceSecondsSinceLastEventType)
 {
     RD(c, CGEventSourceSecondsSinceLastEventType((CGEventSourceStateID)A(c, 0), (CGEventType)A(c, 1)));
@@ -1631,6 +1642,7 @@ static const struct bridge_def cgdisplay_defs[] = {
     BFN("_CGDisplayMoveCursorToPoint", b_CGDisplayMoveCursorToPoint),
     BFN("_CGGetLastMouseDelta", b_CGGetLastMouseDelta),
     BFN("_CGSetLocalEventsSuppressionInterval", b_CGSetLocalEventsSuppressionInterval),
+    BFN("_CGEventSourceSetLocalEventsSuppressionInterval", b_CGEventSourceSetLocalEventsSuppressionInterval),
     BFN("_CGSetLocalEventsFilterDuringSuppressionState", b_zero),
     BFN("_CGSetLocalEventsFilterDuringSupressionState", b_zero),
     BFN("_CGEnableEventStateCombining", b_zero),
