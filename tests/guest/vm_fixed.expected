@@ -14,6 +14,6 @@ all of it 0
 at 0 3, past the end 1 1
 the stack 3, the program 3
 entry 0, at its place 0 42, at its place 0 43, at its place 0 44, where it is 3 45
-mmap past the end 1
+mmap near the end 1, given back 0
 reserved much 1 in pieces 1, still here
 the rest works 1
