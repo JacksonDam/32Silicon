@@ -53,7 +53,7 @@ static int act(const char *how)
     if (!strcmp(how, "fine")) return 0;
     FILE *f = fopen(in("game.txt"), "w");
     for (int k = 1; k < 6; ++k) fprintf(f, "line %d of the game's messages for someone@example.com\n", k);
-    fclose(f);
+    if (strcmp(how, "unwritten")) fclose(f);
     fclose(fopen(in("Data/first.pak"), "w"));
     fclose(fopen(in("Data/level 9.pak"), "r") ?: fopen(in("Data/first.pak"), "r"));
     if (!strcmp(how, "fault")) {
@@ -123,7 +123,7 @@ int main(int argc, char **argv)
     unsetenv("S32_NO_LOG_FILE");
     unsetenv("S32_RECORD");
     unsetenv("S32_RECORD_PID");
-    static const char *const ways[] = {"exit", "wide", "_exit", "abort", "raise", "fault", "memory", "main", "fine"};
+    static const char *const ways[] = {"exit", "wide", "_exit", "abort", "raise", "fault", "memory", "main", "unwritten", "fine"};
     snprintf(base, sizeof(base), "%s/Library/Logs/32Silicon/Loud game.log", getenv("HOME"));
     for (unsigned k = 0; k < sizeof(ways) / sizeof(ways[0]); ++k) {
         unlink(base);

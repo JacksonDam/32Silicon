@@ -79,6 +79,7 @@ void bridge_note_exit(const char *how, int status, uint32_t from)
     if (from) cpu_describe(where, sizeof(where), from - 1);
     int returned = from == S32_MAIN_RETURNED || !strncmp(where, "start+", 6) || !strncmp(where, "_start+", 7);
     int shown = getenv("S32_EXIT_BACKTRACE") != NULL, failed = status && (shown || (s32_log_in_file() && s32_record_running()));
+    if (failed && !strcmp(how, "exit")) bridge_flush_files(); /* exit() would, but only after the report */
     if (failed && (shown || !returned)) cpu_report_end(how);
     else if (failed) s32_end_report(0, 0, 0);
     else if (!returned && s32_log_in_file() && s32_record_early()) cpu_report_current(how);

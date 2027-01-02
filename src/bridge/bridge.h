@@ -198,6 +198,7 @@ void bridge_generated_register(void);
 void bridge_libc_register(void);
 void bridge_malloc_register(void);
 void bridge_stdio_register(void);
+void bridge_flush_files(void);
 void bridge_system_register(void);
 void bridge_pthread_register(void);
 void bridge_math_register(void);

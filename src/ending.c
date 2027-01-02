@@ -21,7 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { FILES = 8, MISSING = 3, LOGS = 2, FAULTS = 4, TEXTS = 5, TEXT = 400, STACK_ABOVE = 16384, STACK_BELOW = 32768, CALLS = 16, RECENT = 30 };
+enum { FILES = 16, MISSING = 3, LOGS = 2, FAULTS = 4, TEXTS = 5, TEXT = 400, STACK_ABOVE = 16384, STACK_BELOW = 32768, CALLS = 16, RECENT = 30 };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
