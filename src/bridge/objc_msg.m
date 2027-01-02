@@ -2614,20 +2614,72 @@ static void surface_redraw(id target, const NSRect *rect)
 }
 
 static int guest_waits; /* the main thread is in a nextEventMatchingMask: of the program */
+static int posts_end_waits; /* another thread has posted an event while the main thread waited for one */
 int s32_guest_waits(void) { return __atomic_load_n(&guest_waits, __ATOMIC_RELAXED); }
+
+/* Where the main thread looks for events, outermost first. A program that throws out of a look never returns to it: look_left ends it. */
+static struct { int depth, waits_before; } looks[64];
+static int look_count;
+
+static int look_begin(int waits)
+{
+    struct gthread *t = gthread_current();
+    if (look_count == sizeof(looks) / sizeof(looks[0])) return look_count;
+    looks[look_count].depth = t ? t->depth : 0;
+    looks[look_count].waits_before = guest_waits;
+    __atomic_store_n(&guest_waits, guest_waits + waits, __ATOMIC_RELAXED);
+    return look_count++;
+}
+
+static void look_end(int look)
+{
+    if (look >= look_count) return;
+    __atomic_store_n(&guest_waits, looks[look].waits_before, __ATOMIC_RELAXED);
+    look_count = look;
+}
+
+static void look_left(int depth)
+{
+    int look = 0;
+    while (look < look_count && looks[look].depth < depth) ++look;
+    look_end(look);
+}
 
 @interface S32PostedEvents : NSObject
 @end
 
+/* Looking for an event runs the run loop, which comes here again for each event that waits: those are left to the first. */
 @implementation S32PostedEvents
 + (void)deliver
 {
-    if (guest_waits) return;
-    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskApplicationDefined untilDate:[NSDate distantPast]
-                                           inMode:[[NSRunLoop currentRunLoop] currentMode] dequeue:YES];
-    if (event) [NSApp sendEvent:event];
+    static int due;
+    ++due;
+    if (look_count) return;
+    while (due > 0) {
+        --due;
+        NSEvent *event;
+        int look = look_begin(0);
+        @try {
+            event = [NSApp nextEventMatchingMask:NSEventMaskApplicationDefined untilDate:[NSDate distantPast]
+                                          inMode:[[NSRunLoop currentRunLoop] currentMode] dequeue:YES];
+        } @finally {
+            look_end(look);
+        }
+        if (!event) due = 0;
+        else [NSApp sendEvent:event];
+    }
 }
 @end
+
+/* A wait for events inside -[NSApplication run] ends once per display refresh on macOS 27. Threads that end the wait of the
+ * main one and need its answer would lose a refresh each time, so the wait begins in the run loop. */
+static NSEvent *event_at_once(NSEventMask kinds, NSDate *until, NSString *mode, BOOL dequeue)
+{
+    if (![until isKindOfClass:[NSDate class]] || !mode) return nil;
+    NSEvent *event = [NSApp nextEventMatchingMask:kinds untilDate:[NSDate distantPast] inMode:mode dequeue:dequeue];
+    if (event || !s32_event_wait(mode, MIN(0.05, [until timeIntervalSinceNow]))) return event;
+    return [NSApp nextEventMatchingMask:kinds untilDate:[NSDate distantPast] inMode:mode dequeue:dequeue];
+}
 
 static void unrecognized(struct gcall *c, id target, SEL sel)
 {
@@ -2963,21 +3015,33 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             return 1;
         }
         uint32_t kinds = gr32(args + p->args[0].goff);
-        if (!until || until == distant_past ||
-            ([until isKindOfClass:[NSDate class]] && [until timeIntervalSinceNow] <= 0)) {
-            id mode = objc_from_guest(gr32(args + p->args[2].goff));
-            if (![mode isKindOfClass:[NSString class]]) mode = nil;
-            if (s32_event_poll_skip(kinds, mode) || s32_event_poll_empty(mode)) {
-                R32(c, 0);
-                return 1;
+        int waits = until && until != distant_past && !([until isKindOfClass:[NSDate class]] && [until timeIntervalSinceNow] <= 0), none = 0;
+        id mode = objc_from_guest(gr32(args + p->args[2].goff)), raised = nil;
+        if (![mode isKindOfClass:[NSString class]]) mode = nil;
+        if (waits) s32_hid_events_taken();
+        NSEvent *event = nil;
+        int look = look_begin(1);
+        @try {
+            if (!waits) none = s32_event_poll_skip(kinds, mode) || s32_event_poll_empty(mode);
+            if (!none) s32_event_poll_reset();
+            if (waits && __atomic_load_n(&posts_end_waits, __ATOMIC_RELAXED) && [NSApp isRunning]) {
+                event = event_at_once(kinds, until, mode, (gr32(args + p->args[3].goff) & 0xff) != 0);
             }
-        } else {
-            s32_hid_events_taken();
+            if (!none && !event) call_host(c, p, target, start, sel, args, hidden, stret, nil);
+        } @catch (id e) {
+            raised = [[e retain] autorelease];
+        } @finally {
+            look_end(look);
         }
-        s32_event_poll_reset();
-        ++guest_waits;
-        call_host(c, p, target, start, sel, args, hidden, stret, nil);
-        --guest_waits;
+        if (raised) {
+            objc_throw_to_guest(c, raised);
+            return 1;
+        }
+        if (none) {
+            R32(c, 0);
+            return 1;
+        }
+        if (event) R32(c, objc_to_guest(event));
         if (c->eax) s32_event_peek_found(objc_from_guest(c->eax));
         s32_event_poll_done(c->eax != 0, kinds);
         return 1;
@@ -2996,6 +3060,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
                 dispatch_once(&once, ^{
                     modes = [@[NSDefaultRunLoopMode, NSModalPanelRunLoopMode] retain];
                 });
+                if (s32_guest_waits()) __atomic_store_n(&posts_end_waits, 1, __ATOMIC_RELAXED);
                 [NSApp postEvent:event atStart:at_start];
                 [S32PostedEvents performSelectorOnMainThread:@selector(deliver) withObject:nil waitUntilDone:NO modes:modes];
                 return 1;
@@ -3700,6 +3765,7 @@ BRIDGE(b_nesting)
 BRIDGE(b_escape)
 {
     static int warned;
+    if (pthread_main_np()) look_left((int)A(c, 1));
     if (!warned++) {
         id exception = objc_from_guest(A(c, 0));
         s32_warn("objc: exception %s is caught across host frames (handler at depth %d, thrown at %d); "

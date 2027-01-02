@@ -1,0 +1,7 @@
+run: 201 of 201 events came, at once
+6 timers and 6 handlers threw, 120 events came
+run after them: 201 of 201 events came, at once
+loop: 201 of 201 events came, at once
+6 timers and 6 handlers threw, 120 events came
+loop after them: 201 of 201 events came, at once
+run after the loop: 201 of 201 events came, at once

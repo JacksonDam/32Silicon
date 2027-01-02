@@ -150,6 +150,7 @@ void s32_event_poll_done(int got_event, uint32_t kinds); /* the mask that was as
 void s32_event_poll_reset(void);
 int s32_guest_waits(void);
 int s32_event_poll_empty(const void *mode);
+int s32_event_wait(const void *mode, double seconds);
 void s32_event_peek_found(const void *event);
 void s32_input_script_take_delta(int32_t *dx, int32_t *dy);
 void s32_input_warp(double h, double v);

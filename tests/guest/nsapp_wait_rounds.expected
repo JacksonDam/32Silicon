@@ -1,0 +1,6 @@
+the main thread answers at once
+41 other events
+no event: none, waited to the end, timers ran
+another kind: none, waited to the end
+it is still there: yes
+a loop inside the wait: stopped 0 times, then the event

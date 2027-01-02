@@ -1940,6 +1940,34 @@ int s32_event_poll_empty(const void *mode)
     return 1;
 }
 
+static int loop_depth, loop_stops = INT32_MIN;
+
+static void watch_loop(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
+{
+    if (activity == kCFRunLoopEntry) ++loop_depth;
+    else if (activity == kCFRunLoopExit) --loop_depth;
+    else if (loop_depth == loop_stops && event_queued()) CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+/* Waits in the run loop until an event is queued. Loops that the program runs inside it go on. */
+int s32_event_wait(const void *mode, double seconds)
+{
+    static CFRunLoopObserverRef watch;
+    double end = CFAbsoluteTimeGetCurrent() + seconds, left = seconds;
+    int outer = loop_stops;
+    if (!watch) watch = CFRunLoopObserverCreate(NULL, kCFRunLoopEntry | kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, INT32_MAX, watch_loop, NULL);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), watch, (CFStringRef)mode);
+    while (!event_queued() && left > 0) {
+        loop_stops = loop_depth + 1;
+        @autoreleasepool {
+            CFRunLoopRunInMode((CFStringRef)mode, left, true);
+        }
+        left = end - CFAbsoluteTimeGetCurrent();
+    }
+    loop_stops = outer;
+    return event_queued();
+}
+
 static void tell_active(void)
 {
     static int timers_first;
