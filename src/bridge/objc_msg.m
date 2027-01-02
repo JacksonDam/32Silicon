@@ -2710,6 +2710,21 @@ static void answer_ends(const struct answer *outer) { answering = *outer; }
    finite, and for windows at one beyond an int; those get the limits that NSWindow's documentation names. */
 enum { FARTHEST = 16000, LARGEST = 10000, BEYOND = 1000000000 };
 
+/* Mac OS X 10.7 keeps the bottom left corner in setContentSize:, today's AppKit the top left one */
+static int resize_from_bottom(NSWindow *window, uint32_t args)
+{
+    if ([window isSheet] || ([window styleMask] & NSWindowStyleMaskFullScreen)) return 0;
+    float size[2];
+    memcpy(size, g2h(args), sizeof(size));
+    NSRect frame = [window frame];
+    NSSize now = [window contentRectForFrameRect:frame].size;
+    frame.size.width += size[0] - now.width;
+    frame.size.height += size[1] - now.height;
+    if ([window isVisible] && NSMaxY(frame) > NSMaxY([[window screen] visibleFrame])) frame = [window constrainFrameRect:frame toScreen:[window screen]];
+    [window setFrame:frame display:YES];
+    return 1;
+}
+
 static void finite_geometry(id target, uint32_t args, int count, int sizes)
 {
     float values[4];
@@ -3110,9 +3125,12 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         else if (sel == @selector(setFrame:display:) || sel == @selector(setFrame:display:animate:)) finite_geometry(target, args, 4, 2);
         if (sel == @selector(setFrameOrigin:) && s32_mode_placed && [target isKindOfClass:[NSView class]] &&
             s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); })) return 1;
-        if (!(p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) || !pthread_main_np() || !is_window(target)) return 0;
-        call_in_mode(c, p, target, start, sel, args, hidden, stret);
-        return 1;
+        if (!pthread_main_np() || !is_window(target)) return 0;
+        if (p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) {
+            call_in_mode(c, p, target, start, sel, args, hidden, stret);
+            return 1;
+        }
+        return sel == @selector(setContentSize:) && !start && resize_from_bottom(target, args);
     case SP_UNCOVER:
         if (sel == @selector(setContentView:) && s32_display_mode_switched() && pthread_main_np() && is_window(target)) {
             call_in_mode(c, p, target, start, sel, args, hidden, stret);

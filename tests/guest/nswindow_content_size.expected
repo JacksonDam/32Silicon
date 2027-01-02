@@ -1,0 +1,22 @@
+without a title bar
+  larger: left stays, bottom stays, top moves
+  smaller: left stays, bottom stays, top moves
+without a title bar, on the screen
+  larger: left stays, bottom stays, top moves
+  smaller: left stays, bottom stays, top moves
+titled
+  larger: left stays, bottom stays, top moves
+  smaller: left stays, bottom stays, top moves
+titled, on the screen
+  larger: left stays, bottom stays, top moves
+  smaller: left stays, bottom stays, top moves
+titled, resizable
+  larger: left stays, bottom stays, top moves
+  smaller: left stays, bottom stays, top moves
+titled, resizable, on the screen
+  larger: left stays, bottom stays, top moves
+  smaller: left stays, bottom stays, top moves
+at the top of the screen: title bar above it
+  larger: left stays, bottom stays, top moves
+at the top of the screen, on the screen: title bar below the menu bar
+  larger: left stays, bottom moves, top stays
