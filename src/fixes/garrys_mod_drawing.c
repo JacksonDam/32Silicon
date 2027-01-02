@@ -10,24 +10,37 @@
 
    IDirect3DDevice9::DrawPrimitive, which draws vertices without an index, was never written: it calls Debugger() and draws
    nothing. The game itself always has an index, but the quads that mods draw over the whole picture have none. The fix does
-   what DrawIndexedPrimitive does and then has OpenGL draw the vertices in their order. */
+   what DrawIndexedPrimitive does and then has OpenGL draw the vertices in their order.
+
+   Of Direct3D's ways to blend the library knows adding only and gives OpenGL an equation of -1 for the others, which
+   subtract or take the smaller or the larger colour. */
 
 enum {
     LENGTH = 0x22,
     CONTEXT = 0x424, /* in the device */
     PROGRAMS = 0x2bb8, /* in the context: the vertex and the pixel shader in use */
-    DRAW_ARRAYS = 0xb4, /* in the list of OpenGL's functions */
+    DISABLE = 0xac, /* in the list of OpenGL's functions */
+    DRAW_ARRAYS = 0xb4,
+    ENABLE = 0xc0,
+    POINTS = 1,
+    SIZE_FROM_SHADER = 0x8642, /* GL_VERTEX_PROGRAM_POINT_SIZE */
     EVERYTHING = -1,
 };
 
 static const uint32_t HASH = 0xe1a30a54;
+
+/* in SetRenderState, the choice of the equation */
+enum { BLENDING = 0x188fa - 0x186e0 };
+static const uint32_t BLENDING_HASH = 0x8c498e84;
+/* takes the last digit of 0x8006, 0x800a, 0x800b, 0x8007 or 0x8008 by the number of the way, 1 to 5 */
+static const uint8_t any_way[] = {0xc1, 0xe0, 0x02, 0x91, 0xb8, 0x60, 0xba, 0x87, 0, 0xd3, 0xe8, 0x24, 0x0f, 0x88, 0xc1, 0xb5, 0x80, 0x0f, 0x1f, 0};
 
 static uint32_t flush_states, flush_samplers, flush_vertices, flush_drawing, functions;
 
 static uint32_t vertices(uint32_t kind, uint32_t count)
 {
     switch (kind) {
-    case 1: return count;
+    case POINTS: return count;
     case 2: return 2 * count;
     case 3: return count + 1;
     case 4: return 3 * count;
@@ -48,8 +61,10 @@ BRIDGE(b_draw)
     cpu_call(flush_vertices, from, 2);
     cpu_call(flush_drawing, now, 2);
     if (!count || !gr32(context + PROGRAMS) || !gr32(context + PROGRAMS + 4)) return;
-    const uint32_t draw[] = {modes[kind], first, count};
-    cpu_call(gr32(gr32(functions) + DRAW_ARRAYS), draw, 3);
+    const uint32_t draw[] = {modes[kind], first, count}, size[] = {SIZE_FROM_SHADER}, list = gr32(functions);
+    if (kind == POINTS) cpu_call(gr32(list + ENABLE), size, 1);
+    cpu_call(gr32(list + DRAW_ARRAYS), draw, 3);
+    if (kind == POINTS) cpu_call(gr32(list + DISABLE), size, 1);
 }
 
 static void apply(struct gimage *image)
@@ -64,6 +79,9 @@ static void apply(struct gimage *image)
     if (!flush_states || !flush_samplers || !flush_vertices || !flush_drawing || !functions) return;
     if (!fixes_jump(function, bridge_callback(b_draw, "Garry's Mod fix: vertices without an index")))
         s32_debug("game fix: Garry's Mod draws vertices without an index");
+    uint32_t states = loader_local_symbol(image, "__ZN16IDirect3DDevice914SetRenderStateE19_D3DRENDERSTATETYPEj");
+    if (!states || fixes_code_hash(states + BLENDING, sizeof(any_way)) != BLENDING_HASH) return;
+    if (!fixes_patch(states + BLENDING, any_way, sizeof(any_way))) s32_debug("game fix: Garry's Mod blends in every way");
 }
 
 const struct game_fix fix_garrys_mod_drawing = {"Garry's Mod (drawing)", "libtogl.dylib", apply};
