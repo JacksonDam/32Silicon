@@ -145,8 +145,10 @@ buffer at draw time. Names in older shaders that later versions or Vulkan's rule
 words of the language (`texture`, `sample`, `sampler`, ...) get the ending `_mgl` for the
 compiler; the program asks for and is told the names it wrote. So do names that mean something in
 Metal's language (`new`, `float4`, a local `dfdx`), and every function and structure without a capital:
-they would stand beside Metal's library, where a game's `rsqrt` or `log10` is ambiguous. ARB programs (`arb_program.cpp`) and the fixed function
-(`ffpgen.m`) are written as GLSL and take the same way.
+they would stand beside Metal's library, where a game's `rsqrt` or `log10` is ambiguous. The texture functions of
+`GL_EXT_gpu_shader4` and `GL_EXT_texture_array` become those of GLSL 1.50, or small functions put in front of the shader
+where that has none. ARB programs (`arb_program.cpp`) and the fixed function (`ffpgen.m`) are written as GLSL and take
+the same way.
 
 Metal needs 10 to 50 ms for a shader it has never seen, and games link hundreds of
 programs before their first picture. `builds.m` hands every stage to a few threads at

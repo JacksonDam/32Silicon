@@ -881,7 +881,8 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                 u.type = sampler_type(c, t, &u.target, &u.shadow);
                 if (rect.count(name)) {
                     u.target = GL_TEXTURE_RECTANGLE;
-                    u.type = u.shadow ? GL_SAMPLER_2D_RECT_SHADOW : GL_SAMPLER_2D_RECT;
+                    u.type = u.shadow ? GL_SAMPLER_2D_RECT_SHADOW : pick(GL_SAMPLER_2D_RECT, GL_INT_SAMPLER_2D_RECT,
+                        GL_UNSIGNED_INT_SAMPLER_2D_RECT, u.type == GL_INT_SAMPLER_2D ? 1 : u.type == GL_UNSIGNED_INT_SAMPLER_2D ? 2 : 0);
                 }
                 u.sampled = 1;
                 u.array = t.array.empty() ? 1 : (int)t.array[0];

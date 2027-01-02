@@ -327,22 +327,26 @@ const struct {
     {"shadow1DProj", "mgl_shadowProj"}, {"shadow2DProj", "mgl_shadowProj"}, {"shadow2DRectProj", "mgl_shadowRectProj"},
     {"shadow1DLod", "mgl_shadowLod"}, {"shadow2DLod", "mgl_shadowLod"}, {"shadow1DProjLod", "mgl_shadowProjLod"},
     {"shadow2DProjLod", "mgl_shadowProjLod"}, {"shadow2DGradARB", "mgl_shadowGrad"},
-    {"shadow2DProjGradARB", "mgl_shadowProjGrad"}, {"noise1", "mgl_noise1"}, {"noise2", "mgl_noise2"},
+    {"shadow2DProjGradARB", "mgl_shadowProjGrad"}, {"shadow1DGradARB", "mgl_shadowGrad"},
+    {"shadow1DProjGradARB", "mgl_shadowProjGrad"}, {"shadow2DRectGradARB", "mgl_shadowRectGrad"},
+    {"shadow2DRectProjGradARB", "mgl_shadowRectProjGrad"}, {"noise1", "mgl_noise1"}, {"noise2", "mgl_noise2"},
     {"noise3", "mgl_noise3"}, {"noise4", "mgl_noise4"}, {"mgl_fetch4", "mgl_fetch4"},
 };
 
 /* what EXT_gpu_shader4 adds to texture1D, shadow2D and so on, for shaders that ask for it */
 const struct {
-    const char *from, *texture, *rect, *shadow;
+    const char *from, *texture, *rect, *shadow, *shadow_rect;
 } shader4_endings[] = {
-    {"Offset", "textureOffset", "mgl_rectOffset", "mgl_shadowOffset"},
-    {"ProjOffset", "textureProjOffset", "mgl_rectProjOffset", "mgl_shadowProjOffset"},
-    {"LodOffset", "textureLodOffset", nullptr, "mgl_shadowLodOffset"},
-    {"ProjLodOffset", "textureProjLodOffset", nullptr, "mgl_shadowProjLodOffset"},
-    {"Grad", "textureGrad", "mgl_rectGrad", "mgl_shadowGrad"},
-    {"ProjGrad", "textureProjGrad", "mgl_rectProjGrad", "mgl_shadowProjGrad"},
-    {"GradOffset", "textureGradOffset", "mgl_rectGradOffset", nullptr},
-    {"ProjGradOffset", "textureProjGradOffset", nullptr, nullptr},
+    {"", "texture", "mgl_rect", "mgl_shadow", "mgl_shadowRect"},
+    {"Lod", "textureLod", nullptr, "mgl_shadowLod", nullptr},
+    {"Offset", "textureOffset", "mgl_rectOffset", "mgl_shadowOffset", "mgl_shadowRectOffset"},
+    {"ProjOffset", "textureProjOffset", "mgl_rectProjOffset", "mgl_shadowProjOffset", "mgl_shadowRectProjOffset"},
+    {"LodOffset", "textureLodOffset", nullptr, "mgl_shadowLodOffset", nullptr},
+    {"ProjLodOffset", "textureProjLodOffset", nullptr, "mgl_shadowProjLodOffset", nullptr},
+    {"Grad", "textureGrad", "mgl_rectGrad", "mgl_shadowGrad", "mgl_shadowRectGrad"},
+    {"ProjGrad", "textureProjGrad", "mgl_rectProjGrad", "mgl_shadowProjGrad", "mgl_shadowRectProjGrad"},
+    {"GradOffset", "textureGradOffset", "mgl_rectGradOffset", "mgl_shadowGradOffset", "mgl_shadowRectGradOffset"},
+    {"ProjGradOffset", "textureProjGradOffset", "mgl_rectProjGradOffset", "mgl_shadowProjGradOffset", "mgl_shadowRectProjGradOffset"},
 };
 
 const char *shader4_function(const std::string &name)
@@ -350,7 +354,9 @@ const char *shader4_function(const std::string &name)
     static const char *const sizes[] = {"1D", "2D", "3D", "Cube", "1DArray", "2DArray"};
     if (name == "textureSize2DRect") return "mgl_rectSize";
     if (name == "texelFetch2DRect") return "mgl_rectFetch";
-    if (name == "texture1DArray" || name == "texture2DArray") return "texture";
+    if (name == "texelFetch2DRectOffset") return "mgl_rectFetchOffset";
+    if (name == "textureSizeBuffer") return "textureSize";
+    if (name == "texelFetchBuffer") return "texelFetch";
     for (const char *z : sizes) {
         std::string size = z;
         if (name == "textureSize" + size) return "textureSize";
@@ -358,11 +364,13 @@ const char *shader4_function(const std::string &name)
         if (name == "texelFetch" + size + "Offset" && size != "Cube") return "texelFetchOffset";
         for (const auto &e : shader4_endings) {
             if (name == "texture" + size + e.from) return e.texture;
-            if ((size == "1D" || size == "2D") && name == "shadow" + size + e.from) return e.shadow;
+            if (size != "3D" && name == "shadow" + size + e.from) return e.shadow;
         }
     }
-    for (const auto &e : shader4_endings)
+    for (const auto &e : shader4_endings) {
         if (name == std::string("texture2DRect") + e.from) return e.rect;
+        if (name == std::string("shadow2DRect") + e.from) return e.shadow_rect;
+    }
     return nullptr;
 }
 
@@ -402,13 +410,19 @@ const char *const gpu_shader4_names[] = {
     "uint", "uvec2", "uvec3", "uvec4", "flat", "noperspective", "isampler1D", "isampler2D", "isampler3D", "isamplerCube",
     "usampler1D", "usampler2D", "usampler3D", "usamplerCube", "sampler1DArray", "sampler2DArray", "isampler1DArray",
     "isampler2DArray", "usampler1DArray", "usampler2DArray", "sampler1DArrayShadow", "sampler2DArrayShadow",
+    "samplerCubeShadow", "samplerBuffer", "isamplerBuffer", "usamplerBuffer", "isampler2DRect", "usampler2DRect",
 };
+
+const char *const texture_array_names[] = {"sampler1DArray", "sampler2DArray", "sampler1DArrayShadow", "sampler2DArrayShadow"};
 
 const char *const stripped_extensions[] = {
     "GL_ARB_shader_texture_lod", "GL_ARB_texture_rectangle", "GL_EXT_gpu_shader4", "GL_ARB_draw_buffers",
     "GL_EXT_draw_buffers2", "GL_ATI_draw_buffers", "GL_EXT_shadow_funcs", "GL_EXT_texture_array",
     "GL_ARB_texture_query_lod", "GL_EXT_bindable_uniform", "GL_EXT_shadow_samplers", "GL_EXT_shader_texture_lod",
 };
+
+/* extensions that Apple's compiler defines and glslang does not */
+const char *const defined_extensions[] = {"GL_EXT_gpu_shader4", "GL_EXT_bindable_uniform", "GL_ARB_draw_buffers"};
 
 const char *const qualifiers[] = {"varying", "attribute", "uniform", "in", "out", "centroid", "invariant", "flat",
                                   "smooth", "noperspective", "const", "highp", "mediump", "lowp"};
@@ -436,6 +450,54 @@ int parse_version(const std::vector<token> &t, std::string *profile)
 }
 
 
+/* The lookups of EXT_gpu_shader4 in rectangles and of depths, and those with an offset, which needn't be a constant there.
+   "more" leaves out what wrapper_source has itself. */
+std::string shader4_source(const std::string &name, int stage, bool more)
+{
+    static const struct {
+        const char *sampler, *coordinate, *move, *step, *place, *size;
+    } depths[] = {
+        {"sampler1DShadow", "vec3", "float", "int", "x", ""}, {"sampler2DShadow", "vec3", "vec2", "ivec2", "xy", ""},
+        {"sampler1DArrayShadow", "vec3", "float", "int", "x", ".x"}, {"sampler2DArrayShadow", "vec4", "vec2", "ivec2", "xy", ".xy"},
+        {"samplerCubeShadow", "vec4", "vec3", nullptr, nullptr, nullptr},
+    };
+    auto has = [&](const char *part) { return name.find(part) != std::string::npos; };
+    const bool shadow = has("shadow"), proj = has("Proj"), lod = has("Lod"), grad = has("Grad"), offset = has("Offset");
+    const std::string call = lod ? "textureLod" : grad ? "textureGrad" : "texture";
+    std::string out;
+    if (has("mgl_rect") || has("Rect")) {
+        for (const char *kind : {"", "i", "u"}) {
+            if (*kind ? shadow : more) continue;
+            for (int parts = proj ? 3 : 2; parts <= (proj ? 4 : 2); ++parts) {
+                if (shadow && parts == 3) continue;
+                const std::string divide = !proj ? "" : parts == 3 ? " / c.z" : " / c.w";
+                std::string type = kind, place = shadow ? "vec3(p, c.z" + divide + ")" : "p";
+                out += type + "vec4 " + name + "(" + type + (shadow ? "sampler2DShadow" : "sampler2D") + " s, vec" +
+                       std::to_string(parts + (shadow && !proj)) + " c" + (grad ? ", vec2 x, vec2 y" : "") + (offset ? ", ivec2 o" : "") +
+                       ")\n{\n    vec2 z = vec2(textureSize(s, 0)), p = (c.xy" + divide + (offset ? " + vec2(o)" : "") + ") / z;\n    return " +
+                       (shadow ? "mgl_DepthColor(" : "") + call + "(s, " + place + (grad ? ", x / z, y / z)" : ")") + (shadow ? ");\n}\n" : ";\n}\n");
+            }
+        }
+        return out;
+    }
+    for (const auto &d : depths) {
+        const bool one = d.size && !*d.size, flat = !strcmp(d.coordinate, "vec3");
+        if ((more && one) || (proj && !one) || (lod && !flat) || (offset && !d.step)) continue;
+        const std::string move = d.move;
+        for (int bias = 0; bias <= (stage == MGL_FRAGMENT && !lod && !grad && flat); ++bias) {
+            out += "vec4 " + name + "(" + d.sampler + " s, " + (proj ? "vec4" : d.coordinate) + " c" + (lod ? ", float l" : "") +
+                   (grad ? ", " + move + " x, " + move + " y" : "") + (offset ? std::string(", ") + d.step + " o" : "") +
+                   (bias ? ", float b" : "") + ")\n{\n" + (proj ? "    c.xyz /= c.w;\n" : "");
+            if (offset)
+                out += std::string("    c.") + d.place + " += " + move + "(o) / " + move + "(textureSize(s, " + (lod ? "int(l)" : "0") + ")" +
+                       d.size + ");\n";
+            out += "    return mgl_DepthColor(" + call + "(s, c" + (proj ? ".xyz" : "") + (lod ? ", l" : "") + (grad ? ", x, y" : "") +
+                   (bias ? ", b" : "") + "));\n}\n";
+        }
+    }
+    return out;
+}
+
 std::string wrapper_source(const std::string &name, int stage)
 {
     static const char *const samplers[][2] = {{"sampler1DShadow", "vec3"}, {"sampler2DShadow", "vec3"}};
@@ -447,34 +509,20 @@ std::string wrapper_source(const std::string &name, int stage)
         return "vec4 mgl_rectGrad(sampler2D s, vec2 c, vec2 x, vec2 y)\n"
                "{\n    vec2 z = vec2(textureSize(s, 0));\n    return textureGrad(s, c / z, x / z, y / z);\n}\n";
     if (name == "mgl_rectProjGrad")
-        return "vec4 mgl_rectProjGrad(sampler2D s, vec4 c, vec2 x, vec2 y)\n"
+        return "vec4 mgl_rectProjGrad(sampler2D s, vec3 c, vec2 x, vec2 y)\n"
+               "{\n    vec2 z = vec2(textureSize(s, 0));\n    return textureGrad(s, c.xy / c.z / z, x / z, y / z);\n}\n"
+               "vec4 mgl_rectProjGrad(sampler2D s, vec4 c, vec2 x, vec2 y)\n"
                "{\n    vec2 z = vec2(textureSize(s, 0));\n    return textureGrad(s, c.xy / c.w / z, x / z, y / z);\n}\n";
-    if (name == "mgl_rectSize") return "ivec2 mgl_rectSize(sampler2D s, int l) { return textureSize(s, l); }\n"
-                                       "ivec2 mgl_rectSize(sampler2D s) { return textureSize(s, 0); }\n";
-    if (name == "mgl_rectFetch") return "vec4 mgl_rectFetch(sampler2D s, ivec2 c) { return texelFetch(s, c, 0); }\n";
-    if (name == "mgl_rectOffset")
-        return "vec4 mgl_rectOffset(sampler2D s, vec2 c, ivec2 o) { return texture(s, (c + vec2(o)) / vec2(textureSize(s, 0))); }\n";
-    if (name == "mgl_rectProjOffset")
-        return "vec4 mgl_rectProjOffset(sampler2D s, vec3 c, ivec2 o) { return texture(s, (c.xy / c.z + vec2(o)) / vec2(textureSize(s, 0))); }\n"
-               "vec4 mgl_rectProjOffset(sampler2D s, vec4 c, ivec2 o) { return texture(s, (c.xy / c.w + vec2(o)) / vec2(textureSize(s, 0))); }\n";
-    if (name == "mgl_rectGradOffset")
-        return "vec4 mgl_rectGradOffset(sampler2D s, vec2 c, vec2 x, vec2 y, ivec2 o)\n"
-               "{\n    vec2 z = vec2(textureSize(s, 0));\n    return textureGrad(s, (c + vec2(o)) / z, x / z, y / z);\n}\n";
-    if (name == "mgl_shadowOffset" || name == "mgl_shadowProjOffset") {
-        bool proj = name == "mgl_shadowProjOffset";
-        std::string type = proj ? "vec4" : "vec3", divide = proj ? "    c.xyz /= c.w;\n" : "";
-        return "vec4 " + name + "(sampler1DShadow s, " + type + " c, int o)\n{\n" + divide +
-               "    return mgl_DepthColor(texture(s, vec3(c.x + float(o) / float(textureSize(s, 0)), c.yz)));\n}\n"
-               "vec4 " + name + "(sampler2DShadow s, " + type + " c, ivec2 o)\n{\n" + divide +
-               "    return mgl_DepthColor(texture(s, vec3(c.xy + vec2(o) / vec2(textureSize(s, 0)), c.z)));\n}\n";
-    }
-    if (name == "mgl_shadowLodOffset" || name == "mgl_shadowProjLodOffset") {
-        bool proj = name == "mgl_shadowProjLodOffset";
-        std::string type = proj ? "vec4" : "vec3", divide = proj ? "    c.xyz /= c.w;\n" : "";
-        return "vec4 " + name + "(sampler1DShadow s, " + type + " c, float l, int o)\n{\n" + divide +
-               "    return mgl_DepthColor(textureLod(s, vec3(c.x + float(o) / float(textureSize(s, int(l))), c.yz), l));\n}\n"
-               "vec4 " + name + "(sampler2DShadow s, " + type + " c, float l, ivec2 o)\n{\n" + divide +
-               "    return mgl_DepthColor(textureLod(s, vec3(c.xy + vec2(o) / vec2(textureSize(s, int(l))), c.z), l));\n}\n";
+    if (name == "mgl_rectSize" || name == "mgl_rectFetch" || name == "mgl_rectFetchOffset") {
+        std::string out;
+        for (std::string kind : {"", "i", "u"}) {
+            const std::string sampler = "(" + kind + "sampler2D s";
+            if (name == "mgl_rectSize") out += "ivec2 mgl_rectSize" + sampler + ", int l) { return textureSize(s, l); }\n"
+                                               "ivec2 mgl_rectSize" + sampler + ") { return textureSize(s, 0); }\n";
+            else if (name == "mgl_rectFetch") out += kind + "vec4 mgl_rectFetch" + sampler + ", ivec2 c) { return texelFetch(s, c, 0); }\n";
+            else out += kind + "vec4 mgl_rectFetchOffset" + sampler + ", ivec2 c, ivec2 o) { return texelFetch(s, c + o, 0); }\n";
+        }
+        return out;
     }
     if (name == "mgl_shadowRect")
         return "vec4 mgl_shadowRect(sampler2DShadow s, vec3 c)\n"
@@ -564,13 +612,14 @@ private:
     int version_ = 110;
     bool compat_ = false;
     bool gpu_shader4_ = false;
+    bool texture_array_ = false;
     bool bindable_ = false;
     bool has_main_ = false;
     bool frag_data_dynamic_ = false;
     bool writes_position_ = false;
     bool invariant_position_ = false;
     std::vector<token> toks_;
-    std::set<std::string> inputs_, outputs_, globals_, wrappers_, block_types_, block_functions_;
+    std::set<std::string> inputs_, outputs_, globals_, wrappers_, block_types_, block_functions_, functions_;
     std::set<int> frag_data_;
 
 public:
@@ -607,10 +656,14 @@ rewriter::rewriter(int stage, const std::string &source, unsigned extra) : stage
         if (t.k == DIRECTIVE && directive_word(t.text, &after) == "extension" &&
             (t.text.find("GL_EXT_gpu_shader4") != std::string::npos || (words(t.text.substr(after) + " none")[0] == "all")))
             gpu_shader4_ = true;
+        if (t.k == DIRECTIVE && directive_word(t.text, nullptr) == "extension" && t.text.find("GL_EXT_texture_array") != std::string::npos)
+            texture_array_ = true;
         if (t.k == DIRECTIVE && directive_word(t.text, nullptr) == "extension" &&
             t.text.find("GL_EXT_bindable_uniform") != std::string::npos)
             bindable_ = true;
         if (t.k != IDENT) continue;
+        if (k && toks_[k - 1].k == IDENT && toks_[k - 1].text != "return" && toks_[k - 1].text != "else" && toks_[k + 1].text == "(")
+            functions_.insert(t.text);
         if (t.text == "main") has_main_ = true;
         if (t.text == "gl_FragData" && !(k + 3 < toks_.size() && toks_[k + 1].text == "[" && toks_[k + 2].k == NUMBER &&
                                          toks_[k + 3].text == "]" && atoi(toks_[k + 2].text.c_str()) < 8))
@@ -679,19 +732,23 @@ bool rewriter::redeclaration(size_t k, size_t end, size_t *stop) const
 
 bool rewriter::is_later(const std::string &name) const
 {
-    return version_ < 130 && !compat_ && LISTED(later_names, name) && !(gpu_shader4_ && LISTED(gpu_shader4_names, name));
+    return version_ < 130 && !compat_ && LISTED(later_names, name) && !(gpu_shader4_ && LISTED(gpu_shader4_names, name)) &&
+           !(texture_array_ && LISTED(texture_array_names, name));
 }
 
 std::string rewriter::ident(size_t &k, size_t end)
 {
     const std::string &name = toks_[k].text;
     if (name == "attribute" && stage_ == MGL_VERTEX) return "in";
+    if (name == "varying" && gpu_shader4_ && stage_ == MGL_FRAGMENT && k + 1 < end && toks_[k + 1].text == "out") return "";
     if (name == "varying") return stage_ == MGL_VERTEX ? "out" : "in";
     if (name == "main") return "mgl_user_main";
     if (name == "unsigned" && gpu_shader4_) {
         if (k + 1 < end && toks_[k + 1].text == "int") ++k;
         return "uint";
     }
+    if ((name == "round" || name == "truncate") && gpu_shader4_ && !functions_.count(name) && k + 1 < end && toks_[k + 1].text == "(")
+        return name == "round" ? name : "trunc";
     if (is_later(name)) return name + renamed;
     if (name == "length") {
         const token &next = toks_[k + 1];
@@ -702,7 +759,7 @@ std::string rewriter::ident(size_t &k, size_t end)
             if (!strncmp(f.to, "mgl_", 4)) wrappers_.insert(f.to);
             return f.to;
         }
-    if (const char *to = gpu_shader4_ ? shader4_function(name) : nullptr) {
+    if (const char *to = gpu_shader4_ || (texture_array_ && name.find("DArray") != std::string::npos) ? shader4_function(name) : nullptr) {
         if (!strncmp(to, "mgl_", 4)) wrappers_.insert(to);
         return to;
     }
@@ -712,7 +769,7 @@ std::string rewriter::ident(size_t &k, size_t end)
         inputs_.insert("mgl_Vertex");
         return "(mgl_ModelViewProjectionMatrix * mgl_Vertex)";
     }
-    if (name == "sampler2DRect" || name == "sampler2DRectShadow") {
+    if (name == "sampler2DRect" || name == "sampler2DRectShadow" || (gpu_shader4_ && (name == "isampler2DRect" || name == "usampler2DRect"))) {
         size_t at = k + 1;
         while (toks_[at].k == IDENT) {
             const std::string &one = toks_[at].text;
@@ -723,13 +780,14 @@ std::string rewriter::ident(size_t &k, size_t end)
             if (toks_[at].text != "," || toks_[at + 1].k != IDENT || toks_[at + 2].k == IDENT) break;
             ++at;
         }
-        return name == "sampler2DRect" ? "sampler2D" : "sampler2DShadow";
+        return name == "sampler2DRectShadow" ? "sampler2DShadow" : name.substr(0, name.size() - 4);
     }
     if (const block *b = find_block_type(name)) {
         block_types_.insert(b->gl);
         return b->type_mgl;
     }
     if (name.compare(0, 3, "gl_")) return name;
+    if (name == "gl_InstanceIDARB") return "gl_InstanceID";
     if (name == "gl_Position") {
         writes_position_ = true;
         if (k > 0 && toks_[k - 1].text == "invariant") invariant_position_ = true;
@@ -890,11 +948,13 @@ std::string rewriter::directive(const token &t)
             if (t.text.find(e) != std::string::npos) return "";
         return t.text;
     }
-    if (word != "define" && word != "if" && word != "elif") return t.text;
+    if (word != "define" && word != "if" && word != "elif" && word != "ifdef" && word != "ifndef") return t.text;
     rewriter body(stage_, t.text.substr(after), extra_);
     body.version_ = version_;
     body.compat_ = compat_;
     body.gpu_shader4_ = gpu_shader4_;
+    body.texture_array_ = texture_array_;
+    body.functions_ = functions_;
     body.frag_data_dynamic_ = frag_data_dynamic_;
     std::string text;
     size_t last = body.toks_.size() - 1;
@@ -903,6 +963,7 @@ std::string rewriter::directive(const token &t)
         text += x.pre;
         if (x.k == IDENT && x.text == "__VERSION__") text += std::to_string(version_);
         else if (x.k == IDENT && word == "define") text += body.ident(k, last);
+        else if (x.k == IDENT && LISTED(defined_extensions, x.text)) text += "GL_ARB_texture_rectangle"; /* glslang defines this one */
         else text += x.text;
     }
     text += body.toks_.back().pre;
@@ -991,7 +1052,13 @@ std::string rewriter::run()
         support += "vec4 mgl_DepthColor(float d) { return vec4(vec3(d), 1.0); }\n";
         break;
     }
-    for (const std::string &w : wrappers_) support += wrapper_source(w, stage_);
+    for (const std::string &w : wrappers_) {
+        const std::string known = wrapper_source(w, stage_);
+        support += known;
+        if ((gpu_shader4_ || texture_array_ || known.empty()) && (!w.compare(0, 10, "mgl_shadow") || !w.compare(0, 8, "mgl_rect")) &&
+            w != "mgl_rectSize" && w.compare(0, 13, "mgl_rectFetch"))
+            support += shader4_source(w, stage_, !known.empty());
+    }
     std::string structs = blocks_source();
 
     std::string h = "#version 150\n";
