@@ -1689,6 +1689,7 @@ static int prepare(struct mgl_ctx *ctx)
         if (offset) [ctx->enc setDepthBias:ctx->polygon_units slopeScale:ctx->polygon_factor clamp:0];
         else [ctx->enc setDepthBias:0 slopeScale:0 clamp:0];
         [ctx->enc setDepthClipMode:ctx->depth_clamp ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
+        if (ctx->share->last_vertex) [(id<S32ProvokingVertex>)ctx->enc setProvokingVertexMode:ctx->provoking != GL_FIRST_VERTEX_CONVENTION && !ctx->first_vertex];
     }
     if (ctx->dirty & MGL_DIRTY_VIEWPORT) {
         [ctx->enc setViewport:viewport_of(ctx)];
@@ -1768,8 +1769,19 @@ static void points_draw(struct mgl_ctx *ctx, int points)
     ctx->dirty |= MGL_DIRTY_PIPELINE;
 }
 
+static MTLPrimitiveType take_colour(struct mgl_ctx *ctx, MTLPrimitiveType prim)
+{
+    int first = (prim & MGL_PRIMITIVE_FIRST) != 0;
+    if (first != ctx->first_vertex) {
+        ctx->first_vertex = first;
+        ctx->dirty |= MGL_DIRTY_RASTER;
+    }
+    return prim & ~(MTLPrimitiveType)MGL_PRIMITIVE_FIRST;
+}
+
 int mgl_draw_indexed(struct mgl_ctx *ctx, MTLPrimitiveType prim, struct mgl_buffer *ib, size_t offset, size_t count)
 {
+    prim = take_colour(ctx, prim);
     if (__builtin_expect((ctx->detour | (prim == MTLPrimitiveTypePoint)) != 0, 0)) {
         mgl_fragment_draw(ctx, prim == MTLPrimitiveTypePoint ? MGL_KIND_POINT : prim == MTLPrimitiveTypeLine ? MGL_KIND_LINE : MGL_KIND_POLYGON);
         points_draw(ctx, prim == MTLPrimitiveTypePoint);
@@ -1884,8 +1896,9 @@ float *mgl_capture_vertices(struct mgl_ctx *ctx, struct mgl_program *p, GLint fi
 
 static int needs_conversion(struct mgl_ctx *ctx, GLenum mode, MTLPrimitiveType *prim)
 {
-    if (!primitive(mode, prim)) return 1;
-    return mode != GL_POINTS && mgl_flat_shading(ctx);
+    if (!primitive(mode, prim) || (mode != GL_POINTS && mgl_vertex_order(ctx) == MGL_ORDER_LAST_FIRST)) return 1;
+    take_colour(ctx, *prim);
+    return 0;
 }
 
 static void draw_converted(struct mgl_ctx *ctx, GLenum mode, GLsizei count, GLenum type, const void *src, int64_t bias,
@@ -1897,10 +1910,11 @@ static void draw_converted(struct mgl_ctx *ctx, GLenum mode, GLsizei count, GLen
     size_t offset;
     uint32_t *out = mgl_stream_alloc(ctx, cap * sizeof(uint32_t), &ib, &offset);
     if (!out) return;
-    size_t n = mgl_emit_indices(mode, count, type, src, bias, mgl_flat_shading(ctx), out);
+    size_t n = mgl_emit_indices(mode, count, type, src, bias, mgl_vertex_order(ctx), out);
+    MTLPrimitiveType prim = take_colour(ctx, mgl_index_primitive(mode, mgl_vertex_order(ctx)));
     if (!n || !prepare(ctx)) return;
     ib->used_serial = ctx->serial;
-    [ctx->enc drawIndexedPrimitives:mgl_index_primitive(mode)
+    [ctx->enc drawIndexedPrimitives:prim
                          indexCount:(NSUInteger)n
                           indexType:MTLIndexTypeUInt32
                         indexBuffer:ib->mtl

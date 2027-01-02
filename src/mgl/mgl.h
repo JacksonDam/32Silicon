@@ -369,11 +369,17 @@ struct mgl_sync {
 
 enum { MGL_AHEAD_CONTEXTS = 16 };
 
+/* 0 for the first vertex, 1 for the last, as in OpenGL. The public headers lack it. */
+@protocol S32ProvokingVertex
+- (void)setProvokingVertexMode:(NSUInteger)mode;
+@end
+
 struct mgl_share {
     pthread_mutex_t lock;
     int refs;
     id<MTLDevice> device;
     id<MTLCommandQueue> queue;
+    int last_vertex; /* the gpu can take a triangle's flat values from its last vertex */
     struct mgl_names buffers, textures, samplers, programs, shaders, renderbuffers, arb_programs, lists;
     uint32_t lists_end;
     uint32_t next_object;
@@ -448,6 +454,7 @@ struct mgl_ctx {
         multisample, depth_clamp, rasterizer_discard, framebuffer_srgb, primitive_restart, dither, sample_mask_on,
         program_point_size, line_smooth, polygon_smooth;
     GLenum cull_face, front_face, polygon_mode, polygon_mode_back, depth_func, provoking;
+    int first_vertex; /* for the draw at hand, whatever provoking says */
     int texture_barrier;
     GLboolean depth_mask;
     int clamp_vertex_color;

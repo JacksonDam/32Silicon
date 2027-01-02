@@ -176,7 +176,7 @@ struct mgl_imm {
     struct mgl_imm_owner *owner;
     int active;
     GLenum mode;
-    int prim;
+    MTLPrimitiveType prim;
     unsigned layout;
     int nlocs;
     uint8_t locs[MGL_ATTRIBS + 1];
@@ -289,8 +289,12 @@ struct mgl_program *mgl_ffp_program(struct mgl_ctx *ctx);
 char *mgl_ffp_stage_source(struct mgl_ctx *ctx, int stage, const char *other);
 
 size_t mgl_index_capacity(GLenum mode, GLsizei n);
-size_t mgl_emit_indices(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int flat, uint32_t *out);
-MTLPrimitiveType mgl_index_primitive(GLenum mode);
+/* Which vertex of a triangle lends it its flat colour: none, the first for a gpu that can only take that one, the first because the
+   program asked for it, the last. */
+enum { MGL_ORDER_ANY, MGL_ORDER_LAST_FIRST, MGL_ORDER_FIRST, MGL_ORDER_LAST };
+size_t mgl_emit_indices(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int order, uint32_t *out);
+#define MGL_PRIMITIVE_FIRST 0x100 /* with a primitive type: flat colours come from the first vertex, as a polygon's do */
+MTLPrimitiveType mgl_index_primitive(GLenum mode, int order);
 
 void mgl_imm_flush(struct mgl_ctx *ctx);
 void mgl_imm_end_direct(struct mgl_imm *im);
@@ -302,9 +306,9 @@ int mgl_scattered(struct mgl_ctx *ctx, int64_t lo, int64_t hi, GLsizei count);
 GLsizei mgl_pick_vertices(uint32_t *indices, GLsizei count, uint32_t *picks);
 int mgl_picked_arrays(struct mgl_ctx *ctx, GLint base, const uint32_t *picks, GLsizei count);
 void mgl_client_arrays_done(struct mgl_ctx *ctx);
-MTLPrimitiveType mgl_joined_primitive(GLenum mode, int flat);
+MTLPrimitiveType mgl_joined_primitive(GLenum mode, int order);
 size_t mgl_joined_room(GLenum mode, GLsizei n);
-size_t mgl_emit_joined(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int flat, uint32_t *out, size_t before);
+size_t mgl_emit_joined(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int order, uint32_t *out, size_t before);
 enum { MGL_JOIN_REFUSED, MGL_JOINED, MGL_JOIN_NEXT };
 int mgl_join_arrays(struct mgl_ctx *ctx, GLenum mode, const GLint *first, const GLsizei *count, GLsizei draws);
 int mgl_join_elements(struct mgl_ctx *ctx, GLenum mode, GLsizei count, GLenum type, const void *src, GLint *range);
@@ -313,6 +317,7 @@ void mgl_multi_draw_elements(GLenum mode, const GLsizei *count, GLenum type, con
 void mgl_joined_free(struct mgl_joined *j);
 /* 0 for smooth, 1 when the last vertex of a primitive gives its colour, 2 when the first does. */
 int mgl_flat_shading(struct mgl_ctx *ctx);
+int mgl_vertex_order(struct mgl_ctx *ctx);
 
 const float *mgl_ffp_modelview(struct mgl_ctx *ctx);
 

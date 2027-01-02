@@ -36,9 +36,9 @@ struct mgl_joined {
     float current[MGL_ATTRIBS + 1][4];
 };
 
-MTLPrimitiveType mgl_joined_primitive(GLenum mode, int flat)
+MTLPrimitiveType mgl_joined_primitive(GLenum mode, int order)
 {
-    return mode == GL_TRIANGLE_STRIP && !flat ? MTLPrimitiveTypeTriangleStrip : MTLPrimitiveTypeTriangle;
+    return mode == GL_TRIANGLE_STRIP && order != MGL_ORDER_LAST_FIRST ? MTLPrimitiveTypeTriangleStrip : mgl_index_primitive(mode, order);
 }
 
 size_t mgl_joined_room(GLenum mode, GLsizei n)
@@ -48,9 +48,9 @@ size_t mgl_joined_room(GLenum mode, GLsizei n)
 }
 
 /* Strips stay strips, with a restart between two of them, unless flat shading needs another order. */
-size_t mgl_emit_joined(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int flat, uint32_t *out, size_t before)
+size_t mgl_emit_joined(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int order, uint32_t *out, size_t before)
 {
-    if (flat || (mode != GL_TRIANGLES && mode != GL_TRIANGLE_STRIP)) return mgl_emit_indices(mode, n, type, src, bias, flat, out);
+    if (order == MGL_ORDER_LAST_FIRST || (mode != GL_TRIANGLES && mode != GL_TRIANGLE_STRIP)) return mgl_emit_indices(mode, n, type, src, bias, order, out);
     if (n < 3) return 0;
     uint32_t *o = out, add = (uint32_t)bias;
     if (mode == GL_TRIANGLES) n -= n % 3;
@@ -267,7 +267,7 @@ static uint8_t *room(struct mgl_ctx *ctx, struct mgl_joined *j, size_t n, size_t
 /* Whether a draw should be made at once because others have not followed such draws lately and none has followed the last one. */
 static int stands_alone(struct mgl_ctx *ctx, struct mgl_joined *j, GLenum mode, size_t n)
 {
-    MTLPrimitiveType prim = mgl_joined_primitive(mode, 0);
+    MTLPrimitiveType prim = mgl_joined_primitive(mode, mgl_vertex_order(ctx));
     if (ctx->imm_pending == MGL_PENDING_JOINED) return 0;
     if (j->refusals && n > j->limit) --j->refusals;
     else if (j->trust || (ctx->imm_pending == MGL_PENDING_ALONE && continues(ctx, j, prim))) return 0;
@@ -302,8 +302,8 @@ int mgl_join_arrays(struct mgl_ctx *ctx, GLenum mode, const GLint *first, const 
     if (!vertices) return MGL_JOINED;
     if (vertices > FLUSH_VERTICES || vertices > pieces * MOST_VERTICES) return MGL_JOIN_REFUSED;
     if (pieces == 1 && stands_alone(ctx, j, mode, vertices)) return MGL_JOIN_NEXT;
-    int flat = mgl_flat_shading(ctx);
-    uint8_t *to = room(ctx, j, vertices, pieces, indices, mgl_joined_primitive(mode, flat));
+    int order = mgl_vertex_order(ctx);
+    uint8_t *to = room(ctx, j, vertices, pieces, indices, mgl_joined_primitive(mode, order));
     if (!to) return MGL_JOIN_REFUSED;
     for (GLsizei k = 0; k < draws;) {
         if (count[k] <= 0) {
@@ -313,7 +313,7 @@ int mgl_join_arrays(struct mgl_ctx *ctx, GLenum mode, const GLint *first, const 
         GLint start = first[k];
         size_t n = 0;
         do {
-            j->nidx += mgl_emit_joined(mode, count[k], 0, NULL, (int64_t)(j->count + n), flat, j->idx + j->nidx, j->nidx);
+            j->nidx += mgl_emit_joined(mode, count[k], 0, NULL, (int64_t)(j->count + n), order, j->idx + j->nidx, j->nidx);
             n += (size_t)count[k++];
         } while (k < draws && count[k] > 0 && first[k] == start + (GLint)n);
         copy_vertices(j, to, (size_t)start, NULL, n);
@@ -343,13 +343,13 @@ int mgl_join_elements(struct mgl_ctx *ctx, GLenum mode, GLsizei count, GLenum ty
     int pick = across > 2 * (size_t)count, far = across > 4 * (size_t)count + 256;
     size_t n = pick ? (size_t)count : across;
     if (!far && stands_alone(ctx, j, mode, n)) return MGL_JOIN_NEXT;
-    int flat = mgl_flat_shading(ctx);
-    uint8_t *to = room(ctx, j, n, far ? n : 1, most + (size_t)count, mgl_joined_primitive(mode, flat));
+    int order = mgl_vertex_order(ctx);
+    uint8_t *to = room(ctx, j, n, far ? n : 1, most + (size_t)count, mgl_joined_primitive(mode, order));
     if (!to) return MGL_JOIN_REFUSED;
     uint32_t *at = pick ? j->idx + j->nidx + most : NULL;
     if (pick) widen(src, type, n, at);
     copy_vertices(j, to, pick ? 0 : (size_t)lo, at, n);
-    j->nidx += mgl_emit_joined(mode, count, type, pick ? NULL : src, (int64_t)j->count - (pick ? 0 : lo), flat, j->idx + j->nidx, j->nidx);
+    j->nidx += mgl_emit_joined(mode, count, type, pick ? NULL : src, (int64_t)j->count - (pick ? 0 : lo), order, j->idx + j->nidx, j->nidx);
     j->count += n;
     return MGL_JOINED;
 }
@@ -380,7 +380,7 @@ static void draw_gathered(struct mgl_ctx *ctx, GLenum mode, uint32_t *idx, size_
     uint32_t *to = n ? mgl_stream_alloc(ctx, n * sizeof(uint32_t), &ib, &offset) : NULL;
     if (to) {
         memcpy(to, idx, n * sizeof(uint32_t));
-        mgl_draw_indexed(ctx, mgl_joined_primitive(mode, mgl_flat_shading(ctx)), ib, offset, n);
+        mgl_draw_indexed(ctx, mgl_joined_primitive(mode, mgl_vertex_order(ctx)), ib, offset, n);
     }
     free(idx);
 }
@@ -393,10 +393,10 @@ void mgl_glMultiDrawArrays(GLenum mode, const GLint *first, const GLsizei *count
     uint32_t *idx = gather(ctx, mode, count, draws);
     if (idx) {
         size_t n = 0;
-        int flat = mgl_flat_shading(ctx);
+        int order = mgl_vertex_order(ctx);
         mgl_imm_sync();
         for (GLsizei k = 0; k < draws; ++k)
-            if (count[k] > 0) n += mgl_emit_joined(mode, count[k], 0, NULL, first[k], flat, idx + n, n);
+            if (count[k] > 0) n += mgl_emit_joined(mode, count[k], 0, NULL, first[k], order, idx + n, n);
         draw_gathered(ctx, mode, idx, n);
         return;
     }
@@ -414,11 +414,11 @@ void mgl_multi_draw_elements(GLenum mode, const GLsizei *count, GLenum type, con
     uint32_t *idx = here ? gather(ctx, mode, count, draws) : NULL;
     if (idx) {
         size_t n = 0;
-        int flat = mgl_flat_shading(ctx);
+        int order = mgl_vertex_order(ctx);
         mgl_imm_sync();
         for (GLsizei k = 0; k < draws; ++k) {
             const uint8_t *src = eb ? eb->data + (uintptr_t)indices[k] : indices[k];
-            if (count[k] > 0 && src) n += mgl_emit_joined(mode, count[k], type, src, 0, flat, idx + n, n);
+            if (count[k] > 0 && src) n += mgl_emit_joined(mode, count[k], type, src, 0, order, idx + n, n);
         }
         draw_gathered(ctx, mode, idx, n);
         return;

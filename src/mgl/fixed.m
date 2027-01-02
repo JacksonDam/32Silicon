@@ -907,6 +907,12 @@ int mgl_flat_shading(struct mgl_ctx *ctx)
     return ctx->provoking == GL_FIRST_VERTEX_CONVENTION ? 2 : 1;
 }
 
+int mgl_vertex_order(struct mgl_ctx *ctx)
+{
+    int flat = mgl_flat_shading(ctx);
+    return !flat ? MGL_ORDER_ANY : flat == 2 ? MGL_ORDER_FIRST : ctx->share->last_vertex ? MGL_ORDER_LAST : MGL_ORDER_LAST_FIRST;
+}
+
 static void fog(struct mgl_ctx *ctx, GLenum pname, const GLfloat *v)
 {
     MGL_LISTS_COPY(v, sizeof(GLfloat) * (pname == GL_FOG_COLOR ? 4 : 1), fog(mgl_current, pname, kept));

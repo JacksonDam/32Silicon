@@ -1,0 +1,55 @@
+triangles  arrays         drawn, 0 smooth and 0 flat pixels differ
+triangles  bytes          drawn, 0 smooth and 0 flat pixels differ
+triangles  shorts         drawn, 0 smooth and 0 flat pixels differ
+triangles  buffers        drawn, 0 smooth and 0 flat pixels differ
+triangles  begin          drawn, 0 smooth and 0 flat pixels differ
+triangles  multi          drawn, 0 smooth and 0 flat pixels differ
+triangles  array element  drawn, 0 smooth and 0 flat pixels differ
+triangles  list of begin  drawn, 0 smooth and 0 flat pixels differ
+triangles  list of arrays drawn, 0 smooth and 0 flat pixels differ
+strip      arrays         drawn, 0 smooth and 0 flat pixels differ
+strip      bytes          drawn, 0 smooth and 0 flat pixels differ
+strip      shorts         drawn, 0 smooth and 0 flat pixels differ
+strip      buffers        drawn, 0 smooth and 0 flat pixels differ
+strip      begin          drawn, 0 smooth and 0 flat pixels differ
+strip      multi          drawn, 0 smooth and 0 flat pixels differ
+strip      array element  drawn, 0 smooth and 0 flat pixels differ
+strip      list of begin  drawn, 0 smooth and 0 flat pixels differ
+strip      list of arrays drawn, 0 smooth and 0 flat pixels differ
+fan        arrays         drawn, 0 smooth and 0 flat pixels differ
+fan        bytes          drawn, 0 smooth and 0 flat pixels differ
+fan        shorts         drawn, 0 smooth and 0 flat pixels differ
+fan        buffers        drawn, 0 smooth and 0 flat pixels differ
+fan        begin          drawn, 0 smooth and 0 flat pixels differ
+fan        multi          drawn, 0 smooth and 0 flat pixels differ
+fan        array element  drawn, 0 smooth and 0 flat pixels differ
+fan        list of begin  drawn, 0 smooth and 0 flat pixels differ
+fan        list of arrays drawn, 0 smooth and 0 flat pixels differ
+quads      arrays         drawn, 0 smooth and 0 flat pixels differ
+quads      bytes          drawn, 0 smooth and 0 flat pixels differ
+quads      shorts         drawn, 0 smooth and 0 flat pixels differ
+quads      buffers        drawn, 0 smooth and 0 flat pixels differ
+quads      begin          drawn, 0 smooth and 0 flat pixels differ
+quads      multi          drawn, 0 smooth and 0 flat pixels differ
+quads      array element  drawn, 0 smooth and 0 flat pixels differ
+quads      list of begin  drawn, 0 smooth and 0 flat pixels differ
+quads      list of arrays drawn, 0 smooth and 0 flat pixels differ
+quad strip arrays         drawn, 0 smooth and 0 flat pixels differ
+quad strip bytes          drawn, 0 smooth and 0 flat pixels differ
+quad strip shorts         drawn, 0 smooth and 0 flat pixels differ
+quad strip buffers        drawn, 0 smooth and 0 flat pixels differ
+quad strip begin          drawn, 0 smooth and 0 flat pixels differ
+quad strip multi          drawn, 0 smooth and 0 flat pixels differ
+quad strip array element  drawn, 0 smooth and 0 flat pixels differ
+quad strip list of begin  drawn, 0 smooth and 0 flat pixels differ
+quad strip list of arrays drawn, 0 smooth and 0 flat pixels differ
+polygon    arrays         drawn, 0 smooth and 0 flat pixels differ
+polygon    bytes          drawn, 0 smooth and 0 flat pixels differ
+polygon    shorts         drawn, 0 smooth and 0 flat pixels differ
+polygon    buffers        drawn, 0 smooth and 0 flat pixels differ
+polygon    begin          drawn, 0 smooth and 0 flat pixels differ
+polygon    multi          drawn, 0 smooth and 0 flat pixels differ
+polygon    array element  drawn, 0 smooth and 0 flat pixels differ
+polygon    list of begin  drawn, 0 smooth and 0 flat pixels differ
+polygon    list of arrays drawn, 0 smooth and 0 flat pixels differ
+error 0x0000
