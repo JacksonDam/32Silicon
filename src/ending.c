@@ -21,7 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { FILES = 16, MISSING = 3, LOGS = 2, FAULTS = 4, TEXTS = 5, TEXT = 400, STACK_ABOVE = 16384, STACK_BELOW = 32768, CALLS = 16, RECENT = 30 };
+enum { FILES = 16, MISSING = 3, LOGS = 2, FAULTS = 4, TEXTS = 5, TEXT = 400, STACK_ABOVE = 16384, STACK_BELOW = 32768, CALLS = 16, RECENT = 30, RAISED = 3, RAISED_CALLS = 8, PARAMETERS = 4 };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static struct {
@@ -34,6 +34,12 @@ static struct {
         uint64_t at;
     } faults[FAULTS];
     unsigned nfaults;
+    struct {
+        uint32_t code, flags, count, parameters[PARAMETERS], calls[RAISED_CALLS];
+        char type[TEXT], text[TEXT];
+        uint64_t at;
+    } raised[RAISED];
+    unsigned nraised;
 } seen;
 
 static double ago(uint64_t at)
@@ -239,7 +245,7 @@ static int speaks_of_an_error(const char *text)
 }
 
 /* A text of 8-bit characters or of UTF-16, cut where it gets too long. 0 when there is something else. */
-static int text_at(uint32_t address, char out[TEXT])
+static int text_at(uint32_t address, char out[TEXT], unsigned least)
 {
     unsigned n = 0, wide = gmem_page_prot(address) > 0 && gmem_page_prot(address + 3) > 0 && gr8(address) && !gr8(address + 1) ? 2 : 1;
     for (uint32_t at = address; n < TEXT - 1; at += wide, ++n) {
@@ -251,7 +257,7 @@ static int text_at(uint32_t address, char out[TEXT])
         out[n] = c > 126 ? '?' : (char)c;
     }
     out[n] = 0;
-    return n >= 12;
+    return n >= least;
 }
 
 static unsigned collect(uint32_t from, uint32_t to, char found[TEXTS][TEXT], unsigned count, int patterns)
@@ -263,7 +269,7 @@ static unsigned collect(uint32_t from, uint32_t to, char found[TEXTS][TEXT], uns
             continue;
         }
         uint32_t value = gr32(at);
-        if (value < GMEM_PAGE || value >= STUB_BASE || !text_at(value, text) || !speaks_of_an_error(text)) continue;
+        if (value < GMEM_PAGE || value >= STUB_BASE || !text_at(value, text, 12) || !speaks_of_an_error(text)) continue;
         int known = patterns != (strchr(text, '%') != NULL);
         for (unsigned k = 0; k < count; ++k) known |= strstr(found[k], text) != NULL;
         if (!known) memcpy(found[count++], text, sizeof(text));
@@ -298,6 +304,52 @@ static void report_calls(uint32_t esp, uint32_t high)
     }
 }
 
+static uint32_t peek(uint32_t address)
+{
+    return gmem_page_prot(address) > 0 && gmem_page_prot(address + 3) > 0 ? gr32(address) : 0;
+}
+
+void s32_end_raised(uint32_t code, uint32_t flags, uint32_t count, uint32_t parameters, uint32_t esp)
+{
+    enum { CPP = 0xe06d7363, CPP_MAGIC = 0x19930520, THREAD_NAME = 0x406d1388, DEBUG_TEXT = 0x40010006, NEAR = 4096 };
+    if (code == THREAD_NAME || code == DEBUG_TEXT || pthread_mutex_trylock(&lock) != 0) return;
+    unsigned k = seen.nraised++ % RAISED, calls = 0;
+    memset(&seen.raised[k], 0, sizeof(seen.raised[k]));
+    seen.raised[k].code = code;
+    seen.raised[k].flags = flags;
+    seen.raised[k].count = count;
+    seen.raised[k].at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    for (unsigned n = 0; n < count && n < PARAMETERS; ++n) seen.raised[k].parameters[n] = peek(parameters + 4 * n);
+    for (uint32_t at = esp & ~3u; at < esp + NEAR && calls < RAISED_CALLS && gmem_page_prot(at) > 0; at += 4)
+        if (cpu_follows_call(gr32(at))) seen.raised[k].calls[calls++] = gr32(at);
+    if (code == CPP && count >= 3 && seen.raised[k].parameters[0] == CPP_MAGIC) {
+        /* what Microsoft's compiler says about the thrown object: the first type that can catch it */
+        uint32_t object = seen.raised[k].parameters[1], types = peek(seen.raised[k].parameters[2] + 12), type = peek(peek(types + 4) + 4);
+        if (!type || !text_at(type + 8, seen.raised[k].type, 2)) seen.raised[k].type[0] = 0;
+        int pointer = seen.raised[k].type[1] == 'P';
+        if (!text_at(peek(pointer ? object : object + 4), seen.raised[k].text, 2)) seen.raised[k].text[0] = 0; /* or the one of std::exception */
+    }
+    pthread_mutex_unlock(&lock);
+}
+
+static void report_raised(int ask)
+{
+    for (unsigned k = seen.nraised > RAISED ? seen.nraised - RAISED : 0; k < seen.nraised; ++k) {
+        unsigned r = k % RAISED;
+        fprintf(s32_log_stream(), "  it raised the Windows exception %08x, its number %u, %.1f s ago, flags %x", seen.raised[r].code, k + 1, ago(seen.raised[r].at),
+                seen.raised[r].flags);
+        for (unsigned n = 0; n < seen.raised[r].count && n < PARAMETERS; ++n) fprintf(s32_log_stream(), "%s%08x", n ? " " : ", parameters ", seen.raised[r].parameters[n]);
+        fputc('\n', s32_log_stream());
+        if (seen.raised[r].type[0]) say("    a C++ exception of the type ", seen.raised[r].type, ask);
+        if (seen.raised[r].text[0]) say("    with the text ", seen.raised[r].text, ask);
+        for (unsigned n = 0; n < RAISED_CALLS && seen.raised[r].calls[n]; ++n) {
+            char where[512];
+            cpu_describe(where, sizeof(where), seen.raised[r].calls[n]);
+            fprintf(s32_log_stream(), "    %s %08x %s\n", n ? "        " : "raised by", seen.raised[r].calls[n], where);
+        }
+    }
+}
+
 void s32_end_report(uint32_t esp, uint32_t high, int crashed)
 {
     static int told;
@@ -306,6 +358,7 @@ void s32_end_report(uint32_t esp, uint32_t high, int crashed)
     report_memory();
     report_faults();
     if (pthread_mutex_trylock(&lock) != 0) return;
+    report_raised(!crashed);
     if (seen.thrown[0] && ago(seen.thrown_at) < RECENT) {
         char before[64];
         snprintf(before, sizeof(before), "  %.1f s ago it threw ", ago(seen.thrown_at));

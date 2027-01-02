@@ -158,22 +158,6 @@ static void put_clear(uint32_t field)
     put(&zero, 4);
 }
 
-/* The length of the plain instructions at the start of a function that a jump can take the place of. */
-static uint32_t prologue(uint32_t function)
-{
-    uint32_t at = function;
-    while (at < function + 5) {
-        uint8_t op = gr8(at), next = gr8(at + 1);
-        if (op >= 0x50 && op <= 0x57) at += 1;
-        else if ((op == 0x89 && next == 0xe5) || (op == 0x31 && next == 0xc0)) at += 2;
-        else if (op == 0x83 && next == 0xec) at += 3;
-        else if (op == 0x81 && next == 0xec) at += 6;
-        else if (op == 0x8b && (next & 0xc7) == 0x45) at += 3;
-        else return 0;
-    }
-    return at - function;
-}
-
 /* Returns a copy of the start of a function that goes on with the rest of it. */
 static uint32_t copy_start(uint32_t function, uint32_t length)
 {
@@ -185,7 +169,7 @@ static uint32_t copy_start(uint32_t function, uint32_t length)
 
 static int wrap_call(uint32_t function, const char *name)
 {
-    uint32_t length = prologue(function);
+    uint32_t length = fixes_prologue(function);
     if (!length || call_count == MAX_CALLS || code_end + ENTRY_SIZE > code + CODE_PAGES * PAGE) return -1;
     struct call *call = &calls[call_count++];
     call->original = copy_start(function, length);
@@ -228,7 +212,7 @@ static int wrap_call(uint32_t function, const char *name)
 
 static int wrap_job(uint32_t function)
 {
-    uint32_t length = prologue(function);
+    uint32_t length = fixes_prologue(function);
     if (!length) return -1;
     uint32_t original = copy_start(function, length), entry = code_end;
     put_field("\x8f\x05", 2, JOB_RETURN);

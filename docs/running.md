@@ -157,6 +157,7 @@ When a program ends with an error (a status other than 0, `abort`, a failed asse
 - where the call came from: the chain of frames, then the return addresses on the stack, for code without frame pointers.
 - how much of its 4 GB of addresses is in use, only reserved and free, the largest free piece, and how often no room was left for more memory.
 - the last faults that the program handled itself, and the last exception it threw within 30 seconds.
+- for a Windows program made with eON, the last three Windows exceptions it raised: code, flags, parameters, the type and text of a C++ exception, and the calls that led there. A program catches most of them; the last one is often what ended it.
 - texts on its stack that speak of an error. Many programs make a message and then show it nowhere.
 - the last files it opened and did not find, if they belong to the program or lie in `~/Library`, and the last three lines of a `.log` or `.txt` file it wrote.
 

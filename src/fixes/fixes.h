@@ -26,6 +26,7 @@ uint32_t fixes_code_hash(uint32_t address, uint32_t length);
 int fixes_patch(uint32_t address, const void *bytes, uint32_t length);
 int fixes_jump(uint32_t from, uint32_t to);
 int fixes_call(uint32_t from, uint32_t to);
+uint32_t fixes_prologue(uint32_t function);
 /* Where the pattern is in the code, whose bytes it gives or leaves open with FIXES_ANY; with more than one, the last. */
 enum { FIXES_ANY = -1 };
 uint32_t fixes_find(const uint8_t *code, uint32_t size, const int16_t *pattern, uint32_t length, unsigned *count);
@@ -80,6 +81,7 @@ extern const struct game_fix fix_wheres_waldo_clock;
 extern const struct game_fix fix_wheres_waldo_video_levels;
 extern const struct game_fix fix_wheres_waldo_wide_picture;
 extern const struct game_fix fix_scrabble_journey_scenery;
+extern const struct game_fix fix_eon_exceptions;
 extern const struct windows_fix fix_max_payne_3_film;
 extern const struct windows_fix fix_max_payne_3_memory;
 

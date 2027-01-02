@@ -28,11 +28,11 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_wheres_waldo_wide_picture, &fix_age_of_empires_3_shaders,
                                                &fix_zuma_revenge_name_box, &fix_zuma_revenge_title_bar,
                                                &fix_shank_film_edge, &fix_shank_picture_shape, &fix_shank_lost_time,
-                                               &fix_scrabble_journey_scenery};
+                                               &fix_scrabble_journey_scenery, &fix_eon_exceptions};
 
 /* These look for their code once more when a program that came wrapped, as from Steam, has unpacked itself. */
 static const struct game_fix *const unpacked_fixes[] = {&fix_popcap_sound_release, &fix_aspyr_first_display, &fix_age_of_empires_3_shaders,
-                                                        &fix_shank_film_edge, &fix_shank_picture_shape, &fix_shank_lost_time};
+                                                        &fix_shank_film_edge, &fix_shank_picture_shape, &fix_shank_lost_time, &fix_eon_exceptions};
 
 static const struct windows_fix *const windows_fixes[] = {&fix_max_payne_3_film, &fix_max_payne_3_memory};
 static int enabled;
@@ -76,6 +76,24 @@ int fixes_jump(uint32_t from, uint32_t to)
 int fixes_call(uint32_t from, uint32_t to)
 {
     return write_branch(0xe8, from, to);
+}
+
+/* The length of the plain instructions at the start of a function that a jump can take the place of. */
+uint32_t fixes_prologue(uint32_t function)
+{
+    uint32_t at = function;
+    while (at < function + 5) {
+        uint8_t op = gr8(at), next = gr8(at + 1);
+        if (op >= 0x50 && op <= 0x57) at += 1;
+        else if (op == 0x6a) at += 2;
+        else if (op == 0x68 || (op >= 0xb8 && op <= 0xbf)) at += 5;
+        else if ((op == 0x89 && next == 0xe5) || (op == 0x31 && next == 0xc0)) at += 2;
+        else if (op == 0x83 && next == 0xec) at += 3;
+        else if (op == 0x81 && next == 0xec) at += 6;
+        else if (op == 0x8b && (next & 0xc7) == 0x45) at += 3;
+        else return 0;
+    }
+    return at - function;
 }
 
 uint32_t fixes_find(const uint8_t *code, uint32_t size, const int16_t *pattern, uint32_t length, unsigned *count)
