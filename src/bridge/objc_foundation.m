@@ -2927,6 +2927,13 @@ static void install_on_screen(void)
                                                   usingBlock:^(NSNotification *note) {
                                                       (void)note;
                                                       app_was_active = 1;
+                                                      s32_record_front(1);
+                                                  }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidResignActiveNotification object:nil
+                                                       queue:nil
+                                                  usingBlock:^(NSNotification *note) {
+                                                      (void)note;
+                                                      s32_record_front(0);
                                                   }];
     [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidResignKeyNotification object:nil
                                                        queue:nil

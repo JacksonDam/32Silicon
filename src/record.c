@@ -69,6 +69,7 @@ static struct {
         float t, cpu, pcpu;
         unsigned long frames;
         double instructions;
+        int front;
     } samples[MAX_SAMPLES];
     unsigned nsamples;
 } r;
@@ -235,6 +236,10 @@ static void own_signals(void)
     signal(SIGABRT, on_abort);
 }
 
+static int in_front;
+
+void s32_record_front(int front) { __atomic_store_n(&in_front, front, __ATOMIC_RELAXED); }
+
 static void sample(double t)
 {
     unsigned n = r.nsamples;
@@ -249,6 +254,7 @@ static void sample(double t)
         r.samples[n].pcpu = (float)((double)(info.ri_user_ptime + info.ri_system_ptime) * tb.numer / tb.denom / 1e9);
     }
     r.samples[n].frames = __atomic_load_n(&r.frames, __ATOMIC_RELAXED);
+    r.samples[n].front = __atomic_load_n(&in_front, __ATOMIC_RELAXED);
     __atomic_store_n(&r.nsamples, n + 1, __ATOMIC_RELEASE);
 }
 
@@ -650,8 +656,8 @@ void s32_record_write(void)
     fprintf(f, ", \"timeline\": [");
     unsigned samples = __atomic_load_n(&r.nsamples, __ATOMIC_ACQUIRE);
     for (unsigned k = 0; k < samples; ++k)
-        fprintf(f, "%s[%.2f, %lu, %.3f, %.0f, %.3f]", k ? ", " : "", r.samples[k].t, r.samples[k].frames, r.samples[k].cpu,
-                r.samples[k].instructions / 1e6, r.samples[k].pcpu);
+        fprintf(f, "%s[%.2f, %lu, %.3f, %.0f, %.3f, %d]", k ? ", " : "", r.samples[k].t, r.samples[k].frames, r.samples[k].cpu,
+                r.samples[k].instructions / 1e6, r.samples[k].pcpu, r.samples[k].front);
     fprintf(f, "]");
     fprintf(f, ", \"missing\": {");
     for (unsigned k = 0; k < r.nmissing; ++k) {

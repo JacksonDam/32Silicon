@@ -5,6 +5,7 @@ void s32_record_start(const char *program, const char *bundle);
 int s32_record_missing(const char *name);
 void s32_record_missing_library(const char *name, const char *library);
 void s32_record_frame(void);
+void s32_record_front(int front);
 void s32_record_window(const char *title, int width, int height);
 int s32_record_noting(void);
 void s32_record_opengl(void);
