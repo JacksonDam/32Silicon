@@ -91,6 +91,12 @@ final class AppsModel: ObservableObject {
         return made.status + (made.origin == .thisVersion ? ". There is nothing to update." : ".")
     }
 
+    /// The apps that 32Silicon made, without the one that was dropped
+    func others(of made: SteamModel) -> [SteamGame] {
+        let shown = [package?.main, exported].compactMap { $0 }.map(Shell.realPath)
+        return shown.isEmpty ? made.byTitle : made.byTitle.filter { !shown.contains($0.realPath) }
+    }
+
     func load(_ url: URL) {
         guard !working else { return }
         clear()
@@ -283,13 +289,17 @@ final class SteamModel: ObservableObject {
     }
 
     private let scan: () -> [SteamGame]
+    private let looksForNew: Bool // after each export
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
     let shelf: Shelf
     private var failed: String?
 
-    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }, shelf: Shelf = Shelf()) {
+    static func ofMadeApps(shelf: Shelf = Shelf()) -> SteamModel { SteamModel(scan: MadeApps.scan, looksForNew: true, shelf: shelf) }
+
+    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }, looksForNew: Bool = false, shelf: Shelf = Shelf()) {
         self.scan = scan
+        self.looksForNew = looksForNew
         self.shelf = shelf
         watches = [
             activity.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
@@ -330,7 +340,10 @@ final class SteamModel: ObservableObject {
 
     /// Another part of the window may have updated a game in the list.
     private func look(at path: String) {
-        guard (games + outdated).contains(where: { $0.realPath == path }) else { return }
+        guard (games + outdated).contains(where: { $0.realPath == path }) else {
+            if looksForNew { rescan() }
+            return
+        }
         let now = { (game: SteamGame) -> SteamGame in
             guard game.realPath == path else { return game }
             return SteamGame(app: game.app, title: game.title, state: SteamLibrary.classify(game.app), startsFromSteam: game.startsFromSteam)

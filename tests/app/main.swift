@@ -78,7 +78,7 @@ case "want":
     settings.binding(\.sharp).wrappedValue = true
     print(SettingsModel().looksForReleases, SettingsModel().games.sharp)
 case "update all":
-    let steam = SteamModel(), made = SteamModel(scan: MadeApps.scan)
+    let steam = SteamModel(), made = SteamModel.ofMadeApps()
     steam.lookForOutdated { SteamLibrary.scan() }
     made.rescan()
     wait(for: 20) { !steam.outdated.isEmpty && !made.outdated.isEmpty }
@@ -95,7 +95,7 @@ case "update all":
     print(NoticeBar.done(games: steam.updated, apps: made.updated))
     for (id, reason) in steam.failures.merging(made.failures, uniquingKeysWith: { a, _ in a }) { print(URL(fileURLWithPath: id).lastPathComponent, reason) }
 case "drop":
-    let apps = AppsModel(), made = SteamModel(scan: MadeApps.scan)
+    let apps = AppsModel(), made = SteamModel.ofMadeApps()
     made.rescan()
     wait(for: 20) { !made.outdated.isEmpty }
     let first = made.outdated[0].app
@@ -113,6 +113,23 @@ case "drop":
     state()
     wait(for: 90) { made.busy == nil && !made.scanning }
     state()
+case "apps":
+    let apps = AppsModel(), made = SteamModel.ofMadeApps()
+    let list = { () -> String in
+        apps.others(of: made).map { "\($0.title): \($0.status)\($0.canUpdate ? ", update" : "")\($0.settings == nil ? "" : ", settings")" }.joined(separator: "\n")
+    }
+    made.rescan()
+    wait(for: 20) { !made.games.isEmpty && !made.scanning }
+    print(list())
+    apps.load(made.byTitle[0].app)
+    print("-", list(), separator: "\n")
+    apps.clear()
+    let new = URL(fileURLWithPath: arguments[1])
+    let path = Activity.shared.begin(new)!
+    try! FileManager.default.copyItem(at: made.byTitle[0].app, to: new)
+    Activity.shared.end(path)
+    wait(for: 20) { !made.scanning }
+    print("-", list(), separator: "\n")
 case "show":
     let apps = AppsModel()
     for app in arguments.dropFirst() {
@@ -144,7 +161,7 @@ case "archive":
 case "draw":
     NSApplication.shared.setActivationPolicy(.prohibited)
     let folder = arguments[1]
-    let apps = AppsModel(), steam = SteamModel(), made = SteamModel(scan: MadeApps.scan), settings = SettingsModel()
+    let apps = AppsModel(), steam = SteamModel(), made = SteamModel.ofMadeApps(), settings = SettingsModel()
     let releases = ReleaseModel(question: URL(string: arguments[2])!), installers = InstallersModel()
     steam.rescan()
     made.rescan()
@@ -164,16 +181,29 @@ case "draw":
         show(page, name, usual)
         show(page, "Smallest, \(name)", smallest)
     }
-    apps.load(made.outdated[0].app)
+    let first = steam.outdated[0], app = made.outdated[0].app, few = made.games
+    apps.load(app)
     show(.apps, "Apps, one dropped", usual)
     apps.clear()
+    made.games = (1...60).map { SteamGame(app: URL(fileURLWithPath: "\(folder)/App \($0).app"), title: "App \($0)", state: .exported) }
+    steam.failures[first.id] = "Quit \(first.title) first."
+    apps.progress = "Opening \(app.lastPathComponent)…"
+    show(.apps, "Smallest, Apps, opening one", smallest)
+    apps.progress = nil
+    apps.error = "Drop an app, or a .zip or .dmg with an app inside."
+    show(.apps, "Smallest, Apps, an error", smallest)
     if arguments.count > 3 {
         apps.load(URL(fileURLWithPath: arguments[3]))
         wait(for: 30) { !apps.checkingImports }
         show(.apps, "Apps, a 64-bit one", usual)
-        apps.clear()
+        show(.apps, "Smallest, Apps, a 64-bit one", smallest)
+        apps.exported = app
+        apps.error = "Could not copy it: the disk is full."
+        show(.apps, "Smallest, Apps, all at once", smallest)
     }
-    let first = steam.outdated[0]
+    apps.clear()
+    steam.failures = [:]
+    made.games = few
     steam.round = SteamModel.Round(done: 1, total: 4, title: first.title)
     steam.busy = first.id
     steam.notes[first.id] = "Adding the 32Silicon runtime…"

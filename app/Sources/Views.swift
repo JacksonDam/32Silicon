@@ -192,6 +192,10 @@ struct AppsView: View {
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
 
+    private var others: [SteamGame] { model.others(of: made) }
+    private var heading: some View { Text("Made with 32Silicon").font(.headline) }
+    private var rows: GameRows { GameRows(model: made, games: others, patches: false, showSettings: showSettings) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Run an older Mac app")
@@ -201,10 +205,19 @@ struct AppsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if model.package != nil {
-                PackageCard(model: model, showSettings: showSettings)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        PackageCard(model: model, showSettings: showSettings)
+                        if !others.isEmpty { heading; rows.listFrame() }
+                    }
+                    .padding(1)
+                }
             } else {
-                AppDropZone(model: model, height: made.outdated.isEmpty ? 190 : 110)
-                if !made.outdated.isEmpty { OutdatedApps(model: made, showSettings: showSettings) }
+                AppDropZone(model: model, height: others.isEmpty ? 190 : 100)
+                if !others.isEmpty {
+                    heading
+                    ScrollView { rows }.listFrame().frame(minHeight: 60)
+                }
             }
 
             Spacer(minLength: 0)
@@ -258,23 +271,18 @@ struct AppsView: View {
     }
 }
 
-struct OutdatedApps: View {
-    @ObservedObject var model: SteamModel
+struct GameRows: View {
+    let model: SteamModel
+    let games: [SteamGame]
+    var patches = true
     let showSettings: (Settings.Game) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Made with an older version of 32Silicon").font(.headline)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(model.outdated) { game in
-                        GameRow(model: model, game: game, patches: false, showSettings: showSettings)
-                        Divider()
-                    }
-                }
+        CompatLazyVStack {
+            ForEach(games) { game in
+                GameRow(model: model, game: game, patches: patches, showSettings: showSettings)
+                Divider()
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
         }
     }
 }
@@ -455,16 +463,7 @@ struct SteamView: View {
             } else if visible.isEmpty {
                 emptyState("None of your installed Steam games need 32Silicon.")
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(visible) { game in
-                            GameRow(model: model, game: game, showSettings: showSettings)
-                            Divider()
-                        }
-                    }
-                }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+                ScrollView { GameRows(model: model, games: visible, showSettings: showSettings) }.listFrame()
             }
 
             HStack {
@@ -548,6 +547,7 @@ struct GameRow: View {
                 CompatSpinner()
             } else {
                 if game.settings != nil { Button("Settings…", action: openSettings) }
+                if !patches { Button("Show in Finder") { model.reveal(game) } }
                 if game.canUpdate {
                     Button("Update") { model.update(game) }
                         .disabled(model.busy != nil || Activity.shared.has(game.app))
@@ -726,6 +726,11 @@ struct SettingsView: View {
 }
 
 private extension View {
+    func listFrame() -> some View {
+        background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+    }
+
     func settingsGroup() -> some View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -762,8 +767,7 @@ struct InstallersView: View {
                         }
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+                .listFrame()
             } else {
                 InstallerDropZone(model: model)
             }

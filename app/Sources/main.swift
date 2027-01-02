@@ -7,7 +7,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let steam = SteamModel()
     private let installers = InstallersModel()
     private let settings = SettingsModel()
-    private lazy var made = SteamModel(scan: MadeApps.scan, shelf: apps.shelf)
+    private lazy var made = SteamModel.ofMadeApps(shelf: apps.shelf)
     private let releases = ReleaseModel()
     private var window: NSWindow?
 

@@ -120,10 +120,7 @@ struct AppShelf: View {
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
 
-    private var others: [SteamGame] {
-        let shown = [model.package?.main, model.exported].compactMap { $0 }.map(Shell.realPath)
-        return shown.isEmpty ? made.byTitle : made.byTitle.filter { !shown.contains($0.realPath) }
-    }
+    private var others: [SteamGame] { model.others(of: made) }
     private var items: [ShelfItem] {
         let new = model.package.map {
             ShelfItem(id: Shelf.droppedID, title: model.mainName, status: model.verdictText, app: $0.main,

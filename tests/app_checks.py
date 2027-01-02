@@ -334,6 +334,22 @@ def check_dropped(shop):
     print('dropping an app passed')
 
 
+def check_list(shop):
+    """the list of the apps that 32Silicon made, up to date or not, and a new one as soon as it is there"""
+    folder = shop.root / 'Listed'
+    folder.mkdir()
+    shop.env['S32_APPLICATIONS'] = str(folder)
+    original = patch_apps.Samples(shop).helpers(folder.with_name('originals'))
+    for name in ('Firefox', 'Adium'):
+        shop.run(patch_apps.TOOL, '--export', original, folder / (name + '.app'))
+    shutil.copytree(original, folder / 'Not ours.app')
+    patch_apps.age(folder / 'Firefox.app')
+    adium, firefox = 'Adium: Exported with 32Silicon, settings', 'Firefox: Exported with 32Silicon 0.4, update, settings'
+    expect('the list of apps', shop.run(PROGRAM, 'apps', folder / 'Pingus.app').splitlines(),
+           [adium, firefox, '-', firefox, '-', adium, firefox, adium.replace('Adium', 'Pingus')])
+    print('the list of apps passed')
+
+
 def check_intel64(shop):
     """what the window says about an app for 64-bit Intel Macs, which has no settings and which nobody has to patch"""
     if not patch_apps_64.here():
@@ -402,6 +418,7 @@ def main():
             check_renewal(shop, server)
             check_update_all(shop)
             check_dropped(shop)
+            check_list(shop)
             check_intel64(shop)
             return
         library(shop)
