@@ -896,6 +896,46 @@ BRIDGE(b_CFDictionaryGetValueIfPresent)
     RBOOL(c, found);
 }
 
+static int whole_number(const void *key)
+{
+    return key && CFGetTypeID(key) == CFNumberGetTypeID() && !CFNumberIsFloatType(key);
+}
+
+static int by_number(const void *x, const void *y)
+{
+    return (int)CFNumberCompare(*(const void *const *)x, *(const void *const *)y, NULL);
+}
+
+/* Programs of Mac OS X 10.4's time count on getting a dictionary whose keys are small whole numbers in the order of these
+   numbers. Today's order is mixed from four keys on. */
+static int cf_order_number_keys(const void **keys, const void **values, CFIndex n)
+{
+    for (CFIndex k = 0; k < n; ++k) {
+        if (!whole_number(keys[k])) return 0;
+    }
+    const void **pairs = calloc((size_t)n * 2, sizeof(*pairs));
+    if (!pairs) return 0;
+    for (CFIndex k = 0; k < n; ++k) pairs[2 * k] = keys[k], pairs[2 * k + 1] = values[k];
+    qsort(pairs, (size_t)n, 2 * sizeof(*pairs), by_number);
+    for (CFIndex k = 0; k < n; ++k) keys[k] = pairs[2 * k], values[k] = pairs[2 * k + 1];
+    free(pairs);
+    return 1;
+}
+
+CFArrayRef cf_copy_number_keys(CFDictionaryRef d)
+{
+    const struct cbset *k;
+    sides_of(d, &k, NULL);
+    CFIndex n = CFDictionaryGetCount(d);
+    if (k->mode == M_RAW || n < 2) return NULL;
+    const void **keys = calloc((size_t)n * 2, sizeof(*keys));
+    if (!keys) return NULL;
+    CFDictionaryGetKeysAndValues(d, keys, keys + n);
+    CFArrayRef list = cf_order_number_keys(keys, keys + n, n) ? CFArrayCreate(NULL, keys, n, &kCFTypeArrayCallBacks) : NULL;
+    free(keys);
+    return list;
+}
+
 BRIDGE(b_CFDictionaryGetKeysAndValues)
 {
     CFDictionaryRef d = DICT(0);
@@ -907,6 +947,7 @@ BRIDGE(b_CFDictionaryGetKeysAndValues)
     const void **keys = calloc((size_t)n, sizeof(*keys));
     const void **values = calloc((size_t)n, sizeof(*values));
     CFDictionaryGetKeysAndValues(d, keys, values);
+    if (k->mode == M_CF) cf_order_number_keys(keys, values, n);
     for (CFIndex i = 0; i < n; ++i) {
         if (A(c, 1)) gw32(A(c, 1) + 4 * (uint32_t)i, value_out(k, keys[i]));
         if (A(c, 2)) gw32(A(c, 2) + 4 * (uint32_t)i, value_out(v, values[i]));
@@ -921,7 +962,13 @@ BRIDGE(b_CFDictionaryApplyFunction)
     if (!d || !A(c, 1)) return;
     struct applier ap = {A(c, 1), A(c, 2), NULL, NULL};
     sides_of(d, &ap.keys, &ap.values);
-    CFDictionaryApplyFunction(d, dictionary_applier, &ap);
+    CFArrayRef keys = cf_copy_number_keys(d);
+    for (CFIndex k = 0; keys && k < CFArrayGetCount(keys); ++k) {
+        const void *key = CFArrayGetValueAtIndex(keys, k), *value;
+        if (CFDictionaryGetValueIfPresent(d, key, &value)) dictionary_applier(key, value, &ap);
+    }
+    if (keys) CFRelease(keys);
+    else CFDictionaryApplyFunction(d, dictionary_applier, &ap);
 }
 
 typedef void (*dictionary_setter)(CFMutableDictionaryRef, const void *, const void *);

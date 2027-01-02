@@ -177,8 +177,11 @@ enum Shell {
                 guard Self.has(file) else { continue }
                 if kept.isEmpty { try fileManager.createDirectory(at: store, withIntermediateDirectories: true) }
                 let stored = store.appendingPathComponent("\(kept.count)").path
-                guard fileManager.createFile(atPath: stored, contents: nil),
-                      copyfile(file, stored, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_NOFOLLOW)) == 0 else { throw Self.failure(path) }
+                var isFolder: ObjCBool = false
+                // what Finder notes about a folder doesn't fit a file
+                let isMade = fileManager.fileExists(atPath: file, isDirectory: &isFolder) && isFolder.boolValue
+                    ? mkdir(stored, 0o700) == 0 : fileManager.createFile(atPath: stored, contents: nil)
+                guard isMade, copyfile(file, stored, nil, copyfile_flags_t(COPYFILE_XATTR | COPYFILE_NOFOLLOW)) == 0 else { throw Self.failure(path) }
                 removexattr(stored, "com.apple.quarantine", 0)
                 var info = stat()
                 let readOnly = lstat(file, &info) == 0 && info.st_mode & S_IWUSR == 0 && chmod(file, info.st_mode & 0o7777 | S_IWUSR) == 0
@@ -410,6 +413,13 @@ struct BundleInfo {
     /// What runs an app that 32Silicon made.
     var engine: Engine { (plist["S32Treatment"] as? String)?.hasPrefix(Engine.x86_64.rawValue) == true ? .x86_64 : .i386 }
     var isMacProtect: Bool { plist["S32Treatment"] as? String == "macprotect" }
+    /// Many older games name no category. They open no documents, and draw with one of these.
+    var isGame: Bool {
+        if let inside = guestApp.flatMap({ BundleInfo(url.appendingPathComponent("Contents/" + $0)) }) { return inside.isGame }
+        if let category = plist["LSApplicationCategoryType"] as? String { return category.contains("game") }
+        guard plist["CFBundleDocumentTypes"] == nil, let program = executableURL else { return false }
+        return MachOFile.names(in: program, anyOf: ["/OpenGL.framework/", "SDL", "/DrawSprocket.framework/"])
+    }
     var guestImage: String? { plist["S32GuestImage"] as? String }
     var guestApp: String? { plist["S32GuestApp"] as? String }
 

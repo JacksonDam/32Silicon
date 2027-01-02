@@ -41,6 +41,7 @@ enum {
 struct gthread {
     uint32_t stack_low;
     uint32_t stack_high;
+    int stack_given; /* the program's memory */
     uint32_t sp;
     uint32_t errno_cell;
     uint32_t tsd;
@@ -93,6 +94,7 @@ struct gthread *gthread_current(void);
 struct gthread *gthread_attach(void);
 uint32_t gthread_main_stack_high(void);
 struct gthread *gthread_attach_sized(uint32_t stack_size);
+struct gthread *gthread_attach_on(uint32_t stack_high, uint32_t stack_size);
 void gthread_detach(void);
 struct gthread *gthread_signal_current(void);
 void gthread_hold_signals(void);
@@ -136,6 +138,13 @@ int cpu_signal_here(void *context, int system_call);
 int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s);
 /* Runs the handler for a fault inside a host function: 0 when none takes it, 2 when it changed s. */
 int s32_signal_fault_nested(struct gthread *t, struct cpu_fault *f, struct cpu_state *s);
+
+/* where the thread's last signal handler left off */
+struct signal_return {
+    uint32_t eip, esp, count;
+    uint64_t at;
+};
+const struct signal_return *s32_signal_last_return(void);
 extern int s32_fault_handlers;
 void interp_bridge_return(uint32_t eip);
 /* around the start of another runtime that handles faults, and then for each fault that is not the program's */
@@ -145,6 +154,8 @@ int s32_fault_offered(int sig, siginfo_t *info, void *context); /* 1 when it has
 int s32_fault_came_back(siginfo_t *info); /* for the start of our handlers: 1 when they have to return at once */
 /* Leaves the innermost host calls and goes on with s in the innermost run of guest code. */
 __attribute__((noreturn)) void cpu_resume(const struct cpu_state *s);
+void cpu_breakpoints(struct gthread *t, const uint32_t values[8]);
+void s32_debug_status(uint32_t bits);
 /* Whether a jump of the program to esp leaves behind so many callbacks and handlers that their part of the host stack must go. */
 int cpu_many_left(uint32_t esp);
 
@@ -152,6 +163,8 @@ int cpu_many_left(uint32_t esp);
 uint32_t cpu_leaf_work(uint32_t (*work)(void *), void *opaque);
 
 void cpu_report_current(const char *what);
+void cpu_report_end(const char *what); /* the same, and all that may say why the program gives up */
+int cpu_follows_call(uint32_t address);
 void cpu_report_main_thread(void);
 void cpu_report_threads(void);
 void cpu_describe(char *out, size_t size, uint32_t address);
@@ -174,5 +187,6 @@ int cpu_fpu_set(const struct cpu_fpu *fpu);
 int cpu_thread_state(struct gthread *t, uint32_t regs[16], uint8_t fx[288]);
 
 void bridge_dispatch(uint32_t id, struct gcall *c);
+void s32_leave_to_exit(const char *what); /* returns unless another thread ends the program */
 
 #endif

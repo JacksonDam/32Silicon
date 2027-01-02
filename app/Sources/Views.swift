@@ -8,37 +8,61 @@ struct RootView: View {
     @ObservedObject var settings: SettingsModel
     @ObservedObject var made: SteamModel
     @ObservedObject var releases: ReleaseModel
-    @LocalState private var page = Page.apps
+    @ObservedObject private var style = ShelfStyle.shared
+    @LocalState var page = Page.apps
 
-    private enum Page { case apps, steam, installers, settings }
+    enum Page { case apps, steam, installers, settings }
 
     var body: some View {
-        VStack(spacing: 10) {
-            NoticeBar(steam: steam, made: made, settings: settings, releases: releases)
-            tabs
+        VStack(spacing: 0) {
+            Picker("Page", selection: $page) {
+                Text("Apps").tag(Page.apps)
+                Text("Steam Games").tag(Page.steam)
+                Text("Installers").tag(Page.installers)
+                Text("Settings").tag(Page.settings)
+            }
+            .pickerStyle(SegmentedPickerStyle())
+            .labelsHidden()
+            .fixedSize()
+            .frame(height: 52)
+            NoticeBar(steam: steam, made: made, settings: settings, releases: releases, updateAll: updateAll)
+                .padding(.horizontal, 20)
+            shown
         }
-        .padding(12)
-        .frame(minWidth: 640, minHeight: 520)
+        .frame(minWidth: 820, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
+        .background(Color.black)
+        .edgesIgnoringSafeArea(.top)
+        .sheet(isPresented: $releases.isShown) {
+            ReleaseSheet(model: releases, isBusy: !Activity.shared.apps.isEmpty || apps.working || installers.working)
+        }
     }
 
-    private var tabs: some View {
-        TabView(selection: $page) {
-            AppsView(model: apps, made: made, showSettings: showSettings)
-                .padding(20)
-                .tabItem { Text("Apps") }
-                .tag(Page.apps)
-            SteamView(model: steam, showSettings: showSettings)
-                .padding(20)
-                .tabItem { Text("Steam Games") }
-                .tag(Page.steam)
-            InstallersView(model: installers, apps: apps)
-                .padding(20)
-                .tabItem { Text("Installers") }
-                .tag(Page.installers)
-            SettingsView(model: settings)
-                .padding(20)
-                .tabItem { Text("Settings") }
-                .tag(Page.settings)
+    @ViewBuilder private var shown: some View {
+        switch page {
+        case .apps:
+            if style.isList {
+                AppsView(model: apps, made: made, updateAll: updateAll, showSettings: showSettings).padding(20)
+            } else {
+                AppShelf(model: apps, made: made, shelf: apps.shelf, updateAll: updateAll, showSettings: showSettings)
+            }
+        case .steam:
+            if style.isList {
+                SteamView(model: steam, updateAll: updateAll, showSettings: showSettings).padding(20)
+            } else {
+                GameShelf(model: steam, shelf: steam.shelf, updateAll: updateAll, showSettings: showSettings)
+            }
+        case .installers: InstallersView(model: installers, apps: apps, showApps: { page = .apps }).padding(20)
+        case .settings: SettingsView(model: settings, releases: releases).padding(20)
+        }
+    }
+
+    /// All games and apps, whichever page the button is on. Nothing while there is nothing to do or something is being done.
+    private var updateAll: (() -> Void)? {
+        guard !(steam.outdated + made.outdated).isEmpty, Activity.shared.apps.isEmpty, steam.busy == nil, made.busy == nil else { return nil }
+        return {
+            guard NoticeBar.question(games: steam.outdated.count, apps: made.outdated.count).runModal() == .alertFirstButtonReturn else { return }
+            steam.updateAll()
+            made.updateAll()
         }
     }
 
@@ -54,6 +78,7 @@ struct NoticeBar: View {
     @ObservedObject var made: SteamModel
     @ObservedObject var settings: SettingsModel
     @ObservedObject var releases: ReleaseModel
+    let updateAll: (() -> Void)?
 
     private var release: Version? { settings.looksForReleases ? releases.newer : nil }
     private var rounds: [SteamModel.Round] { [steam.round, made.round].compactMap { $0 } }
@@ -68,18 +93,16 @@ struct NoticeBar: View {
         VStack(spacing: 8) {
             if release != nil {
                 line("arrow.down.circle", "32Silicon \(release!.description) is out. This is version \(Version.current?.description ?? "").") {
-                    Button("Show Release") { releases.open() }
+                    Button("Release Notes") { releases.show() }
+                    Button("Update") { releases.update() }
+                        .disabled(!Activity.shared.apps.isEmpty)
                 }
             }
             if !rounds.isEmpty {
                 line(nil, updating) { EmptyView() }
             } else if !steam.outdated.isEmpty || !made.outdated.isEmpty {
                 line("arrow.triangle.2.circlepath", NoticeBar.count(games: steam.outdated.count, apps: made.outdated.count)) {
-                    Button("Update All") {
-                        steam.updateAll()
-                        made.updateAll()
-                    }
-                    .disabled(!Activity.shared.apps.isEmpty)
+                    UpdateAllButton(run: updateAll)
                 }
                 if failed != nil {
                     line("exclamationmark.triangle.fill", "\(failed!.game.title) was not updated: \(failed!.reason)") { EmptyView() }
@@ -98,6 +121,15 @@ struct NoticeBar: View {
 
     static func count(games: Int, apps: Int) -> String {
         both(games, apps) + (games + apps == 1 ? " uses" : " use") + " an older version of 32Silicon."
+    }
+
+    static func question(games: Int, apps: Int) -> NSAlert {
+        let alert = NSAlert()
+        alert.messageText = "Update \(both(games, apps)) to this version of 32Silicon?"
+        alert.informativeText = "Saves and settings inside them stay, and the replaced copies go to the Trash. Games and apps that are open are left out."
+        alert.addButton(withTitle: "Update All")
+        alert.addButton(withTitle: "Cancel")
+        return alert
     }
 
     static func done(games: Int, apps: Int) -> String {
@@ -124,15 +156,31 @@ struct NoticeBar: View {
     }
 }
 
+struct UpdateAllButton: View {
+    let run: (() -> Void)?
+
+    var body: some View {
+        Button("Update All") { run?() }.disabled(run == nil)
+    }
+}
+
 // In newer SDKs @State is a macro that needs Xcode; through this name it stays the property wrapper.
 typealias LocalState = SwiftUI.State
 
 struct AppIcon: View {
+    private static let known = NSCache<NSString, NSImage>()
     let url: URL
     let size: CGFloat
 
+    private var image: NSImage {
+        if let image = Self.known.object(forKey: url.path as NSString) { return image }
+        let image = AppPicture.drawn(for: url) ?? NSWorkspace.shared.icon(forFile: url.path)
+        Self.known.setObject(image, forKey: url.path as NSString)
+        return image
+    }
+
     var body: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+        Image(nsImage: image)
             .resizable()
             .frame(width: size, height: size)
     }
@@ -141,6 +189,7 @@ struct AppIcon: View {
 struct AppsView: View {
     @ObservedObject var model: AppsModel
     @ObservedObject var made: SteamModel
+    let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
 
     var body: some View {
@@ -185,11 +234,13 @@ struct AppsView: View {
             }
 
             HStack {
+                ShelfStylePicker()
                 if model.package != nil {
                     Button("Start Over") { model.clear() }
                         .disabled(model.working)
                 }
                 Spacer()
+                UpdateAllButton(run: updateAll)
                 Button("Choose…") { model.choose() }
                     .disabled(model.working)
                 if model.made != nil {
@@ -373,19 +424,12 @@ struct ImportSummary: View {
 
 struct SteamView: View {
     @ObservedObject var model: SteamModel
+    let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
     @LocalState private var showAll = false
 
     private var visible: [SteamGame] {
-        let games = showAll ? model.games : model.games.filter { game in
-            switch game.state {
-            case .native, .unsupported: return false
-            case .exported: return game.canUpdate
-            case .ready: return game.needsPatch
-            default: return true
-            }
-        }
-        return games.sorted { rank($0) < rank($1) || (rank($0) == rank($1) && $0.title < $1.title) }
+        model.visible(all: showAll).sorted { rank($0) < rank($1) || (rank($0) == rank($1) && $0.title < $1.title) }
     }
 
     var body: some View {
@@ -424,6 +468,7 @@ struct SteamView: View {
             }
 
             HStack {
+                ShelfStylePicker()
                 Toggle("Show all games", isOn: $showAll)
                     .toggleStyle(CheckboxToggleStyle())
                 Button("Rescan") { model.rescan() }
@@ -431,6 +476,7 @@ struct SteamView: View {
                 Spacer()
                 Button("Restore All") { model.restoreAll() }
                     .disabled(model.restorable.isEmpty || model.scanning || model.busy != nil)
+                UpdateAllButton(run: updateAll)
                 Button("Patch All") { model.patchAll() }
                     .disabled(!model.patchable.contains { $0.needsPatch } || model.scanning || model.busy != nil)
                 Button(model.selectedCount == 1 ? "Patch 1 Game" : "Patch \(model.selectedCount) Games") {
@@ -467,8 +513,6 @@ struct GameRow: View {
     var patches = true
     let showSettings: (Settings.Game) -> Void
 
-    private var settings: Settings.Game? { game.state == .patched ? Settings.game(at: game.app, named: game.title) : nil }
-
     var body: some View {
         HStack(spacing: 12) {
             if patches {
@@ -503,7 +547,7 @@ struct GameRow: View {
             if model.busy == game.id {
                 CompatSpinner()
             } else {
-                if settings != nil { Button("Settings…", action: openSettings) }
+                if game.settings != nil { Button("Settings…", action: openSettings) }
                 if game.canUpdate {
                     Button("Update") { model.update(game) }
                         .disabled(model.busy != nil || Activity.shared.has(game.app))
@@ -518,18 +562,19 @@ struct GameRow: View {
         .padding(.vertical, 8)
         .contentShape(Rectangle())
         .contextMenu {
-            if settings != nil { Button("Settings…", action: openSettings) }
+            if game.settings != nil { Button("Settings…", action: openSettings) }
             Button("Show in Finder") { model.reveal(game) }
         }
     }
 
     private func openSettings() {
-        if let settings = settings { showSettings(settings) }
+        if let settings = game.settings { showSettings(settings) }
     }
 }
 
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
+    @ObservedObject var releases: ReleaseModel
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -537,18 +582,18 @@ struct SettingsView: View {
                 .font(.compatTitle2)
             HStack(spacing: 10) {
                 Picker("Settings for:", selection: model.choice) {
-                    Text("All games").tag("")
+                    Text("All apps/games").tag("")
                     ForEach(model.list) { game in Text(game.name).tag(game.id) }
                 }
                 .fixedSize()
-                Button("Add Game…") { model.addGame() }
+                Button("Add App or Game…") { model.addGame() }
                 Spacer()
-                Button(model.chosen == nil ? "Restore Defaults" : "Use All Games Settings") { model.reset() }
+                Button(model.chosen == nil ? "Restore Defaults" : "Use All Apps/Games Settings") { model.reset() }
                     .disabled(!model.canReset)
             }
             if model.chosen != nil {
-                Text(model.canReset ? "These settings count for this game instead of those for all games."
-                                    : "This game follows the settings for all games until you change something here.")
+                Text(model.canReset ? "These settings apply only to this \(kind)."
+                                    : "This \(kind) follows the settings for all apps/games until you change something here.")
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -563,6 +608,8 @@ struct SettingsView: View {
         }
     }
 
+    private var kind: String { model.chosen?.kind ?? "game" }
+
     private func label(_ text: String) -> some View { Text(text).frame(width: 72, alignment: .leading) }
 
     private var frames: some View {
@@ -572,7 +619,7 @@ struct SettingsView: View {
                 label("Frame limit:")
                 Picker("Frame limit:", selection: model.limitChoice) {
                     Text("None").tag(0)
-                    ForEach(SettingsModel.limits, id: \.self) { Text("\($0) per second").tag($0) }
+                    ForEach(SettingsModel.limits, id: \.self) { Text("\($0) FPS").tag($0) }
                     Text("Other…").tag(-1)
                 }
                 .labelsHidden()
@@ -583,21 +630,21 @@ struct SettingsView: View {
                         .textFieldStyle(RoundedBorderTextFieldStyle())
                         .frame(width: 56)
                         .compatAccessibilityLabel("Frames per second")
-                    Text("per second")
+                    Text("FPS")
                 }
             }
             if let hint = model.limitHint { Text(hint).foregroundColor(.secondary) }
             HStack(spacing: 8) {
                 label("V-Sync:")
                 Picker("V-Sync:", selection: model.binding(\.sync)) {
-                    Text("As the game asks").tag(Settings.asGameAsks)
+                    Text("Let the \(kind) decide").tag(Settings.asGameAsks)
                     Text("Always on").tag(1)
                     Text("Always off").tag(0)
                 }
                 .labelsHidden()
                 .fixedSize()
             }
-            Text("With a limit the game draws less, so the Mac stays cooler and quieter. V-Sync shows each frame in step with the display.")
+            Text("With a frame limit you can slow the \(kind) down to reduce power and resource consumption. V-Sync matches the \(kind) FPS to your display refresh rate to stop screen tearing.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -608,10 +655,10 @@ struct SettingsView: View {
         Group {
             frames
             VStack(alignment: .leading, spacing: 12) {
-                Text("Full screen games with a low resolution").font(.headline)
+                Text("Full screen with a low resolution").font(.headline)
                 Toggle("Enlarge the picture to fill the display", isOn: model.binding(\.enlarges))
                     .toggleStyle(CheckboxToggleStyle())
-                Toggle("Stretch it over the black bars, which makes everything wider", isOn: model.binding(\.stretches))
+                Toggle("Stretch to fill display width", isOn: model.binding(\.stretches))
                     .toggleStyle(CheckboxToggleStyle())
                     .disabled(!model.games.enlarges)
                 Picker("Scaling:", selection: model.binding(\.sharp)) {
@@ -620,25 +667,36 @@ struct SettingsView: View {
                 }
                 .pickerStyle(RadioGroupPickerStyle())
                 .disabled(!model.games.enlarges)
-                Toggle("Square corners, where macOS rounds the game's window", isOn: model.binding(\.squareCorners))
+                Toggle("Force square corners on the \(kind) window", isOn: model.binding(\.squareCorners))
                     .toggleStyle(CheckboxToggleStyle())
             }
             .settingsGroup()
             VStack(alignment: .leading, spacing: 12) {
-                Text("MacBooks with a camera in the display").font(.headline)
-                Toggle("Also use the strip beside the camera", isOn: model.binding(\.besideCamera))
+                Text("Macs with a notch").font(.headline)
+                Toggle("Fill the top area of the screen behind the notch", isOn: model.binding(\.besideCamera))
                     .toggleStyle(CheckboxToggleStyle())
-                Text("The picture gets larger, but the camera hides a small part of it.")
+                Text("The picture gets larger, but the notch hides a small part of it.")
                     .foregroundColor(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
             .settingsGroup()
+            if model.chosen?.offersVPN == true {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Multiplayer").font(.headline)
+                    Toggle("Play over a VPN", isOn: model.binding(\.overVPN))
+                        .toggleStyle(CheckboxToggleStyle())
+                    Text("The game uses the address of your VPN, so you can join players on that VPN with Direct IP. Connect the VPN before you start the game. While it is connected, games on your local network are not found.")
+                        .foregroundColor(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .settingsGroup()
+            }
             if model.chosen == nil {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Doom 3 and Prey").font(.headline)
-                    Toggle("Keep the motion even, at 60 frames per second", isOn: model.binding(\.steady))
+                    Toggle("Keep the motion even, at 60 FPS", isOn: model.binding(\.steady))
                         .toggleStyle(CheckboxToggleStyle())
-                    Text("Both games move in steps that don't match a display, which shows as a small stutter when you turn. With this they take one step per frame. Below 60 frames per second they run slower.")
+                    Text("Both games move in steps that don't match a display, which shows as a small stutter when you turn. With this they take one step per frame. Below 60 FPS they run slower.")
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -646,16 +704,21 @@ struct SettingsView: View {
             }
             if model.chosen == nil {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("New versions of 32Silicon").font(.headline)
-                    Toggle("Look for a new version once a day", isOn: model.releases)
-                        .toggleStyle(CheckboxToggleStyle())
-                    Text("When you open this app, it asks GitHub for the number of the newest version. It sends nothing about you or your Mac, and it doesn't download or install anything.")
+                    Text("Updates for 32Silicon").font(.headline)
+                    HStack {
+                        Toggle("Check for updates daily", isOn: model.releases)
+                            .toggleStyle(CheckboxToggleStyle())
+                        Spacer()
+                        Button("Check Now") { releases.show(askingAgain: true) }
+                            .disabled(releases.isWorking)
+                    }
+                    Text("Each time you open the app, 32Silicon can check GitHub for the newest version. No info is sent to GitHub and you can choose whether to install the update or not.")
                         .foregroundColor(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .settingsGroup()
             }
-            Text("A game follows these settings from its next start. If an older version of 32Silicon patched or exported it, update it first.")
+            Text("Apps and games follow these settings from their next start. If an older version of 32Silicon patched or exported one, update it first.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -666,13 +729,14 @@ private extension View {
     func settingsGroup() -> some View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.08)))
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.gray.opacity(0.14)))
     }
 }
 
 struct InstallersView: View {
     @ObservedObject var model: InstallersModel
     @ObservedObject var apps: AppsModel
+    let showApps: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -724,7 +788,10 @@ struct InstallersView: View {
                     Spacer()
                     Button("Show in Finder") { model.reveal() }
                     if let app = model.installedApps.first {
-                        Button("Run with 32Silicon…") { apps.load(app) }
+                        Button("Run with 32Silicon…") {
+                            apps.load(app)
+                            showApps()
+                        }
                     }
                 }
             }

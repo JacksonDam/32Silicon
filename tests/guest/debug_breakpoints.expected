@@ -1,0 +1,11 @@
+none: 107, 0 times
+one: 107, 1 times first ffff0ff1
+set 0
+four: 107, 4 times first ffff0ff1 second ffff0ff2 third ffff0ff4 fourth ffff0ff8
+the third: 107, 1 times third ffff0ff4
+from deeper: 307, 4 times first ffff0ff1 second ffff0ff2 third ffff0ff4 fourth ffff0ff8
+another thread: 207, 0 times
+2000 calls: 2013000, 2000 times
+once: 107, 1 times first ffff0ff1
+after it: 107, 0 times
+off: 107, 0 times

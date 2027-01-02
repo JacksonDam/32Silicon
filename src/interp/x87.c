@@ -467,28 +467,48 @@ static uint16_t tag_word(const struct x87_state *f)
     return (uint16_t)tw;
 }
 
-static uint32_t store_env(struct x87_state *f, uint32_t a, int small)
+struct x87_pointers x87_pointers(const struct icpu *c)
 {
+    struct x87_pointers p = {c->x87_ip, c->x87_data, 0, 0, 0};
+    if (p.ip) p.cs = c->seg_sel[S_CS];
+    if (p.data) p.ds = c->seg_sel[S_DS];
+    if (p.ip && gmem_is_mapped(p.ip, 16)) {
+        const uint8_t *code = g2code(p.ip);
+        unsigned k = 0;
+        while (k < 13 && (code[k] & 0xf8) != 0xd8) ++k;
+        if ((code[k] & 0xf8) == 0xd8) p.op = (uint16_t)((code[k] & 7) << 8 | code[k + 1]);
+    }
+    return p;
+}
+
+static uint32_t store_env(struct icpu *c, uint32_t a, int small)
+{
+    struct x87_state *f = &c->fpu;
+    struct x87_pointers p = x87_pointers(c);
     uint16_t cw = f->cw, sw = status_word(f), tw = tag_word(f);
     if (small) {
         mw16(a, cw);
         mw16(a + 2, sw);
         mw16(a + 4, tw);
-        for (uint32_t k = 6; k < 14; k += 2) mw16(a + k, 0);
+        mw16(a + 6, (uint16_t)p.ip);
+        mw16(a + 8, p.cs);
+        mw16(a + 10, (uint16_t)p.data);
+        mw16(a + 12, p.ds);
         return 14;
     }
     mw32(a, 0xffff0000u | cw);
     mw32(a + 4, 0xffff0000u | sw);
     mw32(a + 8, 0xffff0000u | tw);
-    mw32(a + 12, 0);
-    mw32(a + 16, 0);
-    mw32(a + 20, 0);
-    mw32(a + 24, 0xffff0000u);
+    mw32(a + 12, p.ip);
+    mw32(a + 16, (uint32_t)p.op << 16 | p.cs);
+    mw32(a + 20, p.data);
+    mw32(a + 24, 0xffff0000u | p.ds);
     return 28;
 }
 
-static uint32_t load_env(struct x87_state *f, uint32_t a, int small)
+static uint32_t load_env(struct icpu *c, uint32_t a, int small)
 {
+    struct x87_state *f = &c->fpu;
     uint32_t k = small ? 2 : 4;
     unsigned sw = mr16(a + k), tw = mr16(a + 2 * k);
     f->cw = (uint16_t)((mr16(a) & 0x1f3f) | 0x40);
@@ -497,19 +517,24 @@ static uint32_t load_env(struct x87_state *f, uint32_t a, int small)
     f->empty = 0;
     for (unsigned p = 0; p < 8; p++)
         if ((tw >> (2 * p) & 3) == 3) f->empty |= (uint8_t)(1u << p);
+    c->x87_ip = small ? mr16(a + 6) : mr32(a + 12);
+    c->x87_data = small ? mr16(a + 10) : mr32(a + 20);
     return small ? 14 : 28;
 }
 
-static void fnsave(struct x87_state *f, uint32_t a, int small)
+static void fnsave(struct icpu *c, uint32_t a, int small)
 {
-    uint32_t q = a + store_env(f, a, small);
+    struct x87_state *f = &c->fpu;
+    uint32_t q = a + store_env(c, a, small);
     for (unsigned k = 0; k < 8; k++) double_to_f80(get(f, k), g2h(q + 10 * k));
     finit(f);
+    c->x87_ip = c->x87_data = 0;
 }
 
-static void frstor(struct x87_state *f, uint32_t a, int small)
+static void frstor(struct icpu *c, uint32_t a, int small)
 {
-    uint32_t q = a + load_env(f, a, small);
+    struct x87_state *f = &c->fpu;
+    uint32_t q = a + load_env(c, a, small);
     for (unsigned k = 0; k < 8; k++) f->st[ph(f, k)] = f80_rc(g2h(q + 10 * k), rc_of(f));
 }
 
@@ -967,10 +992,10 @@ static void exec_mem(struct icpu *c, const struct insn *i)
             }
             if (reg == 3) pop(f);
             return;
-        case 4: load_env(f, a, small); return;
+        case 4: load_env(c, a, small); return;
         case 5: f->cw = (uint16_t)((mr16(a) & 0x1f3f) | 0x40); return;
         case 6:
-            store_env(f, a, small);
+            store_env(c, a, small);
             f->cw |= 0x3f;
             return;
         case 7: mw16(a, f->cw); return;
@@ -1035,8 +1060,8 @@ static void exec_mem(struct icpu *c, const struct insn *i)
             }
             if (reg == 3) pop(f);
             return;
-        case 4: frstor(f, a, small); return;
-        case 6: fnsave(f, a, small); return;
+        case 4: frstor(c, a, small); return;
+        case 6: fnsave(c, a, small); return;
         case 7: mw16(a, status_word(f)); return;
         default: ud(c);
         }
@@ -1164,7 +1189,10 @@ static void exec_reg(struct icpu *c, const struct insn *i)
             fcmov(c, reg, 1, rm);
         } else if (reg == 4) {
             if (rm == 2) f->sw &= 0x4700;
-            else if (rm == 3) finit(f);
+            else if (rm == 3) {
+                finit(f);
+                c->x87_ip = c->x87_data = 0;
+            }
             else if (rm != 0 && rm != 1 && rm != 4) ud(c);
         } else if (reg == 5 || reg == 6) {
             fcomi(c, rm, reg == 5, 0);
@@ -1218,6 +1246,10 @@ static void exec_reg(struct icpu *c, const struct insn *i)
 
 void x87_exec(struct icpu *c, const struct insn *i)
 {
+    if (!x87_controls(i)) {
+        c->x87_ip = i->next - i->len;
+        if (i->mod != 3) c->x87_data = insn_ea(c, i);
+    }
     if (i->mod != 3) exec_mem(c, i);
     else exec_reg(c, i);
 }

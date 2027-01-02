@@ -11,9 +11,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-/* Administrators could write to these two, and programs kept there what all users share. Only root can today. So what is not
+/* Administrators could write to these, and programs kept there what all users share. Only root can today. So what is not
    there and cannot be made there goes to a folder of the user's, and is looked for in it. */
-static const char *const shared[] = {"/Library/Application Support", "/Library/Preferences"};
+static const char *const shared[] = {"/Library/Application Support", "/Library/Preferences", "/Library/Audio"};
 enum { NSHARED = sizeof(shared) / sizeof(shared[0]) };
 
 #define USERS "/Library/Application Support/32Silicon"

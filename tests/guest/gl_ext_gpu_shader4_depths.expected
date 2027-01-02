@@ -1,0 +1,52 @@
+shadowCube(hc, vec4(1, 0.2, 0.5, 0.5)): 00 00 00 ff
+shadowCube(hc, vec4(1, 0.2, -0.5, 0.5)): ff ff ff ff
+shadowCube(hc, vec4(-1, 0.2, 0.5, 0.5)): 00 00 00 ff
+shadowCubeGrad(hc, vec4(0.5, 0.2, 1, 0.5), vec3(0.01), vec3(0.01)): ff ff ff ff
+shadowCubeGrad(hc, vec4(-0.5, 0.2, 1, 0.5), vec3(0.01), vec3(0.01)): 00 00 00 ff
+shadow2DGrad(h2, vec3(0.8, 0.3, 0.5), vec2(0.01, 0), vec2(0, 0.01)): ff ff ff ff
+shadow2DGrad(h2, vec3(0.3, 0.3, 0.5), vec2(0.01, 0), vec2(0, 0.01)): 00 00 00 ff
+shadow2DProjGrad(h2, vec4(1.6, 0.6, 1, 2), vec2(0.01, 0), vec2(0, 0.01)): ff ff ff ff
+shadow2DGradOffset(h2, vec3(0.4, 0.3, 0.5), vec2(0.01), vec2(0.01), ivec2(3, 0)): ff ff ff ff
+shadow2DProjGradOffset(h2, vec4(1.1, 0.6, 1, 2), vec2(0.01), vec2(0.01), ivec2(-3, 0)): 00 00 00 ff
+shadow2DOffset(h2, vec3(0.4, 0.3, 0.5), ivec2(3, 0), 0.0): ff ff ff ff
+shadow1DGrad(h1, vec3(0.8, 0, 0.5), 0.01, 0.01): ff ff ff ff
+shadow1DGradOffset(h1, vec3(0.6, 0, 0.5), 0.01, 0.01, -3): 00 00 00 ff
+shadow1DArray(a1, vec3(0.8, 0, 0.5)): ok
+shadow1DArray(a1, vec3(0.8, 1, 0.5)): ok
+shadow1DArray(a1, vec3(0.3, 2, 0.5), 0.0): ok
+shadow1DArrayLod(a1, vec3(0.3, 3, 0.5), 0.0): ok
+shadow1DArrayGrad(a1, vec3(0.8, 2, 0.5), 0.01, 0.01): ok
+shadow1DArrayOffset(a1, vec3(0.4, 0, 0.5), 3): ok
+shadow1DArrayLodOffset(a1, vec3(0.4, 1, 0.5), 0.0, 3): ok
+shadow1DArrayGradOffset(a1, vec3(0.6, 0, 0.5), 0.01, 0.01, -3): ok
+shadow2DArray(a2, vec4(0.8, 0.3, 0, 0.5)): ff ff ff ff
+shadow2DArray(a2, vec4(0.8, 0.3, 3, 0.5)): 00 00 00 ff
+shadow2DArrayGrad(a2, vec4(0.3, 0.3, 1, 0.5), vec2(0.01), vec2(0.01)): ff ff ff ff
+shadow2DArrayOffset(a2, vec4(0.4, 0.3, 2, 0.5), ivec2(3, 0)): ff ff ff ff
+shadow2DArrayGradOffset(a2, vec4(0.6, 0.3, 1, 0.5), vec2(0.01), vec2(0.01), ivec2(-3, 0)): ff ff ff ff
+shadow2DRect(hr, vec3(12.5, 3.5, 0.5)): ff ff ff ff
+shadow2DRectProj(hr, vec4(8.0, 6.0, 1, 2)): 00 00 00 ff
+shadow2DRectGrad(hr, vec3(12.5, 3.5, 0.5), vec2(1, 0), vec2(0, 1)): ff ff ff ff
+shadow2DRectProjGrad(hr, vec4(8.0, 6.0, 1, 2), vec2(1, 0), vec2(0, 1)): 00 00 00 ff
+shadow2DRectOffset(hr, vec3(6.5, 3.5, 0.5), ivec2(3, 0)): ff ff ff ff
+shadow2DRectProjOffset(hr, vec4(21, 7, 1, 2), ivec2(-4, 0)): 00 00 00 ff
+shadow2DRectGradOffset(hr, vec3(6.5, 3.5, 0.5), vec2(1, 0), vec2(0, 1), ivec2(3, 0)): ff ff ff ff
+vec4(texture2DRect(ri, vec2(5.5, 7.5))) / -255.0: 28 38 4d ff
+vec4(texelFetch2DRect(ri, ivec2(3, 4))) / -255.0: 18 20 4d ff
+vec4(texelFetch2DRectOffset(ri, ivec2(3, 4), ivec2(1, 2))) / -255.0: 20 30 4d ff
+vec4(texture2DRectProj(ru, vec3(11, 15, 2))) / 255.0: 28 38 4d ff
+vec4(texture2DRectOffset(ru, vec2(5.5, 7.5), ivec2(1, -2))) / 255.0: 30 28 4d ff
+vec4(texelFetch2DRect(ru, ivec2(3, 4)) + 1u) / 255.0: 19 21 4e ff
+vec4(vec2(textureSize2DRect(ru, 0)) / 255.0, 0, 1): 10 10 00 ff
+texture1DArray(p1, vec2(0.6, 2)): ok
+texture1DArrayLod(p1, vec2(0.6, 1), 1.0): ok
+texture2DArrayLod(p2, vec3(0.6, 0.3, 3), 2.0): 20 10 62 ff
+texture2DArrayLod(p2, vec3(0.6, 0.3, 1), 0.0): 90 40 20 ff
+vec4(round(0.7), truncate(-0.7) + 1.0, round(1.2) * 0.5, 1): ff ff 80 ff
+functions of the shader: 40 20 4d ff
+a parameter of every kind: 33 66 99 ff
+arrays by their extension: 90 40 60 ff
+gradients by their extension: 80 80 80 ff
+what is defined: ff ff 03 ff
+an output with a name: 66 99 cc ff
+error 0

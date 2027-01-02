@@ -1,0 +1,9 @@
+call, the main thread ends it: exit 7
+call, another thread ends it: exit 7
+write, the main thread ends it: exit 7
+write, another thread ends it: exit 7
+abort, the main thread ends it: exit 7
+abort, another thread ends it: exit 7
+in a system function, the main thread ends it: exit 7
+in a system function, another thread ends it: exit 7
+waited for, the main thread ends it: exit 7

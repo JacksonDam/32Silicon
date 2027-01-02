@@ -31,6 +31,8 @@ static void __attribute__((noinline)) strays(unsigned to)
     __asm__ volatile("subl $32, %%esp; call *%1; addl $32, %%esp; jmp *%0" : : "S"(bytes), "D"(empty) : "eax", "ecx", "edx", "memory");
 }
 
+static void sends(int sig, siginfo_t *info, void *context) { ((ucontext_t *)context)->uc_mcontext->__ss.__eip = 0xcdeff4b1u; }
+
 int main(int argc, char **argv)
 {
     static void (*const ways[])(unsigned) = {strays, calls, returns, jumps};
@@ -38,9 +40,16 @@ int main(int argc, char **argv)
     memset(&action, 0, sizeof(action));
     action.sa_sigaction = handler;
     action.sa_flags = SA_SIGINFO;
-    if (getenv("S32_TEST_LOST")) {
+    const char *test = getenv("S32_TEST_LOST");
+    if (test) {
         sigaction(SIGSEGV, &action, NULL);
         sigaction(SIGBUS, &action, NULL);
+        if (*test == '2') {
+            action.sa_sigaction = sends;
+            sigaction(SIGUSR1, &action, NULL);
+            if (!sigsetjmp(back, 1)) raise(SIGUSR1);
+            return 0;
+        }
         for (int k = 0; k < 40; ++k) {
             if (!sigsetjmp(back, 1)) ways[k % 4](0xcdeff4b1u);
             if (went != 0xcdeff4b1u || address != went) printf("went to %08x\n", went);
@@ -56,7 +65,7 @@ int main(int argc, char **argv)
     runtime[strcspn(runtime, "\n")] = 0;
     snprintf(command, sizeof(command), "S32_TEST_LOST=1 '%s' '%s' 2>&1", runtime, argv[0]);
     f = popen(command, "r");
-    int stack = 0, code = 0, newest = 0;
+    int stack = 0, code = 0, newest = 0, quiet = 0;
     while (f && fgets(line, sizeof(line), f)) {
         char *at = strstr(line, "guest fault: ");
         if (at) printf("%s", at);
@@ -66,8 +75,16 @@ int main(int argc, char **argv)
         if ((at = strstr(line, "[esp]=")) && (at = strchr(line, '_'))) printf("called from %.*s\n", (int)strcspn(at, "+"), at);
         if (strstr(line, "eip=cdeff4b1") || strstr(line, "went to") || strstr(line, "handled")) printf("%s", line);
         stack += strstr(line, "stack from") != NULL;
+        quiet += strstr(line, "no signal ended") != NULL;
         code += strlen(line) > 40 && !strncmp(line, "    0", 5);
     }
-    printf("ended %d, stack %d, code %d, newest %d\n", f ? pclose(f) >> 8 : -1, stack, code >= 3, newest);
+    printf("ended %d, stack %d, code %d, newest %d, without a signal %d\n", f ? pclose(f) >> 8 : -1, stack, code >= 3, newest, quiet);
+    command[14] = '2';
+    f = popen(command, "r");
+    while (f && fgets(line, sizeof(line), f)) {
+        char *at = strstr(line, "the last of ");
+        if (at) printf("%.*s\n", (int)strcspn(at, "w"), at), printf("%.20s\n", strstr(at, "went on"));
+    }
+    if (f) pclose(f);
     return 0;
 }

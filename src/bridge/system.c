@@ -7,6 +7,7 @@
 #include "handles.h"
 #include "objc.h"
 #include "window.h"
+#include "../ending.h"
 #include "../record.h"
 #include "../host.h"
 #include "../loader/loader.h"
@@ -27,10 +28,12 @@
 #include <mach/mach_time.h>
 #include <mach/semaphore.h>
 #include <net/if.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <pwd.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,13 +78,38 @@ void bridge_note_exit(const char *how, int status, uint32_t from)
     char where[512] = "";
     if (from) cpu_describe(where, sizeof(where), from - 1);
     int returned = from == S32_MAIN_RETURNED || !strncmp(where, "start+", 6) || !strncmp(where, "_start+", 7);
-    if ((status && getenv("S32_EXIT_BACKTRACE")) || (!returned && s32_log_in_file() && s32_record_early())) cpu_report_current(how);
+    int shown = getenv("S32_EXIT_BACKTRACE") != NULL, failed = status && (shown || (s32_log_in_file() && s32_record_running()));
+    if (failed && !strcmp(how, "exit")) bridge_flush_files(); /* exit() would, but only after the report */
+    if (failed && (shown || !returned)) cpu_report_end(how);
+    else if (failed) s32_end_report(0, 0, 0);
+    else if (!returned && s32_log_in_file() && s32_record_early()) cpu_report_current(how);
     s32_record_exit_from(how, status, returned ? "the end of main" : where);
+}
+
+static pthread_t ending_thread;
+static pid_t ending;
+static int ending_status;
+
+/* Objects that a thread still uses are destroyed while the program ends: that thread waits for the end instead of crashing it. */
+void s32_leave_to_exit(const char *what)
+{
+    if (__atomic_load_n(&ending, __ATOMIC_ACQUIRE) != getpid() || pthread_equal(ending_thread, pthread_self())) return;
+    char line[256];
+    snprintf(line, sizeof(line), "32silicon: %s in another thread while the program ended\n", what);
+    s32_log_write(line);
+    sleep(2);
+    s32_record_write();
+    _exit(ending_status);
 }
 
 static void end_program(const char *how, int status, uint32_t from)
 {
     bridge_note_exit(how, status, from);
+    if (ending != getpid()) {
+        ending_thread = pthread_self();
+        ending_status = status;
+        __atomic_store_n(&ending, getpid(), __ATOMIC_RELEASE);
+    }
     s32_tlv_exit();
     s32_lock_for_program(&exit_lock);
     while (exit_handler_count > 0) {
@@ -129,16 +157,18 @@ BRIDGE(b__exit)
 }
 BRIDGE(b_abort)
 {
+    s32_leave_to_exit("abort()");
     uint32_t offset = 0;
     const char *caller = loader_symbol_for(c->ret, &offset);
     fflush(stdout);
     s32_error("guest called abort() from 0x%08x (%s+0x%x)", c->ret, caller ? caller : "?", offset);
-    cpu_report_current("abort()");
+    cpu_report_end("abort()");
     fflush(stderr);
     s32_guest_abort("abort()", c->ret);
 }
 BRIDGE(b_eprintf)
 {
+    s32_leave_to_exit("__eprintf");
     struct gva va = {c->sp + 8};
     struct s32_buffer text;
     s32_buffer_init(&text);
@@ -147,15 +177,16 @@ BRIDGE(b_eprintf)
     fwrite(text.data, 1, text.length, stderr);
     fflush(stderr);
     s32_buffer_free(&text);
-    cpu_report_current("__eprintf");
+    cpu_report_end("__eprintf");
     s32_guest_abort("__eprintf", c->ret);
 }
 BRIDGE(b_assert_rtn)
 {
+    s32_leave_to_exit("assertion failure");
     fflush(stdout);
     fprintf(stderr, "Assertion failed: (%s), function %s, file %s, line %d.\n",
             AS(c, 3) ? AS(c, 3) : "?", AS(c, 0) ? AS(c, 0) : "?", AS(c, 1) ? AS(c, 1) : "?", (int)A(c, 2));
-    cpu_report_current("assertion failure");
+    cpu_report_end("assertion failure");
     s32_guest_abort("assertion failure", c->ret);
 }
 
@@ -255,30 +286,65 @@ BRIDGE(b_dyld_stub_binding_helper)
 BRIDGE(b_dyld_nop) { R32(c, 0); }
 BRIDGE(b_dyld_mod_term_funcs_lookup) { R32(c, 0); }
 
+/* A program in memory goes on where dyld would start it: with its arguments on the stack and nothing below them. */
+BRIDGE(b_dyld_start)
+{
+    uint32_t entry = loader_start_in_memory(c->ret, c->sp + 4);
+    if (!entry) s32_fatal("dyld was asked to start a program at 0x%08x, but there is none it can start", c->ret);
+    c->ret = entry;
+    gw32(c->sp, entry);
+    R32(c, entry);
+}
+
+/* What dyld of Mac OS X 10.4 to 10.7 knows by name, and the function it stands for. Left out is what 10.4 only had to say
+   that it is missing, and fast_stub_entry and dlord, which only some versions had. */
+#define DYLD_(name) {"__dyld_" name, "__dyld_" name}
+#define SAME(name) {"__dyld_" name, "_" name}
+static const struct {
+    const char *name, *function;
+} dyld_functions[] = {
+    SAME("dlopen"), SAME("dlsym"), SAME("dlclose"), SAME("dlerror"), SAME("dladdr"), SAME("dlopen_preflight"),
+    DYLD_("image_count"), DYLD_("get_image_header"), DYLD_("get_image_vmaddr_slide"), DYLD_("get_image_slide"),
+    DYLD_("get_image_name"), DYLD_("get_image_header_containing_address"), DYLD_("image_containing_address"),
+    {"__dyld_image_path_containing_address", "_dyld_image_path_containing_address"}, DYLD_("get_all_image_infos"),
+    SAME("_NSGetExecutablePath"), DYLD_("register_func_for_add_image"), DYLD_("register_func_for_remove_image"),
+    SAME("dyld_register_image_state_change_handler"), DYLD_("find_unwind_sections"),
+    DYLD_("make_delayed_module_initializer_calls"), DYLD_("call_module_initializers_for_dylib"), DYLD_("mod_term_funcs"),
+    DYLD_("lookup_and_bind"), DYLD_("lookup_and_bind_with_hint"), DYLD_("lookup_and_bind_fully"),
+    DYLD_("bind_fully_image_containing_address"), DYLD_("bind_objc_module"), DYLD_("link_module"),
+    {"__dyld_unlink_module", "_NSUnLinkModule"}, {"__dyld_install_handlers", "_NSInstallLinkEditErrorHandlers"},
+    {"__dyld_link_edit_error", "_NSLinkEditError"}, DYLD_("install_link_edit_symbol_handlers"),
+    DYLD_("register_binding_handler"), DYLD_("register_thread_helpers"), DYLD_("moninit"), DYLD_("launched_prebound"),
+    DYLD_("all_twolevel_modules_prebound"), DYLD_("update_prebinding"), DYLD_("shared_cache_some_image_overridden"),
+    DYLD_("fork_prepare"), DYLD_("fork_parent"), DYLD_("fork_child"), DYLD_("fork_child_final"),
+    SAME("NSAddImage"), SAME("NSAddLibrary"), SAME("NSAddLibraryWithSearching"), SAME("NSAddressOfSymbol"),
+    SAME("NSCreateObjectFileImageFromFile"), SAME("NSCreateObjectFileImageFromMemory"), SAME("NSDestroyObjectFileImage"),
+    SAME("NSFindSectionAndOffsetInObjectFileImage"), SAME("NSGetSectionDataInObjectFileImage"),
+    SAME("NSHasModInitObjectFileImage"), SAME("NSIsSymbolDefinedInObjectFileImage"), SAME("NSIsSymbolNameDefined"),
+    SAME("NSIsSymbolNameDefinedInImage"), SAME("NSIsSymbolNameDefinedWithHint"), SAME("NSLibraryNameForModule"),
+    SAME("NSLinkModule"), SAME("NSLookupAndBindSymbol"), SAME("NSLookupAndBindSymbolWithHint"), SAME("NSLookupSymbolInImage"),
+    SAME("NSLookupSymbolInModule"), SAME("NSMakePrivateModulePublic"), SAME("NSModuleForSymbol"), SAME("NSNameOfModule"),
+    SAME("NSNameOfSymbol"), SAME("NSSymbolDefinitionCountInObjectFileImage"), SAME("NSSymbolDefinitionNameInObjectFileImage"),
+    SAME("NSSymbolReferenceCountInObjectFileImage"), SAME("NSSymbolReferenceNameInObjectFileImage"),
+};
+#undef DYLD_
+#undef SAME
+enum { DYLD_FUNCTION_COUNT = sizeof(dyld_functions) / sizeof(dyld_functions[0]) };
+
+uint32_t s32_dyld_function(unsigned index)
+{
+    return index < DYLD_FUNCTION_COUNT ? bridge_lookup(dyld_functions[index].function) : 0;
+}
+
 BRIDGE(b_dyld_func_lookup)
 {
-    static const char prefix[] = "__dyld_";
-    static const char *const others[][2] = {
-        {"install_handlers", "NSInstallLinkEditErrorHandlers"}, {"link_edit_error", "NSLinkEditError"},
-        {"unlink_module", "NSUnLinkModule"},
-    };
     const char *name = AS(c, 0);
-    uint32_t address = name ? bridge_lookup(name) : 0;
-    if (!address && name) {
-        char prefixed[256];
-        snprintf(prefixed, sizeof(prefixed), "_%s", name);
-        address = bridge_lookup(prefixed);
-        if (!address && !strncmp(name, prefix, sizeof(prefix) - 1)) {
-            const char *function = name + sizeof(prefix) - 1;
-            for (size_t k = 0; k < sizeof(others) / sizeof(others[0]); ++k)
-                if (!strcmp(function, others[k][0])) function = others[k][1];
-            snprintf(prefixed, sizeof(prefixed), "_%s", function);
-            address = bridge_lookup(prefixed);
-        }
-    }
-    if (A(c, 1)) gw32(A(c, 1), address);
-    if (!address) s32_note("the program asks the dynamic linker for %s, which is not there", name ? name : "?");
-    R32(c, address ? 1 : 0);
+    unsigned k = 0;
+    while (k < DYLD_FUNCTION_COUNT && name && strcmp(dyld_functions[k].name, name)) ++k;
+    const int found = name && k < DYLD_FUNCTION_COUNT;
+    if (A(c, 1)) gw32(A(c, 1), found ? loader_dyld_function(k) : 0);
+    if (!found) s32_note("the program asks the dynamic linker for %s, which is not there", name ? name : "?");
+    R32(c, (uint32_t)found);
 }
 
 BRIDGE(b_dyld_image_count) { R32(c, loader_image_count()); }
@@ -355,6 +421,12 @@ BRIDGE(b_dyld_get_image_vmaddr_slide)
     R32(c, image ? image->slide : 0);
 }
 
+BRIDGE(b_dyld_get_image_slide)
+{
+    struct gimage *image = loader_image_at(A(c, 0));
+    R32(c, image && image->header == A(c, 0) ? image->slide : 0);
+}
+
 uint32_t s32_guest_image_name(struct gimage *image)
 {
     if (!image) return 0;
@@ -383,8 +455,29 @@ struct gimage *s32_loaded_image(const char *path)
 
 BRIDGE(b_dyld_get_image_name) { R32(c, s32_guest_image_name(loader_image_index(A(c, 0)))); }
 
+BRIDGE(b_dyld_image_path_containing_address) { R32(c, s32_guest_image_name(loader_image_at(A(c, 0)))); }
+
 static uint32_t add_image_callbacks[64];
 static int add_image_callback_count;
+
+enum { IMAGES_INITIALIZED = 50, IMAGES_TERMINATED = 60 };
+static struct {
+    uint32_t state, handler;
+} state_handlers[16];
+static int state_handler_count;
+
+static void notify_state(struct gimage *image, int gone)
+{
+    if (!state_handler_count) return;
+    uint32_t info = gcalloc(3, 4);
+    gw32(info, image->header);
+    gw32(info + 4, s32_guest_image_name(image));
+    for (int k = 0; k < state_handler_count; ++k) {
+        if ((state_handlers[k].state == IMAGES_TERMINATED) != gone) continue;
+        cpu_call(state_handlers[k].handler, (const uint32_t[]){state_handlers[k].state, 1, info}, 3);
+    }
+    gfree(info);
+}
 
 void bridge_notify_image_added(struct gimage *image)
 {
@@ -392,6 +485,7 @@ void bridge_notify_image_added(struct gimage *image)
         const uint32_t args[] = {image->header, image->slide};
         cpu_call(add_image_callbacks[k], args, 2);
     }
+    notify_state(image, 0);
 }
 
 static uint32_t remove_image_callbacks[64];
@@ -404,6 +498,7 @@ static void image_closing(struct gimage *image)
         const uint32_t args[] = {image->header, image->slide};
         cpu_call(remove_image_callbacks[k], args, 2);
     }
+    notify_state(image, 1);
 }
 
 BRIDGE(b_dyld_register_func_for_remove_image)
@@ -464,6 +559,30 @@ uint32_t s32_dyld_all_image_infos(void)
     gw32(infos + 0x14, loader_dyld_image());
     loader_unlock();
     return infos;
+}
+
+BRIDGE(b_dyld_get_all_image_infos) { R32(c, s32_dyld_all_image_infos()); }
+
+/* (state, whether all images in one call, handler). The images that are there have all been initialized. */
+BRIDGE(b_dyld_register_image_state_change_handler)
+{
+    const uint32_t state = A(c, 0), handler = A(c, 2);
+    const int batch = (uint8_t)A(c, 1) != 0;
+    if (!handler || state_handler_count == 16) return;
+    state_handlers[state_handler_count].state = state;
+    state_handlers[state_handler_count++].handler = handler;
+    const uint32_t infos = s32_dyld_all_image_infos(), count = gr32(infos + 4), array = gr32(infos + 8);
+    if (batch && state <= IMAGES_INITIALIZED) cpu_call(handler, (const uint32_t[]){state, count, array}, 3);
+    for (uint32_t k = 0; !batch && state == IMAGES_INITIALIZED && k < count; ++k)
+        cpu_call(handler, (const uint32_t[]){state, 1, array + 12 * k}, 3);
+}
+
+BRIDGE(b_dyld_moninit)
+{
+    for (struct gimage *image = loader_images; image && A(c, 0); image = image->next) {
+        const struct gsection *text = loader_section(image, "__TEXT", "__text");
+        if (text) cpu_call(A(c, 0), (const uint32_t[]){text->addr, text->addr + text->size}, 2);
+    }
 }
 
 static uint32_t lookup_any(const char *name, uint32_t *module)
@@ -708,24 +827,67 @@ BRIDGE(b_ns_get_section_data)
     R32(c, section ? header + gr32(section + 40) : 0);
 }
 
-BRIDGE(b_ns_link_module)
+/* (image, offset in it, segment's name, section's name, offset in the section) */
+BRIDGE(b_ns_find_section_and_offset)
 {
-    struct object_file_image *file = object_file(A(c, 0));
-    const char *name = AS(c, 1);
-    if (!file) {
-        R32(c, 0);
-        return;
+    uint32_t header = object_file_guest(object_file(A(c, 0))), base = 0, at = header + 28;
+    int found = 0, first = 1;
+    for (uint32_t k = 0; header && !found && k < gr32(header + 16); ++k, at += gr32(at + 4)) {
+        if (gr32(at) != LC_SEGMENT) continue;
+        if (first) base = gr32(at + 24);
+        first = 0;
+        for (uint32_t n = 0, section = at + 56; !found && n < gr32(at + 48); ++n, section += 68) {
+            uint32_t offset = base + A(c, 1) - gr32(section + 32);
+            if (offset >= gr32(section + 36)) continue;
+            found = 1;
+            if (A(c, 2)) gw32(A(c, 2), section + 16);
+            if (A(c, 3)) gw32(A(c, 3), section);
+            if (A(c, 4)) gw32(A(c, 4), offset);
+        }
     }
+    R32(c, (uint32_t)found);
+}
+
+BRIDGE(b_ns_has_mod_init)
+{
+    uint32_t header = object_file_guest(object_file(A(c, 0))), at = header + 28;
+    int found = find_command(header, LC_ROUTINES) != 0;
+    for (uint32_t k = 0; header && !found && k < gr32(header + 16); ++k, at += gr32(at + 4))
+        for (uint32_t n = 0; gr32(at) == LC_SEGMENT && n < gr32(at + 48); ++n)
+            found |= (gr32(at + 56 + 68 * n + 56) & SECTION_TYPE) == S_MOD_INIT_FUNC_POINTERS;
+    R32(c, (uint32_t)found);
+}
+
+static void link_module(struct gcall *c, const char *path, const void *bytes, size_t size, uint32_t options)
+{
     loader_lock();
     struct gimage *requester = loader_image_at(c->ret);
-    struct gimage *image = loader_load_memory(file->path ? file->path : name && *name ? name : "memory image", file->bytes, file->size,
-                                              requester ? requester : loader_main);
+    struct gimage *image = loader_load_memory(path, bytes, size, requester ? requester : loader_main);
     if (image) {
-        if (!(A(c, 2) & NSLINKMODULE_OPTION_DONT_CALL_MOD_INIT_ROUTINES)) loader_run_initializers(image);
+        if (!(options & NSLINKMODULE_OPTION_DONT_CALL_MOD_INIT_ROUTINES)) loader_run_initializers(image);
         bridge_notify_image_added(image);
     }
     loader_unlock();
     R32(c, image ? image->header : 0);
+}
+
+BRIDGE(b_ns_link_module)
+{
+    struct object_file_image *file = object_file(A(c, 0));
+    const char *name = AS(c, 1);
+    R32(c, 0);
+    if (file) link_module(c, file->path ? file->path : name && *name ? name : "memory image", file->bytes, file->size, A(c, 2));
+}
+
+/* (bytes, size, name, options), with the file's path behind the name if an option says so */
+BRIDGE(b_dyld_link_module)
+{
+    const char *name = AS(c, 2);
+    uint32_t size = memory_image_size(A(c, 0), A(c, 1));
+    if (name && A(c, 3) & NSLINKMODULE_OPTION_TRAILING_PHYS_NAME) name += strlen(name) + 1;
+    R32(c, 0);
+    if (!size || !object_file_ok(AP(c, 0), size)) return;
+    link_module(c, name && *name ? name : "memory image", AP(c, 0), size, A(c, 3));
 }
 
 uint32_t s32_bridged_library_name(uint32_t address);
@@ -1719,15 +1881,26 @@ void s32_note_unwritable(const char *path)
     errno = saved;
 }
 
+static int of_the_system(const char *path)
+{
+    static const char *const system[] = {"/System/", "/usr/", "/dev/", "/etc/", "/var/", "/private/etc/", "/private/var/db/", "/Library/"};
+    static const char programs[] = "/Library/Application Support/";
+    for (size_t k = 0; strncmp(path, programs, sizeof(programs) - 1) && k < sizeof(system) / sizeof(system[0]); ++k)
+        if (!strncmp(path, system[k], strlen(system[k]))) return 1;
+    return 0;
+}
+
 /* errno says how a file that the program wanted to read could not be found */
 void s32_note_missing(const char *path)
 {
-    static const char *const system[] = {"/System/", "/usr/", "/dev/", "/etc/", "/var/", "/private/etc/", "/private/var/db/", "/Library/"};
-    if ((errno != ENOENT && errno != ENOTDIR) || !path || !*path) return;
-    static const char programs[] = "/Library/Application Support/";
-    for (size_t k = 0; strncmp(path, programs, sizeof(programs) - 1) && k < sizeof(system) / sizeof(system[0]); ++k)
-        if (!strncmp(path, system[k], strlen(system[k]))) return;
+    if ((errno != ENOENT && errno != ENOTDIR) || !path || !*path || of_the_system(path)) return;
     s32_record_note("looked for %s, which is not there", path);
+    s32_end_missing(path);
+}
+
+void s32_note_closed(const char *path)
+{
+    if ((errno == EACCES || errno == EPERM) && path && *path && !of_the_system(path)) s32_record_note("could not read %s: %s", path, strerror(errno));
 }
 
 const char *s32_system_file(const char *path)
@@ -1745,6 +1918,8 @@ BRIDGE(b_open)
     int r = open((A(c, 1) & (O_CREAT | O_TRUNC) ? s32_new_file : s32_read_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
     if (r < 0) s32_note_missing(AS(c, 0));
+    else s32_end_opened(AS(c, 0), (A(c, 1) & O_ACCMODE) != O_RDONLY);
+    if (r < 0 && !(A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_closed(AS(c, 0));
     fail_errno(c, r);
 }
 static const char *file_at(int folder, const char *path, const char *(*map)(const char *))
@@ -1936,10 +2111,87 @@ enum {
     G_IFMEDIAREQ = 40,
 };
 
+static size_t interface_step(const struct ifreq *i)
+{
+    size_t length = i->ifr_addr.sa_len;
+    return IFNAMSIZ + (length > sizeof(struct sockaddr) ? length : sizeof(struct sockaddr));
+}
+
+static int has_ipv4(const char *all, int size, const char *name)
+{
+    for (const char *at = all; at < all + size; at += interface_step((const void *)at)) {
+        const struct ifreq *i = (const void *)at;
+        if (i->ifr_addr.sa_family == AF_INET && !strncmp(i->ifr_name, name, IFNAMSIZ)) return 1;
+    }
+    return 0;
+}
+
+int s32_vpn(char name[IFNAMSIZ]);
+
+/* Loopback and one en0, which has the hardware address of en0 and the IPv4 address of the tunnel. Games look for the names that Macs
+   of their time had, and pass over a utun. */
+static int vpn_list(const char *all, int size, const char *tunnel, char *out, int room)
+{
+    const struct { const char *name; int family; } parts[] = {{"lo0", AF_LINK}, {"lo0", AF_INET}, {"en0", AF_LINK}, {tunnel, AF_INET}};
+    int used = 0;
+    for (int k = 0; k < 4; ++k) {
+        for (const char *at = all; at < all + size; at += interface_step((const void *)at)) {
+            const struct ifreq *i = (const void *)at;
+            int length = (int)interface_step(i);
+            if (i->ifr_addr.sa_family != parts[k].family || strncmp(i->ifr_name, parts[k].name, IFNAMSIZ)) continue;
+            if (used + length > room) return used;
+            memcpy(out + used, at, (size_t)length);
+            if (k == 3) strncpy(out + used, "en0", IFNAMSIZ);
+            used += length;
+        }
+    }
+    return used;
+}
+
+/* What such a program then asks about en0 */
+static int vpn_query(int fd, unsigned long request, struct ifreq *g, const char *tunnel)
+{
+    struct ifreq i = {0}, mask = {0};
+    strlcpy(i.ifr_name, tunnel, IFNAMSIZ);
+    strlcpy(mask.ifr_name, tunnel, IFNAMSIZ);
+    int r = ioctl(fd, request == SIOCGIFBRDADDR ? SIOCGIFADDR : request, &i);
+    if (!r && request == SIOCGIFBRDADDR && !(r = ioctl(fd, SIOCGIFNETMASK, &mask)))
+        ((struct sockaddr_in *)&i.ifr_addr)->sin_addr.s_addr |= ~((struct sockaddr_in *)&mask.ifr_addr)->sin_addr.s_addr;
+    if (!r && request == SIOCGIFFLAGS) i.ifr_flags = (short)((i.ifr_flags & ~IFF_POINTOPOINT) | IFF_BROADCAST | IFF_MULTICAST);
+    if (!r) g->ifr_ifru = i.ifr_ifru;
+    return r;
+}
+
+/* Today's Macs have dozens of interfaces, and a program with the small buffer of its time loses the one with the network's
+   address. When the whole list does not fit, it gets the interfaces that have an IPv4 address, without their IPv6 ones. */
 static int interface_list(int fd, uint32_t g)
 {
-    struct ifconf list = {.ifc_len = (int)gr32(g)};
-    list.ifc_buf = gp(gr32(g + 4));
+    static __thread char all[65536];
+    int room = (int)gr32(g);
+    char *out = gp(gr32(g + 4));
+    struct ifconf full = {.ifc_len = sizeof(all)};
+    full.ifc_buf = all;
+    char tunnel[IFNAMSIZ];
+    if (out && room > 0 && s32_vpn(tunnel) && !ioctl(fd, SIOCGIFCONF, &full)) {
+        gw32(g, (uint32_t)vpn_list(all, full.ifc_len, tunnel, out, room));
+        return 0;
+    }
+    full.ifc_len = sizeof(all);
+    if (out && room > 0 && !ioctl(fd, SIOCGIFCONF, &full) && full.ifc_len > room) {
+        int used = 0;
+        for (const char *at = all; at < all + full.ifc_len; at += interface_step((const void *)at)) {
+            const struct ifreq *i = (const void *)at;
+            int size = (int)interface_step(i);
+            if (i->ifr_addr.sa_family == AF_INET6 || !has_ipv4(all, full.ifc_len, i->ifr_name)) continue;
+            if (used + size > room) break;
+            memcpy(out + used, at, (size_t)size);
+            used += size;
+        }
+        gw32(g, (uint32_t)used);
+        return 0;
+    }
+    struct ifconf list = {.ifc_len = room};
+    list.ifc_buf = out;
     int r = ioctl(fd, SIOCGIFCONF, &list);
     if (!r) gw32(g, (uint32_t)list.ifc_len);
     return r;
@@ -1960,8 +2212,12 @@ BRIDGE(b_ioctl)
 {
     unsigned long request = A(c, 1);
     int fd = (int)A(c, 0), r;
+    char tunnel[IFNAMSIZ];
     if (request == G_SIOCGIFCONF) {
         r = interface_list(fd, A(c, 2));
+    } else if ((request == SIOCGIFADDR || request == SIOCGIFNETMASK || request == SIOCGIFBRDADDR || request == SIOCGIFFLAGS) &&
+               A(c, 2) && !strncmp(AP(c, 2), "en0", IFNAMSIZ) && s32_vpn(tunnel)) {
+        r = vpn_query(fd, request, AP(c, 2), tunnel);
     } else if (request == G_SIOCGIFMEDIA) {
         r = interface_media(fd, A(c, 2));
     } else if (request == G_SIOCIFGCLONERS) {
@@ -2288,7 +2544,12 @@ static void give_directory(struct gcall *c, struct s32_dir *host)
     if (!guest) guest_set_errno(errno);
     R32(c, guest);
 }
-BRIDGE(b_opendir) { give_directory(c, s32_opendir(s32_system_file(AS(c, 0)))); }
+BRIDGE(b_opendir)
+{
+    struct s32_dir *host = s32_opendir(s32_system_file(AS(c, 0)));
+    if (!host) s32_note_closed(AS(c, 0));
+    give_directory(c, host);
+}
 BRIDGE(b_fdopendir) { give_directory(c, s32_fdopendir((int)A(c, 0))); }
 
 static void read_dir(struct gcall *c, int wide)
@@ -2846,6 +3107,75 @@ static int steam_restart_allowed(const char *app)
     return 1;
 }
 
+static struct {
+    pthread_mutex_t lock;
+    char folders[8][PATH_MAX];
+    unsigned count;
+} attached = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static int is_shown(const struct dirent *e) { return e->d_name[0] != '.'; }
+
+static void note_disk(const char *folder)
+{
+    char outside[PATH_MAX], names[700] = "";
+    struct stat disk, around;
+    struct statfs fs;
+    struct dirent **items = NULL;
+    snprintf(outside, sizeof(outside), "%s", folder);
+    char *slash = strrchr(outside, '/');
+    if (slash) slash[slash == outside] = 0;
+    if (!slash || stat(folder, &disk) != 0 || stat(outside, &around) != 0 || disk.st_dev == around.st_dev) {
+        s32_note("no disk is mounted at %s", folder);
+        return;
+    }
+    int count = scandir(folder, &items, is_shown, alphasort);
+    if (count < 0) {
+        s32_note("the disk at %s can't be read: %s", folder, strerror(errno));
+        return;
+    }
+    for (int k = 0; k < count; ++k) {
+        if (k < 16) strlcat(names, k ? ", " : ": ", sizeof(names)), strlcat(names, items[k]->d_name, sizeof(names));
+        free(items[k]);
+    }
+    free(items);
+    s32_note("the disk at %s (%s) has %d items%s%s", folder, statfs(folder, &fs) ? "?" : fs.f_fstypename, count, names, count > 16 ? ", ..." : "");
+}
+
+/* A game that misses its data says so in a message, whether its disk is gone, closed or without the file. */
+void s32_note_disks(void)
+{
+    pthread_mutex_lock(&attached.lock);
+    for (unsigned k = 0; k < attached.count; ++k) note_disk(attached.folders[k]);
+    pthread_mutex_unlock(&attached.lock);
+}
+
+static void note_answer(const char *path, const char *folder)
+{
+    char text[32768];
+    const char *name = strrchr(folder, '/');
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof(text) - 1);
+    if (fd >= 0) close(fd);
+    text[n > 0 ? n : 0] = 0;
+    if (!strstr(text, name ? name + 1 : folder)) s32_note("its answer in %s (%zd bytes) doesn't name that folder", path, n);
+}
+
+/* Games mount disk images and start helpers this way. */
+static void note_command(const char *command)
+{
+    static _Atomic int noted;
+    char folder[PATH_MAX], answer[PATH_MAX];
+    if (atomic_fetch_add(&noted, 1) < 20) s32_note("the program ran %s", command);
+    if (!s32_attached_disk(command, folder, answer)) return;
+    if (answer[0]) note_answer(answer, folder);
+    pthread_mutex_lock(&attached.lock);
+    unsigned k = 0;
+    while (k < attached.count && strcmp(attached.folders[k], folder)) ++k;
+    if (k == attached.count && k < sizeof(attached.folders) / sizeof(attached.folders[0])) strcpy(attached.folders[attached.count++], folder);
+    note_disk(folder);
+    pthread_mutex_unlock(&attached.lock);
+}
+
 BRIDGE(b_system)
 {
     const char *command = AS(c, 0);
@@ -2867,6 +3197,8 @@ BRIDGE(b_system)
         s32_warn("the shell could not run %s", command);
     else if (command && status)
         s32_record_note("ran %s, which ended with status %d", command, WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status));
+    else if (command)
+        note_command(command);
     R32(c, (uint32_t)status);
 }
 BRIDGE(b_fork)
@@ -3039,7 +3371,27 @@ static const struct bridge_def defs[] = {
     BFN("__dyld_stub_binding_helper", b_dyld_stub_binding_helper),
     BFN("dyld_stub_binder", b_dyld_stub_binding_helper),
     BFN("__dyld_func_lookup", b_dyld_func_lookup),
+    BFN("__dyld_start", b_dyld_start),
     BFN("__dyld_make_delayed_module_initializer_calls", b_dyld_nop),
+    BFN("__dyld_call_module_initializers_for_dylib", b_dyld_nop),
+    BFN("__dyld_bind_objc_module", b_dyld_nop),
+    BFN("__dyld_install_link_edit_symbol_handlers", b_dyld_nop),
+    BFN("__dyld_register_binding_handler", b_dyld_nop),
+    BFN("__dyld_register_thread_helpers", b_dyld_nop),
+    BFN("__dyld_launched_prebound", b_dyld_nop),
+    BFN("__dyld_all_twolevel_modules_prebound", b_dyld_nop),
+    BFN("__dyld_update_prebinding", b_dyld_nop),
+    BFN("__dyld_shared_cache_some_image_overridden", b_dyld_nop),
+    BFN("__dyld_fork_prepare", b_dyld_nop),
+    BFN("__dyld_fork_parent", b_dyld_nop),
+    BFN("__dyld_fork_child", b_dyld_nop),
+    BFN("__dyld_fork_child_final", b_dyld_nop),
+    BFN("__dyld_moninit", b_dyld_moninit),
+    BFN("__dyld_get_all_image_infos", b_dyld_get_all_image_infos),
+    BFN("_dyld_register_image_state_change_handler", b_dyld_register_image_state_change_handler),
+    BFN("_dyld_image_path_containing_address", b_dyld_image_path_containing_address),
+    BFN("__dyld_get_image_slide", b_dyld_get_image_slide),
+    BFN("__dyld_link_module", b_dyld_link_module),
     BFN("__dyld_mod_term_funcs", b_dyld_mod_term_funcs_lookup),
     BFN("__dyld_image_count", b_dyld_image_count),
     BFN("__dyld_present", b_dyld_present),
@@ -3071,6 +3423,9 @@ static const struct bridge_def defs[] = {
     BFN("_NSCreateObjectFileImageFromFile", b_ns_create_object_file_image_from_file),
     BFN("_NSDestroyObjectFileImage", b_ns_destroy_object_file_image),
     BFN("_NSLinkModule", b_ns_link_module),
+    BFN("_NSFindSectionAndOffsetInObjectFileImage", b_ns_find_section_and_offset),
+    BFN("_NSHasModInitObjectFileImage", b_ns_has_mod_init),
+    BFN("_NSMakePrivateModulePublic", b_dyld_nop),
     BFN("_NSUnLinkModule", b_ns_unlink_module),
     BFN("_NSLookupSymbolInModule", b_ns_lookup_symbol_in_module),
     BFN("_NSAddressOfSymbol", b_ns_address_of_symbol),

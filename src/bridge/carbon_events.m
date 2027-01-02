@@ -8,6 +8,7 @@
 #include "../log.h"
 
 #include <math.h>
+#include <objc/runtime.h>
 #include <pthread.h>
 #include <time.h>
 
@@ -308,20 +309,29 @@ void carbon_event_release(uint32_t event)
 
 static void event_retain(struct cevent *e) { __atomic_add_fetch(&e->refs, 1, __ATOMIC_RELAXED); }
 
+static __thread int posting_quietly;
+
+/* for what the runtime posts itself: it doesn't end RunCurrentEventLoop */
+void carbon_post_quietly(id event, int at_start)
+{
+    ++posting_quietly;
+    [NSApp postEvent:event atStart:at_start != 0];
+    --posting_quietly;
+}
+
 void carbon_wake_main(void)
 {
     s32_event_poll_reset();
     if (!NSApp) return;
     NSEvent *wake = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
                                       timestamp:0 windowNumber:0 context:nil subtype:0x5332 data1:0 data2:0];
-    [NSApp postEvent:wake atStart:NO];
+    carbon_post_quietly(wake, 0);
 }
 
-static int cocoa_waits(void);
 
 static void wake_if_waiting(CFRunLoopTimerRef timer, void *info)
 {
-    if (cocoa_waits() && (main_events.count || carbon_update_waits())) carbon_wake_main();
+    if (carbon_cocoa_waits() && (main_events.count || carbon_update_waits())) carbon_wake_main();
 }
 
 /* AppKit does not run the run loop while it has an event, and every wakeup is one. A Cocoa program whose handlers ask for the next
@@ -530,7 +540,7 @@ static int post_to(struct evloop *l, uint32_t event, int priority)
         queue_insert(l, event);
     }
     pthread_mutex_unlock(&events_lock);
-    if (free_to_post && l == &main_events && pthread_main_np() && cocoa_waits()) wake_with_timers();
+    if (free_to_post && l == &main_events && pthread_main_np() && carbon_cocoa_waits()) wake_with_timers();
     else if (free_to_post) evloop_wake(l);
     return free_to_post;
 }
@@ -555,6 +565,10 @@ void carbon_event_post(uint32_t event)
     struct cevent *e = event_for(event);
     if (e) carbon_event_post_priority(event, e->priority ? e->priority : kEventPriorityStandard);
 }
+
+/* What macOS queues when the program is hidden or shown. Dispatching one sends kEventAppHidden or kEventAppShown to the
+   handlers, so a program that reads the queue itself and also has a handler is told once. */
+enum { kEventAppWasHidden = 102, kEventAppWasShown = 103 };
 
 static struct ctarget *target_for(uint32_t ref)
 {
@@ -1519,6 +1533,12 @@ static int32_t application_builtin(uint32_t target, uint32_t event, void *data)
             return carbon_window_menu_command(command[1]);
         }
     }
+    if (e->cls == kEventClassApplication && (e->kind == kEventAppWasHidden || e->kind == kEventAppWasShown)) {
+        uint32_t told = carbon_event_create(kEventClassApplication, e->kind == kEventAppWasHidden ? kEventAppHidden : kEventAppShown, nil);
+        carbon_send(told, carbon_application_target(), 0);
+        carbon_event_release(told);
+        return noErr;
+    }
     if (app_standard && e->cls == kEventClassApplication && e->kind == kEventAppQuit) {
         quit_app_loops();
         return noErr;
@@ -1699,6 +1719,8 @@ void carbon_post_control_command(uint32_t command, uint32_t control, uint32_t wi
 
 void carbon_post_application_event(uint32_t kind)
 {
+    if (kind == kEventAppHidden) kind = kEventAppWasHidden;
+    if (kind == kEventAppShown) kind = kEventAppWasShown;
     uint32_t event = carbon_event_create(kEventClassApplication, kind, nil);
     carbon_event_post(event);
     carbon_event_release(event);
@@ -1918,6 +1940,34 @@ int s32_event_poll_empty(const void *mode)
     return 1;
 }
 
+static int loop_depth, loop_stops = INT32_MIN;
+
+static void watch_loop(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info)
+{
+    if (activity == kCFRunLoopEntry) ++loop_depth;
+    else if (activity == kCFRunLoopExit) --loop_depth;
+    else if (loop_depth == loop_stops && event_queued()) CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+/* Waits in the run loop until an event is queued. Loops that the program runs inside it go on. */
+int s32_event_wait(const void *mode, double seconds)
+{
+    static CFRunLoopObserverRef watch;
+    double end = CFAbsoluteTimeGetCurrent() + seconds, left = seconds;
+    int outer = loop_stops;
+    if (!watch) watch = CFRunLoopObserverCreate(NULL, kCFRunLoopEntry | kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, INT32_MAX, watch_loop, NULL);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), watch, (CFStringRef)mode);
+    while (!event_queued() && left > 0) {
+        loop_stops = loop_depth + 1;
+        @autoreleasepool {
+            CFRunLoopRunInMode((CFStringRef)mode, left, true);
+        }
+        left = end - CFAbsoluteTimeGetCurrent();
+    }
+    loop_stops = outer;
+    return event_queued();
+}
+
 static void tell_active(void)
 {
     static int timers_first;
@@ -1994,7 +2044,7 @@ static struct sleep {
 static int cocoa_turns = 1; /* counts what carbon_cocoa_event took */
 
 /* AppKit waits for the events of a Cocoa program, and no Carbon loop of the program does */
-static int cocoa_waits(void)
+int carbon_cocoa_waits(void)
 {
     return (s32_cocoa_loop || [NSApp isRunning]) && !main_events.app_loops && !main_events.event_wait;
 }
@@ -2013,7 +2063,7 @@ static void before_sleep(CFRunLoopObserverRef observer, CFRunLoopActivity activi
     if (showing) return;
     if (!sleeping.waits) {
         static int asked;
-        if (!cocoa_waits()) return;
+        if (!carbon_cocoa_waits()) return;
         int waits = main_events.count || carbon_update_waits();
         if (waits && asked != cocoa_turns) {
             asked = cocoa_turns;
@@ -2062,7 +2112,7 @@ static void dispatch_waiting(void)
    asked for in the meantime waits until the run loop has had its turn. */
 void carbon_cocoa_event(id event, void (^send)(void))
 {
-    if (!pthread_main_np() || event == translated || !cocoa_waits() || (!main_events.count && !carbon_windows())) {
+    if (!pthread_main_np() || event == translated || !carbon_cocoa_waits() || (!main_events.count && !carbon_windows())) {
         send();
         return;
     }
@@ -2072,6 +2122,8 @@ void carbon_cocoa_event(id event, void (^send)(void))
     dispatch_waiting();
     ++cocoa_turns;
 }
+
+static int left_in_queue(NSEvent *event);
 
 static int pump_event(double wait, int for_updates)
 {
@@ -2101,6 +2153,7 @@ static int pump_event(double wait, int for_updates)
         s32_event_poll_done(ns != nil, UINT32_MAX);
         if (!ns) return 0;
         if ([ns type] == NSEventTypeApplicationDefined && [ns subtype] == 0x5332) return 1;
+        if (left_in_queue(ns)) return 1;
         if (hot_keys && ([ns type] == NSEventTypeKeyDown || [ns type] == NSEventTypeKeyUp) &&
             carbon_hot_key([ns keyCode], [ns type] == NSEventTypeKeyDown, carbon_modifiers([ns modifierFlags])))
             return 1;
@@ -2211,6 +2264,67 @@ void carbon_loop_stop(CFRunLoopRef loop)
     if (stops) __atomic_store_n(&l->stopped_level, __atomic_load_n(&l->wait_level, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
     pthread_mutex_unlock(&events_lock);
     if (stops) evloop_wake(l);
+}
+
+enum { WAIT_RUN = 2 }; /* event_wait in RunCurrentEventLoop */
+
+static void (*original_post_event)(id, SEL, NSEvent *, BOOL);
+static struct {
+    int set;
+    NSEventType type;
+    NSTimeInterval time;
+} ended_by;
+
+/* On macOS an event that is posted to AppKit during RunCurrentEventLoop ends it, unless another wait is going on inside it, and stays
+   in the queue. -[NSApplication abortModal] and stopModal post one, and programs count on that. */
+static void post_event(id app, SEL sel, NSEvent *event, BOOL at_start)
+{
+    struct evloop *l = &main_events;
+    int ends = event && !posting_quietly && __atomic_load_n(&l->event_wait, __ATOMIC_SEQ_CST) == WAIT_RUN && !s32_guest_waits();
+    if (ends) {
+        CFStringRef mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+        ends = !mode || CFEqual(mode, kCFRunLoopDefaultMode);
+        if (mode) CFRelease(mode);
+    }
+    if (ends) {
+        pthread_mutex_lock(&events_lock);
+        if (!ended_by.set) {
+            ended_by.type = [event type];
+            ended_by.time = [event timestamp];
+            ended_by.set = 1;
+        }
+        __atomic_store_n(&l->stopped_level, __atomic_load_n(&l->wait_level, __ATOMIC_SEQ_CST), __ATOMIC_SEQ_CST);
+        pthread_mutex_unlock(&events_lock);
+    }
+    original_post_event(app, sel, event, at_start);
+}
+
+static int left_in_queue(NSEvent *event)
+{
+    pthread_mutex_lock(&events_lock);
+    int found = ended_by.set && ended_by.type == [event type] && ended_by.time == [event timestamp];
+    pthread_mutex_unlock(&events_lock);
+    if (!found) return 0;
+    s32_event_poll_reset();
+    carbon_post_quietly(event, 1);
+    return 1;
+}
+
+static void forget_ending(void)
+{
+    pthread_mutex_lock(&events_lock);
+    ended_by.set = 0;
+    pthread_mutex_unlock(&events_lock);
+}
+
+static void watch_posts(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod([NSApplication class], @selector(postEvent:atStart:));
+        original_post_event = (void (*)(id, SEL, NSEvent *, BOOL))method_getImplementation(m);
+        method_setImplementation(m, (IMP)post_event);
+    });
 }
 
 static int wait_stopped(struct evloop *l)
@@ -2329,7 +2443,8 @@ BRIDGE(b_RunCurrentEventLoop)
 {
     struct evloop *l = this_evloop();
     double deadline = now_seconds() + (AD(c, 0) < 0 ? 1e9 : AD(c, 0));
-    int stopped = 0, outer = carbon_loop_enter(1);
+    if (l == &main_events) watch_posts();
+    int stopped = 0, outer = carbon_loop_enter(WAIT_RUN);
     l->quit = 0;
     ensure_dispatcher();
     if (l != &main_events) present_from_main();
@@ -2346,6 +2461,7 @@ BRIDGE(b_RunCurrentEventLoop)
         if (remaining <= 0) break;
     }
     carbon_loop_leave(outer);
+    if (l == &main_events) forget_ending();
     int quit = l->quit || stopped;
     l->quit = 0;
     R32(c, quit ? (uint32_t)eventLoopQuitErr : (uint32_t)eventLoopTimedOutErr);

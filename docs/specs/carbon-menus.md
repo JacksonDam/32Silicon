@@ -249,7 +249,7 @@ Menu events are sent synchronously from inside the call that causes them ([`carb
 
 Headless, and for `MenuSelect` without a pending host choice in window sessions, menus are laid out by this model, a decision; it is never drawn.
 
-- **The menu bar** is the global rectangle from (0, 0) to (`GetMBarHeight()`, the main display's width): 22 points headless.
+- **The menu bar** is the global rectangle from (0, 0) to (`GetMBarHeight()`, the main display's width): 22 points headless. On a Mac with a camera in its display a program's display begins below the camera, where the menu bar ends: the bar lies above 0 there, `GetMBarHeight()` is 0 or the few points that remain, and `GetAvailableWindowPositioningBounds` and `GetGrayRgn` begin at the same place (`carbon_menu_bar_camera.c`).
 - **Titles.** The root menu's top-level menus without `kMenuAttrHidden` take 100-point slots in order: the *k*-th (from 0) spans h from 100*k* to 100*k* + 100.
 - **Frames.** A top-level menu opened from slot *k* has its frame's top-left at (`GetMBarHeight()`, 100*k*). A submenu's frame starts at its parent's frame's right edge, level with the parent item's row. A pop-up's frame is placed so that the row of item `popUpItem` (item 1 when 0, or when it is not shown) has its top-left at (`top`, `left`); nothing is moved to fit the screen. A frame is `GetMenuWidth` wide and has one 19-point row per shown item from its top.
 - **MDEF menus** are placed the same way but answer which item is where through `kMenuFindItemMsg` ([Phase 5](#phase-5-custom-menu-definitions-and-menu-views)).

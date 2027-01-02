@@ -1,0 +1,14 @@
+int1
+  signal 4 code 1 trap 6, 0 bytes from the start
+into without an overflow
+  signal 4 code 1 trap 6, 0 bytes from the start
+into after an overflow
+  signal 4 code 1 trap 6, 0 bytes from the start
+bound inside
+  signal 4 code 1 trap 6, 0 bytes from the start
+bound below
+  signal 4 code 1 trap 6, 0 bytes from the start
+bound above
+  signal 4 code 1 trap 6, 0 bytes from the start
+bound of words above
+  signal 4 code 1 trap 6, 0 bytes from the start

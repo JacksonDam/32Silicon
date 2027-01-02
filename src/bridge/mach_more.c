@@ -758,6 +758,8 @@ static void change_fault_state(struct gthread *t, void *context)
     n->done = 1;
 }
 
+static void other_breakpoints(struct gthread *t, void *values) { cpu_breakpoints(t, values); }
+
 static kern_return_t set_thread_state(uint32_t port, uint32_t flavor, const uint32_t *words, uint32_t count)
 {
     uint32_t kind = either_kind(flavor), values[DEBUG_STATE32_COUNT];
@@ -771,7 +773,11 @@ static kern_return_t set_thread_state(uint32_t port, uint32_t flavor, const uint
     if (!words_of(flavor) || count < words_of(flavor)) return KERN_INVALID_ARGUMENT;
     if (flavor == G_DEBUG_STATE32) {
         memcpy(values, words, sizeof(values));
-        return debug_control_is_valid(&values[7]) && s32_thread_debug_state(port, values, 1) == 0 ? KERN_SUCCESS : KERN_INVALID_ARGUMENT;
+        if (!debug_control_is_valid(&values[7]) || s32_thread_debug_state(port, values, 1)) return KERN_INVALID_ARGUMENT;
+        struct gthread *me = gthread_current();
+        if (me && pthread_mach_thread_np((pthread_t)me->host_thread) == port) cpu_breakpoints(me, values);
+        else s32_signals_with_port(port, other_breakpoints, values);
+        return KERN_SUCCESS;
     }
     struct new_state n = {flavor, words, 0};
     if (!s32_signals_with_port(port, change_fault_state, &n)) return KERN_INVALID_ARGUMENT;

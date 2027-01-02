@@ -608,6 +608,13 @@ void bridge_forward(const char *name, uint32_t *id, struct gcall *c)
     stubs[*id].fn(c);
 }
 
+static uint32_t general_work(void *opaque)
+{
+    struct gcall *c = opaque;
+    bridge_dispatch(c->id, c);
+    return c->eax;
+}
+
 /* what a leaf does that finds it can't take the short way */
 uint32_t bridge_leaf_general(const char *name, uint32_t *id, const uint32_t *args)
 {
@@ -615,8 +622,7 @@ uint32_t bridge_leaf_general(const char *name, uint32_t *id, const uint32_t *arg
     s32_host_fpcr();
     interp_bridge_return(args[-1]);
     struct gcall c = {.args = (uint32_t *)(uintptr_t)args, .sp = h2g(args) - 4, .ret = args[-1], .id = *id};
-    bridge_dispatch(*id, &c);
-    return c.eax;
+    return cpu_leaf_work(general_work, &c);
 }
 
 int bridge_imported(const char *name)

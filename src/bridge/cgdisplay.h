@@ -11,6 +11,7 @@ void s32_display_pixels(uint32_t *width, uint32_t *height); /* the largest mode:
 int s32_display_mapped(void);
 double s32_display_strip(void); /* points at the top of the main screen, beside the camera, that no program is told of */
 int s32_display_captured(void);
+int s32_title_bar_height(void);
 void s32_display_host_frame(double frame[4]);
 int s32_display_stretched(void); /* the switched mode fills the display, whatever its shape */
 int s32_display_sharp(void); /* pictures of the switched mode are enlarged without smoothing */
@@ -28,9 +29,15 @@ int s32_display_saved_whole(uint32_t size[2]); /* the size with the strip, if th
 const void *s32_display_mode_dictionary(uint32_t width, uint32_t height, uint32_t depth);
 void s32_display_native(uint32_t *width, uint32_t *height);
 uint32_t s32_main_display_id(void);
+/* Programs get large display numbers, as on the Macs they were made for: several games take number 1 for "no display". */
+uint32_t s32_shown_display(uint32_t host);
+uint32_t s32_host_display(uint32_t shown);
+uint32_t s32_shown_main_display(void);
 void s32_cursor_hide(int by_app);
 void s32_cursor_show(int fully);
 void s32_cursor_obscure(void);
+void s32_cursor_image_start(void);
+void s32_cursor_image_hide(int hide);
 int s32_is_display(uint32_t id);
 
 #endif

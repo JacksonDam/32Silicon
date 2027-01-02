@@ -266,7 +266,7 @@ static void post_mouse(NSEventType type, NSInteger clicks)
     if (!window || !s32_headless() || native_events || type == NSEventTypeMouseMoved || type == NSEventTypeRightMouseDown ||
         type == NSEventTypeRightMouseUp || in_mouse_down) {
         s32_event_poll_reset();
-        [NSApp postEvent:event atStart:NO];
+        carbon_post_quietly(event, 0);
         return;
     }
     if (h || v) s32_hid_feed_moved(h, v); /* no NSEvent tells the HID mouse */
@@ -379,10 +379,10 @@ static void post_key_event(uint16_t code, NSString *characters, int up, uint32_t
                                            keyCode:code];
         if (!window || !s32_headless() || native_events || in_mouse_down || (modifiers & cmdKey)) {
             s32_event_poll_reset();
-            [NSApp postEvent:event atStart:NO];
+            carbon_post_quietly(event, 0);
             return;
         }
-        [NSApp postEvent:event atStart:YES];
+        carbon_post_quietly(event, 1);
         event = [NSApp nextEventMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp untilDate:[NSDate distantPast]
                                       inMode:NSDefaultRunLoopMode dequeue:YES];
         s32_debug("input script: key %d %s to %s in %s, key window %s", code, up ? "up" : "down",
@@ -410,11 +410,10 @@ static void queue_key(uint16_t code, int up)
     NSString *characters = modifier ? @"" : key_characters(code);
     s32_input_hold_key(code, !up);
     s32_event_poll_reset();
-    [NSApp postEvent:[NSEvent keyEventWithType:modifier ? NSEventTypeFlagsChanged : up ? NSEventTypeKeyUp : NSEventTypeKeyDown
-                                      location:pointer modifierFlags:modifier && !up ? flags[code - 54] : 0
-                                     timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:0 context:nil
-                                    characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:code]
-             atStart:NO];
+    carbon_post_quietly([NSEvent keyEventWithType:modifier ? NSEventTypeFlagsChanged : up ? NSEventTypeKeyUp : NSEventTypeKeyDown
+                                         location:pointer modifierFlags:modifier && !up ? flags[code - 54] : 0
+                                        timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:0 context:nil
+                                       characters:characters charactersIgnoringModifiers:characters isARepeat:NO keyCode:code], 0);
 }
 
 static void type_text(const char *text)
@@ -609,10 +608,9 @@ static void press_view(NSView *view, NSView *root, NSPoint point)
     }
     if ([view isKindOfClass:[NSButton class]]) {
         [(NSButton *)view performClick:nil];
-        [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
-                                           timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:0
-                                             context:nil subtype:0 data1:0 data2:0]
-                 atStart:NO];
+        carbon_post_quietly([NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint modifierFlags:0
+                                              timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:0
+                                                context:nil subtype:0 data1:0 data2:0], 0);
         return;
     }
     NSWindow *window = [view window];
@@ -633,7 +631,7 @@ static void press_view(NSView *view, NSView *root, NSPoint point)
         if (in_mouse_down && !queued) {
             queued = 1;
             s32_event_poll_reset();
-            [NSApp postEvent:up atStart:NO];
+            carbon_post_quietly(up, 0);
         }
     });
     CFRunLoopAddTimer(CFRunLoopGetMain(), late, kCFRunLoopCommonModes);

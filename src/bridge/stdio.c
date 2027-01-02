@@ -1,4 +1,5 @@
 #include "bridge.h"
+#include "../ending.h"
 #include "format.h"
 #include "../log.h"
 #include "../fork_locks.h"
@@ -126,6 +127,19 @@ uint32_t bridge_guest_file(FILE *host)
     return guest;
 }
 
+/* What the program has written but not flushed. A file that another thread uses right now is left alone: it may wait there for long. */
+void bridge_flush_files(void)
+{
+    s32_lock(&files_lock);
+    for (unsigned k = 0; k < files_end; ++k) {
+        FILE *host = files[k].guest ? files[k].host : NULL;
+        if (!host || ftrylockfile(host) != 0) continue;
+        fflush(host);
+        funlockfile(host);
+    }
+    s32_unlock(&files_lock);
+}
+
 /* Before the host file is closed: another thread may be given the same FILE at once. */
 static void forget_file(uint32_t guest)
 {
@@ -156,6 +170,7 @@ BRIDGE(b_fopen)
     FILE *f = fopen((strpbrk(AS(c, 1), "wa") ? s32_new_file : s32_read_file)(AS(c, 0)), AS(c, 1));
     if (!f && strpbrk(AS(c, 1), "wa+")) s32_note_refused(AS(c, 0));
     if (!f) s32_note_missing(AS(c, 0));
+    else s32_end_opened(AS(c, 0), strpbrk(AS(c, 1), "wa+") != NULL);
     set_errno_if(!f);
     R32(c, bridge_guest_file(f));
 }

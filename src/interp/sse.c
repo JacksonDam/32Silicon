@@ -988,10 +988,16 @@ static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 
 void sse_fxsave_image(const struct icpu *c, uint8_t img[288])
 {
+    struct x87_pointers p = x87_pointers(c);
     memset(img, 0, 288);
     put16(img, c->fpu.cw);
     put16(img + 2, (uint16_t)((c->fpu.sw & ~0x3800u) | ((c->fpu.top & 7u) << 11)));
     img[4] = (uint8_t)~c->fpu.empty;
+    put16(img + 6, p.op);
+    put32(img + 8, p.ip);
+    put16(img + 12, p.cs);
+    put32(img + 16, p.data);
+    put16(img + 20, p.ds);
     put32(img + 24, c->mxcsr);
     put32(img + 28, MX_MASK);
     for (unsigned j = 0; j < 8; j++) {
@@ -1028,6 +1034,8 @@ void sse_fxrstor_image(struct icpu *c, const uint8_t img[288])
     memcpy(&mx, img + 24, 4);
     memcpy(&cw, img, 2);
     memcpy(&sw, img + 2, 2);
+    memcpy(&c->x87_ip, img + 8, 4);
+    memcpy(&c->x87_data, img + 16, 4);
     c->fpu.cw = cw;
     c->fpu.sw = sw & ~0x3800u;
     c->fpu.top = (sw >> 11) & 7;

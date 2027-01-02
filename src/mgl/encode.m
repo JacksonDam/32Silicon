@@ -51,7 +51,16 @@ enum {
     OP_GLCALL,
     OP_BLIT_COPY,
     OP_BLIT_MIPS,
+    OP_BLIT_LEVELS,
+    OP_BLIT_UPLOAD,
+    OP_BLIT_READ,
+    OP_BLIT_BUFFER,
+    OP_BLIT_WHOLE,
+    OP_STORE,
+    OP_WAIT,
+    OP_COMPLETED,
     OP_COMPUTE,
+    OP_PASS,
 };
 
 struct glcall {
@@ -85,6 +94,8 @@ struct mgl_exec {
     id<MTLCommandBuffer> cmd[2];
     id<MTLRenderCommandEncoder> enc;
     id<MTLBlitCommandEncoder> blit[2];
+    id render_proxy, blit_proxies[2];
+    int refused; /* the pipeline that is set: its draws are left out */
 };
 
 static size_t align16(size_t n) { return (n + 15) & ~(size_t)15; }
@@ -184,6 +195,14 @@ static void put_bytes(struct mgl_exec *x, uint32_t op, const void *bytes, NSUInt
     publish(x, at, op, need);
 }
 
+enum { STORE_COLOUR, STORE_DEPTH, STORE_STENCIL };
+
+static void put_store(struct mgl_exec *x, NSUInteger what, MTLStoreAction action, NSUInteger index)
+{
+    NSUInteger v[3] = {what, (NSUInteger)action, index};
+    put_value(x, OP_STORE, v, sizeof(v));
+}
+
 struct draw_args {
     MTLPrimitiveType prim;
     NSUInteger start, count, instances, base_instance;
@@ -203,6 +222,28 @@ struct copy_args {
     NSUInteger slice, level, to_slice, to_level;
     MTLOrigin origin, to_origin;
     MTLSize size;
+    int slot;
+};
+
+struct levels_args {
+    id<MTLTexture> from, to;
+    NSUInteger slice, level, to_slice, to_level, slices, levels;
+    int slot;
+};
+
+struct image_args { /* between a buffer and a texture */
+    id<MTLBuffer> buffer;
+    id<MTLTexture> texture;
+    NSUInteger offset, row, image, slice, level;
+    MTLSize size;
+    MTLOrigin origin;
+    MTLBlitOption options;
+    int slot;
+};
+
+struct buffer_args {
+    id<MTLBuffer> from, to;
+    NSUInteger offset, to_offset, size;
     int slot;
 };
 
@@ -284,6 +325,9 @@ static void forward(struct mgl_exec *x, int target, NSInvocation *invocation)
     uint32_t v[2] = {front, back};
     put_value(x, OP_STENCIL2, v, sizeof(v));
 }
+- (void)setColorStoreAction:(MTLStoreAction)a atIndex:(NSUInteger)i { put_store(x, STORE_COLOUR, a, i); }
+- (void)setDepthStoreAction:(MTLStoreAction)a { put_store(x, STORE_DEPTH, a, 0); }
+- (void)setStencilStoreAction:(MTLStoreAction)a { put_store(x, STORE_STENCIL, a, 0); }
 - (void)setStencilReferenceValue:(uint32_t)value { put_value(x, OP_STENCIL1, &value, sizeof(value)); }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a
 {
@@ -393,6 +437,91 @@ static void forward(struct mgl_exec *x, int target, NSInvocation *invocation)
     PUBLISH(x, OP_BLIT_COPY, p);
 }
 - (void)generateMipmapsForTexture:(id<MTLTexture>)t { put_obj(x, OP_BLIT_MIPS, t, (NSUInteger)slot, 0); }
+- (void)copyFromTexture:(id<MTLTexture>)from toTexture:(id<MTLTexture>)to
+{
+    RECORD(x, OP_BLIT_WHOLE, struct levels_args, p);
+    *p = (struct levels_args){.from = [from retain], .to = [to retain], .slot = slot};
+    PUBLISH(x, OP_BLIT_WHOLE, p);
+}
+- (void)copyFromTexture:(id<MTLTexture>)from
+             sourceSlice:(NSUInteger)slice
+             sourceLevel:(NSUInteger)level
+               toTexture:(id<MTLTexture>)to
+        destinationSlice:(NSUInteger)to_slice
+        destinationLevel:(NSUInteger)to_level
+              sliceCount:(NSUInteger)slices
+              levelCount:(NSUInteger)levels
+{
+    RECORD(x, OP_BLIT_LEVELS, struct levels_args, p);
+    *p = (struct levels_args){[from retain], [to retain], slice, level, to_slice, to_level, slices, levels, slot};
+    PUBLISH(x, OP_BLIT_LEVELS, p);
+}
+- (void)copyFromBuffer:(id<MTLBuffer>)from
+           sourceOffset:(NSUInteger)offset
+      sourceBytesPerRow:(NSUInteger)row
+    sourceBytesPerImage:(NSUInteger)image
+             sourceSize:(MTLSize)size
+              toTexture:(id<MTLTexture>)to
+       destinationSlice:(NSUInteger)slice
+       destinationLevel:(NSUInteger)level
+      destinationOrigin:(MTLOrigin)origin
+                options:(MTLBlitOption)options
+{
+    RECORD(x, OP_BLIT_UPLOAD, struct image_args, p);
+    *p = (struct image_args){[from retain], [to retain], offset, row, image, slice, level, size, origin, options, slot};
+    PUBLISH(x, OP_BLIT_UPLOAD, p);
+}
+- (void)copyFromBuffer:(id<MTLBuffer>)from
+           sourceOffset:(NSUInteger)offset
+      sourceBytesPerRow:(NSUInteger)row
+    sourceBytesPerImage:(NSUInteger)image
+             sourceSize:(MTLSize)size
+              toTexture:(id<MTLTexture>)to
+       destinationSlice:(NSUInteger)slice
+       destinationLevel:(NSUInteger)level
+      destinationOrigin:(MTLOrigin)origin
+{
+    [self copyFromBuffer:from sourceOffset:offset sourceBytesPerRow:row sourceBytesPerImage:image sourceSize:size
+               toTexture:to destinationSlice:slice destinationLevel:level destinationOrigin:origin options:MTLBlitOptionNone];
+}
+- (void)copyFromTexture:(id<MTLTexture>)from
+                 sourceSlice:(NSUInteger)slice
+                 sourceLevel:(NSUInteger)level
+                sourceOrigin:(MTLOrigin)origin
+                  sourceSize:(MTLSize)size
+                    toBuffer:(id<MTLBuffer>)to
+           destinationOffset:(NSUInteger)offset
+      destinationBytesPerRow:(NSUInteger)row
+    destinationBytesPerImage:(NSUInteger)image
+                     options:(MTLBlitOption)options
+{
+    RECORD(x, OP_BLIT_READ, struct image_args, p);
+    *p = (struct image_args){[to retain], [from retain], offset, row, image, slice, level, size, origin, options, slot};
+    PUBLISH(x, OP_BLIT_READ, p);
+}
+- (void)copyFromTexture:(id<MTLTexture>)from
+                 sourceSlice:(NSUInteger)slice
+                 sourceLevel:(NSUInteger)level
+                sourceOrigin:(MTLOrigin)origin
+                  sourceSize:(MTLSize)size
+                    toBuffer:(id<MTLBuffer>)to
+           destinationOffset:(NSUInteger)offset
+      destinationBytesPerRow:(NSUInteger)row
+    destinationBytesPerImage:(NSUInteger)image
+{
+    [self copyFromTexture:from sourceSlice:slice sourceLevel:level sourceOrigin:origin sourceSize:size toBuffer:to
+        destinationOffset:offset destinationBytesPerRow:row destinationBytesPerImage:image options:MTLBlitOptionNone];
+}
+- (void)copyFromBuffer:(id<MTLBuffer>)from
+           sourceOffset:(NSUInteger)offset
+               toBuffer:(id<MTLBuffer>)to
+      destinationOffset:(NSUInteger)to_offset
+                   size:(NSUInteger)size
+{
+    RECORD(x, OP_BLIT_BUFFER, struct buffer_args, p);
+    *p = (struct buffer_args){[from retain], [to retain], offset, to_offset, size, slot};
+    PUBLISH(x, OP_BLIT_BUFFER, p);
+}
 - (NSMethodSignature *)methodSignatureForSelector:(SEL)sel
 {
     NSMethodSignature *s = signature_from(@protocol(MTLBlitCommandEncoder), sel);
@@ -407,9 +536,7 @@ static void forward(struct mgl_exec *x, int target, NSInvocation *invocation)
     RECORD(x, OP_RENDER_BEGIN, struct obj_args, p);
     p->obj = [d copy];
     PUBLISH(x, OP_RENDER_BEGIN, p);
-    S32RenderProxy *e = [[S32RenderProxy alloc] init];
-    e->x = x;
-    return (id<MTLRenderCommandEncoder>)[e autorelease];
+    return x->render_proxy;
 }
 - (id<MTLBlitCommandEncoder>)blitCommandEncoder
 {
@@ -417,12 +544,16 @@ static void forward(struct mgl_exec *x, int target, NSInvocation *invocation)
     uint8_t *at = reserve(x, sizeof(int), &need);
     *(int *)(at + sizeof(struct header)) = slot;
     publish(x, at, OP_BLIT_BEGIN, need);
-    S32BlitProxy *b = [[S32BlitProxy alloc] init];
-    b->x = x;
-    b->slot = slot;
-    return (id<MTLBlitCommandEncoder>)[b autorelease];
+    return x->blit_proxies[slot];
 }
 - (void)encodeSignalEvent:(id<MTLEvent>)event value:(uint64_t)value { put_obj(x, OP_SIGNAL, event, (NSUInteger)slot, (NSUInteger)value); }
+- (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value { put_obj(x, OP_WAIT, event, (NSUInteger)slot, (NSUInteger)value); }
+- (void)addCompletedHandler:(MTLCommandBufferHandler)handler
+{
+    id held = [handler copy];
+    put_obj(x, OP_COMPLETED, held, (NSUInteger)slot, 0);
+    [held release];
+}
 - (void)commit { put_obj(x, OP_COMMIT, nil, (NSUInteger)slot, 0); }
 - (void)presentDrawable:(id<MTLDrawable>)drawable { put_obj(x, OP_PRESENT, drawable, (NSUInteger)slot, 0); }
 - (void)presentDrawable:(id<MTLDrawable>)drawable afterMinimumDuration:(CFTimeInterval)duration
@@ -453,6 +584,19 @@ void mgl_encode_compute(id<MTLCommandBuffer> cmd, void (^encode)(id<MTLComputeCo
     S32CommandProxy *proxy = (S32CommandProxy *)cmd;
     id held = [encode copy];
     put_obj(proxy->x, OP_COMPUTE, held, (NSUInteger)proxy->slot, 0);
+    [held release];
+}
+
+/* a pass that only clears */
+void mgl_encode_pass(id<MTLCommandBuffer> cmd, MTLRenderPassDescriptor *d)
+{
+    if (![(id)cmd isKindOfClass:[S32CommandProxy class]]) {
+        [[cmd renderCommandEncoderWithDescriptor:d] endEncoding];
+        return;
+    }
+    S32CommandProxy *proxy = (S32CommandProxy *)cmd;
+    id held = [d copy];
+    put_obj(proxy->x, OP_PASS, held, (NSUInteger)proxy->slot, 0);
     [held release];
 }
 
@@ -519,12 +663,85 @@ static int execute(struct mgl_exec *x, const struct header *h)
         [x->blit[o->a] generateMipmapsForTexture:o->obj];
         [o->obj release];
         break;
+    case OP_BLIT_LEVELS: {
+        const struct levels_args *a = p;
+        [x->blit[a->slot] copyFromTexture:a->from sourceSlice:a->slice sourceLevel:a->level toTexture:a->to
+                         destinationSlice:a->to_slice destinationLevel:a->to_level sliceCount:a->slices levelCount:a->levels];
+        [a->from release];
+        [a->to release];
+        break;
+    }
+    case OP_BLIT_UPLOAD: {
+        const struct image_args *a = p;
+        [x->blit[a->slot] copyFromBuffer:a->buffer
+                            sourceOffset:a->offset
+                       sourceBytesPerRow:a->row
+                     sourceBytesPerImage:a->image
+                              sourceSize:a->size
+                               toTexture:a->texture
+                        destinationSlice:a->slice
+                        destinationLevel:a->level
+                       destinationOrigin:a->origin
+                                 options:a->options];
+        [a->buffer release];
+        [a->texture release];
+        break;
+    }
+    case OP_BLIT_READ: {
+        const struct image_args *a = p;
+        [x->blit[a->slot] copyFromTexture:a->texture
+                              sourceSlice:a->slice
+                              sourceLevel:a->level
+                             sourceOrigin:a->origin
+                               sourceSize:a->size
+                                 toBuffer:a->buffer
+                        destinationOffset:a->offset
+                   destinationBytesPerRow:a->row
+                 destinationBytesPerImage:a->image
+                                  options:a->options];
+        [a->buffer release];
+        [a->texture release];
+        break;
+    }
+    case OP_BLIT_BUFFER: {
+        const struct buffer_args *a = p;
+        [x->blit[a->slot] copyFromBuffer:a->from sourceOffset:a->offset toBuffer:a->to destinationOffset:a->to_offset size:a->size];
+        [a->from release];
+        [a->to release];
+        break;
+    }
+    case OP_BLIT_WHOLE: {
+        const struct levels_args *a = p;
+        [x->blit[a->slot] copyFromTexture:a->from toTexture:a->to];
+        [a->from release];
+        [a->to release];
+        break;
+    }
+    case OP_STORE: {
+        const NSUInteger *v = p;
+        if (v[0] == STORE_COLOUR) [x->enc setColorStoreAction:(MTLStoreAction)v[1] atIndex:v[2]];
+        else if (v[0] == STORE_DEPTH) [x->enc setDepthStoreAction:(MTLStoreAction)v[1]];
+        else [x->enc setStencilStoreAction:(MTLStoreAction)v[1]];
+        break;
+    }
+    case OP_WAIT:
+        [x->cmd[o->a] encodeWaitForEvent:(id<MTLEvent>)o->obj value:(uint64_t)o->b];
+        [o->obj release];
+        break;
+    case OP_COMPLETED:
+        [x->cmd[o->a] addCompletedHandler:(MTLCommandBufferHandler)o->obj];
+        [o->obj release];
+        break;
     case OP_INVOKE: {
         const struct invoke_args *a = p;
         [a->invocation invokeWithTarget:target_of(x, a->target)];
         [a->invocation release];
         break;
     }
+    case OP_PASS:
+        [[x->cmd[o->a] renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)o->obj] endEncoding];
+        [o->obj release];
+        break;
     case OP_COMPUTE:
         @autoreleasepool {
             compute(x->cmd[o->a], (void (^)(id<MTLComputeCommandEncoder>))o->obj);
@@ -546,7 +763,13 @@ static int execute(struct mgl_exec *x, const struct header *h)
         [o->obj release];
         break;
     case OP_PIPE:
-        [x->enc setRenderPipelineState:o->obj];
+        if (mgl_ahead_is(o->obj)) {
+            id<MTLRenderPipelineState> state = mgl_ahead_state(o->obj);
+            if (!(x->refused = !state)) [x->enc setRenderPipelineState:state];
+        } else {
+            x->refused = 0;
+            [x->enc setRenderPipelineState:o->obj];
+        }
         [o->obj release];
         break;
     case OP_DS:
@@ -616,6 +839,10 @@ static int execute(struct mgl_exec *x, const struct header *h)
     }
     case OP_DRAW: {
         const struct draw_args *d = p;
+        if (x->refused) {
+            mgl_left_out();
+            break;
+        }
         if (d->instances == 1 && d->base_instance == 0)
             [x->enc drawPrimitives:d->prim vertexStart:d->start vertexCount:d->count];
         else
@@ -637,6 +864,11 @@ static int execute(struct mgl_exec *x, const struct header *h)
     }
     case OP_DRAW_INDEXED: {
         const struct draw_indexed_args *d = p;
+        if (x->refused) {
+            mgl_left_out();
+            [d->buffer release];
+            break;
+        }
         if (d->instances == 1 && d->base_vertex == 0 && d->base_instance == 0)
             [x->enc drawIndexedPrimitives:d->prim
                                indexCount:d->count
@@ -705,6 +937,12 @@ static void *worker(void *arg)
     return NULL;
 }
 
+static void leave_proxies(struct mgl_exec *x)
+{
+    [x->render_proxy release];
+    for (int k = 0; k < 2; ++k) [x->blit_proxies[k] release];
+}
+
 struct mgl_exec *mgl_exec_create(id<MTLCommandQueue> queue)
 {
     struct mgl_exec *x = calloc(1, sizeof(*x));
@@ -717,9 +955,19 @@ struct mgl_exec *mgl_exec_create(id<MTLCommandQueue> queue)
     x->queue = [queue retain];
     x->wake = dispatch_semaphore_create(0);
     x->space = dispatch_semaphore_create(0);
+    S32RenderProxy *render = [[S32RenderProxy alloc] init];
+    render->x = x;
+    x->render_proxy = render;
+    for (int k = 0; k < 2; ++k) {
+        S32BlitProxy *blit = [[S32BlitProxy alloc] init];
+        blit->x = x;
+        blit->slot = k;
+        x->blit_proxies[k] = blit;
+    }
     if (pthread_create(&x->thread, NULL, worker, x) != 0) {
         munmap(x->ring, x->size);
         [x->queue release];
+        leave_proxies(x);
         free(x);
         return NULL;
     }
@@ -727,7 +975,7 @@ struct mgl_exec *mgl_exec_create(id<MTLCommandQueue> queue)
 }
 
 /* until the worker has done what is in the queue now; from any thread */
-static void catch_up(struct mgl_exec *x)
+void mgl_exec_catch_up(struct mgl_exec *x)
 {
     size_t written = atomic_load(&x->written);
     if ((ptrdiff_t)(atomic_load(&x->tail) - written) >= 0) return;
@@ -747,7 +995,7 @@ void mgl_exec_drain(struct mgl_exec *x)
 {
     if (!x) return;
     ++x->drains;
-    catch_up(x);
+    mgl_exec_catch_up(x);
 }
 
 void mgl_exec_destroy(struct mgl_exec *x)
@@ -766,6 +1014,7 @@ void mgl_exec_destroy(struct mgl_exec *x)
     [x->enc endEncoding];
     [x->enc release];
     [x->queue release];
+    leave_proxies(x);
     munmap(x->ring, x->size);
     dispatch_release(x->wake);
     dispatch_release(x->space);
@@ -867,7 +1116,7 @@ void mgl_w_take_updates(struct mgl_ctx *ctx, struct mgl_ctx *next)
     struct mgl_ctx *other = atomic_load(&s->updating);
     if (other && other != ctx) {
         atomic_store(&s->updating, (struct mgl_ctx *)&taking);
-        catch_up(other->worker);
+        mgl_exec_catch_up(other->worker);
     }
     if (next || other != ctx) atomic_store(&s->updating, next);
     pthread_mutex_unlock(&s->updates);

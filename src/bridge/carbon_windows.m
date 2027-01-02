@@ -6,6 +6,7 @@
 #include "cgdisplay.h"
 #include "cocoa_display.h"
 #include "image_data.h"
+#include "ls_open.h"
 #include "screen_memory.h"
 #include "thread_alert.h"
 #include "window_surface.h"
@@ -14,6 +15,7 @@
 #include "../log.h"
 #include "../record.h"
 
+#import <IOSurface/IOSurface.h>
 #import <ImageIO/ImageIO.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
@@ -31,6 +33,8 @@ struct cport {
     CGContextRef context;
     CGImageRef image;
     int drawn; /* since the image was made */
+    struct pixels *pixels;
+    double resized_at;
 };
 
 static uint32_t control_for_ns(id ns);
@@ -65,7 +69,11 @@ enum { SCOPE_NONE = kWindowActivationScopeNone, SCOPE_INDEPENDENT = kWindowActiv
 
 #define ATTR(bit) ((uint64_t)1 << ((bit) - 1))
 
-@interface S32CarbonView : NSView
+#define RESIZE_REST 0.25
+
+@interface S32CarbonView : NSView {
+    IOSurfaceRef surfaces[3];
+}
 @property(nonatomic) uint32_t windowRef;
 @end
 
@@ -2208,34 +2216,95 @@ static uint32_t bounds_attributes(const int16_t old[4], const int16_t now[4], ui
     return attrs;
 }
 
-static int moves_owed;
+static int moves_untold;
+
+static void tell_bounds_changed(struct cwindow *w, const int16_t original[4], const int16_t old[4], const int16_t now[4], uint32_t attributes)
+{
+    uint32_t ref = w->ref, event = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanged, nil);
+    carbon_event_set_param(event, kEventParamDirectObject, typeWindowRef, 4, &ref);
+    carbon_event_set_param(event, kEventParamAttributes, typeUInt32, 4, &attributes);
+    put_rect_param(event, kEventParamOriginalBounds, original);
+    put_rect_param(event, kEventParamPreviousBounds, old);
+    put_rect_param(event, kEventParamCurrentBounds, now);
+    carbon_send(event, w->target, 0);
+    carbon_event_release(event);
+}
+
+static void seen_before(const struct cwindow *w, int16_t r[4])
+{
+    for (int e = 0; e < 4; ++e) r[e] = (int16_t)(r[e] - w->untold[e & 1]);
+}
 
 void carbon_settle_moves(void)
 {
-    if (!moves_owed) return;
-    moves_owed = 0;
+    if (!moves_untold) return;
+    moves_untold = 0;
+    uint32_t moved[64];
+    int n = 0;
     for (struct cwindow *w = window_list; w; w = w->next) {
-        if (w->disposed || (!w->owed[0] && !w->owed[1])) continue;
-        for (int e = 0; e < 4; ++e) w->guest[e] = (int16_t)(w->guest[e] + w->owed[e & 1]);
-        w->owed[0] = w->owed[1] = 0;
-        apply_geometry(w);
+        if (w->disposed || (!w->untold[0] && !w->untold[1])) continue;
+        if (n < 64) moved[n++] = w->ref;
+        else w->untold[0] = w->untold[1] = 0;
+    }
+    for (int k = 0; k < n; ++k) {
+        struct cwindow *w = carbon_window(moved[k]);
+        if (!w || (!w->untold[0] && !w->untold[1])) continue;
+        int16_t old[4], now[4];
+        memcpy(now, w->guest, 8);
+        memcpy(old, w->guest, 8);
+        seen_before(w, old);
+        w->untold[0] = w->untold[1] = 0;
+        tell_bounds_changed(w, old, old, now, kWindowBoundsChangeUserDrag | kWindowBoundsChangeOriginChanged);
     }
 }
 
-/* The others follow when the program is back in its event loop, and get no event for it. */
-static void move_others(struct cwindow *w, const int16_t old[4])
+static int told_at_once(const struct cwindow *w)
 {
-    int by[2] = {w->guest[0] - old[0], w->guest[1] - old[1]};
-    struct cgroup *group = by[0] || by[1] ? group_with(w, kWindowGroupAttrMoveTogether) : NULL;
-    if (!group) return;
-    w->owed[0] = w->owed[1] = 0;
+    return !(w->attributes & kWindowCompositingAttribute) &&
+           (w->window_class == kSimpleWindowClass || w->window_class == kPlainWindowClass || w->window_class == kOverlayWindowClass);
+}
+
+/* Who follows is settled before the program hears that a window is about to change: what it places from that event, or takes out of the
+   group even for a moment, stays where it is. */
+struct followers {
+    int n;
+    struct { uint32_t ref; unsigned placed; } window[];
+};
+
+static struct followers *followers_of(struct cwindow *w)
+{
+    struct cgroup *group = group_with(w, kWindowGroupAttrMoveTogether);
+    if (!group) return NULL;
+    int n = 0;
+    for (struct cwindow *o = window_list; o; o = o->next) ++n;
+    struct followers *f = malloc(sizeof(*f) + (size_t)n * sizeof(f->window[0]));
+    f->n = 0;
     for (struct cwindow *o = window_list; o; o = o->next) {
         if (o == w || o->disposed || group_with(o, kWindowGroupAttrMoveTogether) != group) continue;
-        o->owed[0] += by[0];
-        o->owed[1] += by[1];
+        f->window[f->n].ref = o->ref;
+        f->window[f->n++].placed = o->placed;
     }
-    if (moves_owed) return;
-    moves_owed = 1;
+    return f;
+}
+
+/* They follow at once. Those with a frame say so, and get their event, when the program is back in its event loop. */
+static void move_others(struct cwindow *w, const int16_t old[4], struct followers *f)
+{
+    int by[2] = {w->guest[0] - old[0], w->guest[1] - old[1]}, untold = 0;
+    w->untold[0] = w->untold[1] = 0;
+    for (int k = 0; f && (by[0] || by[1]) && k < f->n; ++k) {
+        struct cwindow *o = carbon_window(f->window[k].ref);
+        if (!o || o->placed != f->window[k].placed) continue;
+        for (int e = 0; e < 4; ++e) o->guest[e] = (int16_t)(o->guest[e] + by[e & 1]);
+        apply_geometry(o);
+        if (told_at_once(o)) continue;
+        o->untold[0] += by[0];
+        o->untold[1] += by[1];
+        untold = 1;
+    }
+    free(f);
+    if (!untold || moves_untold) return;
+    moves_untold = 1;
     CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ carbon_settle_moves(); });
     CFRunLoopWakeUp(CFRunLoopGetMain());
 }
@@ -2245,12 +2314,10 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
     int16_t old[4], now[4];
     memcpy(old, w->guest, 8);
     memcpy(now, want, 8);
-    if (!memcmp(now, old, 8)) {
-        if (front) carbon_window_select(w);
-        return 0;
-    }
+    if (!memcmp(now, old, 8) && extra) return 0;
     uint32_t ref = w->ref;
     uint32_t attrs = bounds_attributes(old, now, extra);
+    struct followers *others = followers_of(w);
     uint32_t changing = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanging, nil);
     carbon_event_set_param(changing, kEventParamDirectObject, typeWindowRef, 4, &ref);
     carbon_event_set_param(changing, kEventParamAttributes, typeUInt32, 4, &attrs);
@@ -2260,12 +2327,21 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
     int32_t status = carbon_send(changing, w->target, 0);
     if (status == noErr) carbon_event_get_param(changing, kEventParamCurrentBounds, typeQDRectangle, 8, now);
     carbon_event_release(changing);
-    if (!carbon_window(ref) || !memcmp(now, old, 8)) return 0;
+    if (!carbon_window(ref) || !memcmp(now, old, 8)) free(others);
+    if (!carbon_window(ref)) return 0;
+    if (!memcmp(now, old, 8)) {
+        w->untold[0] = w->untold[1] = 0;
+        if (front) carbon_window_select(w);
+        return 0;
+    }
     attrs = bounds_attributes(old, now, extra);
+    int16_t from[4];
+    memcpy(from, w->guest, 8);
     memcpy(w->guest, now, 8);
+    w->placed++;
     resize_port(w);
     apply_geometry(w);
-    move_others(w, old);
+    move_others(w, from, others);
     if (front) carbon_window_select(w);
     if (!carbon_window(ref)) return 1;
     int grew = now[2] - now[0] > old[2] - old[0] || now[3] - now[1] > old[3] - old[1];
@@ -2285,14 +2361,7 @@ static int move_content_bounds(struct cwindow *w, const int16_t want[4], uint32_
         wm_rgn_free(exposed);
         wm_rgn_free(keep);
     }
-    uint32_t changed = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanged, nil);
-    carbon_event_set_param(changed, kEventParamDirectObject, typeWindowRef, 4, &ref);
-    carbon_event_set_param(changed, kEventParamAttributes, typeUInt32, 4, &attrs);
-    put_rect_param(changed, kEventParamOriginalBounds, (extra & (kWindowBoundsChangeUserDrag | kWindowBoundsChangeUserResize)) ? w->original : old);
-    put_rect_param(changed, kEventParamPreviousBounds, old);
-    put_rect_param(changed, kEventParamCurrentBounds, now);
-    carbon_send(changed, w->target, 0);
-    carbon_event_release(changed);
+    tell_bounds_changed(w, (extra & (kWindowBoundsChangeUserDrag | kWindowBoundsChangeUserResize)) ? w->original : old, old, now, attrs);
     return 1;
 }
 
@@ -2620,6 +2689,21 @@ static void collapse_window(struct cwindow *w, int collapse)
     if (carbon_window(ref)) carbon_send_window_event(ref, collapse ? kEventWindowCollapsed : kEventWindowExpanded);
 }
 
+/* A program may collapse its full screen window as it is left, and wait for kEventWindowExpanded before it goes on.
+   AppKit doesn't always put such a window into the Dock. If it isn't there, no click can expand it, so coming back does. */
+static void expand_kept_windows(void)
+{
+    for (;;) {
+        struct cwindow *w = window_list;
+        while (w && !(w->visible && w->collapsed && w->ns && ![w->ns isMiniaturized])) w = w->next;
+        if (!w) return;
+        uint32_t ref = w->ref;
+        collapse_window(w, 0);
+        w = carbon_window(ref);
+        if (w && w->collapsed) return;
+    }
+}
+
 BRIDGE(b_CollapseWindow)
 {
     struct cwindow *w = carbon_window(A(c, 0));
@@ -2764,6 +2848,7 @@ BRIDGE(b_GetWindowBounds)
     } else {
         status = region_rect(w, code, r);
     }
+    if (status == noErr && !rect_empty(r)) seen_before(w, r);
     if (status == noErr) write_rect(A(c, 2), r);
     R32(c, (uint32_t)(int32_t)status);
 }
@@ -2856,6 +2941,15 @@ static void guest_display_size(double *width, double *height)
     *height = size.height;
 }
 
+/* How far the menu bar reaches down in the program's coordinates, which begin below a camera in the display. */
+int menu_bar_edge(void)
+{
+    double edge = menu_bar_height() - s32_display_strip();
+    NSScreen *screen = s32_headless() || s32_display_mode_switched() ? nil : [[NSScreen screens] firstObject];
+    if (screen) edge = fmax(edge, NSMaxY(s32_screen_area(screen)) - NSMaxY([screen visibleFrame]));
+    return (int)lround(fmax(edge, 0));
+}
+
 static void available_bounds(int16_t out[4])
 {
     double width = 0, height = 0;
@@ -2868,12 +2962,9 @@ static void available_bounds(int16_t out[4])
     NSScreen *screen = [[NSScreen screens] firstObject];
     if (!screen) return;
     NSRect full = s32_screen_area(screen), visible = NSIntersectionRect([screen visibleFrame], full);
-    out[0] = (int16_t)lround(NSMaxY(full) - NSMaxY(visible));
     out[1] = (int16_t)lround(visible.origin.x - full.origin.x);
     out[2] = (int16_t)lround(NSMaxY(full) - visible.origin.y);
     out[3] = (int16_t)lround(NSMaxX(visible) - full.origin.x);
-    if (!menu_bar_visible()) out[0] = 0;
-    else if (out[0] < 22) out[0] = 22;
 }
 
 static void standard_state(struct cwindow *w, int16_t out[4])
@@ -3252,6 +3343,8 @@ BRIDGE(b_ChangeWindowGroupAttributes)
         R32(c, (uint32_t)windowGroupInvalidErr);
         return;
     }
+    for (struct cwindow *w = window_list; w && (A(c, 2) & g->attributes & kWindowGroupAttrMoveTogether); w = w->next)
+        for (struct cgroup *k = w->group; k; k = k->parent) w->placed += k == g;
     g->attributes = (g->attributes | A(c, 1)) & ~A(c, 2);
     R32(c, noErr);
 }
@@ -3269,6 +3362,7 @@ BRIDGE(b_SetWindowGroup)
         return;
     }
     if (w->group != g) {
+        w->placed++;
         int from_below = 0;
         for (struct cgroup *k = g; k && k->parent && !from_below; k = k->parent) {
             for (struct cgroup *own = w->group; own; own = own->parent) {
@@ -3320,7 +3414,7 @@ BRIDGE(b_FindWindow)
     if (A(c, 1)) gw32(A(c, 1), 0);
     double width = 0, height = 0;
     guest_display_size(&width, &height);
-    if (v >= 0 && v < menu_bar_height() && h >= 0 && h < width && carbon_menu_bar_visible()) {
+    if (carbon_menu_bar_hit(h, v) && h < width) {
         R32(c, inMenuBar);
         return;
     }
@@ -3495,10 +3589,40 @@ static void port_flush(struct cport *port)
     if (!s32_headless()) [w->content setNeedsDisplay:YES];
 }
 
+struct pixels {
+    uint32_t at;
+    size_t row, height; /* the room there is, more than a resized window fills */
+    _Atomic unsigned users;
+};
+
 static void release_pixels(void *info, void *data)
 {
     (void)data;
-    gfree((uint32_t)(uintptr_t)info);
+    struct pixels *p = info;
+    if (--p->users) return;
+    gfree(p->at);
+    free(p);
+}
+
+static struct pixels *new_pixels(size_t width, size_t height, int resized)
+{
+    size_t spare = resized ? 256 : 0, row = ((width + spare) * 4 + 31) & ~(size_t)31;
+    if (row > 0x3fe0) row = (width * 4 + 31) & ~(size_t)31;
+    struct pixels *p = calloc(1, sizeof(*p));
+    if (!p) return NULL;
+    p->at = gmemalign_as_is(16, row * (height + spare));
+    if (!p->at) {
+        free(p);
+        return NULL;
+    }
+    p->row = row;
+    p->height = height + spare;
+    return p;
+}
+
+static int fits(const struct pixels *p, size_t width, size_t height)
+{
+    return p && width * 4 <= p->row && height <= p->height && p->row * p->height <= 4 * width * 4 * height + (1 << 20);
 }
 
 static int begin_context(uint32_t port_ref)
@@ -3510,29 +3634,35 @@ static int begin_context(uint32_t port_ref)
     size_t width = gw > 0 ? (size_t)gw : 1, height = gh > 0 ? (size_t)gh : 1;
     if (!port->context || CGBitmapContextGetWidth(port->context) != width ||
         CGBitmapContextGetHeight(port->context) != height) {
-        size_t row = (width * 4 + 31) & ~(size_t)31;
-        uint32_t pixels = gmemalign(16, row * height);
+        int stays = fits(port->context ? port->pixels : NULL, width, height);
+        struct pixels *pixels = stays ? port->pixels : new_pixels(width, height, port->context != NULL);
         if (!pixels) return memFullErr;
-        memset(g2h(pixels), 0, row * height);
-        if (port->context) {
-            uint8_t *old = CGBitmapContextGetData(port->context);
-            size_t old_row = CGBitmapContextGetBytesPerRow(port->context);
-            size_t ow = CGBitmapContextGetWidth(port->context), oh = CGBitmapContextGetHeight(port->context);
-            size_t cw = ow < width ? ow : width, ch = oh < height ? oh : height;
-            for (size_t y = 0; y < ch; ++y) memcpy((uint8_t *)g2h(pixels) + y * row, old + y * old_row, cw * 4);
+        uint8_t *now = g2h(pixels->at), *old = port->context ? CGBitmapContextGetData(port->context) : NULL;
+        size_t row = pixels->row, old_row = old ? CGBitmapContextGetBytesPerRow(port->context) : 0;
+        size_t ow = old ? CGBitmapContextGetWidth(port->context) : 0, oh = old ? CGBitmapContextGetHeight(port->context) : 0;
+        size_t cw = ow < width ? ow : width, ch = oh < height ? oh : height;
+        for (size_t y = 0; y < height; ++y) {
+            size_t kept = y < ch ? cw * 4 : 0;
+            if (kept && !stays) memcpy(now + y * row, old + y * old_row, kept);
+            memset(now + y * row + kept, 0, width * 4 - kept);
         }
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGContextRef context = CGBitmapContextCreateWithData(g2h(pixels), width, height, 8, row, space,
+        ++pixels->users;
+        CGContextRef context = CGBitmapContextCreateWithData(now, width, height, 8, row, space,
                                                              kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host,
-                                                             release_pixels, (void *)(uintptr_t)pixels);
+                                                             release_pixels, pixels);
         CGColorSpaceRelease(space);
         if (!context) {
-            gfree(pixels);
+            release_pixels(pixels, NULL);
             return memFullErr;
         }
-        if (port->context) CGContextRelease(port->context);
+        if (port->context) {
+            port->resized_at = CACurrentMediaTime();
+            CGContextRelease(port->context);
+        }
         port->context = context;
-        qd_window_pixels(port_ref, pixels, (int32_t)row, (int)width, (int)height);
+        port->pixels = pixels;
+        qd_window_pixels(port_ref, pixels->at, (int32_t)row, (int)width, (int)height);
     }
     qd_window_record_size(port_ref, (int)width, (int)height);
     return noErr;
@@ -4137,13 +4267,44 @@ static int int_named(NSXMLElement *element, NSString *name, int fallback)
     return s ? [s intValue] : fallback;
 }
 
+/* Interface Builder wrote the four bytes of a code as Mac Roman text, also those that XML doesn't allow, as in a command
+   that is a small number. Those are replaced for the parser. */
+enum { RAW_BYTE = 0xe000 };
+
+static NSData *parsable(NSData *data)
+{
+    static const char opening[] = "<ostype", closing[] = "</ostype";
+    const uint8_t *from = [data bytes], *end = from + [data length];
+    NSMutableData *out = [NSMutableData dataWithCapacity:[data length]];
+    int inside = 0;
+    for (const uint8_t *p = from; p < end; ++p) {
+        if (*p == '<') {
+            if ((size_t)(end - p) > sizeof(closing) && !memcmp(p, closing, sizeof(closing) - 1)) inside = 0;
+            else if ((size_t)(end - p) > sizeof(opening) && !memcmp(p, opening, sizeof(opening) - 1)) inside = 1;
+        }
+        if (*p >= 32 || (!inside && (*p == '\t' || *p == '\n' || *p == '\r'))) {
+            [out appendBytes:p length:1];
+        } else if (inside) {
+            const uint8_t stands[3] = {0xee, 0x80, (uint8_t)(0x80 | *p)};
+            [out appendBytes:stands length:3];
+        }
+    }
+    return out;
+}
+
 static uint32_t ostype_named(NSXMLElement *element, NSString *name)
 {
     NSString *s = string_named(element, name);
-    const char *text = [s UTF8String];
-    if (!text || strlen(text) < 4) return 0;
-    return ((uint32_t)(uint8_t)text[0] << 24) | ((uint32_t)(uint8_t)text[1] << 16) | ((uint32_t)(uint8_t)text[2] << 8) |
-           (uint8_t)text[3];
+    if ([s length] < 4) return 0;
+    uint32_t code = 0;
+    for (NSUInteger k = 0; k < 4; ++k) {
+        unichar c = [s characterAtIndex:k];
+        uint8_t byte = '?';
+        if (c >= RAW_BYTE && c < RAW_BYTE + 32) byte = (uint8_t)(c - RAW_BYTE);
+        else CFStringGetBytes((CFStringRef)s, CFRangeMake((CFIndex)k, 1), kCFStringEncodingMacRoman, '?', false, &byte, 1, NULL);
+        code = code << 8 | byte;
+    }
+    return code;
 }
 
 static int rect_named(NSXMLElement *element, NSString *name, int16_t r[4])
@@ -4174,7 +4335,7 @@ static int32_t open_nib(NSString *bundle, CFStringRef name, uint32_t out)
         s32_debug("CreateNibReference: no Carbon nib named %s", [(NSString *)name UTF8String]);
         return kIBCarbonRuntimeCantFindNibFile;
     }
-    NSXMLDocument *document = [[NSXMLDocument alloc] initWithData:data options:0 error:nil];
+    NSXMLDocument *document = [[NSXMLDocument alloc] initWithData:parsable(data) options:0 error:nil];
     if (!document) return kIBCarbonRuntimeCantFindNibFile;
     NSMutableDictionary *names = [NSMutableDictionary dictionary];
     NSArray *tables = [document nodesForXPath:@"//dictionary[@name='nameTable']" error:nil];
@@ -4260,8 +4421,12 @@ static void nib_control_details(struct cnib *nib, NSXMLElement *e, struct ctl_ni
     n->maximum = int_named(e, @"maximumValue", 100);
     n->value = child_named(e, @"selectedItem") ? int_named(e, @"selectedItem", 1) : int_named(e, @"initialValue", 0);
     n->ticks = int_named(e, @"numTickMarks", 0);
-    n->icon_creator = (uint32_t)int_named(e, @"iconCreator", 0);
-    n->icon_type = (uint32_t)int_named(e, @"iconType", 0);
+    n->icon_creator = (uint32_t)int_named(e, @"iconCreator", int_named(e, @"creator", 0));
+    n->icon_type = (uint32_t)int_named(e, @"iconType", int_named(e, @"contentResID", 0));
+    n->hilite = int_named(e, @"hiliteStyle", -1);
+    n->selection = int_named(e, @"selectionFlags", -1);
+    n->column_width = int_named(e, @"columnWidth", 0);
+    n->fixed_widths = child_named(e, @"variableWidthColumns") && !bool_named(e, @"variableWidthColumns");
     n->direction = int_named(e, @"direction", 0);
     n->features = (uint32_t)int_named(e, @"featureBits", 0);
     n->title_kind = int_named(e, @"titleType", CTL_NIB_TITLE_TEXT);
@@ -4285,6 +4450,25 @@ static struct ctl_nib_tab *nib_tabs(NSXMLElement *e, int *count)
         }
     }
     return tabs;
+}
+
+static struct ctl_nib_column *nib_columns(NSXMLElement *e, int *count)
+{
+    NSArray *items = [child_named(e, @"listViewColumns") elementsForName:@"object"];
+    struct ctl_nib_column *columns = calloc([items count] + 1, sizeof(*columns));
+    *count = (int)[items count];
+    for (int k = 0; k < *count; ++k) {
+        NSXMLElement *item = [items objectAtIndex:(NSUInteger)k];
+        columns[k] = (struct ctl_nib_column){
+            .property = ostype_named(item, @"propertyID"),
+            .type = child_named(item, @"propertyType") ? ostype_named(item, @"propertyType") : 'text',
+            .flags = (uint32_t)int_named(item, @"propertyFlags", 0),
+            .minimum = (uint16_t)int_named(item, @"minWidth", 0),
+            .maximum = (uint16_t)int_named(item, @"maxWidth", 0),
+            .order = (uint16_t)int_named(item, @"sortOrder", 0),
+            .title = (CFStringRef)string_named(item, @"titleString")};
+    }
+    return columns;
 }
 
 /* The radio buttons of a group, a row of titles at a time, in cells that share its bounds. */
@@ -4396,6 +4580,8 @@ static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *co
         int is_tab = [cls isEqualToString:@"IBCarbonTab"];
         struct ctl_nib_tab *tabs = is_tab ? nib_tabs(e, &more.ntabs) : NULL;
         more.tabs = tabs;
+        struct ctl_nib_column *columns = nib_columns(e, &more.ncolumns);
+        more.columns = columns;
         if ([cls isEqualToString:@"IBCarbonHIView"]) more.class_id = (CFStringRef)string_named(e, @"classID");
         if (more.class_id) more.init_event = nib_init_event(e);
         struct hiobject *v = ctl_nib_view(w->ref, container, cls ? cls : @"", r, (CFStringRef)title,
@@ -4406,6 +4592,7 @@ static void add_hiviews(struct cnib *nib, struct cwindow *w, struct hiobject *co
         if (menu) menu_release(menu);
         if (more.init_event) carbon_event_release(more.init_event);
         free(tabs);
+        free(columns);
         if (!v) continue;
         if ([cls isEqualToString:@"IBCarbonRadioGroup"]) {
             int16_t cells[4] = {0, 0, (int16_t)(r[2] - r[0]), (int16_t)(r[3] - r[1])};
@@ -5488,9 +5675,9 @@ BRIDGE(b_GetProcessForPID)
 
 BRIDGE(b_GetProcessPID)
 {
-    int mine = process_is_mine(A(c, 0));
-    if (A(c, 1) && mine) gw32(A(c, 1), (uint32_t)getpid());
-    R32(c, mine ? noErr : (uint32_t)procNotFound);
+    pid_t pid = process_is_mine(A(c, 0)) ? getpid() : s32_opened_process(A(c, 0), 0);
+    if (A(c, 1) && pid) gw32(A(c, 1), (uint32_t)pid);
+    R32(c, pid ? noErr : (uint32_t)procNotFound);
 }
 
 BRIDGE(b_GetProcessBundleLocation)
@@ -5766,10 +5953,84 @@ BRIDGE(b_NMRemove)
 - (void)keyDown:(NSEvent *)event { (void)event; }
 - (void)keyUp:(NSEvent *)event { (void)event; }
 - (void)flagsChanged:(NSEvent *)event { (void)event; }
+/* The pixels go to the layer as they are. Through drawRect: macOS would draw them once more, and the program would wait for it.
+   With two pixels per point that drawing gives a sharper picture, so there they only do while the window changes its size. */
+- (BOOL)wantsUpdateLayer
+{
+    static int mode = -1;
+    if (mode < 0) mode = getenv("S32_WINDOW_SURFACE") ? atoi(getenv("S32_WINDOW_SURFACE")) : 1;
+    struct cwindow *w = carbon_window(self.windowRef);
+    struct cport *port = w && !w->dialog && mode ? port_for(w->port) : NULL;
+    if (!port || !port->context) return NO;
+    return (mode == 1 && [[self window] backingScaleFactor] <= 1) || CACurrentMediaTime() - port->resized_at < RESIZE_REST;
+}
+- (void)drawSharp { [self setNeedsDisplay:YES]; }
+- (void)updateLayer
+{
+    struct cwindow *w = carbon_window(self.windowRef);
+    struct cport *port = w ? port_for(w->port) : NULL;
+    if (!port || !port->context) return;
+    size_t width = CGBitmapContextGetWidth(port->context), height = CGBitmapContextGetHeight(port->context);
+    IOSurfaceRef *slot = NULL;
+    for (int k = 0; k < 3; ++k)
+        if (!surfaces[k] || !IOSurfaceIsInUse(surfaces[k])) slot = &surfaces[k];
+    if (!slot) slot = &surfaces[0];
+    IOSurfaceRef surface = *slot;
+    size_t sw = surface ? IOSurfaceGetWidth(surface) : 0, sh = surface ? IOSurfaceGetHeight(surface) : 0;
+    if (!surface || IOSurfaceIsInUse(surface) || sw < width || sh < height || sw * sh > 2 * width * height + (1 << 18)) {
+        size_t spare = surface ? 256 : 0;
+        sw = width + spare;
+        sh = height + spare;
+        NSDictionary *about = @{(id)kIOSurfaceWidth: @(sw), (id)kIOSurfaceHeight: @(sh), (id)kIOSurfaceBytesPerElement: @4,
+                                (id)kIOSurfacePixelFormat: @((uint32_t)'BGRA')};
+        if (surface) CFRelease(surface);
+        surface = *slot = IOSurfaceCreate((CFDictionaryRef)about);
+        if (!surface) {
+            [[self layer] setContentsRect:CGRectMake(0, 0, 1, 1)];
+            [[self layer] setContents:(id)port_image(port)];
+            return;
+        }
+        CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CFPropertyListRef space = CGColorSpaceCopyPropertyList(srgb);
+        IOSurfaceSetValue(surface, kIOSurfaceColorSpace, space);
+        CFRelease(space);
+        CGColorSpaceRelease(srgb);
+    }
+    const uint8_t *from = CGBitmapContextGetData(port->context);
+    size_t from_row = CGBitmapContextGetBytesPerRow(port->context), row = IOSurfaceGetBytesPerRow(surface);
+    IOSurfaceLock(surface, 0, NULL);
+    uint8_t *to = IOSurfaceGetBaseAddress(surface);
+    for (size_t y = 0; y < height; ++y) {
+        memcpy(to + y * row, from + y * from_row, width * 4);
+        /* the edge once more: a display with two pixels per point mixes neighbours */
+        if (sw > width) memcpy(to + y * row + width * 4, from + y * from_row + width * 4 - 4, 4);
+    }
+    if (sh > height) memcpy(to + height * row, to + (height - 1) * row, (sw > width ? width + 1 : width) * 4);
+    IOSurfaceUnlock(surface, 0, NULL);
+    CALayer *layer = [self layer];
+    [layer setContentsRect:CGRectMake(0, 0, (double)width / sw, (double)height / sh)];
+    [layer setMagnificationFilter:s32_display_sharp() ? kCAFilterNearest : kCAFilterLinear];
+    [layer setContents:(id)surface];
+    if (CACurrentMediaTime() - port->resized_at >= RESIZE_REST) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(drawSharp) object:nil];
+    [self performSelector:@selector(drawSharp) withObject:nil afterDelay:RESIZE_REST inModes:@[NSRunLoopCommonModes]];
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window
+{
+    if (!window) [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    [super viewWillMoveToWindow:window];
+}
+- (void)dealloc
+{
+    for (int k = 0; k < 3; ++k)
+        if (surfaces[k]) CFRelease(surfaces[k]);
+    [super dealloc];
+}
 - (void)drawRect:(NSRect)dirty
 {
     struct cwindow *w = carbon_window(self.windowRef);
     if (!w) return;
+    [[self layer] setContentsRect:CGRectMake(0, 0, 1, 1)];
     if (w->dialog) {
         [[NSColor windowBackgroundColor] setFill];
         NSRectFill(dirty);
@@ -5916,26 +6177,34 @@ static NSWindow *clicked_window;
 }
 @end
 
+/* macOS can push a window with a title bar down below the menu bar or the camera, also one that fills the program's display mode. */
+static int put_back(struct cwindow *w)
+{
+    static int times;
+    uint32_t width, height;
+    s32_display_mode(&width, &height, NULL);
+    if (!s32_display_mode_switched() || host_fullscreen(w) || [NSEvent pressedMouseButtons] || w->guest[0] > 0 || w->guest[1] > 0 ||
+        w->guest[2] < (int)height || w->guest[3] < (int)width || times >= 50) return 0;
+    ++times;
+    s32_debug("carbon: window %08x fills the display and is put back", w->ref);
+    apply_geometry(w);
+    return 1;
+}
+
 static void host_bounds_changed(struct cwindow *w, uint32_t user)
 {
+    if (put_back(w)) return;
     int16_t old[4];
     memcpy(old, w->guest, 8);
     sync_from_host(w);
     if (!memcmp(old, w->guest, 8)) return;
     resize_port(w);
-    move_others(w, old);
+    move_others(w, old, followers_of(w));
     if (w->guest[2] - w->guest[0] > old[2] - old[0] || w->guest[3] - w->guest[1] > old[3] - old[1])
         carbon_invalidate_window(w);
     uint32_t attrs = bounds_attributes(old, w->guest, user);
     uint32_t ref = w->ref;
-    uint32_t changed = carbon_event_create(kEventClassWindow, kEventWindowBoundsChanged, nil);
-    carbon_event_set_param(changed, kEventParamDirectObject, typeWindowRef, 4, &ref);
-    carbon_event_set_param(changed, kEventParamAttributes, typeUInt32, 4, &attrs);
-    put_rect_param(changed, kEventParamOriginalBounds, old);
-    put_rect_param(changed, kEventParamPreviousBounds, old);
-    put_rect_param(changed, kEventParamCurrentBounds, w->guest);
-    carbon_send(changed, w->target, 0);
-    carbon_event_release(changed);
+    tell_bounds_changed(w, old, old, w->guest, attrs);
     if (carbon_window(ref)) carbon_window_notify(w);
 }
 
@@ -6052,6 +6321,7 @@ static void full_screen_step(NSWindow *window, uint32_t kind)
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender
 {
     (void)sender;
+    if (carbon_cocoa_waits()) return NSTerminateNow;
     carbon_post_application_event(kEventAppQuit);
     return NSTerminateCancel;
 }
@@ -6063,6 +6333,7 @@ static void full_screen_step(NSWindow *window, uint32_t kind)
     host_raise_dialogs();
     post_front_switched(1);
     carbon_app_activated();
+    if (!s32_headless()) expand_kept_windows();
 }
 - (void)applicationDidResignActive:(NSNotification *)note
 {
@@ -6777,6 +7048,7 @@ BRIDGE(b_HIWindowGetBounds)
         R32(c, (uint32_t)(int32_t)status);
         return;
     }
+    if (space != kHICoordSpaceWindow) seen_before(w, r);
     double dh = 0, dv = 0;
     if (space == kHICoordSpaceWindow) {
         double left, top;
@@ -7003,7 +7275,7 @@ BRIDGE(b_HIWindowGetGreatestAreaDisplay)
         R32(c, (uint32_t)errInvalidWindowRef);
         return;
     }
-    if (A(c, 3)) gw32(A(c, 3), CGMainDisplayID());
+    if (A(c, 3)) gw32(A(c, 3), s32_shown_main_display());
     if (A(c, 4)) {
         int16_t a[4];
         available_bounds(a);
@@ -7970,7 +8242,7 @@ static void drag_window(struct cwindow *w, double sh, double sv, const int16_t *
     int16_t title[4];
     int titled = region_rect(w, kWindowTitleBarRgn, title) == noErr && !rect_empty(title);
     int bounded = limit && limit[1] < limit[3] && limit[0] < limit[2];
-    int menu_bar = carbon_menu_bar_height(), top = titled ? title[0] : start[0];
+    int menu_bar = carbon_menu_bar_visible() ? carbon_menu_bar_height() : INT16_MIN, top = titled ? title[0] : start[0];
     for (;;) {
         int kind = carbon_track_next(1, -1, 0, 0, &t);
         if (!carbon_window(ref)) return;
@@ -7980,7 +8252,7 @@ static void drag_window(struct cwindow *w, double sh, double sv, const int16_t *
             if (titled) dv = (int16_t)MAX(MIN(dv, limit[2] - title[2]), limit[0] - title[0]);
             else dv = (int16_t)(MIN(MAX(sv + dv, limit[0]), limit[2] - 1) - sv);
         }
-        if (menu_bar && top >= menu_bar && top + dv < menu_bar) dv = (int16_t)(menu_bar - top);
+        if (top >= menu_bar && top + dv < menu_bar) dv = (int16_t)(menu_bar - top);
         int16_t r[4] = {(int16_t)(start[0] + dv), (int16_t)(start[1] + dh), (int16_t)(start[2] + dv), (int16_t)(start[3] + dh)};
         int done = kind == TRACK_UP || kind == TRACK_RELEASED;
         set_content_bounds(w, r, kWindowBoundsChangeUserDrag);

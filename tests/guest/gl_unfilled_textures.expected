@@ -1,0 +1,51 @@
+rgba8: 0 0 0 0, error 0
+rgb8: 0 0 0 255, error 0
+rgb5: 0 0 0 255, error 0
+rgba4: 0 0 0 0, error 0
+rgb5 a1: 0 0 0 0, error 0
+rgb10 a2: 0 0 0 0, error 0
+alpha: 255 255 255 0, error 0
+luminance: 0 0 0 255, error 0
+luminance alpha: 0 0 0 0, error 0
+intensity: 0 0 0 0, error 0
+rgba half: 0 0 0 0, error 0
+rgba float: 0 0 0 0, error 0
+rgb half: 0 0 0 255, error 0
+srgb: 0 0 0 0, error 0
+dxt1: 0 0 0 255, error 0
+dxt5: 0 0 0 0, error 0
+the part with data: 255 0 0 255, error 0
+the rest: 0 0 0 0, error 0
+all of it stored later: 255 0 0 255, error 0
+defined again: 255 0 0 255, error 0
+defined again in another size: 0 0 0 0, error 0
+no data at all, level 0: 0 0 0 0, error 0
+no data at all, level 1: 0 0 0 0, error 0
+level 0 with data, level 0: 255 0 0 255, error 0
+level 0 with data, level 1: 0 0 0 0, error 0
+level 1 with data, level 0: 0 0 0 0, error 0
+level 1 with data, level 1: 255 0 0 255, error 0
+both with data, level 0: 255 0 0 255, error 0
+both with data, level 1: 255 0 0 255, error 0
+the smaller level first: 0 0 0 0, error 0
+levels made from nothing: 0 0 0 0, error 0
+cube face 0: 255 0 0 255, error 0
+cube face 1: 0 0 0 0, error 0
+cube face 2: 255 0 0 255, error 0
+cube face 3: 0 0 0 0, error 0
+cube face 4: 255 0 0 255, error 0
+cube face 5: 0 0 0 0, error 0
+slice 0: 0 0 0 0, error 0
+slice 1: 0 0 0 0, error 0
+slice 2: 0 0 0 0, error 0
+slice 3: 255 0 0 255, error 0
+slice 4: 0 0 0 0, error 0
+slice 5: 0 0 0 0, error 0
+slice 6: 0 0 0 0, error 0
+slice 7: 0 0 0 0, error 0
+renderbuffer: 0 0 0 0, error 0
+renderbuffer of three channels: 0 0 0 255, error 0
+the part drawn into: 51 102 153 204, error 0
+the part not drawn into: 0 0 0 0, error 0
+copied: 51 102 153 204, error 0
+copied from beyond the frame: 0 0 0 0, error 0

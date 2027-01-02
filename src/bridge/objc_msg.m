@@ -8,6 +8,7 @@
 #include "printing.h"
 #include "glcontext.h"
 #include "../log.h"
+#include "../ending.h"
 #include "../record.h"
 #include "thread_alert.h"
 #include "ui_threads.h"
@@ -165,6 +166,7 @@ static const struct special specials[] = {
     {"bytes", SP_BYTES, 0, -1, NULL},
     {"mutableBytes", SP_MUTABLE_BYTES, 0, -1, NULL},
     {"bitmapData", SP_BITMAP, 0, -1, NULL},
+    {"isKeyWindow", SP_REPLACE, 0, -1, "s32_isKeyWindow"},
     {"stringByExpandingTildeInPath", SP_REPLACE, 0, -1, "s32_stringByExpandingTildeInPath"},
     {"stringByAbbreviatingWithTildeInPath", SP_REPLACE, 0, -1, "s32_stringByAbbreviatingWithTildeInPath"},
     {"URLsForDirectory:inDomains:", SP_REPLACE, 0, -1, "s32_URLsForDirectory:inDomains:"},
@@ -190,6 +192,10 @@ static const struct special specials[] = {
      "s32_URLByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"},
     {"initByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:", SP_REPLACE, 0, -1,
      "s32_initByResolvingBookmarkData:options:relativeToURL:bookmarkDataIsStale:error:"},
+    {"objectEnumerator", SP_REPLACE, 0, -1, "s32_objectEnumerator"},
+    {"keyEnumerator", SP_REPLACE, 0, -1, "s32_keyEnumerator"},
+    {"allKeys", SP_REPLACE, 0, -1, "s32_allKeys"},
+    {"allValues", SP_REPLACE, 0, -1, "s32_allValues"},
     {"bundlePath", SP_REPLACE, 0, -1, "s32_bundlePath"},
     {"resourcePath", SP_REPLACE, 0, -1, "s32_resourcePath"},
     {"executablePath", SP_REPLACE, 0, -1, "s32_executablePath"},
@@ -212,6 +218,8 @@ static const struct special specials[] = {
     {"URLForApplicationWithBundleIdentifier:", SP_REPLACE, 0, -1, "s32_URLForApplicationWithBundleIdentifier:"},
     {"fullPathForApplication:", SP_REPLACE, 0, -1, "s32_fullPathForApplication:"},
     {"bundleIdentifier", SP_REPLACE, 0, -1, "s32_bundleIdentifier"},
+    {"bundleWithIdentifier:", SP_REPLACE, 0, -1, "s32_bundleWithIdentifier:"},
+    {"allFrameworks", SP_REPLACE, 0, -1, "s32_allFrameworks"},
     {"bundleURL", SP_REPLACE, 0, -1, "s32_bundleURL"},
     {"resourceURL", SP_REPLACE, 0, -1, "s32_resourceURL"},
     {"executableURL", SP_REPLACE, 0, -1, "s32_executableURL"},
@@ -270,6 +278,9 @@ static const struct special specials[] = {
     {"initWithCharactersNoCopy:length:freeWhenDone:", SP_REPLACE, 0, -1, "s32_guestInitCharacters:length:free:"},
     {"initWithCStringNoCopy:length:freeWhenDone:", SP_REPLACE, 0, -1, "s32_guestInitCString:length:free:"},
     {"operatingSystemVersionString", SP_REPLACE, 0, -1, "s32_guestSystemVersion"},
+    {"initWithRequest:delegate:", SP_REPLACE, 0, -1, "s32_guestInitWithRequest:delegate:"},
+    {"initWithResumeData:delegate:path:", SP_REPLACE, 0, -1, "s32_guestInitWithResumeData:delegate:path:"},
+    {"cancel", SP_REPLACE, 0, -1, "s32_guestCancel"},
     {"launch", SP_REPLACE, 0, -1, "s32_launch"},
     {"launchedTaskWithLaunchPath:arguments:", SP_REPLACE, 0, -1, "s32_launchedTaskWithLaunchPath:arguments:"},
     {"launchApplication:", SP_REPLACE, 0, -1, "s32_launchApplication:"},
@@ -284,6 +295,7 @@ static const struct special specials[] = {
     {"standardUserDefaults", SP_REPLACE, 0, -1, "s32_standardUserDefaults"},
     {"initWithAttributes:", SP_REPLACE, 0, -1, "s32_guestInitWithAttributes:"},
     {"setView:", SP_REPLACE, 0, -1, "s32_guestSetView:"},
+    {"setCell:", SP_REPLACE, 0, -1, "s32_setCell:"},
     {"CGLPBufferObj", SP_REPLACE, 0, -1, "s32_guestPBuffer"},
     {"initWithCGLPBufferObj:", SP_REPLACE, 0, -1, "s32_guestInitWithPBuffer:"},
     {"createTexture:fromView:internalFormat:", SP_REPLACE, 0, -1, "s32_guestCreateTexture:fromView:internalFormat:"},
@@ -331,6 +343,8 @@ static const struct special specials[] = {
     {"setFrame:", SP_GEOMETRY, 4, -1, NULL},
     {"setFrameSize:", SP_GEOMETRY, 2, -1, NULL},
     {"initWithFrame:", SP_GEOMETRY, 4, -1, NULL},
+    {"initWithContentRect:styleMask:backing:defer:", SP_GEOMETRY, 4, -1, NULL},
+    {"initWithContentRect:styleMask:backing:defer:screen:", SP_GEOMETRY, 4, -1, NULL},
     {"setBounds:", SP_GEOMETRY, 4, -1, NULL},
     {"setBoundsOrigin:", SP_GEOMETRY, 2, -1, NULL},
     {"setBoundsSize:", SP_GEOMETRY, 2, -1, NULL},
@@ -2027,6 +2041,8 @@ typedef uintptr_t (*int_msg)(void *, SEL, uintptr_t, uintptr_t, uintptr_t, uintp
 static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t *arena, size_t *offsets,
                   void *hret, id *exception)
 {
+    NSInvocation *volatile held = nil;
+    int failed = 0;
     @try {
         if (p->fast) {
             uintptr_t w[6] = {0};
@@ -2042,8 +2058,12 @@ static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t
             }
             memcpy(hret, &r, sizeof(r));
         } else {
-            NSMethodSignature *signature = [NSMethodSignature signatureWithObjCTypes:p->htypes];
-            NSInvocation *invocation = [NSInvocation invocationWithMethodSignature:signature];
+            NSMethodSignature *signature;
+            NSInvocation *invocation;
+            @autoreleasepool { /* a thread of the program may never empty its own pool; what the method returns still goes there */
+                signature = [NSMethodSignature signatureWithObjCTypes:p->htypes];
+                held = invocation = [[NSInvocation invocationWithMethodSignature:signature] retain];
+            }
             [invocation setTarget:target];
             [invocation setSelector:sel];
             for (int i = 0; i < p->nargs && (NSUInteger)(i + 2) < [signature numberOfArguments]; ++i) {
@@ -2056,9 +2076,10 @@ static int invoke(const struct plan *p, id target, Class start, SEL sel, uint8_t
         }
     } @catch (id e) {
         *exception = [[e retain] autorelease];
-        return -1;
+        failed = -1;
     }
-    return 0;
+    [held release];
+    return failed;
 }
 
 static void call_host_simple(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
@@ -2597,19 +2618,72 @@ static void surface_redraw(id target, const NSRect *rect)
 }
 
 static int guest_waits; /* the main thread is in a nextEventMatchingMask: of the program */
+static int posts_end_waits; /* another thread has posted an event while the main thread waited for one */
+int s32_guest_waits(void) { return __atomic_load_n(&guest_waits, __ATOMIC_RELAXED); }
+
+/* Where the main thread looks for events, outermost first. A program that throws out of a look never returns to it: look_left ends it. */
+static struct { int depth, waits_before; } looks[64];
+static int look_count;
+
+static int look_begin(int waits)
+{
+    struct gthread *t = gthread_current();
+    if (look_count == sizeof(looks) / sizeof(looks[0])) return look_count;
+    looks[look_count].depth = t ? t->depth : 0;
+    looks[look_count].waits_before = guest_waits;
+    __atomic_store_n(&guest_waits, guest_waits + waits, __ATOMIC_RELAXED);
+    return look_count++;
+}
+
+static void look_end(int look)
+{
+    if (look >= look_count) return;
+    __atomic_store_n(&guest_waits, looks[look].waits_before, __ATOMIC_RELAXED);
+    look_count = look;
+}
+
+static void look_left(int depth)
+{
+    int look = 0;
+    while (look < look_count && looks[look].depth < depth) ++look;
+    look_end(look);
+}
 
 @interface S32PostedEvents : NSObject
 @end
 
+/* Looking for an event runs the run loop, which comes here again for each event that waits: those are left to the first. */
 @implementation S32PostedEvents
 + (void)deliver
 {
-    if (guest_waits) return;
-    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskApplicationDefined untilDate:[NSDate distantPast]
-                                           inMode:[[NSRunLoop currentRunLoop] currentMode] dequeue:YES];
-    if (event) [NSApp sendEvent:event];
+    static int due;
+    ++due;
+    if (look_count) return;
+    while (due > 0) {
+        --due;
+        NSEvent *event;
+        int look = look_begin(0);
+        @try {
+            event = [NSApp nextEventMatchingMask:NSEventMaskApplicationDefined untilDate:[NSDate distantPast]
+                                          inMode:[[NSRunLoop currentRunLoop] currentMode] dequeue:YES];
+        } @finally {
+            look_end(look);
+        }
+        if (!event) due = 0;
+        else [NSApp sendEvent:event];
+    }
 }
 @end
+
+/* A wait for events inside -[NSApplication run] ends once per display refresh on macOS 27. Threads that end the wait of the
+ * main one and need its answer would lose a refresh each time, so the wait begins in the run loop. */
+static NSEvent *event_at_once(NSEventMask kinds, NSDate *until, NSString *mode, BOOL dequeue)
+{
+    if (![until isKindOfClass:[NSDate class]] || !mode) return nil;
+    NSEvent *event = [NSApp nextEventMatchingMask:kinds untilDate:[NSDate distantPast] inMode:mode dequeue:dequeue];
+    if (event || !s32_event_wait(mode, MIN(0.05, [until timeIntervalSinceNow]))) return event;
+    return [NSApp nextEventMatchingMask:kinds untilDate:[NSDate distantPast] inMode:mode dequeue:dequeue];
+}
 
 static void unrecognized(struct gcall *c, id target, SEL sel)
 {
@@ -2689,14 +2763,39 @@ static IMP answer_begins(id self, SEL sel, struct answer *outer)
 
 static void answer_ends(const struct answer *outer) { answering = *outer; }
 
-/* AppKit up to 10.7 took any number for a view's place and size; today it stops the program at one that is not finite */
-static void finite_geometry(id target, uint32_t args, int count)
+/* AppKit up to 10.7 took any number for the place and size of a view or window. Today it stops the program at one that is not
+   finite, and for windows at one beyond an int; those get the limits that NSWindow's documentation names. */
+enum { FARTHEST = 16000, LARGEST = 10000, BEYOND = 1000000000 };
+
+/* Mac OS X 10.7 keeps the bottom left corner in setContentSize:, today's AppKit the top left one */
+static int resize_from_bottom(NSWindow *window, uint32_t args)
+{
+    if ([window isSheet] || ([window styleMask] & NSWindowStyleMaskFullScreen)) return 0;
+    float size[2];
+    memcpy(size, g2h(args), sizeof(size));
+    NSRect frame = [window frame];
+    NSSize now = [window contentRectForFrameRect:frame].size;
+    frame.size.width += size[0] - now.width;
+    frame.size.height += size[1] - now.height;
+    if ([window isVisible] && NSMaxY(frame) > NSMaxY([[window screen] visibleFrame])) frame = [window constrainFrameRect:frame toScreen:[window screen]];
+    [window setFrame:frame display:YES];
+    return 1;
+}
+
+static void finite_geometry(id target, uint32_t args, int count, int sizes)
 {
     float values[4];
     memcpy(values, g2h(args), (size_t)count * 4);
     for (int k = 0; k < count; ++k) {
-        if (isfinite(values[k]) || ![target isKindOfClass:[NSView class]]) continue;
-        gw32(args + 4 * (uint32_t)k, 0);
+        int bad = !isfinite(values[k]), far = fabsf(values[k]) >= BEYOND;
+        if (!bad && !far) continue;
+        float value = 0;
+        if ([target isKindOfClass:[NSWindow class]]) {
+            if (!bad) value = copysignf(k >= sizes ? LARGEST : FARTHEST, values[k]);
+        } else if (!bad || ![target isKindOfClass:[NSView class]]) {
+            continue;
+        }
+        memcpy(g2h(args + 4 * (uint32_t)k), &value, 4);
     }
 }
 
@@ -2920,21 +3019,33 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
             return 1;
         }
         uint32_t kinds = gr32(args + p->args[0].goff);
-        if (!until || until == distant_past ||
-            ([until isKindOfClass:[NSDate class]] && [until timeIntervalSinceNow] <= 0)) {
-            id mode = objc_from_guest(gr32(args + p->args[2].goff));
-            if (![mode isKindOfClass:[NSString class]]) mode = nil;
-            if (s32_event_poll_skip(kinds, mode) || s32_event_poll_empty(mode)) {
-                R32(c, 0);
-                return 1;
+        int waits = until && until != distant_past && !([until isKindOfClass:[NSDate class]] && [until timeIntervalSinceNow] <= 0), none = 0;
+        id mode = objc_from_guest(gr32(args + p->args[2].goff)), raised = nil;
+        if (![mode isKindOfClass:[NSString class]]) mode = nil;
+        if (waits) s32_hid_events_taken();
+        NSEvent *event = nil;
+        int look = look_begin(1);
+        @try {
+            if (!waits) none = s32_event_poll_skip(kinds, mode) || s32_event_poll_empty(mode);
+            if (!none) s32_event_poll_reset();
+            if (waits && __atomic_load_n(&posts_end_waits, __ATOMIC_RELAXED) && [NSApp isRunning]) {
+                event = event_at_once(kinds, until, mode, (gr32(args + p->args[3].goff) & 0xff) != 0);
             }
-        } else {
-            s32_hid_events_taken();
+            if (!none && !event) call_host(c, p, target, start, sel, args, hidden, stret, nil);
+        } @catch (id e) {
+            raised = [[e retain] autorelease];
+        } @finally {
+            look_end(look);
         }
-        s32_event_poll_reset();
-        ++guest_waits;
-        call_host(c, p, target, start, sel, args, hidden, stret, nil);
-        --guest_waits;
+        if (raised) {
+            objc_throw_to_guest(c, raised);
+            return 1;
+        }
+        if (none) {
+            R32(c, 0);
+            return 1;
+        }
+        if (event) R32(c, objc_to_guest(event));
         if (c->eax) s32_event_peek_found(objc_from_guest(c->eax));
         s32_event_poll_done(c->eax != 0, kinds);
         return 1;
@@ -2953,6 +3064,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
                 dispatch_once(&once, ^{
                     modes = [@[NSDefaultRunLoopMode, NSModalPanelRunLoopMode] retain];
                 });
+                if (s32_guest_waits()) __atomic_store_n(&posts_end_waits, 1, __ATOMIC_RELAXED);
                 [NSApp postEvent:event atStart:at_start];
                 [S32PostedEvents performSelectorOnMainThread:@selector(deliver) withObject:nil waitUntilDone:NO modes:modes];
                 return 1;
@@ -3073,17 +3185,22 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         }
         return 1;
     case SP_GEOMETRY:
-        finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4);
+        finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4, 2);
         return s32_mode_placed && (sel == @selector(setFrame:) || sel == @selector(setFrameSize:)) && [target isKindOfClass:[NSView class]] &&
                s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
     case SP_PLACE:
     case SP_PLACE_ORDER:
-        if (sel == @selector(setFrameOrigin:)) finite_geometry(target, args, 2);
+        if (sel == @selector(setFrameOrigin:) || sel == @selector(setFrameTopLeftPoint:)) finite_geometry(target, args, 2, 2);
+        else if (sel == @selector(setContentSize:)) finite_geometry(target, args, 2, 0);
+        else if (sel == @selector(setFrame:display:) || sel == @selector(setFrame:display:animate:)) finite_geometry(target, args, 4, 2);
         if (sel == @selector(setFrameOrigin:) && s32_mode_placed && [target isKindOfClass:[NSView class]] &&
             s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); })) return 1;
-        if (!(p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) || !pthread_main_np() || !is_window(target)) return 0;
-        call_in_mode(c, p, target, start, sel, args, hidden, stret);
-        return 1;
+        if (!pthread_main_np() || !is_window(target)) return 0;
+        if (p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) {
+            call_in_mode(c, p, target, start, sel, args, hidden, stret);
+            return 1;
+        }
+        return sel == @selector(setContentSize:) && !start && resize_from_bottom(target, args);
     case SP_UNCOVER:
         if (sel == @selector(setContentView:) && s32_display_mode_switched() && pthread_main_np() && is_window(target)) {
             call_in_mode(c, p, target, start, sel, args, hidden, stret);
@@ -3652,6 +3769,7 @@ BRIDGE(b_nesting)
 BRIDGE(b_escape)
 {
     static int warned;
+    if (pthread_main_np()) look_left((int)A(c, 1));
     if (!warned++) {
         id exception = objc_from_guest(A(c, 0));
         s32_warn("objc: exception %s is caught across host frames (handler at depth %d, thrown at %d); "
@@ -3672,14 +3790,16 @@ static const char *exception_text(id exception, const char *which)
 
 BRIDGE(b_note_caught)
 {
-    if (!s32_record_noting()) return;
+    char text[400];
     id exception = objc_from_guest(A(c, 0));
     Class class = exception ? object_getClass(exception) : Nil;
     while (class && class != [NSException class]) class = class_getSuperclass(class);
     if (class)
-        s32_record_note("threw the exception %s: %s", exception_text(exception, "name"), exception_text(exception, "reason"));
+        snprintf(text, sizeof(text), "the exception %s: %s", exception_text(exception, "name"), exception_text(exception, "reason"));
     else
-        s32_record_note("threw an object of the class %s", exception ? object_getClassName(exception) : "nil");
+        snprintf(text, sizeof(text), "an object of the class %s", exception ? object_getClassName(exception) : "nil");
+    s32_record_note("threw %s", text);
+    s32_end_thrown("%s", text);
 }
 
 BRIDGE(b_report_uncaught)
@@ -4270,6 +4390,9 @@ static uintptr_t shadow_int_imp(id self, SEL _cmd, uintptr_t a0, uintptr_t a1, u
     call_guest_method(p, m, gself, args, &out);
     uintptr_t result = (uintptr_t)host_code_word(p->hret_code, &out);
     if (_cmd == @selector(window:willUseFullScreenPresentationOptions:)) result = s32_unlocked_presentation(result);
+    /* AppKit asks a slider's cell for its view while the slider is released, to keep a weak reference to it */
+    if (result && _cmd == @selector(controlView) && !((BOOL(*)(id, SEL))objc_msgSend)((id)result, sel_registerName("allowsWeakReference")))
+        result = 0;
     if (!result && _cmd == @selector(makeBackingLayer)) {
         /* AppKit stops the program at nil, which Unity 5 answers when it draws with OpenGL */
         IMP imp = [self isKindOfClass:[NSView class]] ? objc_native_imp(self, _cmd) : NULL;

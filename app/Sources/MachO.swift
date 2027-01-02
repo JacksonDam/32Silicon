@@ -3,6 +3,17 @@ import Foundation
 struct MachOInfo {
     enum Arch: String {
         case i386, x86_64, arm64, ppc, ppc64, other
+
+        var name: String? {
+            switch self {
+            case .i386: return "32-bit Intel"
+            case .x86_64: return "64-bit Intel"
+            case .ppc: return "32-bit PowerPC"
+            case .ppc64: return "64-bit PowerPC"
+            case .arm64: return "Apple silicon"
+            case .other: return nil
+            }
+        }
     }
 
     var architectures: Set<Arch> = []
@@ -140,18 +151,52 @@ enum MachOFile {
             || [magic32, magic64].contains(read32(head, 0, bigEndian: false))
     }
 
-    /// The architecture alone: `inspect` reads through a whole program.
-    static func isPowerPCOnly(_ url: URL) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
+    /// The architectures alone: `inspect` reads through a whole program.
+    private static func architectures(of url: URL) -> MachOInfo {
+        var info = MachOInfo()
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return info }
         defer { handle.closeFile() }
         let head = handle.readData(ofLength: 4096)
-        guard head.count >= 28, read32(head, 0, bigEndian: false) != magic32 else { return false }
-        if read32(head, 0, bigEndian: true) == fatMagic {
+        guard head.count >= 28 else { return info }
+        let little = read32(head, 0, bigEndian: false), big = read32(head, 0, bigEndian: true)
+        if head.starts(with: codeFragmentStart) {
+            info.architectures = [.ppc]
+        } else if big == fatMagic {
             let count = Int(read32(head, 4, bigEndian: true))
-            guard count > 0, count <= 32 else { return false }
-            return (0..<count).allSatisfy { [cpuPPC, cpuPPC64].contains(read32(head, 8 + $0 * 20, bigEndian: true)) }
+            if count > 0, count <= 32 { info.architectures = Set((0..<count).map { arch(read32(head, 8 + $0 * 20, bigEndian: true)) }) }
+        } else if [magic32, magic64].contains(little) || [magic32, magic64].contains(big) {
+            info.architectures = [arch(read32(head, 4, bigEndian: big == magic32 || big == magic64))]
         }
-        return inspect(head)?.isPowerPCOnly == true
+        return info
+    }
+
+    /// Whether a program's header names one of these, such as a library that it loads
+    static func names(in url: URL, anyOf names: [String]) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .alwaysMapped), data.count >= 28 else { return false }
+        var starts = [0]
+        if read32(data, 0, bigEndian: true) == fatMagic {
+            let count = min(Int(read32(data, 4, bigEndian: true)), 32, (data.count - 8) / 20)
+            starts = (0..<count).map { Int(read32(data, 8 + $0 * 20 + 8, bigEndian: true)) }
+        }
+        return starts.contains { start in
+            guard start + 28 <= data.count else { return false }
+            let isBig = [magic32, magic64].contains(read32(data, start, bigEndian: true))
+            let header = data[start..<min(data.count, start + 32 + Int(read32(data, start + 20, bigEndian: isBig)))]
+            return names.contains { header.range(of: Data($0.utf8)) != nil }
+        }
+    }
+
+    static func isPowerPCOnly(_ url: URL) -> Bool { architectures(of: url).isPowerPCOnly }
+
+    /// The one that counts on this Mac, by name
+    static func architecture(of url: URL?) -> String? {
+        guard let found = url.map(architectures)?.architectures else { return nil }
+        #if arch(arm64)
+        let order: [MachOInfo.Arch] = [.arm64, .x86_64, .i386, .ppc, .ppc64]
+        #else
+        let order: [MachOInfo.Arch] = [.x86_64, .i386, .ppc, .ppc64, .arm64]
+        #endif
+        return order.first(where: found.contains)?.name
     }
 
     private static func eachCommand(of slice: Data, _ body: (_ command: UInt32, _ at: Int, _ size: Int) -> Bool) {

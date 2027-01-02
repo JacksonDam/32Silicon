@@ -202,6 +202,11 @@ int s32_display_mapped(void)
     return switched || s32_display_strip() > 0;
 }
 
+int s32_title_bar_height(void)
+{
+    return (int)[NSWindow frameRectForContentRect:NSMakeRect(0, 0, 200, 200) styleMask:NSWindowStyleMaskTitled].size.height - 200;
+}
+
 int s32_display_captured(void)
 {
     return captured;
@@ -357,7 +362,7 @@ static void tell_reconfiguration(uint32_t flags)
     uint32_t callbacks[32];
     for (int k = 0; k < count; ++k) {
         callbacks[k] = reconfiguration[k].callback;
-        args[k][0] = s32_main_display_id();
+        args[k][0] = s32_shown_main_display();
         args[k][1] = flags;
         args[k][2] = reconfiguration[k].user;
     }
@@ -510,22 +515,28 @@ uint32_t s32_main_display_id(void)
     return id;
 }
 
+enum { SHOWN_DISPLAYS = 0x04270000, SHOWN_MASK = 0xffff0000 };
+
+uint32_t s32_shown_display(uint32_t host) { return host && !(host & SHOWN_MASK) ? SHOWN_DISPLAYS | host : host; }
+uint32_t s32_host_display(uint32_t shown) { return (shown & SHOWN_MASK) == SHOWN_DISPLAYS ? shown & ~SHOWN_MASK : shown; }
+
 static _Atomic uint32_t given_displays[8];
 
-static uint32_t give_display(void)
+uint32_t s32_shown_main_display(void)
 {
     uint32_t id = s32_main_display_id();
     for (int k = 0; k < 8; ++k) {
         uint32_t empty = 0;
         if (given_displays[k] == id || atomic_compare_exchange_strong(&given_displays[k], &empty, id)) break;
     }
-    return id;
+    return s32_shown_display(id);
 }
 
 /* 0 stands for the main display, and a program may still use the main display's number from before
    the user connected another one. */
 int s32_is_display(uint32_t id)
 {
+    id = s32_host_display(id);
     if (!id || id == s32_main_display_id()) return 1;
     for (int k = 0; k < 8; ++k)
         if (given_displays[k] == id) return 1;
@@ -544,14 +555,14 @@ static struct mode mode_of(uint32_t id)
     return s32_is_display(id) ? m : none;
 }
 
-BRIDGE(b_CGMainDisplayID) { R32(c, give_display()); }
-BRIDGE(b_CGDisplayPrimaryDisplay) { R32(c, A(c, 0) && s32_is_display(A(c, 0)) ? give_display() : kCGNullDirectDisplay); }
+BRIDGE(b_CGMainDisplayID) { R32(c, s32_shown_main_display()); }
+BRIDGE(b_CGDisplayPrimaryDisplay) { R32(c, A(c, 0) && s32_is_display(A(c, 0)) ? s32_shown_main_display() : kCGNullDirectDisplay); }
 BRIDGE(b_is_display) { R32(c, s32_is_display(A(c, 0))); }
 
 static void display_list(struct gcall *c, unsigned max_index, int matches)
 {
     uint32_t max = A(c, max_index), list = A(c, max_index + 1), count = A(c, max_index + 2);
-    if (list && max) gw32(list, matches ? give_display() : kCGNullDirectDisplay);
+    if (list && max) gw32(list, matches ? s32_shown_main_display() : kCGNullDirectDisplay);
     if (count) gw32(count, matches ? 1 : 0);
     R32(c, kCGErrorSuccess);
 }
@@ -571,6 +582,11 @@ BRIDGE(b_CGGetDisplaysWithPoint)
     struct mode m = current();
     float x = AF(c, 0), y = AF(c, 1);
     display_list(c, 2, x >= 0 && y >= 0 && x < m.width && y < m.height);
+}
+
+BRIDGE(b_CGGetDisplaysWithOpenGLDisplayMask)
+{
+    display_list(c, 1, (A(c, 0) & CGDisplayIDToOpenGLDisplayMask(s32_host_display(s32_shown_main_display()))) != 0);
 }
 
 BRIDGE(b_CGDisplayBounds)
@@ -803,6 +819,13 @@ static int covers_stay(void)
     return s32_display_strip() > 0;
 }
 
+/* Some games never take the event that tells them they are left (Equilibrio). So while the program is active, macOS is to
+   hide the black windows by itself; once the program has been told, they may stay. */
+static int hides_when_left(void)
+{
+    return !covers_stay() || [NSApp isActive];
+}
+
 static NSWindow *black_window(void)
 {
     NSWindow *window = [[S32BlackWindow alloc] initWithContentRect:main_display_frame()
@@ -821,7 +844,7 @@ static NSWindow *largest_window(void)
     NSWindow *game = nil;
     CGFloat area = 0;
     for (NSWindow *w in [NSApp windows]) {
-        if (s32_display_is_shield(w) || ![w isVisible]) continue;
+        if (s32_display_is_shield(w) || ![w isVisible] || s32_cgl_gone_with_picture(w)) continue;
         NSRect f = [w frame];
         if (f.size.width * f.size.height > area) {
             area = f.size.width * f.size.height;
@@ -831,12 +854,19 @@ static NSWindow *largest_window(void)
     return game;
 }
 
+/* A window that fills the screen needs its title bar where only the user's setting hides the menu bar. */
+static int wants_full_screen(NSWindow *game)
+{
+    return switched || captured || [game level] > NSMainMenuWindowLevel || s32_menu_bar_hidden_by_program();
+}
+
 /* The room around a picture, where the parts of a game's windows that lie outside its screen would show: often a title bar. */
 static void place_bars(NSWindow *game)
 {
     NSRect all = main_display_frame(), p = picture_frame();
-    int title = s32_display_strip() > 0 && game && [game styleMask] & NSWindowStyleMaskTitled && NSMaxY([game frame]) > NSMaxY(p) + 0.5; /* beside the camera */
-    int on = shield_on && switched && game && (s32_mode_window_spills(game) || title || (natural_size && !NSContainsRect([game frame], all)));
+    int above = s32_display_strip() > 0 && game && [game styleMask] & NSWindowStyleMaskTitled && NSMaxY([game frame]) > NSMaxY(p) + 0.5;
+    int title = above && (switched || (s32_display_covered_by(game) && wants_full_screen(game))); /* beside the camera, in any mode */
+    int on = shield_on && game && (title || (switched && (s32_mode_window_spills(game) || (natural_size && !NSContainsRect([game frame], all)))));
     NSRect sides[4] = {
         {{NSMinX(all), NSMaxY(p)}, {NSWidth(all), NSMaxY(all) - NSMaxY(p)}},
         {{NSMinX(all), NSMinY(all)}, {NSWidth(all), NSMinY(p) - NSMinY(all)}},
@@ -852,7 +882,7 @@ static void place_bars(NSWindow *game)
             bars[k] = black_window();
             [bars[k] setCollectionBehavior:NSWindowCollectionBehaviorTransient | NSWindowCollectionBehaviorIgnoresCycle]; /* at any level */
         }
-        [bars[k] setHidesOnDeactivate:!covers_stay()];
+        [bars[k] setHidesOnDeactivate:hides_when_left()];
         [bars[k] setFrame:sides[k] display:YES];
         int left = covers_stay() && ![NSApp isActive]; /* then no higher than the game, which other programs' windows may cover */
         [bars[k] setLevel:[game level] + !left];
@@ -897,7 +927,7 @@ static void place_shield(void)
     if (!shield_on) return;
     NSWindow *game = largest_window();
     [shield setFrame:main_display_frame() display:NO];
-    [shield setHidesOnDeactivate:!covers_stay()];
+    [shield setHidesOnDeactivate:hides_when_left()];
     if (s32_headless()) return;
     if (covers_stay() && ![NSApp isActive] && !lies_below(game)) {
         [shield orderOut:nil];
@@ -962,27 +992,25 @@ void s32_display_order_cover(void)
     s32_main_turn(^{ place_shield(); });
 }
 
-static void show_shield(int on)
+static void update_shield(void)
 {
-    s32_main_turn(^{
-        shield_on = on;
-        if (!on) {
-            [shield orderOut:nil];
-            place_bars(nil);
-            return;
-        }
-        if (!shield) {
-            [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:nil
-                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield(); }];
-            [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification object:nil
-                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); check_order_soon(); }];
-            [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidResignActiveNotification object:nil
-                                                               queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); }];
-            shield = black_window();
-        }
-        place_shield();
-        check_order_soon();
-    });
+    shield_on = captured || covered;
+    if (!shield_on) {
+        [shield orderOut:nil];
+        place_bars(nil);
+        return;
+    }
+    if (!shield) {
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidBecomeKeyNotification object:nil
+                                                           queue:nil usingBlock:^(NSNotification *n) { place_shield(); }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidBecomeActiveNotification object:nil
+                                                           queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); check_order_soon(); }];
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidResignActiveNotification object:nil
+                                                           queue:nil usingBlock:^(NSNotification *n) { place_shield_soon(); }];
+        shield = black_window();
+    }
+    place_shield();
+    check_order_soon();
 }
 
 int s32_display_covered_by(NSWindow *window)
@@ -1019,30 +1047,30 @@ void s32_display_check_cover(void)
         for (NSWindow *w in [NSApp windows]) now |= s32_display_covered_by(w) && (switched || hides_menu_bar(w));
     }
     if (strip) follow_menu_bar();
+    s32_cgl_show_uncovered_windows();
     if (shield_on && covers_stay() && ![NSApp isActive]) place_shield();
     else if (shield_on) place_bars(largest_window());
     square_corners(shield_on && switched ? largest_window() : nil);
     if (shield_on) check_order();
     if (now == covered) return;
     covered = now;
-    if (!captured) show_shield(covered);
+    if (!captured) update_shield(); /* at once: until then the title bar shows */
 }
 
 static void capture(void)
 {
-    if (!captured && !covered) show_shield(1);
-    if (!captured) {
-        s32_screen_memory_hold(1);
-        if (!s32_headless()) s32_main_turn(^{ s32_make_room_when_left(); });
-    }
+    if (captured) return;
     captured = 1;
+    s32_main_turn(^{ update_shield(); });
+    s32_screen_memory_hold(1);
+    if (!s32_headless()) s32_main_turn(^{ s32_make_room_when_left(); });
 }
 
 static int release_capture(void)
 {
     if (!captured) return 0;
-    if (!covered) show_shield(0);
     captured = 0;
+    s32_main_turn(^{ update_shield(); });
     s32_screen_memory_hold(0);
     ensure_native();
     set_mode(native_mode);
@@ -1080,7 +1108,7 @@ BRIDGE(b_CGDisplayIDToOpenGLDisplayMask)
 }
 BRIDGE(b_CGOpenGLDisplayMaskToDisplayID)
 {
-    R32(c, A(c, 0) & CGDisplayIDToOpenGLDisplayMask(s32_main_display_id()) ? give_display() : kCGNullDirectDisplay);
+    R32(c, A(c, 0) & CGDisplayIDToOpenGLDisplayMask(s32_main_display_id()) ? s32_shown_main_display() : kCGNullDirectDisplay);
 }
 BRIDGE(b_CGDisplayMirrorsDisplay) { R32(c, s32_is_display(A(c, 0)) ? kCGNullDirectDisplay : UINT32_MAX); }
 BRIDGE(b_none_available) { R32(c, kCGErrorNoneAvailable); }
@@ -1112,13 +1140,20 @@ static void run_on_main(void (^block)(void)) { s32_main_now(block); }
 static int hidden_by_app, obscured;
 static double obscured_h, obscured_v;
 
+static void hide_on_display(int hide)
+{
+    if (hide) CGDisplayHideCursor(kCGDirectMainDisplay);
+    s32_cursor_image_hide(hide);
+    if (!hide) CGDisplayShowCursor(kCGDirectMainDisplay);
+}
+
 void s32_cursor_hide(int by_app)
 {
     if (cursor_hidden++ || s32_headless()) return;
     hidden_by_app = by_app;
     run_on_main(^{
         if (by_app) [NSCursor hide];
-        else CGDisplayHideCursor(kCGDirectMainDisplay);
+        else hide_on_display(1);
     });
 }
 
@@ -1130,7 +1165,7 @@ void s32_cursor_show(int fully)
     if (cursor_hidden || s32_headless()) return;
     run_on_main(^{
         if (hidden_by_app) [NSCursor unhide];
-        else CGDisplayShowCursor(kCGDirectMainDisplay);
+        else hide_on_display(0);
     });
 }
 
@@ -1165,14 +1200,41 @@ BRIDGE(b_CGCursorIsVisible)
 
 static _Atomic int pointer_detached;
 static int detach_hid_cursor;
+static int came_back;
+
+/* Whoever comes back to a program by a click on its title bar is about to move the window, so the pointer is left alone there. */
+static int on_title_bar(void)
+{
+    static int found;
+    if (!came_back) return 0;
+    if (found && [NSEvent pressedMouseButtons]) return 1;
+    NSPoint at = [NSEvent mouseLocation];
+    came_back = 0;
+    for (NSWindow *w in [NSApp orderedWindows]) {
+        if (![w isVisible] || !NSPointInRect(at, [w frame])) continue;
+        came_back = ([w styleMask] & NSWindowStyleMaskTitled) && !([w styleMask] & NSWindowStyleMaskFullScreen) &&
+                    !NSPointInRect(at, [w contentRectForFrameRect:[w frame]]);
+        break;
+    }
+    return found = came_back;
+}
 
 static void apply_association(void)
 {
+    static int looks_again;
     int detach = pointer_detached && [NSApp isActive];
+    if (detach && on_title_bar()) {
+        detach = 0;
+        if (!looks_again++) {
+            s32_main_turn_after(0.1, ^{
+                looks_again = 0;
+                apply_association();
+            });
+        }
+    }
     CGAssociateMouseAndMouseCursorPosition(!detach);
     if (detach != detach_hid_cursor) {
-        if (detach) CGDisplayHideCursor(kCGDirectMainDisplay);
-        else CGDisplayShowCursor(kCGDirectMainDisplay);
+        hide_on_display(detach);
         detach_hid_cursor = detach;
     }
 }
@@ -1192,6 +1254,8 @@ BRIDGE(b_CGAssociateMouseAndMouseCursorPosition)
             s32_at_exit(reattach_at_exit);
             s32_main_turn(^{
                 NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+                [center addObserverForName:NSApplicationWillBecomeActiveNotification object:nil queue:nil
+                                usingBlock:^(NSNotification *n) { came_back = 1; }];
                 for (NSString *name in @[NSApplicationDidBecomeActiveNotification, NSApplicationDidResignActiveNotification])
                     [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) { apply_association(); }];
             });
@@ -1222,7 +1286,7 @@ BRIDGE(b_CGSetLocalEventsSuppressionInterval)
 
 static void warp_now(CGPoint to)
 {
-    if ([NSApp isActive]) {
+    if ([NSApp isActive] && !on_title_bar()) {
         double h, v;
         s32_display_to_guest(to.x, to.y, &h, &v);
         s32_hid_warp(h, v, to.x, to.y, ^{ CGWarpMouseCursorPosition(to); });
@@ -1512,6 +1576,7 @@ static const struct bridge_def cgdisplay_defs[] = {
     BFN("_CGGetOnlineDisplayList", b_CGGetActiveDisplayList),
     BFN("_CGGetDisplaysWithRect", b_CGGetDisplaysWithRect),
     BFN("_CGGetDisplaysWithPoint", b_CGGetDisplaysWithPoint),
+    BFN("_CGGetDisplaysWithOpenGLDisplayMask", b_CGGetDisplaysWithOpenGLDisplayMask),
     BFN("_CGDisplayBounds", b_CGDisplayBounds),
     BFN("_CGDisplayPixelsWide", b_CGDisplayPixelsWide),
     BFN("_CGDisplayPixelsHigh", b_CGDisplayPixelsHigh),

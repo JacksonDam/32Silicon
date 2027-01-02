@@ -190,6 +190,7 @@ BRIDGE(b_ATSUDisposeStyle)
         R32(c, (uint32_t)kATSUInvalidStyleErr);
         return;
     }
+    atsu_forget_others(A(c, 0));
     atsu_clear_attributes(&s->attributes);
     atsu_free_style_extras(s);
     s->magic = 0;
@@ -643,6 +644,33 @@ static void add_tabs(const struct layout *l, CFMutableAttributedStringRef text, 
     CFRelease(stops);
 }
 
+/* Programs measure a line and then draw it, and draw the same few ones at every step while a window is resized. */
+static CTLineRef line_of(CFAttributedStringRef text)
+{
+    enum { LINES = 256 };
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static struct { CFAttributedStringRef text; CTLineRef line; } known[LINES];
+    CFIndex length = CFAttributedStringGetLength(text);
+    if (!length || length > 256) return CTLineCreateWithAttributedString(text);
+    unsigned k = (unsigned)(CFHash(CFAttributedStringGetString(text)) * 2654435761u >> 8) % LINES;
+    pthread_mutex_lock(&lock);
+    CTLineRef line = known[k].text && CFEqual(known[k].text, text) ? CFRetain(known[k].line) : NULL;
+    pthread_mutex_unlock(&lock);
+    if (line) return line;
+    line = CTLineCreateWithAttributedString(text);
+    if (!line) return NULL;
+    CFAttributedStringRef copy = CFAttributedStringCreateCopy(NULL, text);
+    pthread_mutex_lock(&lock);
+    CFAttributedStringRef old_text = known[k].text;
+    CTLineRef old_line = known[k].line;
+    known[k].text = copy;
+    known[k].line = (CTLineRef)CFRetain(line);
+    pthread_mutex_unlock(&lock);
+    if (old_text) CFRelease(old_text);
+    if (old_line) CFRelease(old_line);
+    return line;
+}
+
 CTLineRef atsu_make_line_with(const struct layout *l, uint32_t start, uint32_t count, const CGFloat *fallback, int controls)
 {
     CFStringRef string = CFStringCreateWithCharacters(NULL, count ? g2h(atsu_layout_text(l) + 2 * start) : NULL, count);
@@ -669,7 +697,7 @@ CTLineRef atsu_make_line_with(const struct layout *l, uint32_t start, uint32_t c
     }
     add_tabs(l, text, (CFIndex)count);
     CFAttributedStringEndEditing(text);
-    CTLineRef line = CTLineCreateWithAttributedString(text);
+    CTLineRef line = line_of(text);
     CFRelease(text);
     uint32_t width = 0, justify = 0;
     if (line && controls && control_u32(l, start, kATSULineWidthTag, &width) && (int32_t)width > 0 &&

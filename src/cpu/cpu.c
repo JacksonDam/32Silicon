@@ -1,6 +1,7 @@
 #include "../record.h"
 #include "backend.h"
 #include "../bridge/bridge.h"
+#include "../ending.h"
 #include "../footprint.h"
 #include "../gmem.h"
 #include "../loader/loader.h"
@@ -29,7 +30,7 @@ static void thread_destructor(void *opaque)
     if (!t) return;
     s32_signals_thread_removed(t);
     if (backend && backend->thread_free) backend->thread_free(t);
-    if (t->stack_low) gmem_unmap(t->stack_low - 0x10000, t->stack_high - t->stack_low + 0x10000);
+    if (t->stack_low && !t->stack_given) gmem_unmap(t->stack_low - 0x10000, t->stack_high - t->stack_low + 0x10000);
     if (t->tsd && !t->keep_tsd) gfree(t->tsd);
     if (t->errno_cell) gfree(t->errno_cell);
     if (self == t) self = NULL;
@@ -106,17 +107,23 @@ struct gthread *gthread_current(void)
     return self;
 }
 
-static struct gthread *attach_with_stack(uint32_t stack_size)
+static struct gthread *attach_with_stack(uint32_t stack_size, uint32_t given)
 {
     struct gthread *t = calloc(1, sizeof(*t));
     if (!t) s32_fatal("out of host memory for a guest thread");
-    stack_size = (stack_size + 0xffff) & ~0xffffu;
-    uint32_t region = gmem_map_top_down(stack_size + 0x10000, GMEM_STACK_TOP, GPROT_RW);
-    if (!region) s32_fatal("out of guest address space for a thread stack");
-    gmem_note(region, stack_size + 0x10000, GKIND_STACK);
-    gmem_protect(region, 0x10000, GPROT_NONE);
-    t->stack_low = region + 0x10000;
-    t->stack_high = region + 0x10000 + stack_size;
+    if (given) {
+        t->stack_given = 1;
+        t->stack_low = given - stack_size;
+        t->stack_high = given;
+    } else {
+        stack_size = (stack_size + 0xffff) & ~0xffffu;
+        uint32_t region = gmem_map_top_down(stack_size + 0x10000, GMEM_STACK_TOP, GPROT_RW);
+        if (!region) s32_fatal("out of guest address space for a thread stack");
+        gmem_note(region, stack_size + 0x10000, GKIND_STACK);
+        gmem_protect(region, 0x10000, GPROT_NONE);
+        t->stack_low = region + 0x10000;
+        t->stack_high = region + 0x10000 + stack_size;
+    }
     t->tsd = gcalloc(1, 0x480);
     t->errno_cell = gcalloc(1, 16);
     if (!t->tsd || !t->errno_cell) s32_fatal("out of guest memory for thread state");
@@ -137,14 +144,19 @@ uint32_t gthread_main_stack_high(void) { return main_stack_high; }
 struct gthread *gthread_attach(void)
 {
     if (self) return self;
-    return attach_with_stack(main_stack_size);
+    return attach_with_stack(main_stack_size, 0);
 }
 
 struct gthread *gthread_attach_sized(uint32_t stack_size)
 {
     if (self) return self;
     if (stack_size < 0x40000) stack_size = 0x40000;
-    return attach_with_stack(stack_size);
+    return attach_with_stack(stack_size, 0);
+}
+
+struct gthread *gthread_attach_on(uint32_t stack_high, uint32_t stack_size)
+{
+    return self ? self : attach_with_stack(stack_size, stack_high);
 }
 
 struct gthread *gthread_signal_current(void)
@@ -242,6 +254,11 @@ int cpu_fpu_set(const struct cpu_fpu *fpu)
 int cpu_thread_state(struct gthread *t, uint32_t regs[16], uint8_t fx[288])
 {
     return t && backend && backend->thread_state ? backend->thread_state(t, regs, fx) : -1;
+}
+
+void cpu_breakpoints(struct gthread *t, const uint32_t values[8])
+{
+    if (backend->breakpoints) backend->breakpoints(t, values);
 }
 
 void cpu_resume(const struct cpu_state *s)
@@ -431,9 +448,10 @@ void cpu_report_crash(const char *what, uint32_t eip, const uint32_t regs[8],
     loader_each_library(report_library);
     char damage[600];
     if (!gheap_check(damage, sizeof(damage))) fprintf(s32_log_stream(), "  %s\n", damage);
+    s32_end_report(regs[4], self ? self->stack_high : 0, 1);
 }
 
-static int follows_call(uint32_t address)
+int cpu_follows_call(uint32_t address)
 {
     if (address < 0x1000 || address >= STUB_BASE || !gmem_is_mapped(address - 7, 7) || gmem_page_prot(address) <= 0) return 0;
     const uint8_t *p = g2code(address);
@@ -464,10 +482,16 @@ void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint
     unsigned calls = 0;
     for (unsigned k = 0; k < WORDS && gmem_is_mapped(from + k * 4, 4); ++k)
         fprintf(s32_log_stream(), "%s%08x%s", k % 8 ? " " : k ? "\n    " : "  stack from 32 bytes below esp\n    ", gr32(from + k * 4), k == WORDS - 1 ? "\n" : "");
+    const struct signal_return *last = s32_signal_last_return();
+    if (last->count)
+        fprintf(s32_log_stream(), "  the last of %u signals here went on at %08x with esp=%08x, %.3f ms ago\n", last->count, last->eip, last->esp,
+                (double)(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - last->at) / 1e6);
+    else
+        fprintf(s32_log_stream(), "  no signal ended in this thread\n");
     if (gmem_is_mapped(regs[4], 4)) print_code(seen[calls++] = gr32(regs[4]), 96, 160);
     for (unsigned k = 0; k < WORDS && calls < CALLS && gmem_is_mapped(from + k * 4, 4); ++k) {
         uint32_t address = gr32(from + k * 4);
-        int known = !follows_call(address);
+        int known = !cpu_follows_call(address);
         for (unsigned n = 0; n < calls; ++n) known |= seen[n] == address;
         if (known) continue;
         seen[calls++] = address;
@@ -492,11 +516,22 @@ void cpu_report_taken(int kind, uint32_t eip, const uint32_t regs[8], uint32_t e
     char what[64];
     snprintf(what, sizeof(what), "exception %d goes to a port of the program", kind);
     report_state("guest fault", what, eip, regs, eflags, fault_address);
+    if (kind == EXC_BAD_INSTRUCTION) print_code(eip, 64, 64);
 }
+
+static _Thread_local uint32_t sampled_esp;
 
 void cpu_report_sample(const char *what, uint32_t eip, const uint32_t regs[8], uint32_t eflags)
 {
+    sampled_esp = regs[4];
     report_state("guest sample", what, eip, regs, eflags, 0);
+}
+
+void cpu_report_end(const char *what)
+{
+    sampled_esp = 0;
+    cpu_report_current(what);
+    s32_end_report(sampled_esp, self ? self->stack_high : 0, 0);
 }
 
 static void report_state(const char *title, const char *what, uint32_t eip, const uint32_t regs[8],

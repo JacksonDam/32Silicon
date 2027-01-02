@@ -1,11 +1,13 @@
-"""Run after tests/build_guest.py and tools/build_app.py. Checks what the app itself does: looking for new versions and
-updating everything at once. With a folder, it also draws the window's views there, without showing a window."""
+"""Run after tests/build_guest.py and tools/build_app.py. Checks what the app itself does: looking for new versions, replacing
+itself with one, and updating everything at once. With a folder, it also draws the window's views there, without showing a window."""
+import hashlib
 import http.server
 import json
 import os
 from pathlib import Path
 import plistlib
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -35,15 +37,27 @@ def build():
 
 
 class GitHub(http.server.BaseHTTPRequestHandler):
-    asked, answer = [], (200, b'{}')
+    asked, answer, files, rest = [], (200, b'{}'), {}, 0
 
     def do_GET(self):
         self.asked.append((self.path, dict(self.headers)))
-        status, body = self.answer
+        status, body = self.files.get(self.path, self.answer)
+        if status == 302:
+            self.send_response(302)
+            self.send_header('Location', body)
+            self.send_header('Content-Length', '0')
+            return self.end_headers()
         self.send_response(status)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        part = len(body) // 8 + 1
+        try:
+            for start in range(0, len(body), part):
+                self.wfile.write(body[start:start + part])
+                self.wfile.flush()
+                time.sleep(self.rest)
+        except OSError:  # the app wants no more of it
+            pass
 
     def log_message(self, *_):
         pass
@@ -85,7 +99,7 @@ def check_releases(shop, server):
     if settings.exists():
         raise SystemExit('the app noted that it looked for a new version without the network')
     shop.env = environment
-    look('the first look', 0, '0.10.0', 1)
+    look('the first look', 0, '0.10.0 shown', 1)
     path, headers = GitHub.asked[-1]
     expect('what the app asks for', path, '/releases/latest')
     expect('what the app says', {name: value for name, value in headers.items() if name not in ('Host', 'Connection', 'Accept-Encoding')},
@@ -104,7 +118,7 @@ def check_releases(shop, server):
     look('no connection', 11 * day, 'none', 0, address='http://127.0.0.1:1/')
     release('v0.5.0.1')
     look('the same day as no connection', 11 * day + 60, 'none', 0)
-    look('after the clock was set back', 2 * day, '0.5.0.1', 1)
+    look('after the clock was set back', 2 * day, '0.5.0.1 shown', 1)
     expect('switched off', shop.run(PROGRAM, 'want', 'off'), 'false true\n')
     look('a day later, switched off', 20 * day, '0.5.0.1', 0)
     expect('switched on', shop.run(PROGRAM, 'want', 'on'), 'true true\n')
@@ -114,6 +128,130 @@ def check_releases(shop, server):
                                              'SquareCorners', 'SteadyFramesDoom3Prey', 'StretchFullScreen', 'UseCameraStrip', 'VSync'])
     settings.unlink()
     print('looking for a new version passed')
+
+
+NOTES = """**New in 0.6.0**\r
+\r
+**Changes**
+<!-- not this -->
+
+- **Peggle:** `S32_X=1` helps. Thanks to @someone, see [the list](https://example.invalid/a).
+  - deeper
+- plain https://example.invalid/b.
+
+```
+./keep   this
+```
+
+**Install**
+
+Download **32Silicon.app.zip** below.
+
+**After it**
+
+The **end** is here, and [this](file:///etc) is no link.
+"""
+
+
+def check_notes(shop):
+    (shop.root / 'notes.md').write_bytes(NOTES.encode())
+    expect('the release notes', shop.run(PROGRAM, 'notes', shop.root / 'notes.md').splitlines(), [
+        'New in 0.6.0', 'Changes', '\u2022\tPeggle: S32_X=1 helps. Thanks to @someone, see the list.', '\u2022\tdeeper',
+        '\u2022\tplain https://example.invalid/b.', './keep   this', 'After it', 'The end is here, and [this](file:///etc) is no link.',
+        '-> the list https://example.invalid/a', '-> https://example.invalid/b https://example.invalid/b'])
+    print('release notes passed')
+
+
+def program(place, version, identifier='example.s32.renewed', **more):
+    """an app that stands in for 32Silicon"""
+    (place / 'Contents/MacOS').mkdir(parents=True)
+    shutil.copy('/usr/bin/true', place / 'Contents/MacOS/32Silicon')
+    (place / 'Contents/Resources').mkdir()
+    (place / 'Contents/Resources/number').write_text(version)
+    patch_apps.plist(place / 'Contents/Info.plist', CFBundleIdentifier=identifier, CFBundleExecutable='32Silicon', CFBundlePackageType='APPL',
+                     CFBundleShortVersionString=version, **more)
+    subprocess.run(['codesign', '-f', '-s', '-', place], check=True, capture_output=True)
+
+
+def check_renewal(shop, server):
+    site = f'http://127.0.0.1:{server.server_port}/releases/'
+    del shop.env['S32_NO_NETWORK']
+    folder = shop.root / 'Renewal'
+    name = f'32Silicon {os.getpid()} {time.time_ns()}.app'
+    app, new, archive = folder / name, shop.root / 'new/32Silicon.app', shop.root / 'new.zip'
+
+    def offer(version='0.6.0', where='download/v/32Silicon.app.zip', digest=None, size=None, break_it=None, asset='32Silicon.app.zip', weight=0, **more):
+        shutil.rmtree(new.parent, ignore_errors=True)
+        archive.unlink(missing_ok=True)
+        program(new, version, **more)
+        if break_it:
+            break_it(new)
+        if weight:
+            (new / 'Contents/Resources/weight').write_bytes(os.urandom(weight))
+            subprocess.run(['codesign', '-f', '-s', '-', new], check=True, capture_output=True)
+        subprocess.run(['ditto', '-c', '-k', '--keepParent', new, archive], check=True)
+        body = archive.read_bytes()
+        GitHub.files = {'/releases/download/v/32Silicon.app.zip': (302, '/elsewhere'), '/elsewhere': (200, body), '/other/32Silicon.app.zip': (200, body)}
+        sums = 'sha256:' + hashlib.sha256(body).hexdigest() if digest is None else digest
+        GitHub.answer = 200, json.dumps({'tag_name': 'v0.6.0', 'body': NOTES, 'assets': [
+            {'name': 'sources.tar.xz', 'browser_download_url': site + 'download/v/sources.tar.xz', 'size': 5, 'digest': 'sha256:' + '0' * 64},
+            {'name': asset, 'browser_download_url': where if '://' in where else site + where, 'size': size or len(body), 'digest': sums},
+        ]}).encode()
+
+    def renew(what, says, *more):
+        said = shop.run(PROGRAM, 'renew', site + 'latest', site, app, *more).strip()
+        if not said.startswith(says):
+            raise SystemExit(f'{what}: {said!r} instead of {says!r}')
+        works = [f.name for f in folder.iterdir() if f.name != name]
+        number = (app / 'Contents/Resources/number').read_text()
+        expect(what + ', what is there', (works, number), ([], '0.6.0' if says.startswith('installed') else '0.5.0'))
+
+    folder.mkdir()
+    program(app, '0.5.0')
+    unsafe = 'This release has no app that 32Silicon can check.'
+    offer(where='https://example.invalid/32Silicon.app.zip')
+    renew('an app from somewhere else', unsafe)
+    offer(where='../other/32Silicon.app.zip')
+    renew('an app from beside the releases', unsafe)
+    offer(digest='')
+    renew('an app without a checksum', unsafe)
+    offer(asset='Other.zip')
+    renew('a release without the app', unsafe)
+    offer(digest='sha256:' + '1' * 64)
+    renew('another file', 'The download is damaged.')
+    offer(size=1000)
+    renew('a larger file', 'The download is larger than GitHub says.')
+    offer(size=1 << 29)
+    renew('a smaller file', 'The download is damaged.')
+    offer(version='0.6.1')
+    renew('another version', "The download isn't 32Silicon 0.6.0.")
+    offer(identifier='example.s32.other')
+    renew('another app', "The download isn't 32Silicon 0.6.0.")
+    offer(break_it=lambda place: (place / 'Contents/Resources/number').write_text('0.6'))
+    renew('a broken signature', "The new version's signature is broken.")
+    offer(LSMinimumSystemVersion='99.0')
+    renew('an app for a newer macOS', '32Silicon 0.6.0 needs macOS 99.0 or newer.')
+    offer()
+    GitHub.files['/elsewhere'] = 404, b''
+    renew('a missing file', 'GitHub answered with error 404.')
+    offer()
+    folder.chmod(0o555)
+    renew('a folder that is closed', "Nothing was changed, because 32Silicon can't write to")
+    folder.chmod(0o755)
+    offer(weight=4 << 20)
+    GitHub.rest = 0.1
+    renew('a download that is cancelled', 'idle true -', 'cancel')
+    renew('a new version', f'installed true {app}')
+    GitHub.rest = 0
+    take_from_trash(shop, name, '.renewed')
+    shutil.rmtree(app)
+    program(app, '0.6.0')
+    GitHub.files, shop.env['S32_NO_NETWORK'] = {}, '1'
+    renew_off = shop.run(PROGRAM, 'renew', site + 'latest', site, app).strip()
+    expect('without the network', renew_off, 'S32_NO_NETWORK keeps 32Silicon off the network.')
+    settings = shop.root / 'Library/Application Support/32Silicon/Settings.plist'
+    settings.unlink()
+    print('replacing 32Silicon passed')
 
 
 def library(shop, mark=''):
@@ -158,10 +296,10 @@ def check_update_all(shop):
     busy.chmod(0o755)
     for name in ('Victoria 2', 'Firefox', 'Adium'):
         take_from_trash(shop, name + mark + '.app')
-    expect('the first update of all', said[:3], ['3 games and 2 apps use an older version of 32Silicon.', '1 game uses an older version of 32Silicon. 1',
-                                                 '2 games and 2 apps now use this version of 32Silicon.'])
-    if len(said) != 4 or not said[3].startswith(f'Braid{mark}.app Nothing was changed'):
-        raise SystemExit(f'the reason is {said[3:]}')
+    expect('the first update of all', said[:4], ['3 games and 2 apps use an older version of 32Silicon.', 'Update 3 games and 2 apps to this version of 32Silicon?',
+                                                 '1 game uses an older version of 32Silicon. 1', '2 games and 2 apps now use this version of 32Silicon.'])
+    if len(said) != 5 or not said[4].startswith(f'Braid{mark}.app Nothing was changed'):
+        raise SystemExit(f'the reason is {said[4:]}')
     print('updating everything at once passed')
 
 
@@ -213,6 +351,41 @@ def check_intel64(shop):
     print('64-bit apps passed')
 
 
+def check_kinds(shop):
+    """what Info says a program was built for, and whether Settings calls it an app or a game"""
+    numbers = {'i386': 7, 'x86_64': 0x1000007, 'ppc': 18, 'ppc64': 0x1000012}
+
+    def program(name, load=''):
+        text = load.encode().ljust(64, b'\0')
+        order = '>' if name.startswith('ppc') else '<'
+        return struct.pack(order + '7I', 0xfeedfacf if '64' in name else 0xfeedface, numbers[name], 0, 2, 1, len(text) + 24, 0) + \
+            bytes(4 if '64' in name else 0) + struct.pack(order + '6I', 0xc, len(text) + 24, 24, 0, 0, 0) + text
+
+    def fat(*names):
+        parts = [program(name) for name in names]
+        head = struct.pack('>2I', 0xcafebabe, len(parts))
+        for index, name in enumerate(names):
+            head += struct.pack('>5I', numbers[name], 0, 4096 * (index + 1), len(parts[index]), 12)
+        return head.ljust(4096, b'\0') + b''.join(part.ljust(4096, b'\0') for part in parts)
+
+    gl, documents = '/System/Library/Frameworks/OpenGL.framework/Versions/A/OpenGL', {'CFBundleDocumentTypes': [{'CFBundleTypeName': 'Film'}]}
+    samples = [(program('i386'), {}, '32-bit Intel app'), (program('x86_64'), {}, '64-bit Intel app'), (program('ppc'), {}, '32-bit PowerPC app'),
+               (program('ppc64'), {}, '64-bit PowerPC app'), (fat('ppc', 'i386'), {}, '32-bit Intel app'), (fat('ppc', 'ppc64'), {}, '32-bit PowerPC app'),
+               (b'Joy!peffpwpc'.ljust(64, b'\0'), {}, '32-bit PowerPC app'), (b'#!/bin/sh\n'.ljust(64), {}, '- app'),
+               (program('i386', gl), {}, '32-bit Intel game'), (program('i386', gl), documents, '32-bit Intel app'),
+               (program('i386', gl), {'LSApplicationCategoryType': 'public.app-category.video'}, '32-bit Intel app'),
+               (program('i386'), {'LSApplicationCategoryType': 'public.app-category.puzzle-games', **documents}, '32-bit Intel game')]
+    apps = []
+    for index, (data, more, _) in enumerate(samples):
+        app = shop.root / 'Kinds' / f'{index}.app'
+        (app / 'Contents/MacOS').mkdir(parents=True)
+        (app / 'Contents/MacOS/It').write_bytes(data)
+        patch_apps.plist(app / 'Contents/Info.plist', CFBundleIdentifier=f'example.s32.kind{index}', CFBundleExecutable='It', **more)
+        apps.append(app)
+    expect('the kinds of apps', shop.run(PROGRAM, 'kind', *apps).splitlines(), [said for *_, said in samples])
+    print('kinds of apps passed')
+
+
 def main():
     build()
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), GitHub)
@@ -223,6 +396,10 @@ def main():
         if len(sys.argv) == 1:
             check_versions(shop)
             check_releases(shop, server)
+            check_notes(shop)
+            check_kinds(shop)
+            shop.env['S32_NO_NETWORK'] = '1'
+            check_renewal(shop, server)
             check_update_all(shop)
             check_dropped(shop)
             check_intel64(shop)

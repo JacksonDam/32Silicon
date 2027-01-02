@@ -235,8 +235,8 @@ BRIDGE(b_CFStringGetCharacters)
     CFStringRef s = S(0);
     CFIndex length = s ? CFStringGetLength(s) : 0;
     CFRange asked = ARANGE(c, 1);
-    if (s && A(c, 3) && asked.location >= 0 && asked.location <= length && asked.length > length - asked.location &&
-        asked.length - (length - asked.location) == 1) {
+    if (s && A(c, 3) && asked.location >= 0 && asked.location <= length && asked.length > length - asked.location) {
+        /* A range past the end, as long as the program's buffer: what is there is copied, and terminated. */
         CFRange r = CFRangeMake(asked.location, length - asked.location);
         if (r.length > 0) CFStringGetCharacters(s, r, AP(c, 3));
         gw16(A(c, 3) + 2 * (uint32_t)r.length, 0);

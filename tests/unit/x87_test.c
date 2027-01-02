@@ -42,7 +42,7 @@
 
 enum { TOL_EXACT, TOL_ARITH, TOL_TRANS };
 
-uint8_t *gmem_base;
+uint8_t *gmem_base, *gmem_low;
 static uint8_t guest[0x3000] __attribute__((aligned(16)));
 static sigjmp_buf emu_jump;
 
@@ -54,6 +54,7 @@ void interp_raise(struct icpu *c, int exception, uint32_t info)
 }
 
 uint32_t interp_flags(struct icpu *c) { return c->eflags; }
+int gmem_is_mapped(uint32_t address, uint32_t size) { return address + size <= sizeof(guest); }
 
 static uint64_t bits(double d)
 {
@@ -1623,7 +1624,7 @@ int main(int argc, char **argv)
     sigaction(SIGBUS, &sa, NULL);
     __asm__ volatile("fninit");
 #endif
-    gmem_base = guest;
+    gmem_base = gmem_low = guest;
     static const char magic[8] = "x87rec1", sampled_magic[8] = "x87rec2";
     char got[8];
     if (record_file) {

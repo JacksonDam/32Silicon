@@ -4,6 +4,7 @@
 #include "cvtextures.h"
 #include "glcontext.h"
 #include "handles.h"
+#include "cgdisplay.h"
 #include "../log.h"
 
 #include <CoreVideo/CoreVideo.h>
@@ -134,7 +135,7 @@ void *s32_cgl_mgl_for_host(CGLContextObj host);
 int s32_mgl_read_buffer(void *ctx, GLenum buffer, GLenum format, GLenum type, int width, int height, void *pixels);
 void s32_mgl_tex_image(void *ctx, GLenum target, int level, GLenum internal, int width, int height, GLenum format, GLenum type,
                        const void *pixels);
-void s32_mgl_fill_offscreen(void *ctx, int depth, const void *pixels);
+void s32_mgl_fill_offscreen(void *ctx, int width, int height, int depth, const void *pixels);
 void s32_mgl_leave_offscreen(void *ctx);
 #endif
 
@@ -212,7 +213,7 @@ static void write_pixels(struct cgl_ctx *ctx, GLsizei w, GLsizei h, int depth, c
 #ifdef S32_MGL
     void *metal = s32_cgl_mgl_for_host(host);
     if (metal) {
-        s32_mgl_fill_offscreen(metal, depth, pixels);
+        s32_mgl_fill_offscreen(metal, w, h, depth, pixels);
         return;
     }
 #endif
@@ -313,7 +314,7 @@ int s32_pbuffer_attach(struct cgl_ctx *ctx, struct s32_pbuffer *pb, GLenum face,
     if (other) keep(pb, other, GL_BACK);
     ++pb->refs;
     pthread_mutex_unlock(&pb_lock);
-    s32_cgl_attach_offscreen(ctx, side(pb->width, level), side(pb->height, level));
+    s32_cgl_attach_pbuffer(ctx, side(pb->width, level), side(pb->height, level));
     pthread_mutex_lock(&pb_lock);
     b = calloc(1, sizeof(*b));
     *b = (struct binding){ctx, pb, face, level, screen, bindings};
@@ -742,6 +743,17 @@ static CGLPixelFormatObj host_format(uint32_t guest)
     return pf ? s32_cgl_pf_host(pf) : NULL;
 }
 
+BRIDGE(b_CVDisplayLinkCreateWithCGDisplays)
+{
+    CGDirectDisplayID displays[32];
+    uint32_t n = A(c, 1);
+    for (uint32_t k = 0; A(c, 0) && k < n && k < 32; ++k) displays[k] = s32_host_display(gr32(A(c, 0) + 4 * k));
+    CVDisplayLinkRef link = NULL;
+    CVReturn r = A(c, 0) && A(c, 2) && n <= 32 ? CVDisplayLinkCreateWithCGDisplays(displays, n, &link) : kCVReturnInvalidArgument;
+    if (!r) gw32(A(c, 2), cf_give(link));
+    R32(c, (uint32_t)r);
+}
+
 BRIDGE(b_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext)
 {
     CVDisplayLinkRef link = (CVDisplayLinkRef)s32_cf_from_guest(A(c, 0));
@@ -879,6 +891,7 @@ static const struct bridge_def defs[] = {
     BFN("_gluTessCallback", b_gluTessCallback),
     BFN("_gluQuadricCallback", b_gluQuadricCallback),
     BFN("_gluNurbsCallback", b_gluNurbsCallback),
+    BFN("_CVDisplayLinkCreateWithCGDisplays", b_CVDisplayLinkCreateWithCGDisplays),
     BFN("_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext", b_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext),
     BFN("_CVOpenGLBufferAttach", b_CVOpenGLBufferAttach),
     BFN("_CVOpenGLTextureCacheCreate", b_CVOpenGLTextureCacheCreate),

@@ -1779,6 +1779,26 @@ static void j_nzcv_lazy(struct jctx *j)
     j->nzcv = 1;
 }
 
+/* Only N and Z of the same: every lazy kind keeps them in its result. */
+static void j_nz_lazy(struct jctx *j)
+{
+    jw(j, a_ldp(0, 1, 0, 3, JX, (int)COFS(lf_word)));
+    jw(j, a_bfm(0, BF_UBFM, 1, 0, 8, 15));
+    jw(j, a_addr(0, AS_SUB, 1, JZR, 1, SH_LSL, 3));
+    jw(j, a_shv(0, 0, 3, 3, 1));
+    jw(j, a_bfm(0, BF_UBFM, 0, 0, 0, 7));
+    uint32_t *lazy_kind = j->p;
+    jw(j, a_cbz(1, 0, 0));
+    jw(j, a_ldst(2, 1, 0, JX, COFS(eflags)));
+    jw(j, a_rmif(0, 4, 12));
+    uint32_t *done = j->p;
+    jw(j, a_b(0));
+    *lazy_kind = a_cbz(1, jdist(lazy_kind, j->p), 0);
+    jw(j, a_logr(0, LG_ANDS, 0, JZR, 3, 3, 0, 0));
+    *done = a_b(jdist(done, j->p));
+    j->nzcv = 0;
+}
+
 /* Rebuilds NZCV from the lazy fields an earlier uop of this block stored. */
 static int j_renzcv(struct jctx *j)
 {
@@ -1883,6 +1903,10 @@ static int j_cond(struct jctx *j, unsigned cc)
         jw(j, a_logi(0, LG_ANDS, JZR, 0, enc));
         j->nzcv = 0;
         return (cc & 1) ? CNE : CEQ;
+    }
+    if (j->fk == FK_UNKNOWN && ((cc >> 1) == 2 || (cc >> 1) == 4)) {
+        j_nz_lazy(j);
+        return cmap_sub[cc];
     }
     if (j->fk == FK_UNKNOWN && cmap_sub[cc] != JC_NONE) {
         j_nzcv_lazy(j);
@@ -4298,8 +4322,35 @@ static void j_nan_check_x0(struct jctx *j, unsigned idx)
 #include "jit_x87.h"
 #include "jit_fx.h"
 
+/* x87_ip and x87_data, when this is the last x87 instruction of the block or the next one stores them */
+static void j_x87_note(struct jctx *j, const struct uop *u)
+{
+    const struct insn *in = &u->in;
+    int ip = !x87_controls(in), data = ip && in->mod != 3, shown = 0;
+    if (in->op == 0xdb && in->mod == 3 && in->reg == 4 && in->rm == 3) { /* fninit */
+        jw(j, a_ldst(2, 0, JZR, JX, COFS(x87_ip)));
+        jw(j, a_ldst(2, 0, JZR, JX, COFS(x87_data)));
+    }
+    if (in->seg == S_FS || in->seg == S_GS) return;
+    for (unsigned k = j->uop_index + 1; k < j->b->nuop && (ip || data) && !shown; ++k) {
+        const struct uop *v = &j->b->uops[k];
+        if (v->fn != op_x87 && v->fn != op_sse) continue;
+        if (x87_shows_pointers(&v->in)) shown = 1;
+        else if (v->fn == op_x87 && !x87_controls(&v->in)) {
+            ip = 0;
+            if (v->in.mod != 3) data = 0;
+        }
+    }
+    if (!shown && !j->t->x87_kept) return;
+    if (data) jw(j, a_ldst(2, 0, j_ea_insn(j, in), JX, COFS(x87_data)));
+    if (!ip) return;
+    j_mov32(j, 1, u->eip);
+    jw(j, a_ldst(2, 0, 1, JX, COFS(x87_ip)));
+}
+
 static int j_x87(struct jctx *j, const struct uop *u, uop_fn *fn)
 {
+    j_x87_note(j, u);
     const struct insn *in = &u->in;
     unsigned op = in->op, reg = in->reg, rm = in->rm, ea = 0, k;
     int mem = in->mod != 3;
@@ -5269,8 +5320,6 @@ static void jit_gen_stubs(struct ithread *t)
     EB(jit_stub_indirect);
     jit_stub_stale = HERE();
     E(a_ldst(3, 0, 1, JX, OFS(jit_stale_code)));
-    E(a_movw(0, A_MOVZ, 1, 1, 0));
-    E(a_ldst(2, 0, 1, JX, OFS(jit_stale)));
     EB(jit_stub_indirect);
     /* the helpers called through here are integer code, so FPCR is left as it is */
     jit_stub_pure = HERE();
@@ -5804,7 +5853,6 @@ static void jit_reset(struct ithread *t)
     t->jit_patch = NULL;
     t->jit_slot = NULL;
     t->jit_resume = 0;
-    t->jit_stale = 0;
     t->jit_stale_code = NULL;
     for (unsigned k = 0; k < JRAS_SIZE; ++k) {
         t->jras[k].eip = ~UINT64_C(0);
@@ -5940,7 +5988,7 @@ static void j_look(struct jctx *j, uint32_t eip, uint32_t len)
 }
 
 /* the flags the code at eip reads before it writes them, from its static code pages; all of them when unsure */
-static uint16_t jit_live_in(struct jctx *j, uint32_t eip, int depth)
+static uint16_t jit_live_in(struct jctx *j, uint32_t eip, struct stack_look look, int depth)
 {
     uint16_t live = 0, written = 0;
     for (unsigned count = 0; count < 16; ++count) {
@@ -5954,6 +6002,8 @@ static uint16_t jit_live_in(struct jctx *j, uint32_t eip, int depth)
         u.eip = eip;
         u.next = in.next;
         int kind = select_uop(&u, &bi, &in);
+        if (u.fn == op_ret) u.cc = (uint8_t)stack_marked(&look);
+        else stack_note(&look, &in);
         eip = in.next;
         if (kind == SEL_SKIP) continue;
         live |= (uint16_t)(bi.rd & ~written);
@@ -5961,9 +6011,9 @@ static uint16_t jit_live_in(struct jctx *j, uint32_t eip, int depth)
         if ((written & F_ARITH) == F_ARITH) return live;
         if (kind != SEL_END) continue;
         if (flags_dead_after(&u, u.fn)) return live;
-        if (depth < 2 && u.fn == op_jmp) return live | (uint16_t)(jit_live_in(j, u.br.target, depth + 1) & ~written);
+        if (depth < 2 && u.fn == op_jmp) return live | (uint16_t)(jit_live_in(j, u.br.target, look, depth + 1) & ~written);
         if (depth < 2 && bi.jcc)
-            return live | (uint16_t)((jit_live_in(j, u.br.target, depth + 1) | jit_live_in(j, u.next, depth + 1)) & ~written);
+            return live | (uint16_t)((jit_live_in(j, u.br.target, look, depth + 1) | jit_live_in(j, u.next, look, depth + 1)) & ~written);
         break;
     }
     return live | (uint16_t)(F_ARITH & ~written);
@@ -5976,11 +6026,14 @@ static void jit_lz_plan(struct jctx *j, const struct block *b, unsigned n)
     const struct uop *lu = &b->uops[n - 1];
     const struct jdesc *ld = jd_find(last);
     unsigned lk = ld ? ld->kind : K_NONE;
+    struct stack_look look = {0};
+    struct insn in;
+    for (uint32_t pc = b->start; pc - b->start < b->len && interp_decode(pc, &in) > 0; pc = in.next) stack_note(&look, &in);
     if (flags_dead_after(lu, last)) j->lout = 0;
     else if (lk == K_JCC || lk == K_FC || lk == K_FCOMIS || lk == K_JECXZ || lk == K_LOOP)
-        j->lout = jit_live_in(j, lu->br.target, 0) | jit_live_in(j, lu->next, 0);
-    else if (lk == K_JMP) j->lout = jit_live_in(j, lu->br.target, 0);
-    else if (lk == K_EXIT) j->lout = jit_live_in(j, lu->next, 0);
+        j->lout = jit_live_in(j, lu->br.target, look, 0) | jit_live_in(j, lu->next, look, 0);
+    else if (lk == K_JMP) j->lout = jit_live_in(j, lu->br.target, look, 0);
+    else if (lk == K_EXIT) j->lout = jit_live_in(j, lu->next, look, 0);
     else j->lout = F_ARITH;
     uint16_t live = j->lout;
     for (unsigned k = n; k-- > 0;) {
@@ -6868,9 +6921,8 @@ static void jit_run(struct ithread *t, void *code)
 /* Enters a translation straight from the target cache; the code checks its own bytes. */
 static int jit_fast_dispatch(struct ithread *t, uint32_t eip)
 {
-    if (t->jit_patch || t->jit_slot || t->jit_stale) {
-        JSTAT_EV(t->jit_stale ? 2 : 1);
-        t->jit_stale = 0;
+    if (t->jit_patch || t->jit_slot || t->jit_stale_code) {
+        JSTAT_EV(t->jit_stale_code ? 2 : 1);
         return 0;
     }
     struct jjc_entry *e = jit_target(t, eip);

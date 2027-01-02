@@ -359,6 +359,8 @@ struct ctl_nib {
     uint32_t icon_creator, icon_type;
     int direction, ntabs;
     const struct ctl_nib_tab *tabs;
+    const struct ctl_nib_column *columns;
+    int ncolumns, hilite, selection, column_width, fixed_widths; /* of a data browser; hilite and selection are -1 if it doesn't say */
     CFStringRef class_id; /* of a view that a class of the program makes */
     uint32_t init_event;
 };
@@ -367,11 +369,17 @@ struct ctl_nib_tab {
     int enabled;
     int16_t content_id;
 };
+struct ctl_nib_column {
+    uint32_t property, type, flags;
+    uint16_t minimum, maximum, order;
+    CFStringRef title;
+};
 enum { CTL_NIB_TITLE_TEXT, CTL_NIB_TITLE_CHECK, CTL_NIB_TITLE_POPUP };
 struct hiobject *ctl_nib_view(uint32_t window, struct hiobject *container, NSString *cls, const int16_t r[4],
                               CFStringRef title, uint32_t signature, int32_t id, uint32_t command, int size,
                               int justification, int default_button, int has_subviews, const struct ctl_nib *more);
 void ctl_nib_configure(struct hiobject *v, const struct ctl_nib *n);
+void db_nib_configure(struct hiobject *v, const struct ctl_nib *n);
 void ctl_nib_appkit_click(uint32_t control, uint32_t command, uint32_t window);
 struct hiobject *ctl_find_by_id(struct hiobject *start, uint32_t signature, int32_t id);
 int32_t ctl_optimal(struct hiobject *v, int16_t r[4], int16_t *baseline);

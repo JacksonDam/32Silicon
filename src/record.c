@@ -69,6 +69,7 @@ static struct {
         float t, cpu, pcpu;
         unsigned long frames;
         double instructions;
+        int front;
     } samples[MAX_SAMPLES];
     unsigned nsamples;
 } r;
@@ -216,9 +217,14 @@ void s32_record_handled(int number)
     s32_record_write();
 }
 
+int s32_record_running(void)
+{
+    return r.active && r.pid == getpid() && !r.exit_how[0];
+}
+
 int s32_record_early(void)
 {
-    return r.active && r.pid == getpid() && !r.exit_how[0] && (!r.windows || (!r.frames && now() - r.started < 60));
+    return s32_record_running() && (!r.windows || (!r.frames && now() - r.started < 60));
 }
 
 static void own_signals(void)
@@ -235,6 +241,10 @@ static void own_signals(void)
     signal(SIGABRT, on_abort);
 }
 
+static int in_front;
+
+void s32_record_front(int front) { __atomic_store_n(&in_front, front, __ATOMIC_RELAXED); }
+
 static void sample(double t)
 {
     unsigned n = r.nsamples;
@@ -249,6 +259,7 @@ static void sample(double t)
         r.samples[n].pcpu = (float)((double)(info.ri_user_ptime + info.ri_system_ptime) * tb.numer / tb.denom / 1e9);
     }
     r.samples[n].frames = __atomic_load_n(&r.frames, __ATOMIC_RELAXED);
+    r.samples[n].front = __atomic_load_n(&in_front, __ATOMIC_RELAXED);
     __atomic_store_n(&r.nsamples, n + 1, __ATOMIC_RELEASE);
 }
 
@@ -313,7 +324,7 @@ static void look_for_next_picture(double t)
     ++told;
     if (frames > SETTLED || !s32_log_in_file() || r.pid != getpid()) return;
     ++r.stalls;
-    char line[1024], shaders[640];
+    char line[2048], shaders[1600];
     describe_shaders(shaders, sizeof(shaders));
     snprintf(line, sizeof(line), "32silicon: no new OpenGL picture for %d s, %lu until now%s%s\n", (int)(t - since), frames, shaders[0] ? "; " : "", shaders);
     log_line(line);
@@ -553,6 +564,7 @@ void s32_record_alert(const char *message, const char *detail)
     if (r.nalerts < MAX_ALERTS) copy(r.alerts[r.nalerts++], TEXT, text);
     pthread_mutex_unlock(&lock);
     s32_note("the program shows a message: %s", text);
+    s32_note_disks();
 }
 
 void s32_record_crash(const char *what, const char *where)
@@ -583,7 +595,7 @@ void s32_record_exit_from(const char *how, int status, const char *where)
     if (!r.started || r.exit_how[0]) return;
     copy(r.exit_how, sizeof(r.exit_how), how);
     r.exit_status = status;
-    char line[700], from[256] = "", shaders[640] = "";
+    char line[2048], from[256] = "", shaders[1600] = "";
     double t = now() - r.started;
     int early = r.helper[0] ? status != 0 : (!r.windows && !r.frames) || t < 10 || status;
     if (early && where && *where) snprintf(from, sizeof(from), ", from %s", where);
@@ -649,8 +661,8 @@ void s32_record_write(void)
     fprintf(f, ", \"timeline\": [");
     unsigned samples = __atomic_load_n(&r.nsamples, __ATOMIC_ACQUIRE);
     for (unsigned k = 0; k < samples; ++k)
-        fprintf(f, "%s[%.2f, %lu, %.3f, %.0f, %.3f]", k ? ", " : "", r.samples[k].t, r.samples[k].frames, r.samples[k].cpu,
-                r.samples[k].instructions / 1e6, r.samples[k].pcpu);
+        fprintf(f, "%s[%.2f, %lu, %.3f, %.0f, %.3f, %d]", k ? ", " : "", r.samples[k].t, r.samples[k].frames, r.samples[k].cpu,
+                r.samples[k].instructions / 1e6, r.samples[k].pcpu, r.samples[k].front);
     fprintf(f, "]");
     fprintf(f, ", \"missing\": {");
     for (unsigned k = 0; k < r.nmissing; ++k) {

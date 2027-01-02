@@ -41,6 +41,9 @@ struct mgl_cache {
 id mgl_cache_get(struct mgl_cache *c, const void *key, uint32_t size);
 void mgl_cache_put(struct mgl_cache *c, const void *key, uint32_t size, id value);
 void mgl_cache_clear(struct mgl_cache *c);
+/* for what only these links of programs can use (0 for none), and its removal when one of them is gone */
+void mgl_cache_put_for(struct mgl_cache *c, const void *key, uint32_t size, id value, unsigned serial, unsigned other);
+void mgl_cache_drop_gone(struct mgl_cache *c);
 
 struct mgl_names {
     uint32_t *keys;
@@ -138,6 +141,8 @@ struct mgl_texture {
     int resolve_at[8][2];
     int resolve_count, resolve_last;
     int mtl_levels;
+    uint16_t filled[6], empty[6]; /* the levels of each face with a content, and those to clear before their first use */
+    int any_empty;
     uint64_t used_serial;
     uint64_t written_serial;
     void *written_by;
@@ -165,6 +170,9 @@ struct mgl_texture {
     GLenum storage_hint;
     struct mgl_kept *kept;
     int drawn; /* the GPU may have written to it, other than by an upload */
+    int bare; /* defined without data */
+    unsigned writes, written_frame;
+    uint32_t written_from; /* what texture unit 0 had then */
     struct mgl_shown *shown; /* another context's surface */
     struct mgl_picture *picture;
 };
@@ -271,7 +279,7 @@ struct mgl_program {
     char title[48]; /* for the log */
     struct mgl_shader *shaders[32];
     int nshaders;
-    int linked, counted;
+    int linked, counted, drawn;
     int made[MGL_STAGES], shadows;
     unsigned varyings;
     char *log;
@@ -359,6 +367,8 @@ struct mgl_sync {
     uint64_t serial;
 };
 
+enum { MGL_AHEAD_CONTEXTS = 16 };
+
 struct mgl_share {
     pthread_mutex_t lock;
     int refs;
@@ -372,7 +382,11 @@ struct mgl_share {
     uint32_t *leaving; /* buffers that the program has deleted and a worker hasn't yet */
     _Atomic uint32_t nleaving;
     pthread_mutex_t updates;
+    pthread_mutex_t ahead_lock;
+    struct mgl_exec *ahead[MGL_AHEAD_CONTEXTS]; /* the contexts that record (ahead.m) */
+    _Atomic int nahead;
     struct mgl_ctx *_Atomic updating; /* the context whose queue may hold updates of textures */
+    struct mgl_ctx *_Atomic presenter; /* the context that presented last */
 };
 
 struct mgl_blend {
@@ -494,6 +508,10 @@ struct mgl_ctx {
     id<MTLCommandBuffer> upload_cmd;
     id<MTLBlitCommandEncoder> upload_blit;
     struct mgl_exec *exec;
+    struct mgl_exec *ahead_exec; /* exec while new pipelines keep coming (ahead.m) */
+    int ahead_wanted;
+    unsigned ahead_last; /* the frame with the last new pipeline */
+    uint64_t ahead_serial;
     struct mgl_exec *worker;
     unsigned deferred_store, resolve_now;
     uint64_t pass_id;
@@ -566,6 +584,7 @@ struct mgl_ctx {
     id<MTLDepthStencilState> bound_ds;
     unsigned dirty;
     struct mgl_cache pipe_cache, ds_cache;
+    unsigned pipes_checked; /* how many links were gone when pipe_cache was last looked through */
     id<MTLBuffer> visibility;
     uint32_t visibility_next;
     int visibility_on;
@@ -582,7 +601,7 @@ struct mgl_ctx {
     id<MTLTexture> blit_copy[2]; /* a color and a depth picture on their way from one framebuffer to another */
     id<MTLBuffer> blit_values[2];
     int fb0_ms_stale[6];
-    int front_drawn, front_shown, front_idle, aux_buffers;
+    int front_drawn, front_shown, front_idle, aux_buffers, shown_sharp;
     int fb0_width, fb0_height;
     int fb0_samples;
     int fb0_has_depth, fb0_has_stencil;
@@ -629,7 +648,11 @@ static inline void mgl_texture_wrote(struct mgl_ctx *ctx, struct mgl_texture *t)
 
 static inline void mgl_texture_drawn(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
+    const struct mgl_texture *from = ctx->units[0][1];
     t->drawn = 1;
+    ++t->writes;
+    t->written_frame = ctx->frames;
+    t->written_from = from && from != t ? from->name : 0;
     mgl_texture_wrote(ctx, t);
 }
 
@@ -689,10 +712,15 @@ void mgl_w_wait(struct mgl_ctx *ctx, _Atomic uint32_t *count, uint32_t least);
 int mgl_gpu_passes(void);
 void mgl_gpu_note(struct mgl_ctx *ctx, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
-static inline void mgl_error(struct mgl_ctx *ctx, GLenum error)
+enum { MGL_USE_TEXTURE, MGL_USE_COPY, MGL_USE_TARGET, MGL_USE_ERROR };
+void mgl_use(int kind, const char *where, unsigned a, unsigned b); /* counts for the last lines of the log */
+
+static inline void mgl_error_in(struct mgl_ctx *ctx, GLenum error, const char *where)
 {
     if (!ctx->error) ctx->error = error;
+    mgl_use(MGL_USE_ERROR, where, error, 0);
 }
+#define mgl_error(ctx, error) mgl_error_in(ctx, error, __func__)
 
 /* where the scissor ends: at the largest number for one that reaches past it */
 static inline int mgl_scissor_end(const struct mgl_ctx *ctx, int axis)
@@ -749,6 +777,7 @@ void mgl_present(struct mgl_ctx *ctx);
 void mgl_apply_surface(struct mgl_ctx *ctx);
 void mgl_fill_view(struct mgl_ctx *ctx);
 void mgl_flush(struct mgl_ctx *ctx);
+void mgl_hand_over(struct mgl_ctx *ctx);
 void mgl_finish(struct mgl_ctx *ctx);
 void mgl_wait_serial(struct mgl_ctx *ctx, uint64_t serial);
 int mgl_serial_done(struct mgl_ctx *ctx, uint64_t serial);
@@ -756,6 +785,7 @@ void mgl_end_pass(struct mgl_ctx *ctx);
 id<MTLBlitCommandEncoder> mgl_blit_encoder_from(struct mgl_ctx *ctx, const char *from);
 #define mgl_blit_encoder(ctx) mgl_blit_encoder_from(ctx, __func__)
 id<MTLBlitCommandEncoder> mgl_upload_encoder(struct mgl_ctx *ctx);
+int mgl_pass_ahead(struct mgl_ctx *ctx, MTLRenderPassDescriptor *d);
 int mgl_upload_inline(void);
 id<MTLCommandBuffer> mgl_command_buffer(struct mgl_ctx *ctx);
 id<MTLBuffer> mgl_transient(struct mgl_ctx *ctx, const void *bytes, NSUInteger size, NSUInteger *offset);
@@ -819,6 +849,7 @@ int mgl_draw_ready(struct mgl_ctx *ctx);
 int mgl_draw_samples(struct mgl_ctx *ctx);
 void mgl_draw_again(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *src, GLsizei instances);
 struct mgl_program *mgl_vertex_stage(struct mgl_ctx *ctx);
+struct mgl_program *mgl_vertex_translated(struct mgl_ctx *ctx); /* the same, perhaps before Metal has compiled it */
 int mgl_draw_counts(struct mgl_ctx *ctx);
 int mgl_lines_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *indices, GLsizei instances);
 id<MTLFunction> mgl_program_line_function(struct mgl_ctx *ctx, struct mgl_program *p);
@@ -881,11 +912,27 @@ void mgl_transform_bind(struct mgl_ctx *ctx, GLuint index, struct mgl_buffer *b,
 int mgl_transform_get(struct mgl_ctx *ctx, GLenum pname, GLuint index, int indexed, GLint *out);
 int mgl_transform_draw(struct mgl_ctx *ctx, GLenum mode, GLint first, GLsizei count, GLenum type, const void *indices, GLsizei instances);
 id<MTLFunction> mgl_compile_msl(struct mgl_ctx *ctx, const char *msl);
+NSOperationQueue *mgl_builders(void);
+struct mgl_build *mgl_build_new(id<MTLDevice> device, const char *msl, int stage, const char *program);
+struct mgl_build *mgl_build_share(struct mgl_build *b);
 struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, const char *program);
 id<MTLLibrary> mgl_build_finish(struct mgl_build *b, char **log);
 void mgl_build_drop(struct mgl_build *b);
 id<MTLLibrary> mgl_library(id<MTLDevice> device, const char *msl, const char *name, char **log);
+char *mgl_program_fragment_text(struct mgl_program *p, int no_depth, unsigned broadcast, int coverage, unsigned variant, struct mgl_program *vp);
+int mgl_ahead_on(struct mgl_ctx *ctx);
+id mgl_ahead_begin(struct mgl_ctx *ctx, MTLRenderPipelineDescriptor *d, struct mgl_program *p, struct mgl_program *fp, const char *fragment_text,
+                   int alpha_test);
+int mgl_ahead_is(id cached);
+int mgl_ahead_done(id cached);
+id<MTLRenderPipelineState> mgl_ahead_state(id cached);
+void mgl_ahead_created(struct mgl_ctx *ctx);
+void mgl_ahead_others(struct mgl_ctx *ctx);
+void mgl_ahead_leave(struct mgl_ctx *ctx);
+int mgl_ahead_starts(struct mgl_ctx *ctx);
+void mgl_ahead_frame(struct mgl_ctx *ctx);
 void mgl_program_finish(struct mgl_program *p);
+struct mgl_build *mgl_program_stage(struct mgl_program *p, int stage, id<MTLFunction> *function, id<MTLLibrary> *library);
 uint8_t *mgl_read_texels(struct mgl_ctx *ctx, id<MTLTexture> src, int level, int slice, GLint x, GLint y, GLsizei w, GLsizei h, size_t *row);
 int mgl_texel_bytes(MTLPixelFormat f);
 int mgl_format_compressed(MTLPixelFormat f);
@@ -901,7 +948,7 @@ void mgl_variants_changed(struct mgl_ctx *ctx);
 void mgl_accum_clear(struct mgl_ctx *ctx);
 void mgl_accum_release(struct mgl_ctx *ctx);
 void mgl_draw_quad(struct mgl_ctx *ctx, id<MTLFunction> fragment, const void *constants, size_t size, id<MTLTexture> texture);
-void mgl_fill_offscreen(struct mgl_ctx *ctx, const void *rgba, const float *depths);
+void mgl_fill_offscreen(struct mgl_ctx *ctx, int w, int h, const void *rgba, const float *depths);
 int mgl_draw_values(struct mgl_ctx *ctx, const float *depths, const float *stencils, int w, int h, const float raster[2], const float zoom[2]);
 struct mgl_store_modes;
 int mgl_transfer_upload(struct mgl_ctx *ctx, GLenum target, GLsizei *w, GLsizei *h, GLsizei d, GLenum *format, GLenum *type, const GLvoid **pixels,
@@ -929,6 +976,8 @@ int mgl_capture_find(const struct mgl_capture *c, const char *name, int element)
 int mgl_vertex_program(struct mgl_ctx *ctx, struct mgl_program **out);
 float *mgl_capture_vertices(struct mgl_ctx *ctx, struct mgl_program *p, GLint first, GLsizei count, GLsizei instances);
 unsigned mgl_next_program_serial(void);
+unsigned mgl_program_serials_gone(void);
+int mgl_program_serial_gone(unsigned serial);
 void mgl_program_index(struct mgl_program *p);
 int mgl_program_uniform(const struct mgl_program *p, const char *name);
 uint64_t mgl_matrix_serial(const struct mgl_ctx *ctx);
@@ -957,6 +1006,9 @@ int mgl_debug_bytes(MTLPixelFormat f);
 void mgl_debug_decode(MTLPixelFormat f, const uint8_t *p, float out[4]);
 void mgl_debug_pass(struct mgl_ctx *ctx, const char *what, id<MTLTexture> const *colors, int ncolors, id<MTLTexture> depth, int draws);
 void mgl_debug_frame_end(struct mgl_ctx *ctx);
+extern int mgl_pink_lists;
+void mgl_pink_read(struct mgl_ctx *ctx, struct mgl_texture *t);
+void mgl_pink_frame(struct mgl_ctx *ctx);
 void mgl_debug_draw(struct mgl_ctx *ctx, struct mgl_program *vp, struct mgl_program *fp);
 void mgl_debug_targets(struct mgl_ctx *ctx, const char *names);
 void mgl_arb_debug(struct mgl_ctx *ctx, unsigned names[2], const char *dir);
@@ -969,6 +1021,7 @@ enum { MGL_WORK_AGAIN = -1, MGL_WORK_SHADER, MGL_WORK_PROGRAM, MGL_WORK_RELINK, 
 int mgl_work_begin(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void mgl_work_end(int work, int kind);
 void mgl_work_describe(char *out, size_t size);
+void mgl_left_out(void); /* a draw without a program that Metal takes */
 void mgl_refused(const char *log, const char *text, const char *format, ...) __attribute__((format(printf, 3, 4)));
 void mgl_lost(const char *name); /* notes the first call that has no context */
 void mgl_dump_failed(const char *text, const char *kind, const char *error);

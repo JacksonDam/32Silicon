@@ -1,0 +1,12 @@
+made 1, download from.bin
+begin, main thread 1, modal
+response, main thread 1, modal
+name download from.bin
+finished, main thread 1, modal
+length 300000, same 1
+delegate released
+cancelled: 0, over 0
+delegate released
+begin, main thread 1, modal
+failed: NSURLErrorDomain
+delegate released

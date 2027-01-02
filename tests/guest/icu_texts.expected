@@ -1,0 +1,26 @@
+41: fold 61 title 41 mirror 41 way 0 type 1 class 0 line 2 print 1 punct 0
+df: fold df title df mirror df way 0 type 2 class 0 line 2 print 1 punct 0
+1c4: fold 1c6 title 1c5 mirror 1c4 way 0 type 1 class 0 line 2 print 1 punct 0
+5d0: fold 5d0 title 5d0 mirror 5d0 way 1 type 5 class 0 line 38 print 1 punct 0
+28: fold 28 title 28 mirror 29 way 10 type 20 class 0 line 20 print 1 punct 1
+301: fold 301 title 301 mirror 301 way 17 type 6 class 230 line 9 print 1 punct 0
+10400: fold 10428 title 10400 mirror 10400 way 0 type 1 class 0 line 2 print 1 punct 0
+7f: fold 7f title 7f mirror 7f way 18 type 15 class 0 line 9 print 0 punct 0
+2014: fold 2014 title 2014 mirror 2014 way 10 type 19 class 0 line 3 print 1 punct 1
+fold: 11, status 0: 73 74 72 61 73 73 65 20 e9 74 e9
+lower: 10, status 0: 73 74 72 61 df 65 20 e9 74 e9
+upper: 11, status 0: 53 54 52 41 53 53 45 20 c9 54 c9
+short: 11, status 15: 53 54 52 41 53 53 45 20 c9 54 c9
+composed already: 1
+apart: 12, status 0: 53 74 72 61 df 65 20 45 301 74 65 301
+composed now: 2
+composed: 10, status 0: 53 74 72 61 df 65 20 c9 74 e9
+the same but for case: 0, with case 1
+host: 21, status 0: 78 6e 2d 2d 62 63 68 65 72 2d 6b 76 61 2e 65 78 61 6d 70 6c 65
+words: 0 3 4 7 8 9 14 15; last 15, before it 14, now 14, after 4 7, before 4 3, at 3 1, at 5 0
+another text: 0 2, status -127
+a and B: -1, strength 2
+a and A: -1, by letter alone 0
+numbers by value: 17, status -127
+converters: 1, first 1
+latin1: ISO-8859-1, ISO-8859-1, more names 1

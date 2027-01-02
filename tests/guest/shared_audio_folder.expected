@@ -1,0 +1,9 @@
+before: stat -1, NSFileManager 0 0, FSPathMakeRef -43
+made 1
+after: stat 0, NSFileManager 1 1, FSPathMakeRef 0
+a file in it 1
+read loops
+listed 1
+what is installed is seen 1
+removed 0 0
+at the end: stat -1, NSFileManager 0 0, FSPathMakeRef -43

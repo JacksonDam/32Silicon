@@ -122,9 +122,9 @@ struct ithread {
     struct fx_entry { uint8_t top, empty; uint16_t cw; } fx_seen;
     int jit_rz;                 /* translated x87 code may leave FPCR rounding toward zero */
     uint8_t flags_kept;
+    uint8_t x87_kept; /* translated code leaves x87_ip and x87_data right */
     const struct jmap *fx_chain;
     uint32_t jit_on;
-    uint32_t jit_stale;
     uint32_t *jit_stale_code;
     struct jjc_entry *jjc;
     unsigned jjc_bits, jjc_filled;
@@ -152,6 +152,7 @@ struct ithread {
     struct uop *low_xmm_for;
     struct block *jcache[JCACHE_SIZE];
     uint32_t built[16], nbuilt; /* the last blocks */
+    uint32_t breakpoints[4], breaking; /* in the debug registers, and a bit for each that is on */
 };
 
 #define TH(c) ((struct ithread *)(c))
@@ -876,6 +877,34 @@ static void system_register(struct icpu *c, const struct insn *i)
     else mw16(insn_ea(c, i), (uint16_t)value);
 }
 
+/* lar, lsl, verr and verw */
+static uint32_t descriptor_high(uint16_t selector, uint32_t *limit)
+{
+    uint64_t d = 0;
+    if (selector & 4) d = interp_ldt[selector >> 3];
+    else if (selector >> 3 == 3) d = 0x00cffb000000ffff;
+    else if (selector >> 3 == 4) d = 0x00cff3000000ffff;
+    else if (selector >> 3 == 5) d = 0x00affb000000ffff;
+    enum { MEMORY = 1u << 12, FOR_ALL = 3u << 13 };
+    uint32_t high = (uint32_t)(d >> 32);
+    if (!(high & MEMORY) || (high & FOR_ALL) != FOR_ALL) return 0;
+    *limit = (uint32_t)(d & 0xffff) | (high & 0xf0000);
+    if (high >> 23 & 1) *limit = *limit << 12 | 0xfff;
+    return high;
+}
+
+static void segment_query(struct icpu *c, const struct insn *i, unsigned osz)
+{
+    uint32_t addr, limit = 0, high = descriptor_high((uint16_t)rm_read(c, i, 2, &addr), &limit);
+    int code = high >> 11 & 1, readable_code_or_writable_data = high >> 9 & 1;
+    if (i->op == 0x100) {
+        set_flag(c, F_ZF, high && (i->reg == 4 ? !code || readable_code_or_writable_data : !code && readable_code_or_writable_data));
+        return;
+    }
+    if (high) sreg(c, i->reg, osz, i->op == 0x102 ? high & 0x00f0ff00 : limit);
+    set_flag(c, F_ZF, high != 0);
+}
+
 static void do_cpuid(struct icpu *c)
 {
     uint32_t leaf = c->r[R_EAX];
@@ -995,7 +1024,7 @@ static int two_byte_integer(unsigned op)
 {
     if ((op >= 0x140 && op <= 0x14f) || (op >= 0x180 && op <= 0x19f) || (op >= 0x1c8 && op <= 0x1cf)) return 1;
     switch (op) {
-    case 0x100: case 0x101: case 0x10b: case 0x105: case 0x134:
+    case 0x100: case 0x101: case 0x102: case 0x103: case 0x10b: case 0x105: case 0x134:
     case 0x119: case 0x11a: case 0x11b: case 0x11c: case 0x11d: case 0x11e: case 0x11f:
     case 0x131: case 0x1a2: case 0x1a0: case 0x1a8: case 0x1a1: case 0x1a9:
     case 0x1a3: case 0x1ab: case 0x1b3: case 0x1bb: case 0x1ba:
@@ -1121,6 +1150,22 @@ static void exec(struct icpu *c, const struct insn *i)
             if (k != R_ESP) sreg(c, (unsigned)k, osz, v);
         }
         return;
+    case 0x62: {
+        if (i->mod == 3) interp_raise(c, EXC_UD, op);
+        addr = insn_ea(c, i);
+        int32_t at = (int32_t)c->r[i->reg], low = (int32_t)gmem(addr, osz), high = (int32_t)gmem(addr + osz, osz);
+        if (osz == 2) at = (int16_t)at, low = (int16_t)low, high = (int16_t)high;
+        if (at < low || at > high) interp_raise(c, EXC_BR, 5);
+        return;
+    }
+    case 0x63: {
+        uint32_t level = c->r[i->reg] & 3;
+        a = rm_read(c, i, 2, &addr);
+        int raise = (a & 3) < level;
+        if (raise) rm_write(c, i, 2, addr, (a & ~3u) | level);
+        set_flag(c, F_ZF, raise);
+        return;
+    }
     case 0x68:
         if (osz == 2) push16(c, (uint16_t)i->imm);
         else push32(c, i->imm);
@@ -1336,6 +1381,11 @@ static void exec(struct icpu *c, const struct insn *i)
         return;
     case 0xcc:
         interp_raise(c, EXC_INT3, 3);
+    case 0xce:
+        if (cond(c, 0)) interp_raise(c, EXC_OF, 4);
+        return;
+    case 0xf1:
+        interp_raise(c, EXC_DB, 1);
     case 0xcd: {
         unsigned vector = i->imm & 0xff;
         uint32_t a = c->r[R_EAX];
@@ -1509,7 +1559,11 @@ static void exec_two(struct icpu *c, const struct insn *i)
     }
     switch (op) {
     case 0x100: case 0x101:
-        system_register(c, i);
+        if (op == 0x100 && (i->reg == 4 || i->reg == 5)) segment_query(c, i, 2);
+        else system_register(c, i);
+        return;
+    case 0x102: case 0x103:
+        segment_query(c, i, osz);
         return;
     case 0x10b:
         interp_raise(c, EXC_UD, op);
@@ -1903,10 +1957,16 @@ SLOW_HANDLER(op_generic_end)
     return 0;
 }
 
+static void x87_seen(struct icpu *c)
+{
+    if (TH(c)->jit_on && !TH(c)->x87_kept) interp_raise(c, EXC_X87_SEEN, 0);
+}
+
 SLOW_HANDLER(op_x87)
 {
     MARK();
     undo_note(TH(c), u);
+    if (x87_shows_pointers(&u->in)) x87_seen(c);
     x87_exec(c, &u->in);
     NEXT();
 }
@@ -1914,6 +1974,7 @@ SLOW_HANDLER(op_x87)
 SLOW_HANDLER(op_sse)
 {
     MARK();
+    if (x87_shows_pointers(&u->in)) x87_seen(c);
     if (!sse_exec(c, &u->in)) interp_raise(c, EXC_UD, u->in.op);
     NEXT();
 }
@@ -3599,7 +3660,7 @@ static int select_uop(struct uop *u, struct binfo *bi, const struct insn *in)
             goto generic_end;
         }
     case 0x9a: case 0xea: case 0xca: case 0xcb: case 0xcc: case 0xcd: case 0xce: case 0xcf:
-    case 0xe0: case 0xe1: case 0xf4:
+    case 0xe0: case 0xe1: case 0xf1: case 0xf4:
         goto generic_end;
     default:
         break;
@@ -3710,11 +3771,49 @@ static uint8_t flag_code(uint16_t rd, uint16_t wr)
     return (uint8_t)(r | w << 4);
 }
 
+/* which words near esp the code looked at so far has written; a ret that takes one of them is a jump */
+struct stack_look { int32_t esp; uint64_t written; };
+
+static void stack_mark(struct stack_look *s, int32_t at)
+{
+    if (at >= -128 && at < 128) s->written |= 1ull << ((at + 128) >> 2);
+}
+
+static int stack_marked(const struct stack_look *s)
+{
+    return s->esp >= -128 && s->esp < 128 && (s->written >> ((s->esp + 128) >> 2) & 1);
+}
+
+static void stack_note(struct stack_look *s, const struct insn *i)
+{
+    uint32_t op = i->op;
+    int memory = i->has_modrm && i->mod != 3, size = i->pfx & PFX_66 ? 2 : 4;
+    if (op == 0xc9 || (op == 0x8b && i->reg == R_ESP) || (op == 0x89 && !memory && i->rm == R_ESP) ||
+        (op == 0x8d && i->reg == R_ESP && !(i->base == R_ESP && i->index == 0xff))) {
+        *s = (struct stack_look){0};
+    } else if (op == 0x8d && i->reg == R_ESP) {
+        s->esp += i->disp;
+    } else if ((op >= 0x50 && op <= 0x57) || op == 0x68 || op == 0x6a || op == 0x9c || (op == 0xff && i->reg == 6)) {
+        s->esp -= size;
+        stack_mark(s, s->esp);
+    } else if ((op >= 0x58 && op <= 0x5f) || op == 0x9d || op == 0x8f) {
+        s->esp += size;
+    } else if (op == 0x60 || op == 0x61) {
+        s->esp += (op == 0x60 ? -8 : 8) * size;
+    } else if ((op == 0x81 || op == 0x83) && !memory && i->rm == R_ESP && (i->reg == 0 || i->reg == 5)) {
+        int32_t by = op == 0x83 ? (int8_t)i->imm : (int32_t)i->imm;
+        s->esp += i->reg ? -by : by;
+    } else if (memory && i->base == R_ESP && i->index == 0xff &&
+               ((op < 0x38 && (op & 7) < 2) || ((op == 0x81 || op == 0x83) && i->reg != 7) || op == 0x87 || op == 0x89 || op == 0xc7)) {
+        stack_mark(s, s->esp + i->disp);
+    }
+}
+
 /* compiled code keeps no flags live across a call or a return, except across the calls that only read the
    program counter: one to the next instruction, or to a mov (%esp), reg; ret thunk */
 static int flags_dead_after(const struct uop *u, uop_fn *fn)
 {
-    if (fn == op_ret) return (flags_abi & 2) != 0;
+    if (fn == op_ret) return (flags_abi & 2) && !u->cc;
     if (fn == op_call) {
         uint32_t to = u->br.target;
         if (!(flags_abi & 1) || to == u->next) return 0;
@@ -3734,6 +3833,7 @@ static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32
     uint32_t pc = start, known = *length_of;
     unsigned n = 0;
     int ended = 0;
+    struct stack_look look = {0};
 
     if ((gmem_enforced || start < GMEM_PAGE) && gmem_page_prot(start) <= 0) {
         c->exc_addr = start;
@@ -3755,6 +3855,8 @@ static __attribute__((noinline)) unsigned block_decode(struct ithread *t, uint32
         x->eip = pc;
         x->next = in.next;
         int kind = select_uop(x, &info[n], &in);
+        if (x->fn == op_ret) x->cc = (uint8_t)stack_marked(&look);
+        else stack_note(&look, &in);
         pc = in.next;
         if (kind == SEL_SKIP) continue;
         ++n;
@@ -3978,6 +4080,9 @@ static const char *exception_name(int exc)
     case EXC_PF: return "page fault";
     case EXC_HLT: return "hlt";
     case EXC_INT3: return "breakpoint";
+    case EXC_DB: return "int1";
+    case EXC_OF: return "into after an overflow";
+    case EXC_BR: return "bound with an index out of range";
     case EXC_INT: return "software interrupt";
     default: return "exception";
     }
@@ -3999,6 +4104,7 @@ static void report_exception(struct ithread *t)
         snprintf(what, sizeof(what), "%s%s", exception_name(c->exc),
                  c->exc == EXC_PF && c->insn_eip < GMEM_PAGE ? " (call of an empty function pointer)" : "");
     }
+    s32_leave_to_exit(what);
     cpu_report_crash(what, c->insn_eip, c->r, interp_flags(c),
                      c->exc == EXC_PF ? c->exc_addr : 0);
 }
@@ -4041,6 +4147,53 @@ static int stub_call(struct ithread *t, uint32_t eip)
 #include "jit_arm64.h"
 #endif
 
+static void exec_at(struct icpu *c, uint32_t eip)
+{
+    struct insn in;
+    c->insn_eip = eip;
+    int length = interp_decode(eip, &in);
+    if (length <= 0) interp_raise(c, EXC_UD, length == -2 ? 0x67 : 0);
+    c->eip = in.next;
+    exec(c, &in);
+}
+
+/* Runs one instruction after the other while the debug registers hold breakpoints. 1 once the function is over. */
+static __attribute__((noinline)) int run_breaking(struct ithread *t)
+{
+    struct icpu *c = &t->cpu;
+    uint32_t on;
+#if S32_JIT
+    jit_unlink(t);
+#endif
+    while ((on = __atomic_load_n(&t->breaking, __ATOMIC_ACQUIRE))) {
+        if (c->eip >= STUB_BASE) {
+            if (c->eip == EXIT_STUB) return 1;
+            if (stub_call(t, c->eip)) continue;
+        }
+        if (__atomic_load_n(&t->owner->sig_pending, __ATOMIC_RELAXED) && signal_before(t)) continue;
+        uint32_t hit = 0;
+        for (unsigned k = 0; k < 4; ++k) hit |= (uint32_t)(t->breakpoints[k] == c->eip) << k;
+        t->cur = NULL;
+        c->insn_eip = c->eip;
+        if (!(hit & on)) {
+            exec_at(c, c->eip);
+            continue;
+        }
+        struct cpu_fault f = {SIGTRAP, 1, c->eip, 1, 0, 0};
+        struct cpu_state s;
+        s32_debug_status(hit & on);
+        state_get(c, &s);
+        if (!s32_fault_handlers || !s32_signal_fault(t->owner, &f, &s)) {
+            c->exc = EXC_INT3;
+            c->level = NULL;
+            report_exception(t);
+            _exit(128 + SIGTRAP);
+        }
+        state_set(c, &s);
+    }
+    return 0;
+}
+
 static __attribute__((noinline)) void run_blocks(struct ithread *t)
 {
     struct icpu *c = &t->cpu;
@@ -4048,6 +4201,7 @@ static __attribute__((noinline)) void run_blocks(struct ithread *t)
     c->level->placed = 1;
     place_save(c->level->at);
     for (;;) {
+        if (__builtin_expect(__atomic_load_n(&t->breaking, __ATOMIC_RELAXED) != 0, 0) && run_breaking(t)) return;
         uint32_t eip = c->eip;
         if (__builtin_expect(eip >= STUB_BASE, 0)) {
             t->jit_patch = NULL;
@@ -4102,7 +4256,7 @@ void interp_run(struct icpu *c)
     struct ithread *t = TH(c);
 #if S32_JIT
     /* a callback that stays in translated code needs nothing of run_blocks */
-    while (t->jit_on) {
+    while (t->jit_on && !t->breaking) {
         if (c->eip == EXIT_STUB) {
             jit_unlink(t);
             return;
@@ -4192,6 +4346,16 @@ static int fault_signal(struct icpu *c, struct cpu_fault *f)
         c->insn_eip += *g2code(c->insn_eip) == 0xcc ? 1 : 2;
         *f = (struct cpu_fault){SIGTRAP, 1, c->insn_eip, 3, 0, 0};
         return 1;
+    case EXC_DB:
+    case EXC_OF: {
+        struct insn in;
+        if (interp_decode(c->insn_eip, &in) > 0) c->insn_eip = in.next;
+        *f = c->exc == EXC_DB ? (struct cpu_fault){SIGTRAP, 1, c->insn_eip, 1, 0, 0} : (struct cpu_fault){SIGFPE, 8, c->insn_eip, 4, 0, 0};
+        return 1;
+    }
+    case EXC_BR:
+        *f = (struct cpu_fault){SIGTRAP, 1, c->insn_eip, 5, 0, 0};
+        return 1;
     case EXC_INT:
         if (c->exc_info >= 0x80) return 0;
         *f = (struct cpu_fault){SIGSEGV, 0, 0, 13, 8 * c->exc_info + 2, 0};
@@ -4228,16 +4392,6 @@ static void finish_stack_run(struct icpu *c)
     }
 }
 
-static void exec_at(struct icpu *c, uint32_t eip)
-{
-    struct insn in;
-    c->insn_eip = eip;
-    int length = interp_decode(eip, &in);
-    if (length <= 0) interp_raise(c, EXC_UD, length == -2 ? 0x67 : 0);
-    c->eip = in.next;
-    exec(c, &in);
-}
-
 /* The instruction at c->eip runs with the trap flag, which stops the program after it. */
 static void step(struct ithread *t)
 {
@@ -4257,6 +4411,7 @@ static void step(struct ithread *t)
     c->insn_eip = c->eip;
     state_get(c, &s);
     s.eflags |= flag;
+    s32_debug_status(0x4000);
     if (s32_fault_handlers && s32_signal_fault(t->owner, &f, &s)) state_set(c, &s);
 }
 
@@ -4279,7 +4434,12 @@ void interp_arrive(struct icpu *c, int why)
     split_leave();
     t->jit_frame = NULL;
     if (why == LEVEL_FAULT && s32_fault_handlers) undo_apply(t);
-    if (why == LEVEL_FAULT && (c->exc == EXC_STEP || stepped(t))) {
+    if (why == LEVEL_FAULT && c->exc == EXC_X87_SEEN) {
+        if (t->cur) c->insn_eip = t->cur->eip;
+        c->eip = c->insn_eip;
+        t->x87_kept = 1;
+        arena_reset(t);
+    } else if (why == LEVEL_FAULT && (c->exc == EXC_STEP || stepped(t))) {
         if (t->cur) c->insn_eip = t->cur->eip;
         t->cur = NULL;
         c->stepping = 1;
@@ -4326,6 +4486,28 @@ __attribute__((noreturn)) static void interp_resume(struct gthread *g, const str
     if (!t || !t->cpu.level) s32_fatal("no guest code to resume");
     state_set(&t->cpu, s);
     interp_jump(&t->cpu, s->eflags & F_TF ? LEVEL_STEP : LEVEL_RESUME);
+}
+
+static int in_host_function(const struct ithread *t);
+
+/* Those on code. They work from now on in the thread itself and in one whose fault the program handles. */
+static void interp_breakpoints(struct gthread *g, const uint32_t values[8])
+{
+    struct ithread *t = ithread_for(g);
+    if (!t) return;
+    uint32_t on = 0;
+    for (unsigned k = 0; k < 4; ++k) {
+        t->breakpoints[k] = values[k];
+        if (values[k] >= GMEM_PAGE && (values[7] >> (2 * k) & 3) && !(values[7] >> (16 + 4 * k) & 3)) on |= 1u << k;
+    }
+    uint32_t before = __atomic_exchange_n(&t->breaking, on, __ATOMIC_ACQ_REL);
+    if (!on || before || t != current || !t->cpu.level || !in_host_function(t)) return;
+    struct cpu_state s;
+    state_get(&t->cpu, &s);
+    s.regs[R_EAX] = KERN_SUCCESS;
+    s.eip = mr32(s.regs[R_ESP]);
+    s.regs[R_ESP] += 4;
+    interp_resume(g, &s);
 }
 
 static int interp_left(struct gthread *g, uint32_t esp)
@@ -4912,6 +5094,7 @@ const struct cpu_backend interp_backend = {
     .thread_state = interp_thread_state,
     .signal_here = interp_signal_here,
     .resume = interp_resume,
+    .breakpoints = interp_breakpoints,
     .many_left = interp_left,
     .leaf_work = interp_leaf_work,
     .new_code = interp_new_code,

@@ -195,7 +195,7 @@ static void deactivate(struct context *x)
     x->state = INACTIVE;
     if (showing != x) return;
     showing = NULL;
-    uint32_t display = s32_main_display_id();
+    uint32_t display = s32_shown_main_display();
     qt_toolbox("_CGDisplayRelease", &display, 1);
 }
 
@@ -208,7 +208,7 @@ static int32_t set_state(struct context *x, uint32_t state)
     }
     if (showing != x) {
         if (showing) deactivate(showing);
-        uint32_t display = s32_main_display_id();
+        uint32_t display = s32_shown_main_display();
         qt_toolbox("_CGDisplayCapture", &display, 1);
         s32_display_switch(x->used_width, x->used_height, x->depth == 16 ? 16 : 32);
         showing = x;
@@ -430,7 +430,7 @@ BRIDGE(b_DSpContext_Switch)
 BRIDGE(b_DSpContext_GetDisplayID)
 {
     CONTEXT(c, 0)
-    if (A(c, 1)) gw32(A(c, 1), s32_main_display_id());
+    if (A(c, 1)) gw32(A(c, 1), s32_shown_main_display());
     R32(c, A(c, 1) ? noErr : (uint32_t)paramErr);
 }
 

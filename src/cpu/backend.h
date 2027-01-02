@@ -21,6 +21,7 @@ struct cpu_backend {
     int (*fpu)(struct gthread *t, struct cpu_fpu *fpu, int set);
     int (*thread_state)(struct gthread *t, uint32_t regs[16], uint8_t fx[288]);
     void (*resume)(struct gthread *t, const struct cpu_state *s) __attribute__((noreturn));
+    void (*breakpoints)(struct gthread *t, const uint32_t values[8]); /* the debug registers, which can go back to the program */
     int (*many_left)(struct gthread *t, uint32_t esp);
     int (*signal_here)(struct gthread *t, void *context, int system_call);
     uint32_t (*leaf_work)(struct gthread *t, uint32_t (*work)(void *), void *opaque);

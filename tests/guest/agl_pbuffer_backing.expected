@@ -1,0 +1,44 @@
+backing 1 1
+made 1 1
+set 1
+viewport 64 64
+set 1
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+set 1
+kept ff0000 00ff00 0000ff 00ffff, error 0
+set 1
+kept ff0000 00ff00 0000ff ffffff, error 0
+drawn ff0000 00ff00 0000ff ffffff, error 0
+texture 1
+ ff0000 00ff00 0000ff 00ffff

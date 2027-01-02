@@ -5,6 +5,7 @@
 #include "bridge/iokit.h"
 #include "bridge/directories.h"
 #include "bridge/longtail.h"
+#include "bridge/saved_settings.h"
 #include "bridge/window.h"
 
 #include <CoreFoundation/CoreFoundation.h>
@@ -167,6 +168,8 @@ const struct s32_host s32_host_table = {
     .display_switch = s32_display_switch,
     .gl_drawn = s32_gl_drawn,
     .steady_frames = s32_cgl_steady_frames,
+    .saved_setting = s32_saved_setting,
+    .title_bar_height = s32_title_bar_height,
     .main_run_loop = s32_main_run_loop,
     .gl_leaves = bridge_gl_leaves,
     .gl_leaf_count = &bridge_gl_leaf_count,

@@ -237,7 +237,8 @@ struct cwindow {
     struct hiobject *content_view;
     int framed; /* the root view is one of the program and covers the whole window */
     int see_through; /* the program took away kWindowIsOpaque: what it does not draw stays transparent */
-    int owed[2]; /* down and right, see move_others() */
+    int untold[2]; /* down and right, see move_others() */
+    unsigned placed; /* counts what keeps it from following, see followers_of() */
     struct hiobject *root_control;
     struct hiobject *focus_view;
     int16_t focus_part;
@@ -436,8 +437,10 @@ int carbon_queue_cancel(int remove);
 void carbon_pump(double wait);
 int carbon_took_key(NSEvent *event);
 void carbon_wake_main(void);
+void carbon_post_quietly(id event, int at_start);
 void carbon_watch_sleep(void);
 void carbon_cocoa_event(id event, void (^send)(void));
+int carbon_cocoa_waits(void);
 void carbon_modal_window_gone(uint32_t window);
 int carbon_windows_need_present(void);
 int s32_cooperative_thread(void);

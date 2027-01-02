@@ -456,13 +456,16 @@ static void begin_encoder(struct mgl_ctx *ctx)
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) flush_mismatched(ctx, &t->color[k]);
     flush_mismatched(ctx, &t->depth);
     flush_mismatched(ctx, &t->stencil);
-    if (ctx->flush_soon && ctx->cmd && !ctx->enc) {
+    int record = mgl_ahead_starts(ctx) && !ctx->enc;
+    if (record || (ctx->flush_soon && ctx->cmd && !ctx->enc)) {
         ctx->flush_soon = 0;
         int pending = ctx->load.pending;
         ctx->load.pending = 0;
         mgl_flush(ctx);
         ctx->load.pending = pending;
+        if (record) mgl_ahead_frame(ctx);
     }
+    if (ctx->exec && ctx->exec == ctx->ahead_exec) mgl_ahead_frame(ctx);
     mgl_command_buffer(ctx);
     ctx->pass_depth = ctx->pass_stencil = 0;
     memset(&ctx->known, 0, sizeof(ctx->known));
@@ -875,6 +878,22 @@ static int logic_format(MTLPixelFormat f)
     }
 }
 
+static int usable(struct mgl_program *p);
+
+/* Some games make their programs again with each level. The pipelines of the old ones are never found again, so now and then they go.
+   What is recorded or on its way to the GPU keeps those it needs. */
+static void drop_gone_pipelines(struct mgl_ctx *ctx)
+{
+    enum { MANY = 64 };
+    unsigned now = mgl_program_serials_gone();
+    if (now - ctx->pipes_checked < MANY) return;
+    ctx->pipes_checked = now;
+    mgl_cache_drop_gone(&ctx->pipe_cache);
+    if (ctx->pipeline_memo) memset(ctx->pipeline_memo, 0, sizeof(struct pipeline_memo));
+    ctx->bound_pipeline = nil; /* another one may get its address */
+    ctx->dirty |= MGL_DIRTY_PIPELINE;
+}
+
 static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_program *p, struct mgl_program *fp,
                                            const struct targets *t)
 {
@@ -928,11 +947,19 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
         if (memo->state[at] && !memcmp(&key, &memo->key[at], sizeof(key))) return memo->state[at];
     }
     id<MTLRenderPipelineState> state = mgl_cache_get(&ctx->pipe_cache, &key, sizeof(key));
+    if (state && mgl_ahead_is(state)) {
+        if (ctx->exec && !mgl_ahead_done(state)) return state; /* the record waits for it */
+        if (!(state = mgl_ahead_state(state))) return nil;
+    }
     if (state) {
         memo->key[++memo->last % PIPELINE_MEMOS] = key;
         memo->state[memo->last % PIPELINE_MEMOS] = state;
         return state;
     }
+    drop_gone_pipelines(ctx);
+    int ahead = !key.points && !key.clip && mgl_ahead_on(ctx);
+    ctx->ahead_wanted = 1;
+    if (!ahead && !(usable(p) && (!fp || usable(fp)))) return nil;
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     id<MTLFunction> points = key.points == 2 ? mgl_program_line_function(ctx, p) : key.points ? mgl_program_points(ctx, p) : nil;
     if (!points && key.clip) points = mgl_clipped_function(ctx, p);
@@ -940,7 +967,7 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
     unsigned broadcast = 0;
     for (int k = 1; k < MGL_DRAW_BUFFERS; ++k)
         if (key.color[k] != MTLPixelFormatInvalid && !integer_format(key.color[k])) broadcast |= 1u << k;
-    d.fragmentFunction = fp ? mgl_program_fragment(ctx, fp, key.alpha_test, key.depth == MTLPixelFormatInvalid, broadcast,
+    d.fragmentFunction = fp && !ahead ? mgl_program_fragment(ctx, fp, key.alpha_test, key.depth == MTLPixelFormatInvalid, broadcast,
                                                    key.coverage ? key.samples : 0, key.variant, p)
                             : nil;
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
@@ -966,6 +993,15 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
     d.alphaToCoverageEnabled = key.alpha_to_coverage ? YES : NO;
     d.alphaToOneEnabled = key.alpha_to_one ? YES : NO;
     d.vertexDescriptor = key.points == 2 ? nil : vertex_descriptor(key.attrs);
+    if (ahead) {
+        char *text = fp ? mgl_program_fragment_text(fp, key.depth == MTLPixelFormatInvalid, broadcast, key.coverage ? key.samples : 0, key.variant, p) : NULL;
+        id made = mgl_ahead_begin(ctx, d, p, fp, text, key.alpha_test);
+        free(text);
+        [d release];
+        mgl_cache_put_for(&ctx->pipe_cache, &key, sizeof(key), made, key.serial, key.fragment_serial);
+        [made release];
+        return made;
+    }
     NSError *error = nil;
     int work = mgl_work_begin("Metal's pipeline for %s", p->title);
     state = [ctx->device newRenderPipelineStateWithDescriptor:d error:&error];
@@ -975,7 +1011,7 @@ static id<MTLRenderPipelineState> pipeline(struct mgl_ctx *ctx, struct mgl_progr
         mgl_log("the pipeline for %s failed: %s", p->title, error.localizedDescription.UTF8String);
         return nil;
     }
-    mgl_cache_put(&ctx->pipe_cache, &key, sizeof(key), state);
+    mgl_cache_put_for(&ctx->pipe_cache, &key, sizeof(key), state, key.serial, key.fragment_serial);
     [state release];
     memo->key[++memo->last % PIPELINE_MEMOS] = key;
     memo->state[memo->last % PIPELINE_MEMOS] = state;
@@ -1156,6 +1192,11 @@ static id<MTLTexture> texture_for_sampling(struct mgl_ctx *ctx, struct mgl_textu
     }
     if (!t->shown) mgl_texture_realize(ctx, t);
     if (!t->mtl) return nil;
+    if (!mgl_texture_complete(t)) {
+        static int noted;
+        if (!noted++) mgl_log("a program reads texture %u, which has no first level or misses a face, and gets black", t->name);
+        return nil;
+    }
     int swizzled = custom_swizzle(t);
     int levels = (int)t->mtl.mipmapLevelCount;
     int base = t->base_level < 0 ? 0 : t->base_level >= levels ? levels - 1 : t->base_level;
@@ -1382,6 +1423,7 @@ static void bind_textures(struct mgl_ctx *ctx, struct mgl_program *p, unsigned s
                 }
             }
             if (t) t->used_serial = ctx->serial;
+            if (t && __builtin_expect(mgl_pink_lists, 0)) mgl_pink_read(ctx, t);
         }
     }
 }
@@ -1507,7 +1549,8 @@ static inline int usable(struct mgl_program *p)
     return p && p->linked;
 }
 
-static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *ctx, struct mgl_program *out[MGL_STAGES])
+/* finished: wait until Metal has compiled it too, which is not needed to ask what it reads */
+static inline __attribute__((always_inline)) int choose_programs(struct mgl_ctx *ctx, struct mgl_program *out[MGL_STAGES], int finished)
 {
     out[MGL_VERTEX] = out[MGL_FRAGMENT] = NULL;
     struct mgl_pipeline_obj *po = ctx->pipeline_obj;
@@ -1520,7 +1563,7 @@ static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *c
         return 1;
     }
     struct mgl_program *p = mgl_draw_program(ctx);
-    if (!usable(p)) return 0;
+    if (!(finished ? usable(p) : p && p->linked)) return 0;
     out[MGL_VERTEX] = out[MGL_FRAGMENT] = p;
     if (p->made[MGL_VERTEX] | p->made[MGL_FRAGMENT]) {
         int s = p->made[MGL_FRAGMENT] ? MGL_FRAGMENT : MGL_VERTEX;
@@ -1535,6 +1578,8 @@ static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *c
     }
     return 1;
 }
+
+static inline __attribute__((always_inline)) int draw_programs(struct mgl_ctx *ctx, struct mgl_program *out[MGL_STAGES]) { return choose_programs(ctx, out, 1); }
 
 static void flush_tail(struct mgl_ctx *ctx);
 
@@ -1569,7 +1614,10 @@ static void compare_depths(struct mgl_ctx *ctx, struct mgl_program *fp)
 static int prepare(struct mgl_ctx *ctx)
 {
     struct mgl_program *progs[MGL_STAGES];
-    if (!draw_programs(ctx, progs)) return 0;
+    if (!choose_programs(ctx, progs, 0)) {
+        mgl_left_out();
+        return 0;
+    }
     struct mgl_program *p = progs[MGL_VERTEX], *fp = progs[MGL_FRAGMENT];
     int split = fp && fp != p;
     mgl_debug_draw(ctx, p, fp);
@@ -1589,6 +1637,7 @@ static int prepare(struct mgl_ctx *ctx)
     }
     int colors = !(ctx->srgb_late || ctx->pass_dirty) || writes_color(ctx);
     settle(ctx, colors);
+    if (__builtin_expect(ctx->ahead_wanted, 0) && ctx->pass_open && mgl_ahead_starts(ctx)) mgl_end_pass(ctx);
     refresh_twins(ctx, p);
     if (split) refresh_twins(ctx, fp);
     ensure_pass(ctx, colors);
@@ -1598,7 +1647,10 @@ static int prepare(struct mgl_ctx *ctx)
         if (p->bindables && !mgl_bindables_ready(ctx, p)) return 0;
         if (fp && fp != p && fp->bindables && !mgl_bindables_ready(ctx, fp)) return 0;
         id<MTLRenderPipelineState> state = pipeline(ctx, p, fp, t);
-        if (!state) return 0;
+        if (!state) {
+            mgl_left_out();
+            return 0;
+        }
         if (state != ctx->bound_pipeline) {
             [ctx->enc setRenderPipelineState:state];
             ctx->bound_pipeline = state;
@@ -1674,6 +1726,12 @@ struct mgl_program *mgl_vertex_stage(struct mgl_ctx *ctx)
 {
     struct mgl_program *progs[MGL_STAGES];
     return draw_programs(ctx, progs) ? progs[MGL_VERTEX] : NULL;
+}
+
+struct mgl_program *mgl_vertex_translated(struct mgl_ctx *ctx)
+{
+    struct mgl_program *progs[MGL_STAGES];
+    return choose_programs(ctx, progs, 0) ? progs[MGL_VERTEX] : NULL;
 }
 
 /* Draws whose program counts vertices or primitives cannot be put together. */
@@ -1753,6 +1811,7 @@ static id<MTLRenderPipelineState> capture_pipeline(struct mgl_ctx *ctx, struct m
     fill_attrs(ctx, p, key.attrs);
     id<MTLRenderPipelineState> state = mgl_cache_get(&ctx->pipe_cache, &key, sizeof(key));
     if (state) return state;
+    drop_gone_pipelines(ctx);
     MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
     d.vertexFunction = c->function;
     d.rasterizationEnabled = NO;
@@ -1765,7 +1824,7 @@ static id<MTLRenderPipelineState> capture_pipeline(struct mgl_ctx *ctx, struct m
         mgl_log("the capture pipeline for %s failed: %s", p->title, error.localizedDescription.UTF8String);
         return nil;
     }
-    mgl_cache_put(&ctx->pipe_cache, &key, sizeof(key), state);
+    mgl_cache_put_for(&ctx->pipe_cache, &key, sizeof(key), state, key.serial, 0);
     [state release];
     return state;
 }
@@ -2392,11 +2451,11 @@ int mgl_draw_values(struct mgl_ctx *ctx, const float *depths, const float *stenc
 }
 
 /* Gives a buffer without a window, drawn into before, its picture back: colors, depths or both. */
-void mgl_fill_offscreen(struct mgl_ctx *ctx, const void *rgba, const float *depths)
+void mgl_fill_offscreen(struct mgl_ctx *ctx, int w, int h, const void *rgba, const float *depths)
 {
     struct mgl_framebuffer *draw = ctx->draw_fb;
     GLenum buffer = ctx->default_fb.draw_buffers[0];
-    int scissor = ctx->scissor_test, w = ctx->fb0_width, h = ctx->fb0_height;
+    int scissor = ctx->scissor_test;
     GLboolean mask = ctx->depth_mask;
     ctx->draw_fb = &ctx->default_fb;
     ctx->default_fb.draw_buffers[0] = ctx->single_buffered ? GL_FRONT : GL_BACK;
@@ -2415,7 +2474,7 @@ void mgl_fill_offscreen(struct mgl_ctx *ctx, const void *rgba, const float *dept
                                  sourceOffset:0
                             sourceBytesPerRow:(NSUInteger)w * 4
                           sourceBytesPerImage:(NSUInteger)w * (NSUInteger)h * 4
-                                   sourceSize:MTLSizeMake((NSUInteger)w, (NSUInteger)h, 1)
+                                   sourceSize:MTLSizeMake((NSUInteger)MIN(w, ctx->fb0_width), (NSUInteger)MIN(h, ctx->fb0_height), 1)
                                     toTexture:ctx->fb0_color
                              destinationSlice:0
                              destinationLevel:0
@@ -2992,15 +3051,17 @@ static id<MTLTexture> raw_view(id<MTLTexture> t)
 
 static void resolve_color(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTexture> to, int level, int slice)
 {
-    MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
-    d.colorAttachments[0].texture = from;
-    d.colorAttachments[0].loadAction = MTLLoadActionLoad;
-    d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
-    d.colorAttachments[0].resolveTexture = to;
-    d.colorAttachments[0].resolveLevel = (NSUInteger)level;
-    d.colorAttachments[0].resolveSlice = (NSUInteger)slice;
-    stop_blitting(ctx);
-    [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+    @autoreleasepool {
+        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+        d.colorAttachments[0].texture = from;
+        d.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        d.colorAttachments[0].storeAction = MTLStoreActionStoreAndMultisampleResolve;
+        d.colorAttachments[0].resolveTexture = to;
+        d.colorAttachments[0].resolveLevel = (NSUInteger)level;
+        d.colorAttachments[0].resolveSlice = (NSUInteger)slice;
+        stop_blitting(ctx);
+        [[mgl_command_buffer(ctx) renderCommandEncoderWithDescriptor:d] endEncoding];
+    }
 }
 
 /* A level of a texture as a picture that can be read while the texture is written, with one sample a pixel. */
@@ -3555,6 +3616,19 @@ struct mgl_readback {
     struct mgl_readback *next;
 };
 
+/* A program may read into a buffer again and again before it looks there, or never look: no more than this waits for it. */
+enum { MOST_READ = 64 << 20 };
+
+static void read_later(struct mgl_ctx *ctx, struct mgl_buffer *b, struct mgl_readback *r)
+{
+    size_t waiting = 0;
+    for (const struct mgl_readback *k = b->readbacks; k; k = k->next) waiting += k->staging.length;
+    if (waiting >= MOST_READ) mgl_buffer_resolve(ctx, b, 1);
+    struct mgl_readback **end = (struct mgl_readback **)&b->readbacks;
+    while (*end) end = &(*end)->next;
+    *end = r;
+}
+
 void mgl_buffer_resolve(struct mgl_ctx *ctx, struct mgl_buffer *b, int keep)
 {
     struct mgl_readback *r = b->readbacks;
@@ -3626,8 +3700,7 @@ void mgl_glReadPixels(GLint x, GLint y, GLsizei w, GLsizei h, GLenum format, GLe
         r->type = type;
         r->offset = (uintptr_t)(out - ctx->pack_buffer->data);
         r->serial = ctx->serial;
-        r->next = ctx->pack_buffer->readbacks;
-        ctx->pack_buffer->readbacks = r;
+        read_later(ctx, ctx->pack_buffer, r);
         ctx->flush_soon = 1;
         return;
     }
@@ -3825,12 +3898,15 @@ static int copy_depths(struct mgl_ctx *ctx, id<MTLTexture> src, int slevel, int 
 static void copy_to_texture(struct mgl_ctx *ctx, struct mgl_texture *t, GLenum target, GLint level, int slice, GLint xoff, GLint yoff, GLint x,
                             GLint y, GLsizei w, GLsizei h)
 {
+    mgl_use(MGL_USE_COPY, NULL, t->target, t->internal);
     settle_targets(ctx);
     if (ctx->load.pending && !ctx->pass_open) begin_encoder(ctx);
     int slevel, sslice, depth = mgl_format_is_depth(t->format);
     struct mgl_texture *owner;
     id<MTLTexture> src = read_source(ctx, depth, &slevel, &sslice, &owner);
     if (!src || src.sampleCount > 1 || (!depth && integer_format(src.pixelFormat) != integer_format(t->format))) {
+        static int noted;
+        if (!noted++) mgl_log("refused to copy the picture into texture %u: %s", t->name, !src ? "there is none" : src.sampleCount > 1 ? "it has samples" : "another kind of format");
         mgl_error(ctx, GL_INVALID_OPERATION);
         return;
     }
@@ -4178,7 +4254,8 @@ void mgl_present_texture(struct mgl_ctx *ctx, id<MTLTexture> dst)
     id<MTLTexture> shown = ctx->front_shown && ctx->fb0_other[0] ? ctx->fb0_other[0] : ctx->fine_shown ? ctx->fine : ctx->fb0_color;
     int w = (int)shown.width, h = (int)shown.height;
     int dw = (int)dst.width, dh = (int)dst.height;
-    draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, dw == w && dh == h ? GL_NEAREST : GL_LINEAR, NULL, NULL);
+    int sharp = (dw == w && dh == h) || (ctx->shown_sharp && dw >= w && dh >= h);
+    draw_blit(ctx, shown, 0, 0, dst, 0, 0, 0, 0, w, h, 0, dh, dw, 0, sharp ? GL_NEAREST : GL_LINEAR, NULL, NULL);
 }
 
 /* Something other than a drawing is about to read or write the texture: the clears before it are made first. */

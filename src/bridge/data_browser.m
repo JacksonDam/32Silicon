@@ -1901,6 +1901,34 @@ static void read_header(struct dbcolumn *col, uint32_t d)
     content_retain(col->content);
 }
 
+static void insert_column(struct dbrowser *b, struct dbcolumn col, uint32_t position)
+{
+    col.order = col.initial_order == 2 ? 2 : 1;
+    col.width = middle_width(&col);
+    if (position > (uint32_t)b->ncols) position = (uint32_t)b->ncols;
+    b->cols = realloc(b->cols, sizeof(*b->cols) * (size_t)(b->ncols + 1));
+    memmove(&b->cols[position + 1], &b->cols[position], sizeof(*b->cols) * (size_t)(b->ncols - (int)position));
+    b->cols[position] = col;
+    ++b->ncols;
+    db_changed(b);
+}
+
+void db_nib_configure(struct hiobject *v, const struct ctl_nib *n)
+{
+    struct dbrowser *b = ctl_view(v)->kd;
+    if (n->hilite >= 0) b->hilite = n->hilite != 0;
+    if (n->selection >= 0) b->sel_flags = (uint32_t)n->selection;
+    if (n->column_width > 0) b->column_width = (uint16_t)n->column_width;
+    if (n->fixed_widths) b->var_width = 0;
+    for (int k = 0; k < n->ncolumns; ++k) {
+        const struct ctl_nib_column *from = &n->columns[k];
+        struct dbcolumn col = {.property = from->property, .type = from->type, .flags = from->flags, .minimum = from->minimum,
+                               .maximum = from->maximum, .initial_order = from->order};
+        if (from->title) col.title = CFStringCreateCopy(NULL, from->title);
+        insert_column(b, col, UINT32_MAX);
+    }
+}
+
 BRIDGE(b_AddDataBrowserListViewColumn)
 {
     BROWSER(b);
@@ -1916,15 +1944,7 @@ BRIDGE(b_AddDataBrowserListViewColumn)
     col.type = type;
     col.flags = gr32(d + 8);
     read_header(&col, d + 12);
-    col.order = col.initial_order == 2 ? 2 : 1;
-    col.width = middle_width(&col);
-    uint32_t position = A(c, 2);
-    if (position > (uint32_t)b->ncols) position = (uint32_t)b->ncols;
-    b->cols = realloc(b->cols, sizeof(*b->cols) * (size_t)(b->ncols + 1));
-    memmove(&b->cols[position + 1], &b->cols[position], sizeof(*b->cols) * (size_t)(b->ncols - (int)position));
-    b->cols[position] = col;
-    ++b->ncols;
-    db_changed(b);
+    insert_column(b, col, A(c, 2));
     R32(c, noErr);
 }
 

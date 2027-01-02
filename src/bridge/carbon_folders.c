@@ -258,6 +258,10 @@ static int builtin_path(int16_t domain, const struct folder_type *f, char *out, 
         if (user) snprintf(out, size, "%s/Library/Caches", home());
         else snprintf(out, size, "%s", temporary());
         return 1;
+    case 'flnt':
+        if (user) snprintf(out, size, "%s/Library/%s", home(), f->path);
+        else s32_join(out, size, temporary(), "Cleanup At Startup");
+        return 1;
     case 'cusr': snprintf(out, size, "%s", home()); return 1;
     case 'root':
     case 'rotf':

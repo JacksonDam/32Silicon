@@ -5,6 +5,10 @@ same url 1
 LSOpenApplication 0: cwd / value set args one two words
 serial number 1
 LSOpenApplication, plain containers 0: cwd / value set args one two words
+LSOpenApplication of one that stays 0: cwd / value stay args one two words
+its process 0: 1
+KillProcess 0
+gone 1, again -600
 LSOpenApplication of the program 0: cwd / value none args -psn
 LSOpenFromRefSpec 0: cwd / value none args -psn
 LSOpenFromRefSpec item 0: cwd / value none args -psn

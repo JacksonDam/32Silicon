@@ -1,6 +1,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 
 #include "qd_internal.h"
+#include "cgdisplay.h"
 
 #include <pthread.h>
 #include <stdlib.h>
@@ -588,7 +589,7 @@ BRIDGE(b_LMGetQDColors)
 
 BRIDGE(b_LMSetQDColors) { qd_colors_handle = A(c, 0); }
 
-BRIDGE(b_QDGetCGDirectDisplayID) { R32(c, is_main(A(c, 0)) ? (uint32_t)CGMainDisplayID() : 0); }
+BRIDGE(b_QDGetCGDirectDisplayID) { R32(c, is_main(A(c, 0)) ? s32_shown_main_display() : 0); }
 
 static int device_depth(uint32_t gd)
 {

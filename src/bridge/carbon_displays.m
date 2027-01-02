@@ -71,7 +71,7 @@ static struct dm_config configs[8];
 static int config_count;
 static uint32_t desk_region;
 
-static uint32_t display_id(void) { return s32_main_display_id(); }
+static uint32_t display_id(void) { return s32_shown_main_display(); }
 
 static int device_listed(uint32_t device)
 {

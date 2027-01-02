@@ -27,6 +27,9 @@ bool legacy_source(const std::string &source, int *version);
 stage_info scan(int stage, const std::string &source);
 std::string rewrite(int stage, const std::string &source, unsigned extra_outputs, std::set<std::string> *rect = nullptr,
                     unsigned idle_outputs = 0);
+std::string start_outputs(const std::string &source);
+std::string rename_vulkan_words(const std::string &source); /* for shaders that rewrite is not for */
+std::string given_name(const std::string &name); /* what the program calls something that rewrite or rename_vulkan_words renamed */
 
 }
 

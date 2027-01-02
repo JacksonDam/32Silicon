@@ -226,23 +226,44 @@ static CFBundleRef matches(CFBundleRef b, CFStringRef identifier)
     return NULL;
 }
 
+static int folder_of(const struct gimage *image, char *path, size_t size)
+{
+    if (!image->path || image->runtime) return 0;
+    snprintf(path, size, "%s", image->path);
+    for (char *slash = strrchr(path, '/'); slash; slash = strrchr(path, '/')) {
+        *slash = '\0';
+        size_t n = strlen(path);
+        if (ends_with(path, n, ".framework") || ends_with(path, n, ".bundle") || ends_with(path, n, ".plugin")) return 1;
+    }
+    return 0;
+}
+
 static CFBundleRef guest_bundle_with_identifier(CFStringRef identifier)
 {
+    char path[PATH_MAX];
     for (struct gimage *image = loader_images; image; image = image->next) {
-        if (!image->path || image->runtime) continue;
-        char path[PATH_MAX];
-        snprintf(path, sizeof(path), "%s", image->path);
-        for (char *slash = strrchr(path, '/'); slash; slash = strrchr(path, '/')) {
-            *slash = '\0';
-            size_t n = strlen(path);
-            if (ends_with(path, n, ".framework") || ends_with(path, n, ".bundle") || ends_with(path, n, ".plugin")) {
-                CFBundleRef b = matches(bundle_at(path), identifier);
-                if (b) return b;
-                break;
-            }
-        }
+        CFBundleRef b = folder_of(image, path, sizeof(path)) ? matches(bundle_at(path), identifier) : NULL;
+        if (b) return b;
     }
     return NULL;
+}
+
+/* macOS lists a framework once it has loaded it or somebody has opened its bundle. Ours come from our loader. */
+void cf_bundle_open_frameworks(void (*open)(const char *path))
+{
+    char path[PATH_MAX];
+    loader_lock();
+    for (struct gimage *image = loader_images; image; image = image->next)
+        if (folder_of(image, path, sizeof(path)) && ends_with(path, strlen(path), ".framework")) open(path);
+    loader_unlock();
+}
+
+static void open_for_good(const char *path)
+{
+    CFBundleRef b = bundle_at(path);
+    if (!b) return;
+    cf_make_immortal(b);
+    CFRelease(b);
 }
 
 static CFBundleRef system_bundle_with_identifier(CFStringRef identifier)
@@ -275,7 +296,7 @@ static CFBundleRef system_bundle_with_identifier(CFStringRef identifier)
     return NULL;
 }
 
-static CFBundleRef bundle_with_identifier(CFStringRef identifier)
+CFBundleRef cf_bundle_with_identifier(CFStringRef identifier)
 {
     if (!identifier) return NULL;
     CFBundleRef main = cf_main_bundle();
@@ -307,8 +328,12 @@ static void *obj(struct gcall *c, unsigned i)
 
 BRIDGE(b_CFBundleGetTypeID) { R32(c, (uint32_t)CFBundleGetTypeID()); }
 BRIDGE(b_CFBundleGetMainBundle) { RCF(c, cf_main_bundle()); }
-BRIDGE(b_CFBundleGetBundleWithIdentifier) { RCF(c, bundle_with_identifier(obj(c, 0))); }
-BRIDGE(b_CFBundleGetAllBundles) { RCF(c, CFBundleGetAllBundles()); }
+BRIDGE(b_CFBundleGetBundleWithIdentifier) { RCF(c, cf_bundle_with_identifier(obj(c, 0))); }
+BRIDGE(b_CFBundleGetAllBundles)
+{
+    cf_bundle_open_frameworks(open_for_good);
+    RCF(c, CFBundleGetAllBundles());
+}
 
 BRIDGE(b_CFBundleCreate)
 {

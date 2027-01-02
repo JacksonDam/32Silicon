@@ -188,7 +188,7 @@ BRIDGE(b_panic)
     fflush(stdout);
     fprintf(stderr, "panic: %s\n", text.data);
     s32_buffer_free(&text);
-    cpu_report_current("panic()");
+    cpu_report_end("panic()");
     fflush(stderr);
     s32_guest_abort("panic()", c->ret);
 }

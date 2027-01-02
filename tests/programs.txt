@@ -6,10 +6,14 @@
 # varies   its answer is a different one each time under Rosetta: not run there
 game_center here an older build would ask the real Game Center
 shader_log arm64 the messages are those of our OpenGL
+log_gl_uses arm64 our OpenGL counts them
+gl_pink_picture arm64 our OpenGL looks for them
+gl_pink_colours arm64 our OpenGL looks for them
 program_at_zero arm64 programs at address 0 need it
 map_at_zero arm64 programs at address 0 need it
 reserved_addresses arm64 programs at address 0 need it
 jit_held_state varies threads are stopped at places of Rosetta's choosing
+gl_depth_without_fragments arm64 Apple's OpenGL refuses a draw without a fragment shader
 gl_front_buffer arm64 a hidden window has one buffer on Intel
 nsopengl_thread_resizes arm64 Apple's OpenGL hears of a view's size from the main thread
 audio_devices quiet waits for the sound system

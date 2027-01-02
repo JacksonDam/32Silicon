@@ -4,6 +4,7 @@
 // bundle of its own.
 #include <Carbon/Carbon.h>
 #include <mach-o/dyld.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -37,6 +38,7 @@ static int child(int argc, char **argv)
     FILE *f = fopen(path, "w");
     getcwd(cwd, sizeof(cwd));
     const char *value = getenv("S32_LAUNCH_VALUE");
+    int stays = value && !strcmp(value, "stay");
     fprintf(f, "cwd %s value %s args", cwd, value ? value : "none");
     for (int k = 1; k < argc; ++k)
         fprintf(f, " %s", strncmp(argv[k], "-psn_", 5) ? argv[k] : "-psn");
@@ -45,6 +47,8 @@ static int child(int argc, char **argv)
     strcpy(final, path);
     final[strlen(final) - 4] = 0;
     rename(path, final);
+    if (stays)
+        sleep(60);
     return 0;
 }
 
@@ -122,6 +126,23 @@ int main(int argc, char **argv)
     p.environment = CFDictionaryCreate(NULL, &key, &value, 1, NULL, NULL);
     err = LSOpenApplication(&p, &psn);
     wait_note("LSOpenApplication, plain containers", err);
+
+    value = CFSTR("stay");
+    p.environment =
+        CFDictionaryCreate(NULL, &key, &value, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    err = LSOpenApplication(&p, &psn);
+    wait_note("LSOpenApplication of one that stays", err);
+    pid_t pid = 0;
+    err = GetProcessPID(&psn, &pid);
+    printf("its process %d: %d\n", err, pid > 0 && pid != getpid() && !kill(pid, 0));
+    printf("KillProcess %d\n", KillProcess(&psn));
+    int gone = 0;
+    for (int k = 0; k < 200 && !gone; ++k) {
+        usleep(10000);
+        gone = pid > 0 && kill(pid, 0) != 0;
+    }
+    printf("gone %d, again %d\n", gone, KillProcess(&psn));
+
     p.argv = NULL;
     p.environment = NULL;
     p.application = &file;

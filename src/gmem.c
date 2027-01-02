@@ -328,6 +328,31 @@ uint64_t gmem_mapped_size(void)
     return (uint64_t)count * GMEM_PAGE;
 }
 
+static unsigned refused;
+static uint32_t refused_size;
+static uint64_t refused_at;
+
+static void note_refused_locked(uint32_t size)
+{
+    ++refused;
+    refused_size = size;
+    refused_at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+}
+
+void gmem_look(struct gmem_space *space)
+{
+    uint64_t run = 0;
+    *space = (struct gmem_space){.refused = refused, .refused_size = refused_size, .refused_at = refused_at};
+    for (uint32_t page = 0; page < sizeof(pages); ++page) {
+        int mapped = pages[page] & PAGE_MAPPED, open = !(pages[page] & ~PAGE_PARKED) && page < GMEM_STACK_TOP >> 12;
+        run = open ? run + GMEM_PAGE : 0;
+        if (run > space->largest) space->largest = run;
+        if (open) space->free += GMEM_PAGE;
+        else if (mapped && pages[page] & GPROT_RWX) space->used += GMEM_PAGE;
+        else space->reserved += GMEM_PAGE;
+    }
+}
+
 const uint8_t *gmem_page_states(void) { return pages; }
 
 int gmem_page_writable(uint32_t address)
@@ -659,6 +684,7 @@ uint32_t gmem_map(uint32_t address, uint32_t size, int prot, int fixed)
                 if (!found) found = search_locked(size, GMEM_PAGE, 0x00100000, GMEM_MMAP_LOW);
             } while (!found && release_all_parked_locked());
             if (found) result = map_locked(found, size, prot);
+            else note_refused_locked(size);
         }
     }
     unlock_map();
@@ -702,6 +728,7 @@ uint32_t gmem_map_top_down(uint32_t size, uint32_t below, int prot)
     do found = search_down_locked(size, GMEM_MMAP_LOW, below);
     while (!found && release_all_parked_locked());
     uint32_t result = found ? map_locked(found, size, prot) : 0;
+    if (!found) note_refused_locked(size);
     unlock_map();
     if (result && gmem_code_hook) gmem_code_hook(result, size, 0);
     return result;
@@ -759,6 +786,7 @@ uint32_t gmem_reserve(uint32_t address, uint32_t size, uint32_t align, int prot,
             if (!result) result = search_locked(size, align, GMEM_MMAP_LOW, GMEM_STACK_TOP);
             if (!result) result = search_locked(size, align, 0x00100000, GMEM_MMAP_LOW);
         } while (!result && release_all_parked_locked());
+        if (!result) note_refused_locked(size);
     }
     if (result) memset(pages + (result >> 12), PAGE_MAPPED | (prot & 7), size >> 12);
     if (result && gmem_kinds) gmem_note(result, size, GKIND_OTHER);
@@ -861,8 +889,9 @@ enum {
     HEAP_ARENA = 0x00400000,
     HEAP_LARGE = 0x10000,
     HEAP_TAIL = GMEM_PAGE,
-    HEAP_LIVE = 0x5333324c,
-    HEAP_FREE = 0x53333246,
+    /* Portal shows some pixels from behind a block, so the top byte, their opacity, is 0. */
+    HEAP_LIVE = 0x0033324c,
+    HEAP_FREE = 0x00333246,
     HEAP_CLASSES = 64,
     HEAP_TINY = 496,
     HEAP_SMALL = 127 * 1024,

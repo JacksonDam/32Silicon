@@ -110,7 +110,45 @@ static CAMetalLayer *take_layer(void)
 - (id)initWithFrame:(NSRect)frame layer:(CAMetalLayer *)layer;
 @end
 
+/* Apple's performance HUD is drawn into the picture that macOS shows. With a small picture it would be enlarged and blurred
+   with it, so with the HUD on the picture is enlarged first. */
+static int hud_on(void)
+{
+    static int on = -1;
+    if (on < 0) {
+        const char *text = getenv("MTL_HUD_ENABLED");
+        on = text && atoi(text);
+    }
+    return on;
+}
+
+/* Apple's performance HUD asks the view of a layer it has seen for its window a little later, on the main thread, and calls
+   what -methodForSelector: gives for it. When the view has left its window by then, it calls nothing and the program ends. So
+   it is told of this instead of no window. */
+@interface S32NoWindow : NSObject
+@end
+
+@implementation S32NoWindow
+- (NSRect)frame { return NSZeroRect; }
+- (NSScreen *)screen { return [NSScreen mainScreen]; }
+- (NSView *)contentView { return nil; }
+@end
+
+static id window_or_none(NSView *view, SEL selector)
+{
+    (void)selector;
+    static S32NoWindow *none;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ none = [[S32NoWindow alloc] init]; });
+    NSWindow *window = [view window];
+    return window ? (id)window : none;
+}
+
 @implementation S32MetalView
+- (IMP)methodForSelector:(SEL)selector
+{
+    return selector == @selector(window) && hud_on() ? (IMP)window_or_none : [super methodForSelector:selector];
+}
 - (id)initWithFrame:(NSRect)frame layer:(CAMetalLayer *)layer
 {
     if ((self = [super initWithFrame:frame])) {
@@ -219,6 +257,7 @@ struct cgl_ctx {
     int external;
     enum drawable_kind kind;
     int fullscreen;
+    int in_pbuffer; /* drawn into a pixel buffer, which has a fixed size */
     int perspective;
     int picture_decided;
     double picture_aspect;
@@ -311,6 +350,7 @@ extern int mgl_ties;
 static pthread_mutex_t lock = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
 static struct cgl_ctx *contexts;
 int s32_gl_vdf_live;
+static int memory_live; /* contexts that draw into memory of the program */
 
 static uint32_t object_size(void)
 {
@@ -799,10 +839,11 @@ int s32_gl_presents_scaled(CGLContextObj host)
     return ctx && ctx->scaled;
 }
 
-void s32_gl_view_attached(CGLContextObj host, int width, int height, int mode_width, int mode_height)
+void s32_gl_view_attached(CGLContextObj host, NSView *view, int width, int height, int mode_width, int mode_height)
 {
     struct cgl_ctx *ctx = s32_cgl_from_host(host);
     if (!ctx) return;
+    if (!ctx->mgl) objc_storeWeak(&ctx->shown_in, view);
     pthread_mutex_lock(&lock);
     ctx->view_size[0] = width;
     ctx->view_size[1] = height;
@@ -917,7 +958,9 @@ static void metal_surface(struct cgl_ctx *ctx, int *sw, int *sh, int *dw, int *d
     }
     *dw = *sw;
     *dh = *sh;
-    if ((int64_t)*sw * *sh > (int64_t)ctx->pixel_size[0] * ctx->pixel_size[1] && ctx->pixel_size[0] > 0) {
+    int in_pixels = (int64_t)*sw * *sh > (int64_t)ctx->pixel_size[0] * ctx->pixel_size[1];
+    if (hud_on() && *sw > 0 && *sh > 0) in_pixels |= ctx->pixel_size[0] >= *sw && ctx->pixel_size[1] >= *sh;
+    if (in_pixels && ctx->pixel_size[0] > 0) {
         *dw = ctx->pixel_size[0];
         *dh = ctx->pixel_size[1];
     }
@@ -1119,9 +1162,11 @@ static void leave_offscreen(struct cgl_ctx *ctx)
 {
     if (ctx->vdf.offscreen_base && !ctx->vdf.offscreen_left) copy_out(ctx, 1);
     s32_pbuffer_leave(ctx);
+    ctx->in_pbuffer = 0;
     if (!ctx->vdf.offscreen_base) return;
     gmem_unwatch(&ctx->memory);
     ctx->vdf.offscreen_base = 0;
+    __atomic_sub_fetch(&memory_live, 1, __ATOMIC_RELAXED);
 }
 
 static void view_release(struct cgl_ctx *ctx)
@@ -1159,7 +1204,7 @@ static void view_release(struct cgl_ctx *ctx)
 static void attach_vdf(struct cgl_ctx *ctx, int width, int height)
 {
     GLint enabled = 0, backing[2] = {0, 0};
-    if (!ctx->vdf.offscreen_base && CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && enabled &&
+    if (!ctx->in_pbuffer && !ctx->vdf.offscreen_base && CGLIsEnabled(ctx->host, kCGLCESurfaceBackingSize, &enabled) == kCGLNoError && enabled &&
         CGLGetParameter(ctx->host, kCGLCPSurfaceBackingSize, backing) == kCGLNoError && backing[0] > 0 && backing[1] > 0) {
         width = backing[0];
         height = backing[1];
@@ -1227,11 +1272,13 @@ static void place_view(struct cgl_ctx *ctx, NSView *parent, NSRect frame, int fi
 }
 
 static int fullscreen_contexts;
+static _Atomic int windows_gone; /* with the picture, while another program is in front */
 
 static void leave_fullscreen(struct cgl_ctx *ctx)
 {
     if (ctx->fullscreen && ctx->picture_aspect > 0) s32_display_set_picture_aspect(0);
     if (ctx->fullscreen) __atomic_sub_fetch(&fullscreen_contexts, 1, __ATOMIC_RELAXED);
+    if (ctx->fullscreen && windows_gone) s32_main_turn(^{ s32_cgl_show_uncovered_windows(); });
     ctx->fullscreen = 0;
     ctx->picture_decided = 0;
     ctx->picture_aspect = 0;
@@ -1288,6 +1335,14 @@ void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height)
     attach_vdf(ctx, width, height);
 }
 
+void s32_cgl_attach_pbuffer(struct cgl_ctx *ctx, int width, int height)
+{
+    leave_offscreen(ctx);
+    leave_fullscreen(ctx);
+    ctx->in_pbuffer = 1;
+    attach_vdf(ctx, width, height);
+}
+
 static void take_in(struct cgl_ctx *ctx);
 
 static NSRect letterbox_in(NSRect bounds)
@@ -1297,8 +1352,61 @@ static NSRect letterbox_in(NSRect bounds)
     return NSMakeRect(floor(f[0]), floor(f[1]), floor(f[2]), floor(f[3]));
 }
 
+/* The full screen picture is hidden while another program is in front. A window of the program's own that it covered may be
+   empty and as large as the display, and would hide the desktop, so it goes with the picture. */
+static char gone_with_picture;
+
+static void hide_covered_windows(void)
+{
+    if (!s32_cgl_fullscreen_contexts()) return;
+    for (NSWindow *w in [NSApp windows]) {
+        if (s32_cgl_is_fullscreen_window(w) || !s32_display_covered_by(w) || [w hidesOnDeactivate] || objc_getAssociatedObject(w, &gone_with_picture)) continue;
+        objc_setAssociatedObject(w, &gone_with_picture, @[@([w alphaValue]), @([w ignoresMouseEvents])], OBJC_ASSOCIATION_RETAIN);
+        [w setAlphaValue:0];
+        [w setIgnoresMouseEvents:YES];
+        windows_gone = 1;
+    }
+}
+
+int s32_cgl_gone_with_picture(NSWindow *window) { return objc_getAssociatedObject(window, &gone_with_picture) != nil; }
+
+/* The transparency a program sets while another one is in front stays. */
+static void show_again(NSWindow *w)
+{
+    NSArray *was = objc_getAssociatedObject(w, &gone_with_picture);
+    if (!was) return;
+    if ([w alphaValue] == 0) [w setAlphaValue:[was[0] doubleValue]];
+    [w setIgnoresMouseEvents:[was[1] boolValue]];
+    objc_setAssociatedObject(w, &gone_with_picture, nil, OBJC_ASSOCIATION_RETAIN);
+}
+
+static void show_covered_windows(void)
+{
+    for (NSWindow *w in [NSApp windows]) show_again(w);
+    windows_gone = 0;
+}
+
+/* A game may go back to a window while another program is in front. */
+void s32_cgl_show_uncovered_windows(void)
+{
+    if (!windows_gone || s32_cgl_fullscreen_contexts()) return;
+    for (NSWindow *w in [NSApp windows])
+        if ([w isVisible] && !s32_display_covered_by(w)) show_again(w);
+}
+
+static void follow_leaving(void)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; hide_covered_windows(); }];
+        [center addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { (void)n; show_covered_windows(); }];
+    });
+}
+
 NSWindow *s32_cgl_new_fullscreen_window(void)
 {
+    follow_leaving();
     NSScreen *screen = [[NSScreen screens] firstObject]; /* the main display, where the pointer is mapped */
     S32FullScreenWindow *window = [[S32FullScreenWindow alloc] initWithContentRect:[screen frame]
                                                                          styleMask:NSWindowStyleMaskBorderless
@@ -1388,6 +1496,7 @@ void s32_cgl_attach_buffer(struct cgl_ctx *ctx, int width, int height, int rowby
     leave_offscreen(ctx);
     leave_fullscreen(ctx);
     ctx->vdf.offscreen_base = base;
+    if (base) __atomic_add_fetch(&memory_live, 1, __ATOMIC_RELAXED);
     attach_vdf(ctx, width, height);
     ctx->vdf.offscreen_rowbytes = rowbytes;
     ctx->vdf.offscreen_left = 0;
@@ -1731,6 +1840,15 @@ void s32_gl_flushed(void)
     copy_out(ctx, ctx->vdf.offscreen_left);
 }
 
+/* QuickDraw is about to read the memory at base. Apple's software renderer drew straight into a program's memory, so a program
+   may copy its picture from there without glFlush or glFinish (Director's Shockwave 3D does). */
+void s32_gl_memory_read(uint32_t base)
+{
+    if (!base || !__atomic_load_n(&memory_live, __ATOMIC_RELAXED)) return;
+    struct cgl_ctx *ctx = current_record();
+    if (ctx && ctx->kind == DRAWABLE_VDF && ctx->vdf.offscreen_base == base) copy_out(ctx, 1);
+}
+
 int s32_mgl_dump_texture(void *opaque, unsigned name, const char *path);
 
 static void dump_textures(struct cgl_ctx *ctx, int metal)
@@ -1840,7 +1958,7 @@ void s32_gl_shot(const char *path)
     free(atomic_exchange(&shot_path, *path ? strdup(path) : NULL));
 }
 
-static void dump_frame(struct cgl_ctx *ctx, const char *path)
+static uint8_t *read_frame(struct cgl_ctx *ctx, GLsizei *width, GLsizei *height)
 {
     GLsizei w, h;
     if (ctx->kind == DRAWABLE_VDF) {
@@ -1858,10 +1976,11 @@ static void dump_frame(struct cgl_ctx *ctx, const char *path)
             size[0] = (GLint)s.width;
             size[1] = (GLint)s.height;
         }
+        if (!size[0]) memcpy(size, ctx->view_size, sizeof(size));
         w = size[0];
         h = size[1];
     }
-    if (w <= 0 || h <= 0) return;
+    if (w <= 0 || h <= 0) return NULL;
     GLint read = 0, buffer = 0, pack = 0, alignment = 4, row_length = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING_EXT, &read);
     glGetIntegerv(GL_READ_BUFFER, &buffer);
@@ -1880,6 +1999,16 @@ static void dump_frame(struct cgl_ctx *ctx, const char *path)
     glBindBuffer(GL_PIXEL_PACK_BUFFER_ARB, (GLuint)pack);
     if (ctx->kind != DRAWABLE_VDF) glReadBuffer((GLenum)buffer);
     glBindFramebufferEXT(GL_READ_FRAMEBUFFER_EXT, (GLuint)read);
+    *width = w;
+    *height = h;
+    return pixels;
+}
+
+static void dump_frame(struct cgl_ctx *ctx, const char *path)
+{
+    GLsizei w, h;
+    uint8_t *pixels = read_frame(ctx, &w, &h);
+    if (!pixels) return;
     s32_gl_write_png(path, w, h, pixels);
     s32_debug("gl: wrote a frame to %s", path);
     free(pixels);
@@ -2028,6 +2157,58 @@ static void follow_canvas(struct cgl_ctx *ctx)
     ctx->picture_aspect = aspect;
     s32_display_set_picture_aspect(aspect);
     layout_fullscreen(ctx);
+}
+
+/* A black screen may be a black picture or one that nobody sees: three times in a run the log says which. */
+unsigned s32_cgl_look(void)
+{
+    static _Atomic unsigned pictures;
+    unsigned number = atomic_fetch_add(&pictures, 1) + 1;
+    return (number == 300 || number == 900 || number == 3000) && s32_log_in_file() ? number : 0;
+}
+
+static const char *one_colour(const uint8_t *pixels, size_t count, int bgra, char *out, size_t size)
+{
+    uint8_t low[3] = {255, 255, 255}, high[3] = {0, 0, 0};
+    for (size_t k = 0; k < count; ++k) {
+        for (int n = 0; n < 3; ++n) {
+            low[n] = MIN(low[n], pixels[4 * k + (size_t)n]);
+            high[n] = MAX(high[n], pixels[4 * k + (size_t)n]);
+        }
+    }
+    for (int n = 0; n < 3; ++n)
+        if (high[n] - low[n] > 2) return "has more than one colour";
+    snprintf(out, size, "is all of one colour, %02x%02x%02x", high[bgra ? 2 : 0], high[1], high[bgra ? 0 : 2]);
+    return out;
+}
+
+/* place: the view or the layer that shows the picture */
+void s32_cgl_looked(id place, unsigned number, const uint8_t *pixels, size_t count, int bgra)
+{
+    char room[64], *what = strdup(one_colour(pixels, count, bgra, room, sizeof(room)));
+    [place retain];
+    s32_main_turn(^{
+        static char last[200];
+        char text[200], before[80] = "";
+        id view = place;
+        while ([view isKindOfClass:[CALayer class]]) view = [[view delegate] isKindOfClass:[NSView class]] ? [view delegate] : (id)[view superlayer];
+        NSWindow *window = [(NSView *)view window];
+        for (NSNumber *n in window && [window isVisible] ? [NSWindow windowNumbersWithOptions:0] : @[]) {
+            NSWindow *w = [NSApp windowWithWindowNumber:[n integerValue]];
+            if (w == window) break;
+            NSRect both = NSIntersectionRect([w frame], [window frame]);
+            if (both.size.width * both.size.height * 2 < [window frame].size.width * [window frame].size.height) continue;
+            snprintf(before, sizeof(before), ", behind %s of %.0fx%.0f", s32_display_is_shield(w) ? "the black cover" : "another of its windows",
+                     [w frame].size.width, [w frame].size.height);
+            break;
+        }
+        snprintf(text, sizeof(text), "%s, %s%s", what, !window ? "it is in no window" : ![window isVisible] ? "its window is hidden" :
+                 [window occlusionState] & NSWindowOcclusionStateVisible ? "its window can be seen" : "its window can't be seen", before);
+        if (strcmp(text, last)) s32_note("picture %u %s", number, text);
+        snprintf(last, sizeof(last), "%s", text);
+        free(what);
+        [place release];
+    });
 }
 
 static int waits_for_display(const struct cgl_ctx *ctx) { return forced_sync() >= 0 ? forced_sync() : ctx->swap_interval != 0; }
@@ -2213,6 +2394,15 @@ static void show(struct cgl_ctx *ctx)
         GLint waits, sync = forced_sync();
         if (sync >= 0 && !CGLGetParameter(ctx->host, kCGLCPSwapInterval, &waits) && waits != sync)
             CGLSetParameter(ctx->host, kCGLCPSwapInterval, &sync);
+        unsigned number = s32_cgl_look();
+        if (number) with_current(ctx, ^{
+            GLsizei w, h;
+            uint8_t *pixels = read_frame(ctx, &w, &h);
+            id view = ctx->view ? [ctx->view retain] : objc_loadWeakRetained(&ctx->shown_in);
+            if (pixels) s32_cgl_looked(view, number, pixels, (size_t)w * (size_t)h, 0);
+            [view release];
+            free(pixels);
+        });
         CGLFlushDrawable(ctx->host);
         if (scaled) with_current(ctx, ^{ s32_gl_present_scaled_done(guest); });
     }

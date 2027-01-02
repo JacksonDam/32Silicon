@@ -345,8 +345,14 @@ static BOOL on_first_screen(NSWindow *window)
     return !screen || [screen isEqual:[[NSScreen screens] firstObject]];
 }
 
+static int mode_screen(NSScreen *screen)
+{
+    return (s32_display_mode_switched() || s32_display_strip() > 0) && [screen isEqual:[[NSScreen screens] firstObject]];
+}
+
 int s32_mode_answers(id target, SEL sel)
 {
+    if (sel == @selector(deviceDescription)) return [target isKindOfClass:[NSScreen class]];
     int switched = s32_display_mode_switched(), full = s32_cgl_fullscreen_contexts();
     int strip = s32_display_strip() > 0;
     if (!switched && !s32_mode_placed && !full && !strip) return 0;
@@ -356,7 +362,7 @@ int s32_mode_answers(id target, SEL sel)
         return on_first_screen([target isKindOfClass:[NSView class]] ? [(NSView *)target window] : [target isKindOfClass:[NSWindow class]] ? target : nil);
     }
     if (sel == @selector(mainScreen)) return switched && target == (id)[NSScreen class];
-    if ([target isKindOfClass:[NSScreen class]]) return (switched || strip) && [target isEqual:[[NSScreen screens] firstObject]];
+    if ([target isKindOfClass:[NSScreen class]]) return mode_screen(target);
     if ([target isKindOfClass:[NSEvent class]]) {
         NSEventType type = [(NSEvent *)target type];
         if (type == NSEventTypePeriodic) return 0;
@@ -393,7 +399,9 @@ static NSSize inverse(NSSize scale) { return NSMakeSize(1 / scale.width, 1 / sca
 - (NSDictionary *)s32_modeDeviceDescription
 {
     NSMutableDictionary *d = [[[self deviceDescription] mutableCopy] autorelease];
-    [d setObject:[NSValue valueWithSize:mode_size()] forKey:NSDeviceSize];
+    if (mode_screen(self)) [d setObject:[NSValue valueWithSize:mode_size()] forKey:NSDeviceSize];
+    NSNumber *number = [d objectForKey:@"NSScreenNumber"];
+    if (number) [d setObject:[NSNumber numberWithUnsignedInt:s32_shown_display([number unsignedIntValue])] forKey:@"NSScreenNumber"];
     return d;
 }
 - (CGFloat)s32_modeBackingScaleFactor { return s32_display_scale(); }
@@ -529,7 +537,19 @@ static NSRect (*original_constrain)(id, SEL, NSRect, NSScreen *);
 static NSRect constrain(NSWindow *self, SEL _cmd, NSRect frame, NSScreen *screen)
 {
     if (state_of(self) || (s32_display_mode_switched() && covers_mode([self contentRectForFrameRect:frame]))) return frame;
-    return original_constrain(self, _cmd, frame, screen);
+    NSRect to = original_constrain(self, _cmd, frame, screen);
+    /* A program that captured the display makes its titled window as large as the screen and a title bar of 22 points, and AppKit
+       put the title bar at the top of the screen. Today's bar is higher, so the content is too small and a full screen context that
+       goes by it leaves a black strip; and it stays below the camera, which puts the pointer off. */
+    NSRect area = s32_screen_area(screen ?: [[NSScreen screens] firstObject]);
+    if (s32_display_captured() && is_program_window(self) && [self styleMask] & NSWindowStyleMaskTitled &&
+        to.size.width >= area.size.width && to.size.height >= area.size.height && to.size.height <= area.size.height + 40) {
+        NSRect all = [self frameRectForContentRect:area];
+        all.origin.y = NSMaxY(area) - all.size.height;
+        if (!NSEqualRects(all, to)) s32_debug("appkit: a window as large as the screen gets %.0fx%.0f from the top", all.size.width, all.size.height);
+        to = all;
+    }
+    return to;
 }
 
 static void space_changes(NSNotification *note)

@@ -1,0 +1,20 @@
+slider, cell first: cell 1, controlView 1, setCell: 0
+slider, cell first: tracks
+slider, cell first: value 4 of 10
+another: tracks
+slider, cell later: cell 1, controlView 1, setCell: 0
+slider, cell later: tracks
+slider, cell later: value 4 of 10
+another: tracks
+subclass, cell later: cell 1, controlView 1, setCell: 1
+subclass, cell later: tracks
+subclass, cell later: value 4 of 10
+another: tracks
+stepper, cell first: cell 1, controlView 1, setCell: 0
+stepper, cell first: tracks
+stepper, cell first: value 4 of 10
+another: tracks
+stepper, cell later: cell 1, controlView 1, setCell: 0
+stepper, cell later: tracks
+stepper, cell later: value 4 of 10
+another: tracks

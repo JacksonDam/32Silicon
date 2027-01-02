@@ -401,12 +401,14 @@ enum Guest {
 
     private static let sharedFolders: Set<String> = ["Applications", "Desktop", "Documents", "Downloads", "Utilities"]
 
-    private static func filesBeside(_ bundle: URL, shortNames: Bool = false) -> [String] {
+    private static func filesBeside(_ bundle: URL, shortNames: Bool = false, apps: Bool = false) -> [String] {
         let parent = bundle.deletingLastPathComponent().standardized
         let home = FileManager.default.homeDirectoryForCurrentUser.standardized
         guard !sharedFolders.contains(parent.lastPathComponent), parent.path != home.path, parent.path != "/",
               let names = try? FileManager.default.contentsOfDirectory(atPath: parent.path) else { return [] }
-        return names.sorted().filter { !$0.hasPrefix(".") && !$0.hasSuffix(".app") && (shortNames || $0.count > 2) }
+        return names.sorted().filter {
+            !$0.hasPrefix(".") && (shortNames || $0.count > 2) && (!$0.hasSuffix(".app") || (apps && $0 != bundle.lastPathComponent))
+        }
     }
 
     /// An installer finds the packages it installs in the folder it lies in, and rarely names them in its program.
@@ -451,15 +453,15 @@ enum Guest {
         return beside.filter { named.contains($0.lowercased()) }
     }
 
-    /// Files kept beside an app that its program names, such as a game's data folder.
-    static func neighbors(of bundle: URL, image: Data) -> [String] {
+    /// Files kept beside an app that its program names, such as a game's data folder or the app with its settings.
+    static func neighbors(of bundle: URL, program: Data) -> [String] {
         let separators: [UInt8] = [0, UInt8(ascii: "/"), UInt8(ascii: ":")]
-        return filesBeside(bundle).filter { name in
+        return filesBeside(bundle, apps: true).filter { name in
             let word = Data(name.utf8)
-            var from = image.startIndex
-            while let found = image.range(of: word, in: from..<image.endIndex) {
-                let before = found.lowerBound > image.startIndex ? image[found.lowerBound - 1] : 0
-                let after = found.upperBound < image.endIndex ? image[found.upperBound] : 0
+            var from = program.startIndex
+            while let found = program.range(of: word, in: from..<program.endIndex) {
+                let before = found.lowerBound > program.startIndex ? program[found.lowerBound - 1] : 0
+                let after = found.upperBound < program.endIndex ? program[found.upperBound] : 0
                 if separators.contains(before), separators.contains(after) { return true }
                 from = found.upperBound
             }
@@ -473,22 +475,31 @@ enum Guest {
         return companions(of: bundle).filter { !path(output).hasPrefix(path(bundle) + $0.lowercased() + "/") }
     }
 
-    private static func companions(of bundle: URL) -> [String] {
-        var engine = Engine.i386
-        if case .ready(let treatment) = verdict(for: bundle) { engine = treatment.engine }
+    private static func programs(of bundle: URL) -> [URL] {
         let folder = bundle.appendingPathComponent("Contents/MacOS"), libraries = bundle.appendingPathComponent("Contents/Frameworks")
         var files = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).map(folder.appendingPathComponent)
         for name in (try? FileManager.default.contentsOfDirectory(atPath: libraries.path)) ?? [] {
             let item = libraries.appendingPathComponent(name)
             files.append(item.pathExtension == "framework" ? item.appendingPathComponent(item.deletingPathExtension().lastPathComponent) : item)
         }
+        return files
+    }
+
+    private static func companions(of bundle: URL) -> [String] {
         let hasFolder = bundle.deletingLastPathComponent().lastPathComponent == bundle.deletingPathExtension().lastPathComponent
         var found = isInstaller(bundle) ? packages(beside: bundle) : hasFolder ? filesBeside(bundle, shortNames: true) : []
         let isFound = { (name: String) in found.contains { $0 == name || $0.hasPrefix(name + "/") || name.hasPrefix($0 + "/") } }
         for name in scriptReferences(of: bundle) + namedFolders(of: bundle) where !isFound(name) { found.append(name) }
-        for file in files {
-            guard let data = try? Data(contentsOf: file, options: .alwaysMapped), let image = MachOFile.slice(of: data, for: engine) else { continue }
-            for neighbor in neighbors(of: bundle, image: image) where !isFound(neighbor) { found.append(neighbor) }
+        var engine = Engine.i386
+        if case .ready(let treatment) = verdict(for: bundle) { engine = treatment.engine }
+        var files = programs(of: bundle)
+        while let file = files.popLast() {
+            guard let data = try? Data(contentsOf: file, options: .alwaysMapped), MachOFile.slice(of: data, for: engine) != nil else { continue }
+            /* Intel code often puts a short name together from numbers; the PowerPC half of the file has it as text. */
+            for neighbor in neighbors(of: bundle, program: data) where !isFound(neighbor) {
+                found.append(neighbor)
+                if neighbor.hasSuffix(".app") { files += programs(of: bundle.deletingLastPathComponent().appendingPathComponent(neighbor)) }
+            }
         }
         return found
     }

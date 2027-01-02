@@ -969,15 +969,10 @@ BRIDGE(b_transaction_clear)
 BRIDGE(b_device_queue);
 BRIDGE(b_device_transaction);
 
-struct entry {
-    bridge_fn fn;
-    const char *name;
-};
-
-static const struct entry base_table[] = {{b_query, "QueryInterface"}, {b_add_ref, "AddRef"}, {b_release, "Release"}, {NULL, NULL},
+static const struct plugin_entry base_table[] = {{b_query, "QueryInterface"}, {b_add_ref, "AddRef"}, {b_release, "Release"}, {NULL, NULL},
                                           {b_success, "Probe"},        {b_success, "Start"},  {b_success, "Stop"}};
 
-static const struct entry device_table[] = {
+static const struct plugin_entry device_table[] = {
     {b_query, "QueryInterface"}, {b_add_ref, "AddRef"}, {b_release, "Release"},
     {b_device_make_source, "createAsyncEventSource"}, {b_device_source, "getAsyncEventSource"},
     {b_device_make_port, "createAsyncPort"}, {b_device_port, "getAsyncPort"}, {b_device_open, "open"}, {b_device_close, "close"},
@@ -987,7 +982,7 @@ static const struct entry device_table[] = {
     {b_device_elements, "copyMatchingElements"}, {b_device_interrupts, "setInterruptReportHandlerCallback"},
 };
 
-static const struct entry queue_table[] = {
+static const struct plugin_entry queue_table[] = {
     {b_queue_query, "QueryInterface"}, {b_queue_add_ref, "AddRef"}, {b_queue_release, "Release"},
     {b_queue_make_source, "createAsyncEventSource"}, {b_queue_source, "getAsyncEventSource"},
     {b_queue_make_port, "createAsyncPort"}, {b_queue_port, "getAsyncPort"}, {b_queue_create, "create"}, {b_queue_dispose, "dispose"},
@@ -996,7 +991,7 @@ static const struct entry queue_table[] = {
     {b_queue_get_callout, "getEventCallout"},
 };
 
-static const struct entry transaction_table[] = {
+static const struct plugin_entry transaction_table[] = {
     {b_transaction_query, "QueryInterface"}, {b_transaction_add_ref, "AddRef"}, {b_transaction_release, "Release"},
     {b_transaction_make_source, "createAsyncEventSource"}, {b_transaction_source, "getAsyncEventSource"},
     {b_unsupported, "createAsyncPort"}, {b_none, "getAsyncPort"}, {b_transaction_create, "create"}, {b_transaction_dispose, "dispose"},
@@ -1006,10 +1001,10 @@ static const struct entry transaction_table[] = {
     {b_transaction_clear, "clear"},
 };
 
-static uint32_t interface_with(uint32_t *table, const struct entry *entries, unsigned count)
+uint32_t plugin_interface(uint32_t *table, const struct plugin_entry *entries, unsigned count)
 {
     if (!*table) {
-        uint32_t made = gcalloc(SLOTS, 4);
+        uint32_t made = gcalloc(count < SLOTS ? SLOTS : count + 1, 4);
         for (unsigned k = 0; k < count; ++k) {
             gw32(made + 4 + 4 * k, entries[k].fn ? bridge_callback(entries[k].fn, entries[k].name) : 1);
         }
@@ -1019,12 +1014,6 @@ static uint32_t interface_with(uint32_t *table, const struct entry *entries, uns
     gw32(guest, *table);
     return guest;
 }
-
-#define INTERFACE(entries)                                                                                                       \
-    ({                                                                                                                           \
-        static uint32_t table_;                                                                                                  \
-        interface_with(&table_, entries, sizeof(entries) / sizeof(entries[0]));                                                  \
-    })
 
 BRIDGE(b_device_queue)
 {
@@ -1063,6 +1052,7 @@ static int is_type(uint32_t guest, const CFUUIDBytes *wanted)
 BRIDGE(b_IOCreatePlugInInterfaceForService)
 {
     io_service_t service = A(c, 0);
+    if (optical_drive_plug_in(c)) return;
     if (!service || !A(c, 3) || !is_type(A(c, 1), &type_id) || !is_type(A(c, 2), &base_id)) {
         R32(c, (uint32_t)kIOReturnUnsupported);
         return;
@@ -1096,6 +1086,10 @@ BRIDGE(b_IOCreatePlugInInterfaceForService)
 
 BRIDGE(b_IODestroyPlugInInterface)
 {
+    if (optical_drive_let_go(A(c, 0))) {
+        R32(c, kIOReturnSuccess);
+        return;
+    }
     pthread_mutex_lock(&lock);
     struct plugin *p = plugin_at(A(c, 0));
     if (p && !--p->refs) let_go(p);

@@ -44,6 +44,7 @@ final class AppsModel: ObservableObject {
     private var checkToken = UUID()
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
+    let shelf = Shelf()
 
     init() {
         watches = [
@@ -67,8 +68,14 @@ final class AppsModel: ObservableObject {
     var settings: Settings.Game? {
         guard let package = package, let info = package.mainInfo else { return nil }
         if case .ready(let treatment)? = verdict, treatment.engine == .x86_64 { return nil }
-        if case .ready? = verdict { return exported == nil ? Settings.game(identifier: info.identifier, name: mainName) : nil }
+        if case .ready? = verdict { return exported == nil ? Settings.game(identifier: info.identifier, name: mainName, isGame: info.isGame) : nil }
         return info.guestApp != nil ? Settings.game(at: package.main, named: mainName) : nil
+    }
+
+    var architecture: String? {
+        if made != nil { return made?.architecture }
+        if case .ready? = verdict { return MachOInfo.Arch.i386.name }
+        return MachOFile.architecture(of: package?.mainInfo?.executableURL)
     }
 
     var canUpdate: Bool {
@@ -223,6 +230,7 @@ final class AppsModel: ObservableObject {
                     self.progress = nil
                     self.exported = output
                     self.activity.end(path)
+                    self.shelf.finish(Shelf.droppedID, worked: true)
                 }
             } catch {
                 DispatchQueue.main.async {
@@ -230,6 +238,7 @@ final class AppsModel: ObservableObject {
                     self.progress = nil
                     self.error = error.localizedDescription
                     self.activity.end(path)
+                    self.shelf.finish(Shelf.droppedID, worked: false)
                 }
             }
         }
@@ -251,6 +260,7 @@ final class AppsModel: ObservableObject {
                 case .failure(let error): self.error = error.localizedDescription
                 }
                 self.activity.end(path)
+                self.shelf.finish(Shelf.droppedID, worked: self.error == nil)
             }
         }
     }
@@ -275,16 +285,22 @@ final class SteamModel: ObservableObject {
     private let scan: () -> [SteamGame]
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
+    let shelf: Shelf
+    private var failed: String?
 
-    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }) {
+    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }, shelf: Shelf = Shelf()) {
         self.scan = scan
+        self.shelf = shelf
         watches = [
             activity.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
             activity.ended.sink { [weak self] in self?.look(at: $0) },
         ]
     }
 
-    @Published var games: [SteamGame] = []
+    @Published var games: [SteamGame] = [] {
+        didSet { byTitle = games.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending } }
+    }
+    private(set) var byTitle: [SteamGame] = []
     @Published var selected: Set<String> = []
     @Published var scanning = false
     @Published var busy: String?
@@ -297,13 +313,26 @@ final class SteamModel: ObservableObject {
     @Published var steamInstalled = SteamLibrary.isInstalled
 
     var patchable: [SteamGame] { games.filter { $0.canPatch } }
+
+    /// Without those that 32Silicon has nothing to do for, unless all are asked for
+    func visible(all: Bool) -> [SteamGame] {
+        all ? byTitle : byTitle.filter { game in
+            switch game.state {
+            case .native, .unsupported: return false
+            case .exported: return game.canUpdate
+            case .ready: return game.needsPatch
+            default: return true
+            }
+        }
+    }
+
     var selectedCount: Int { patchable.filter { selected.contains($0.id) }.count }
 
     /// Another part of the window may have updated a game in the list.
     private func look(at path: String) {
-        guard (games + outdated).contains(where: { Shell.realPath($0.app) == path }) else { return }
+        guard (games + outdated).contains(where: { $0.realPath == path }) else { return }
         let now = { (game: SteamGame) -> SteamGame in
-            guard Shell.realPath(game.app) == path else { return game }
+            guard game.realPath == path else { return game }
             return SteamGame(app: game.app, title: game.title, state: SteamLibrary.classify(game.app), startsFromSteam: game.startsFromSteam)
         }
         games = games.map(now)
@@ -323,7 +352,9 @@ final class SteamModel: ObservableObject {
                 self.steamInstalled = SteamLibrary.isInstalled
                 self.games = games
                 self.restorable = restorable
-                self.outdated = SteamModel.toUpdate(games)
+                let outdated = SteamModel.toUpdate(games)
+                for game in self.outdated where !outdated.contains(where: { $0.id == game.id }) { self.failures[game.id] = nil }
+                self.outdated = outdated
                 self.selected = self.selected.intersection(games.filter { $0.canPatch }.map { $0.id })
                 self.scanning = false
             }
@@ -359,6 +390,8 @@ final class SteamModel: ObservableObject {
     func patchSelected() { patch(patchable.filter { selected.contains($0.id) }) }
 
     func patchAll() { patch(patchable.filter { $0.needsPatch }) }
+
+    func patch(_ game: SteamGame) { patch([game]) }
 
     private func patch(_ queue: [SteamGame]) {
         guard !queue.isEmpty, busy == nil else { return }
@@ -403,11 +436,13 @@ final class SteamModel: ObservableObject {
             busy = nil
             round = nil
             rescan()
+            showFailed()
             return
         }
         let rest = Array(queue.dropFirst())
         guard let path = activity.begin(game.app) else {
             failures[game.id] = Activity.refusal(game.title)
+            failed = failed ?? game.id
             round?.done += 1
             return run(rest, result: result, work)
         }
@@ -427,14 +462,26 @@ final class SteamModel: ObservableObject {
             DispatchQueue.main.async {
                 self.notes[game.id] = failure == nil ? remark.map { "\(result). \($0)" } ?? result : nil
                 self.failures[game.id] = failure
+                if failure != nil { self.failed = self.failed ?? game.id }
                 if self.round != nil {
                     self.round?.done += 1
                     if failure == nil { self.updated += 1 }
                 }
                 self.selected.remove(game.id)
                 self.activity.end(path)
+                self.shelf.finish(game.id, worked: failure == nil)
                 self.run(rest, result: result, work)
             }
+        }
+    }
+
+    /// After several games, back to the first one that needs a look
+    private func showFailed() {
+        guard let id = failed else { return }
+        failed = nil
+        let last = shelf.middle
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            if self.busy == nil, self.shelf.middle == last { self.shelf.go(to: id) }
         }
     }
 
@@ -474,7 +521,7 @@ final class SettingsModel: ObservableObject {
     /// The games to choose from: those with settings, and the one that is shown
     var list: [Settings.Game] { saved + (chosen.map { game in saved.contains { $0.id == game.id } ? [] : [game] } ?? []) }
 
-    /// The identifier of the game whose settings are shown, or nothing for all games
+    /// The identifier of the game or app whose settings are shown, or nothing for all
     var choice: Binding<String> {
         Binding(get: { self.chosen?.id ?? "" }, set: { id in self.show(self.list.first { $0.id == id }) })
     }
@@ -502,10 +549,10 @@ final class SettingsModel: ObservableObject {
         panel.treatsFilePackagesAsDirectories = false
         panel.allowedFileTypes = ["app"]
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.message = "Choose the game that gets different settings."
+        panel.message = "Choose the app or game that gets different settings."
         guard panel.runModal() == .OK, let url = panel.url else { return }
         guard let game = Settings.game(at: url) else {
-            error = "\(url.lastPathComponent) has no identifier, so it can only follow the settings for all games."
+            error = "\(url.lastPathComponent) has no identifier, so it can only follow the settings for all apps and games."
             return
         }
         show(saved.first { $0.id == game.id } ?? game)

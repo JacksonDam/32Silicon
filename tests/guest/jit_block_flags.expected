@@ -22,3 +22,7 @@ xorl: 0 wrong
 shll: 0 wrong
 sarl: 0 wrong
 btl: 0 wrong
+sbbw: 0 wrong
+adcb: 0 wrong
+decb: 0 wrong
+shlw: 0 wrong

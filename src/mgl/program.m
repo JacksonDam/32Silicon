@@ -422,8 +422,11 @@ void mgl_glBindFragDataLocationEXT(GLuint program, GLuint color, const GLchar *n
     mgl_glBindFragDataLocation(program, color, name);
 }
 
+static void serial_gone(unsigned serial);
+
 static void clear_link(struct mgl_program *p)
 {
+    if (p->serial) serial_gone(p->serial);
     mgl_transform_unlink(p);
     forget_index(p);
     p->building = 0;
@@ -526,6 +529,24 @@ int mgl_program_broadcasts(struct mgl_program *p)
     return p->sl.noutputs == 1 && p->sl.outputs[0].location == 0 && !strcmp(p->sl.outputs[0].name, "mgl_FragColor");
 }
 
+/* the text of a program's fragment function for a pipeline that needs more than its own; NULL if that will do */
+char *mgl_program_fragment_text(struct mgl_program *p, int no_depth, unsigned broadcast, int coverage, unsigned variant, struct mgl_program *vp)
+{
+    if (!mgl_program_broadcasts(p)) broadcast = 0;
+    const char *base = no_depth && p->sl.msl_no_depth ? p->sl.msl_no_depth : p->sl.msl[MGL_FRAGMENT];
+    if (!base) return NULL;
+    if (!broadcast && !coverage && !variant) return base == p->sl.msl[MGL_FRAGMENT] ? NULL : strdup(base);
+    int back[2] = {0, 0};
+    if (variant & MGL_FRAGMENT_TWO_SIDE) mgl_back_colors(vp->sl.msl[MGL_VERTEX], back);
+    char *msl = broadcast ? mgl_sl_broadcast(base, broadcast) : strdup(base);
+    if (msl && (coverage || variant)) {
+        char *covered = mgl_fragment_text(msl, coverage, variant, back);
+        free(msl);
+        msl = covered;
+    }
+    return msl;
+}
+
 static id<MTLFunction> broadcast_function(struct mgl_ctx *ctx, struct mgl_program *p, int alpha_test, int no_depth, unsigned mask,
                                           int coverage, unsigned variant, struct mgl_program *vp)
 {
@@ -536,12 +557,7 @@ static id<MTLFunction> broadcast_function(struct mgl_ctx *ctx, struct mgl_progra
     for (int k = 0; k < p->nbroadcast; ++k)
         if (p->broadcast[k].key == key && !memcmp(p->broadcast[k].back, back, sizeof(back))) return p->broadcast[k].function;
     id<MTLFunction> f = nil;
-    char *msl = mask ? mgl_sl_broadcast(base, mask) : strdup(base);
-    if (msl && (coverage || variant)) {
-        char *covered = mgl_fragment_text(msl, coverage, variant, back);
-        free(msl);
-        msl = covered;
-    }
+    char *msl = mgl_program_fragment_text(p, no_depth, mask, coverage, variant, vp);
     if (msl) {
         @autoreleasepool {
             char *log = NULL, name[96];
@@ -607,10 +623,11 @@ id<MTLFunction> mgl_compile_msl(struct mgl_ctx *ctx, const char *msl)
 }
 
 /* waits for the functions of a program that was linked a short while ago */
+static pthread_mutex_t finishing = PTHREAD_MUTEX_INITIALIZER;
+
 void mgl_program_finish(struct mgl_program *p)
 {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    pthread_mutex_lock(&lock);
+    pthread_mutex_lock(&finishing);
     char *log = NULL;
     for (int s = 0; p->building && s < MGL_STAGES; ++s) {
         if (!p->builds[s]) continue;
@@ -633,13 +650,56 @@ void mgl_program_finish(struct mgl_program *p)
         log = NULL;
     }
     free(log);
-    pthread_mutex_unlock(&lock);
+    pthread_mutex_unlock(&finishing);
 }
+
+/* what makes a stage, or if that is done, the function and the library it comes from; the caller lets go of all three */
+struct mgl_build *mgl_program_stage(struct mgl_program *p, int stage, id<MTLFunction> *function, id<MTLLibrary> *library)
+{
+    pthread_mutex_lock(&finishing);
+    struct mgl_build *b = p->builds[stage] ? mgl_build_share(p->builds[stage]) : NULL;
+    *function = b ? nil : [p->functions[stage] retain];
+    if (library) *library = b ? nil : [p->fragment_library retain];
+    pthread_mutex_unlock(&finishing);
+    return b;
+}
+
+/* Each link has another number, and what is kept for a link is found by it. gone has a bit for each number that no program has any more. */
+static pthread_mutex_t gone_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t *gone;
+static unsigned gone_words, gone_count;
 
 unsigned mgl_next_program_serial(void)
 {
     static unsigned serials;
     return __atomic_add_fetch(&serials, 1, __ATOMIC_RELAXED);
+}
+
+static void serial_gone(unsigned serial)
+{
+    unsigned word = serial / 32;
+    pthread_mutex_lock(&gone_lock);
+    if (word >= gone_words) {
+        unsigned words = word < 32 ? 64 : word * 2;
+        gone = realloc(gone, words * sizeof(*gone));
+        memset(gone + gone_words, 0, (words - gone_words) * sizeof(*gone));
+        gone_words = words;
+    }
+    if (!(gone[word] & 1u << serial % 32)) {
+        gone[word] |= 1u << serial % 32;
+        __atomic_add_fetch(&gone_count, 1, __ATOMIC_RELAXED);
+    }
+    pthread_mutex_unlock(&gone_lock);
+}
+
+unsigned mgl_program_serials_gone(void) { return __atomic_load_n(&gone_count, __ATOMIC_RELAXED); }
+
+int mgl_program_serial_gone(unsigned serial)
+{
+    pthread_mutex_lock(&gone_lock);
+    int is = serial / 32 < gone_words && (gone[serial / 32] >> serial % 32 & 1);
+    pthread_mutex_unlock(&gone_lock);
+    return is;
 }
 
 int mgl_program_link_sources(struct mgl_ctx *ctx, struct mgl_program *p, const char *vs, const char *fs)
@@ -942,8 +1002,15 @@ GLint mgl_glGetFragDataLocation(GLuint program, const GLchar *name)
     CTXV(-1);
     struct mgl_program *p = program_named(ctx, program);
     if (!p || !p->linked) return -1;
-    for (int k = 0; k < p->sl.noutputs; ++k)
-        if (!strcmp(p->sl.outputs[k].name, name)) return p->sl.outputs[k].location;
+    for (int k = 0; k < p->sl.noutputs; ++k) {
+        const struct mgl_sl_attribute *o = &p->sl.outputs[k];
+        const size_t n = strlen(o->name);
+        int element = 0, end = 0;
+        if (strncmp(o->name, name, n)) continue;
+        if (!name[n]) return o->location;
+        if (o->array && o->location >= 0 && sscanf(name + n, "[%d]%n", &element, &end) == 1 && end && !name[n + (size_t)end])
+            return element >= 0 && element < o->array ? o->location + element : -1;
+    }
     return -1;
 }
 

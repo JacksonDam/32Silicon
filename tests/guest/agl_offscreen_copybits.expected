@@ -1,0 +1,8 @@
+worlds 0 0 0
+off screen 1 current 1
+red, glFinish: top ff0000, bottom ff0000
+blue above, no glFinish: top 0000ff, bottom ff0000
+no drawable, green below: top 0000ff, bottom 00ff00
+CopyMask, yellow below: top 0000ff, bottom ffff00
+CopyDeepMask, cyan below: top 0000ff, bottom 00ffff
+nothing new drawn, the memory as it is: top 666666, bottom 666666

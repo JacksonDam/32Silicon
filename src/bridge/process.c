@@ -495,6 +495,27 @@ static int shows_disk(const char *at)
     return 0;
 }
 
+/* The folder that an hdiutil command mounts a disk at, if it names a whole path, and the file with its answer */
+int s32_attached_disk(const char *command, char *folder, char *answer)
+{
+    char word[PATH_MAX];
+    int known, tool = 0, attaches = 0, takes_folder = 0;
+    folder[0] = answer[0] = 0;
+    for (const char *at = command; *at;) {
+        const size_t between = strspn(at, " \t\n;&|()<>");
+        const char *output = memchr(at, '>', between), *begin = at + between;
+        if (output && output == at && at > command && at[-1] == '2') output = NULL;
+        at = shell_word(begin, word, &known);
+        if (output && known && word[0] == '/' && strncmp(word, "/dev/", 5)) strcpy(answer, word);
+        else if (takes_folder && known && word[0] == '/') strcpy(folder, word);
+        if (tool && (!strcmp(word, "attach") || !strcmp(word, "mount"))) attaches = 1;
+        tool = !strcmp(word, "hdiutil") || !strcmp(word, "/usr/bin/hdiutil");
+        takes_folder = !strcmp(word, "-mountpoint");
+        if (at == begin && *at) ++at;
+    }
+    return attaches && folder[0];
+}
+
 /* A shell can't start an i386 program that was not there when the app was prepared, such as one that another has just unpacked.
    The command with the runtime before each of those, or NULL when it has none. The runtime gets the name as it stands there and
    looks for it itself, because only the shell knows which folder it is in by then: a cd may fail or never be reached.
@@ -584,6 +605,34 @@ char *s32_shell_command(const char *command)
     return NULL;
 }
 
+static struct {
+    pthread_mutex_t lock;
+    pid_t pids[64];
+} started = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static int note_started(pid_t from, pid_t to)
+{
+    int found = 0;
+    pthread_mutex_lock(&started.lock);
+    for (int k = 0; k < 64 && !found; ++k) {
+        if (started.pids[k] != from) continue;
+        started.pids[k] = to;
+        found = 1;
+    }
+    pthread_mutex_unlock(&started.lock);
+    return found;
+}
+
+int s32_started_program(pid_t pid, int signal)
+{
+    int found = 0;
+    pthread_mutex_lock(&started.lock);
+    for (int k = 0; k < 64 && pid > 0 && !found; ++k) found = started.pids[k] == pid;
+    if (found) found = !kill(pid, signal);
+    pthread_mutex_unlock(&started.lock);
+    return found;
+}
+
 int s32_start_program(const char *path, char **argv, char **envp, pid_t *pid)
 {
     posix_spawn_file_actions_t actions;
@@ -601,8 +650,12 @@ int s32_start_program(const char *path, char **argv, char **envp, pid_t *pid)
     posix_spawnattr_destroy(&attr);
     if (err) return err;
     *pid = spawn.pid;
+    note_started(0, spawn.pid);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
         int status;
+        siginfo_t info;
+        waitid(P_PID, (id_t)spawn.pid, &info, WEXITED | WNOWAIT); // nobody else can have its number until waitpid
+        note_started(spawn.pid, 0);
         waitpid(spawn.pid, &status, 0);
     });
     return 0;

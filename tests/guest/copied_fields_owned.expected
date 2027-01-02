@@ -1,0 +1,8 @@
+OwnCell: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0
+OwnImage: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0
+OwnRep: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0
+OwnAnimation: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0
+OwnCell on another thread: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0
+OwnImage on another thread: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0
+OwnRep on another thread: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0
+OwnAnimation on another thread: given by super 1, number 5, deep 6, counts 2 2, alive 2, then 0

@@ -42,7 +42,7 @@ enum { UP = 1, DOWN = 2, LEFT = 4, RIGHT = 8, START = 0x10, BACK = 0x20, LS = 0x
 enum family { FAMILY_OTHER, FAMILY_XBOX, FAMILY_SONY };
 
 struct pad {
-    int gone, translated, wired;
+    int gone, translated, wired, vendor, product, used;
     NSDictionary *properties;
     struct layout layout;
     int32_t *values;
@@ -897,6 +897,10 @@ static void raw_report(struct pad *p, const uint8_t *report, CFIndex length)
     if (!decode_full(p, &next, report, length)) decode_fields(p, &next, report, length);
     if (!memcmp(&next, &p->state, sizeof(next))) return;
     p->state = next;
+    if (next.buttons && !p->used) {
+        p->used = 1;
+        s32_note("hid: the first button of the game pad %04x:%04x is pressed", p->vendor, p->product);
+    }
     NSData *r = new_wired_report(&next);
     report_came(p, [r bytes], (CFIndex)[r length]);
     [r release];
@@ -921,6 +925,7 @@ static void connect_pad(struct pad *p, int connected)
     else iokit_device_gone(left);
     pthread_mutex_lock(&lock);
     p->gone = !connected;
+    p->used = 0;
     memset(&p->state, 0, sizeof(p->state));
     memset(p->values, 0, (size_t)p->layout.count * sizeof(*p->values));
     if (p->wired) first_report(p);
@@ -1622,6 +1627,8 @@ static void add_test_pads(const char *names)
             if (t->version) identity[@kIOHIDVersionNumberKey] = @(t->version);
             struct pad *p = new_pad(t->descriptor, t->length, identity, family_of(t->vendor, t->product));
             p->test = t;
+            p->vendor = t->vendor;
+            p->product = t->product;
             add_pad(p);
             [identity release];
         }
@@ -1766,6 +1773,36 @@ static int guarded_by(asked ask)
     return typing && (!playing || iokit_refuses_devices());
 }
 
+/* The sensors inside newer Macs. Their usages are numbered like game pads on another page, which some programs do not look at. */
+static int sensor_by(asked ask)
+{
+    id page = ask(@kIOHIDPrimaryUsagePageKey), transport = ask(@kIOHIDTransportKey);
+    int of = [number((CFTypeRef)page) intValue];
+    if (of != kHIDPage_Sensor && of < kHIDPage_VendorDefinedStart) return 0;
+    return [transport isKindOfClass:[NSString class]] && ![transport hasPrefix:@"USB"] && ![transport hasPrefix:@"Bluetooth"];
+}
+
+/* Some games take a trigger that rests at the end of its axis for a pressed one. Then the pads after it can set no button in them. */
+static void tell_of_unchanged(asked ask)
+{
+    static pthread_mutex_t telling = PTHREAD_MUTEX_INITIALIZER;
+    static uint64_t told[16];
+    static size_t count;
+    int (^n)(const char *) = ^(const char *key) { return [number((CFTypeRef)ask(@(key))) intValue]; };
+    int usage = n(kIOHIDPrimaryUsageKey), vendor = n(kIOHIDVendorIDKey), product = n(kIOHIDProductIDKey);
+    if (n(kIOHIDPrimaryUsagePageKey) != kHIDPage_GenericDesktop ||
+        (usage != kHIDUsage_GD_Joystick && usage != kHIDUsage_GD_GamePad && usage != kHIDUsage_GD_MultiAxisController))
+        return;
+    uint64_t which = (uint64_t)(uint16_t)vendor << 48 | (uint64_t)(uint16_t)product << 32 | (uint32_t)n(kIOHIDLocationIDKey);
+    pthread_mutex_lock(&telling);
+    size_t k = 0;
+    while (k < count && told[k] != which) ++k;
+    int new = k == count && count < sizeof(told) / sizeof(*told);
+    if (new) told[count++] = which;
+    pthread_mutex_unlock(&telling);
+    if (new) s32_note("hid: the game pad %04x:%04x is shown to the program as it is", vendor, product);
+}
+
 static int remembered(IOHIDDeviceRef d, const void *key, int (^find)(asked))
 {
     NSNumber *known = objc_getAssociatedObject((id)d, key);
@@ -1785,25 +1822,37 @@ static int translates(void) { return translating() && !iokit_refuses_devices(); 
 
 int pads_hide(IOHIDDeviceRef d)
 {
-    return pads_replace(d) || remembered(d, &hidden_key, ^(asked ask) { return guarded_by(ask); });
+    return pads_replace(d) || remembered(d, &hidden_key, ^(asked ask) {
+        int hidden = guarded_by(ask) || sensor_by(ask);
+        if (!hidden) tell_of_unchanged(ask);
+        return hidden;
+    });
 }
 
-int pads_hide_service(io_service_t service)
+static int service_is(io_service_t service, int (^kind)(asked))
 {
     if (!IOObjectConformsTo(service, kIOHIDDeviceKey)) return 0;
     @autoreleasepool {
-        asked ask = ^(NSString *name) {
-            return [(id)IORegistryEntryCreateCFProperty(service, (CFStringRef)name, NULL, 0) autorelease];
-        };
-        return guarded_by(ask) || (translates() && family_by(ask) != FAMILY_OTHER);
+        return kind(^(NSString *name) { return [(id)IORegistryEntryCreateCFProperty(service, (CFStringRef)name, NULL, 0) autorelease]; });
     }
+}
+
+static int replaced_by(asked ask) { return guarded_by(ask) || (translates() && family_by(ask) != FAMILY_OTHER); }
+
+int pads_hide_service(io_service_t service)
+{
+    return service_is(service, ^(asked ask) {
+        int hidden = replaced_by(ask) || sensor_by(ask);
+        if (!hidden) tell_of_unchanged(ask);
+        return hidden;
+    });
 }
 
 /* A program that goes through the whole registry finds the Mac's devices there too. */
 struct pad *pads_in_place_of(io_service_t service)
 {
     if (iokit_made(service)) return iokit_device_pad(service);
-    if (!pads_hide_service(service)) return NULL;
+    if (!service_is(service, ^(asked ask) { return replaced_by(ask); })) return NULL;
     struct pad *found = NULL;
     pthread_mutex_lock(&lock);
     for (int k = 0; k < pad_count && !found; ++k) {
@@ -1842,12 +1891,14 @@ static void show_host_pad(IOHIDDeviceRef d)
     }
     IOHIDDeviceRef old = p->host;
     p->host = (IOHIDDeviceRef)CFRetain(d);
+    p->vendor = host_number(d, kIOHIDVendorIDKey);
+    p->product = host_number(d, kIOHIDProductIDKey);
     if (old) CFRelease(old);
     IOHIDDeviceRegisterInputReportCallback(d, p->host_report, sizeof(p->host_report), host_report, p);
     if (again) connect_pad(p, 1);
     else add_pad(p);
     s32_warn("hid: the game pad %04x:%04x is shown to the program as a wired Xbox 360 controller (S32_PADS=real shows it as it is)",
-             host_number(d, kIOHIDVendorIDKey), host_number(d, kIOHIDProductIDKey));
+             p->vendor, p->product);
 }
 
 static void not_opened(IOReturn result)
@@ -1867,7 +1918,9 @@ static void host_lost(void *context, IOReturn result, void *sender, IOHIDDeviceR
 {
     @autoreleasepool {
         for (int k = 0; k < pad_count; ++k) {
-            if (pads[k]->host == d) connect_pad(pads[k], 0);
+            if (pads[k]->host != d) continue;
+            s32_note("hid: the game pad %04x:%04x went away", pads[k]->vendor, pads[k]->product);
+            connect_pad(pads[k], 0);
         }
     }
 }

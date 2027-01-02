@@ -98,6 +98,9 @@ deleted by the worker when it comes to that call. Until then a program that uses
 `glTexSubImage2D` from the program's memory takes up to 256 KB of pixels along in the queue.
 Another context of its group waits for those updates before every call that uses a texture's
 picture (`USES` in `tools/gen_mgl_bridges.py`), whether it binds the texture again or not.
+Without that engine, a context that changes a texture or buffer hands its commands over at once
+(`mgl_hand_over`) if its group has another context and it isn't the one that presents: Call of
+Duty 4 loads its pictures in a second context on a thread that never calls `glFlush`.
 A call waits for the worker only if it returns something, or takes more data or data of
 unknown size. A game that waits too often for the worker to be worth it (more than a few
 times a frame, for example while it loads) gets its calls run directly for 32 frames,
@@ -120,6 +123,8 @@ When the newest finished frame is on the screen already, the copy waits for the 
 that the GPU will finish. It must not wait for the newest: that one is up to two frames
 behind, so a game that the GPU limits lost every frame in between (68 a second drawn, 23
 shown; now 64 and 64).
+`S32_MGL_FILL_NEW=1` fills every new render target with magenta, to find pictures that
+read one before it is written.
 `S32_MGL_GPU_TIME` and
 `S32_MGL_GPU_PASSES=seconds` log GPU time; `S32_MGL_PASS_DUMP` and
 `S32_MGL_DUMP_FRAME` (with `S32_MGL_DUMP_EVERY` and `S32_MGL_DUMP_COUNT` for
@@ -139,8 +144,14 @@ fetched at pinned tags into `vendor/` by `tools/fetch_shader_tools.py` and
 built into a static library. Loose uniforms are gathered into one uniform
 block per stage (glslang's relaxed Vulkan rules), so `glUniform*` writes a
 CPU copy that is bound with `setVertexBytes`/`setFragmentBytes` or a ring
-buffer at draw time. ARB programs (`arb_program.cpp`) and the fixed function
-(`ffpgen.m`) are written as GLSL and take the same way.
+buffer at draw time. Names in older shaders that later versions or Vulkan's rules made
+words of the language (`texture`, `sample`, `sampler`, ...) get the ending `_mgl` for the
+compiler; the program asks for and is told the names it wrote. So do names that mean something in
+Metal's language (`new`, `float4`, a local `dfdx`), and every function and structure without a capital:
+they would stand beside Metal's library, where a game's `rsqrt` or `log10` is ambiguous. The texture functions of
+`GL_EXT_gpu_shader4` and `GL_EXT_texture_array` become those of GLSL 1.50, or small functions put in front of the shader
+where that has none. ARB programs (`arb_program.cpp`) and the fixed function (`ffpgen.m`) are written as GLSL and take
+the same way.
 
 Metal needs 10 to 50 ms for a shader it has never seen, and games link hundreds of
 programs before their first picture. `builds.m` hands every stage to a few threads at
@@ -150,8 +161,28 @@ first start comes after 13 instead of 46 seconds; later starts find everything i
 macOS's own cache. A program that Metal refuses therefore counts as linked until its
 first draw. The log names every shader that is refused (the first 20, then how many),
 with the compiler's first complaint and the line it is about, and every step that takes
-longer than 5 seconds (`work.m`, `S32_SLOW_SHADERS`). `S32_MGL_BUILDERS` sets the number
+longer than 5 seconds (`work.m`, `S32_SLOW_SHADERS`). When the program ends, the log counts the
+draws that were left out, the formats of the textures, of those copied from the picture and of those
+drawn into, and OpenGL's errors with the call that made them. New memory of Apple's GPUs looks pink, so when
+a good part of a picture is pink, the log says once which of the textures it was drawn with hold that
+colour and how they came by it (`pink.m`). `S32_MGL_BUILDERS` sets the number
 of threads (default: two fewer than the Mac has cores, `0`: compile while linking).
+
+That gains nothing in a game that makes a program and draws with it at once, hundreds of
+times while it loads: every one of those draws waited for its own shaders. So the
+builders make the pipeline too, and the draw is recorded with a pipeline that isn't there
+yet (`ahead.m`). The thread that plays the record back (`encode.m`, the one of
+`S32_MGL_THREADED=1`) waits for it when it comes to that draw, while the game goes on and
+hands over the next program. Every draw is made, in the program's order. If Metal refuses
+the form of a shader that a pipeline needs, the plain one is taken; a draw whose
+pipeline Metal refuses is left out, as before. Recording costs some time, so a context
+begins with it when it needs a new pipeline, in the middle of a frame if need be, and stops
+after 120 frames without one, or 960 command buffers if it presents nothing. Contexts that share objects see each other's work by
+the order in Metal's queue; so before one hands over commands, it waits until the others'
+records have been played as far as they go. On an M1 the first load of a street in Deus Ex:
+Human Revolution takes 55 instead of 185 seconds, and its longest stop 1.7 instead of 8.
+`S32_MGL_PIPELINES_AHEAD=0` turns this off, `=2` lets every context record from the start
+(for tests). It is off with `S32_MGL_THREADED=0`, `S32_MGL_BUILDERS=0` and `S32_MGL_PASS_DUMP`.
 
 Vertex outputs and fragment inputs meet by name: the Metal attribute of a
 varying is made of its name and size, never of a number given out while the
@@ -191,6 +222,13 @@ bits in `ctx->detour` (`variants.m`), and a draw tests that word once.
   only at the arrays its vertex stage reads (`mgl_arrays_read`), and at edge flags only for the
   outlines of polygons. An attribute that a shader declares and never reads has no place, as with
   Apple's OpenGL (tests `gl_dead_arrays` and `gl_feedback_arrays`).
+- Metal leaves the contents of a new texture undefined, and macOS fills them with magenta.
+  With Apple's OpenGL a texture defined without data is black and transparent, or opaque
+  where its format has no alpha. `clear_empty` (`objects.m`) clears the colour levels that
+  nothing has filled before their first use (test `gl_unfilled_textures`).
+  A texture whose first level was never defined, or a cube map that misses a face, reads as
+  black in a program, and the fixed functions leave it out (test `gl_missing_levels`).
+  A texture that only misses smaller levels is still drawn, where Apple's OpenGL gives black.
 - Depths to compare with are kept between 0 and 1 as GL does for 16 and 24 bits;
   textures of 32 bits get a variant that leaves them alone. Another variant
   applies `GL_DEPTH_TEXTURE_MODE` to `shadow2D`.

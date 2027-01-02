@@ -21,6 +21,7 @@ enum Updater {
         if game.isExecutable {
             outcome.remark = addMissingFiles(to: game, progress: progress)
             try updateExecutable(game, in: work, progress: progress)
+            try? SteamStartFile.add(for: game.app)
             return outcome
         }
         let fresh = work.item(game.app.lastPathComponent)
@@ -85,6 +86,12 @@ enum Updater {
         guard let info = BundleInfo(game.app), let launcher = info.executableName, let guest = info.guestApp,
               guest.hasPrefix(folder), case let name = String(guest.dropFirst(folder.count)), !name.contains("/") else {
             throw ToolError("\(game.title) can't be read.")
+        }
+        var environment = environment
+        let note = game.app.appendingPathComponent("Contents/MacOS/steam_appid.txt")
+        if environment == nil, let text = try? String(contentsOf: note, encoding: .utf8),
+           let number = UInt32(text.trimmingCharacters(in: .whitespacesAndNewlines)) {
+            environment = SteamLibrary.environment(number: number)
         }
         progress("Copying \(game.title)…")
         let original = work.item("Original")
@@ -164,8 +171,10 @@ enum MadeApps {
     /// and into some folders, so apps there are only updated when they are dropped on the window.
     private static func started() -> [URL] {
         let fileManager = FileManager.default
-        let home = fileManager.homeDirectoryForCurrentUser.path
-        let asking = (override == nil ? ["/Volumes/"] : []) + ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map { "\(home)/\($0)/" }
+        let home = fileManager.homeDirectoryForCurrentUser
+        let asking = (override == nil ? ["/Volumes/"] : []) + [home.path, Shell.realPath(home)].flatMap { home in
+            ["Desktop", "Documents", "Downloads", "Library/Mobile Documents"].map { "\(home)/\($0)/" }
+        }
         return linkFolders.flatMap { folder -> [URL] in
             ((try? fileManager.contentsOfDirectory(atPath: folder.path)) ?? []).sorted().compactMap { name in
                 guard let path = try? fileManager.destinationOfSymbolicLink(atPath: folder.appendingPathComponent(name).path),

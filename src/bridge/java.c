@@ -636,7 +636,7 @@ static void run(struct jthread *j, struct gcall *c, unsigned n)
     case J_FatalError:
         fflush(stdout);
         s32_error("the program ends itself through Java: %s", AS(c, 1) ? AS(c, 1) : "");
-        cpu_report_current("FatalError");
+        cpu_report_end("FatalError");
         s32_guest_abort("FatalError", c->ret);
     case J_PushLocalFrame: {
         int32_t r = JNI(PushLocalFrame, int32_t, int32_t)(env, (int32_t)A(c, 1));

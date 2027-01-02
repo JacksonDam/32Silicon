@@ -705,6 +705,45 @@ def check_settings(shop):
     print('settings passed')
 
 
+def check_vpn(shop):
+    """Age of Empires III alone has the setting for a VPN. The game then sees a tunnel in the place of the network, if this Mac has one."""
+    file = shop.root / 'Library/Application Support/32Silicon/Settings.plist'
+    file.unlink(missing_ok=True)
+    program = ROOT / 'build/guest/net_over_vpn.classic'
+    other, contents = shop.app('Other', program), shop.app('Ages', program)
+    plist(contents / 'Info.plist', CFBundleIdentifier='com.macsoft.age3trial', CFBundleExecutable='Game', CFBundlePackageType='APPL', CFBundleName='Ages')
+    for app in (other, contents):
+        shop.run(TOOL, '--patch', app.parent)
+    for changes in (['vpn=on'], [f'game={other.parent}', 'vpn=on']):
+        refused = subprocess.run([TOOL, '--settings', *changes], env=shop.env, capture_output=True, text=True)
+        if refused.returncode != 64 or file.exists():
+            raise SystemExit(f'{changes} gave {refused.returncode}')
+    one = f'game={contents.parent}'
+
+    def expect(state, *changes):
+        said = shop.run(TOOL, '--settings', one, *changes)
+        if not said.endswith(f'\nvpn={state}\n'):
+            raise SystemExit(f'the settings after {changes} are {said}')
+        seen = shop.run(contents / 'MacOS/Game', 'asked').strip()
+        if seen not in ('no tunnel', 'the tunnel' if state == 'on' else 'en0'):
+            raise SystemExit(f'with the setting {state} the game sees {seen}')
+        return seen
+
+    tunnel = expect('off') != 'no tunnel'
+    expect('on', 'vpn=on')
+    expect('on', 'limit=60')
+    if 'vpn' in shop.run(TOOL, '--settings', 'limit=60') or 'vpn' in shop.run(TOOL, '--settings', f'game={other.parent}', 'limit=30'):
+        raise SystemExit('other settings show the one for a VPN')
+    saved = plistlib.loads(file.read_bytes())
+    if 'PlayOverVPN' in saved or [name for name, game in saved['Games'].items() if 'PlayOverVPN' in game] != ['com.macsoft.age3trial']:
+        raise SystemExit(f'the settings are {saved}')
+    expect('off', 'vpn=off')
+    expect('on', 'vpn=on')
+    expect('off', 'reset')
+    file.unlink()
+    print('settings for a VPN passed' + ('' if tunnel else ', without a tunnel'))
+
+
 TYPED = r'''import Foundation
 let model = SettingsModel()
 func say(_ what: String) {
@@ -837,6 +876,34 @@ def check_colon_paths(shop):
     print('folders named with colons passed')
 
 
+def check_settings_app(shop):
+    """a game opens ./Setup.app, which lies beside it, when it has no settings yet; only the PowerPC half may have the name as text.
+    Setup shows a picture from a folder that the game doesn't name"""
+    named = shop.build('settings', 'int puts(const char *);\nint main(void) { return puts("./Setup.app") < 0; }\n')
+    setup = shop.build('settings_setup', 'int puts(const char *);\nint main(void) { return puts("/SetupFiles/setup.jpg") < 0; }\n')
+    intel = shop.build('settings_intel', 'int main(void) { return 0; }\n').read_bytes()
+    power = struct.pack('>7I', 0xfeedface, 18, 0, 2, 0, 0, 0) + b'\0./Setup.app\0'
+    both = shop.root / 'settings_both'
+    both.write_bytes(struct.pack('>12I', 0xcafebabe, 2, 18, 0, 4096, len(power), 12, 7, 3, 8192, len(intel), 12).ljust(4096, b'\0')
+                     + power.ljust(4096, b'\0') + intel)
+    both.chmod(0o755)
+    for title, program in (('Set Game', named), ('Both Game', both)):
+        shelf = shop.app(title, program).parent.parent.rename(shop.common / f'{title} Folder')
+        for name in ('Setup', 'Uninstall'):
+            shutil.copytree(shelf / f'{title}.app', shelf / f'{name}.app', symlinks=True)
+        shutil.copy2(setup, shelf / 'Setup.app/Contents/MacOS/Game')
+        for name in ('SetupFiles', 'Other Files'):
+            (shelf / name).mkdir()
+            (shelf / name / 'setup.jpg').write_text('1')
+        exported = shop.root / f'Exported {title}.app'
+        shop.run(TOOL, '--export', shelf / f'{title}.app', exported)
+        beside = sorted(path.name for path in (exported / 'Contents/SharedSupport/32Silicon/Guest').iterdir())
+        if beside != [f'{title}.app', 'Setup.app', 'SetupFiles']:
+            raise SystemExit(f'in the exported app: {beside}')
+        shutil.rmtree(exported)
+    print('an app that the program names passed')
+
+
 def check_resource_forks(shop):
     """programs of the Mac OS 9 days keep pictures and sounds in resource forks, and types in the Finder's information"""
     program = shop.build('forks', 'int puts(const char *);\nint main(void) { return puts(":Fork Files:Graphics") < 0; }\n')
@@ -853,6 +920,9 @@ def check_resource_forks(shop):
         (file / '..namedfork/rsrc').write_bytes(bytes(k * 7 % 251 for k in range(size)))
         subprocess.run(['/usr/bin/xattr', '-wx', 'com.apple.FinderInfo', kind, file], check=True)
     (shelf / 'Fork Files/Locked').chmod(0o444)
+    folders = {'Fork Game.app': '00 ' * 8 + '20 00' + ' 00' * 22, 'Fork Files': '00 ' * 8 + '04 00' + ' 00' * 22}
+    for name, info in folders.items():
+        subprocess.run(['/usr/bin/xattr', '-wx', 'com.apple.FinderInfo', info, shelf / name], check=True)
 
     def look(folder, when):
         for name, size in files.items():
@@ -863,6 +933,10 @@ def check_resource_forks(shop):
             info = subprocess.run(['/usr/bin/xattr', '-px', 'com.apple.FinderInfo', file], capture_output=True, text=True).stdout
             if info.split() != kind.replace('5054424E', '50 54 42 4E').replace('3F3F3F3F', '3F 3F 3F 3F').split():
                 raise SystemExit(f"{when}: the Finder's information of {name} is {info}")
+        for name, wanted in folders.items():
+            info = subprocess.run(['/usr/bin/xattr', '-px', 'com.apple.FinderInfo', folder / name], capture_output=True, text=True).stdout
+            if info.split() != wanted.split():
+                raise SystemExit(f"{when}: the Finder's information of the folder {name} is {info}")
         if (folder / 'Fork Files/Locked').stat().st_mode & 0o777 != 0o444:
             raise SystemExit(f'{when}: a file is not locked any more')
 
@@ -899,6 +973,44 @@ def check_plain_addresses(shop):
                 raise SystemExit(f'{path} has {said}')
         shutil.rmtree(exported)
     print('plain addresses passed')
+
+
+def check_steam_number(shop):
+    """an exported Steam game knows its number, or it would have Steam start the original"""
+    program = shop.build('number', '''#include <stdio.h>
+#include <stdlib.h>
+int main(void) { printf("%s %s\\n", getenv("SteamAppId"), getenv("SteamGameId")); return 0; }
+''')
+
+    def manifest(app, name):
+        (shop.common.parent / f'appmanifest_{app}.acf').write_text(
+            f'"AppState"\n{{\n\t"appid"\t\t"{app}"\n\t"name"\t\t"{name}"\n\t"installdir"\t\t"{name}"\n}}\n')
+
+    def says(what, app, expected, **more):
+        started = subprocess.run([app / 'Contents/MacOS' / app.stem], env={**shop.env, **more}, capture_output=True, text=True, timeout=45).stdout
+        if started != expected + '\n':
+            raise SystemExit(f'{what} says {started!r}')
+
+    shop.env = {name: value for name, value in shop.env.items() if name not in ('SteamAppId', 'SteamGameId')}
+    contents = shop.app('Numbered', program)
+    exported = shop.root / 'Exported Numbered.app'
+    shop.run(TOOL, '--export', contents.parent, exported)
+    says('a game without a number', exported, '(null) (null)')
+    (exported / 'Contents/MacOS/steam_appid.txt').write_text('4711\n')
+    (exported / 'Contents/SharedSupport/32Silicon/Runtime/Version').unlink()
+    shop.run(TOOL, '--update', exported)
+    says('an updated game with a number written by hand', exported, '4711 4711')
+    manifest(4712, 'Numbered')
+    shop.run(TOOL, '--export', contents.parent, exported)
+    says('an exported game', exported, '4712 4712')
+    says('an exported game that Steam starts', exported, '1 2', SteamAppId='1', SteamGameId='2')
+    (exported / 'Contents/SharedSupport/32Silicon/Runtime/Version').unlink()
+    shop.run(TOOL, '--update', exported)
+    says('an updated game', exported, '4712 4712')
+    manifest(4713, 'Numbered')
+    shop.run(TOOL, '--export', contents.parent, exported)
+    says('one of two games in a folder', exported, '(null) (null)')
+    print('steam numbers passed')
 
 
 ENDS = r'''#include <CoreFoundation/CoreFoundation.h>
@@ -2187,6 +2299,69 @@ def check_launch_folder(shop):
     print('launch folder passed')
 
 
+def check_start_file(shop):
+    """Steam's Play button looks for a Windows program when a game has no Mac entry, and finds a script of that name"""
+    program = shop.build('player', PLAYER)
+    store = shop.root / 'steam/appcache/appinfo'
+    store.mkdir(parents=True, exist_ok=True)
+
+    def entry(name, arguments, system):
+        return dict(executable=name, arguments=arguments, config=dict(oslist=system) if system else {})
+
+    def game(name, id, entries):
+        folder = shop.common / name
+        folder.mkdir()
+        shutil.copy2(program, folder / 'hl2_osx')
+        (folder / 'hl2.sh').write_text(SCRIPT.replace('NAME', 'GAME_DEBUGGER'))
+        (folder / 'hl2.sh').chmod(0o755)
+        (folder / 'kept.exe').write_text('kept')
+        (shop.common.parent / f'appmanifest_{id}.acf').write_text(
+            f'"AppState"\n{{\n\t"appid"\t\t"{id}"\n\t"name"\t\t"{name}"\n\t"installdir"\t\t"{name}"\n}}\n')
+        config = dict(launch={str(n): e for n, e in enumerate(entries)})
+        (store / f'appinfo_{id % 256:02x}.vdf').write_bytes(app_info({id: dict(common=dict(name=name), config=config)}))
+        return folder
+
+    def files(folder):
+        return sorted(f.name for f in folder.iterdir())
+
+    def play(folder, name):
+        result = subprocess.run([folder / name, '-steam', 'two words'], capture_output=True, text=True, cwd='/', timeout=60, env=shop.env)
+        return result.returncode, result.stdout.splitlines()[-1:]
+
+    windows = [entry('game.exe', '-steam', 'windows'), entry('game.sh', '-steam', 'linux'), entry('game_win64.exe', '-steam', 'windows')]
+    script = entry('hl2.sh', '-steam -game some', 'linux')
+    folder = game('Play Button', 2000, windows + [script])
+    before = files(folder)
+    for _ in range(2):
+        shop.run(TOOL, '--patch', folder / 'hl2_osx')
+        if files(folder) != sorted(before + ['32Silicon', 'game.exe']):
+            raise SystemExit(f'the start files are wrong: {files(folder)}')
+        root = folder.resolve()
+        wanted = 7, [f'{root}/hl2_osx|{root}/hl2_osx|{root}|1|-steam|-game|some|-steam|two words']
+        patched = (folder / 'hl2.sh').read_bytes()
+        for script_now in (patched, SCRIPT.replace('NAME', 'GAME_DEBUGGER').encode(), SCRIPT.replace('NAME', 'DEBUGGER').encode()):
+            (folder / 'hl2.sh').write_bytes(script_now)
+            if play(folder, 'game.exe') != wanted:
+                raise SystemExit(f'the start file did {play(folder, "game.exe")}, not {wanted}')
+        (folder / 'hl2.sh').write_bytes(patched)
+        lines = [line for line in shop.run(TOOL, '--scan').splitlines() if '/Play Button' in line]
+        if len(lines) != 1 or '\tpatched' not in lines[0]:
+            raise SystemExit(f'the scan is wrong about a game with start files: {lines}')
+        shop.run(TOOL, '--restore', folder / 'hl2_osx')
+        if files(folder) != before:
+            raise SystemExit(f'restoring left {files(folder)}')
+
+    for name, id, entries in (('On A Mac', 2001, windows + [script, entry('hl2.sh', '-steam', 'macos')]), ('Everywhere', 2002, windows + [script, entry('hl2.sh', '', None)]),
+                              ('No Script', 2003, windows), ('There Already', 2005, [entry('kept.exe', '', 'windows'), script]),
+                              ('In A Folder', 2006, [entry('bin\\tool.exe', '', 'windows'), script]), ('Odd Words', 2004, windows + [entry('hl2.sh', '-game `id`', 'linux')])):
+        folder = game(name, id, entries)
+        before = files(folder)
+        shop.run(TOOL, '--patch', folder / 'hl2_osx')
+        if files(folder) != sorted(before + ['32Silicon']) or (folder / 'kept.exe').read_text() != 'kept':
+            raise SystemExit(f'{name} got start files: {files(folder)}')
+    print('start files passed')
+
+
 STEAM = r'''#!/bin/sh
 here=$(dirname "$0")
 [ "$1" = +download_depot ] || while :; do sleep 1; done
@@ -2452,7 +2627,7 @@ system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", 
 
 
 def main():
-    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_loose, check_script, check_older_build, check_starter, check_shell, check_projector, check_settings, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_start_file, check_starter, check_shell, check_projector, check_settings, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

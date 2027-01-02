@@ -73,6 +73,8 @@ Programs of that time know game pads by vendor and product, from tables that end
 - Managers, the I/O Registry, an `IOHIDDevice` made from its service and a plug-in interface all show the same translated pad.
 - A program that asks to seize a translated pad, or a manager's devices with one among them, gets them without that, because the runtime could no longer read the pad.
 - If macOS does not let the runtime open the pad, for example because another program has seized it, the log says so.
+- The log names each pad by vendor and product: whether it is translated or shown as it is, when a translated one goes away, and that a first button came from it, not which one.
+- In Control Setup, LEGO The Hobbit takes a button only from the pad or keyboard that the player began with, and waits for good while a pad listed before that one seems to hold something. Triggers that rest at the end of Z and Rz seem held, except on the Xbox 360 controllers it knows. `hid_pad_rest` checks that translated pads hold nothing at rest.
 - `S32_PADS=real` turns all of this off. In a headless run no connected pad is opened or translated.
 
 No pad was connected when this was written: the layouts come from published descriptors, and the tests use pads made of them (`S32_TEST_PADS`).

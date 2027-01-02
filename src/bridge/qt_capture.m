@@ -1359,6 +1359,7 @@ static void ensure_devices(void)
 - (void)dealloc
 {
     [_attributes release];
+    for (NSNumber *context in [_contexts allValues]) qt_toolbox("_QTVisualContextRelease", (const uint32_t[]){[context unsignedIntValue]}, 1);
     [_contexts release];
     if (_frames) Block_release(_frames);
     [super dealloc];
@@ -1400,11 +1401,15 @@ static void ensure_devices(void)
 - (void)setVisualContext:(uint32_t)context forConnection:(QTCaptureConnection *)connection
 {
     if (!connection) return;
+    uint32_t old;
+    if (context) context = qt_toolbox("_QTVisualContextRetain", &context, 1);
     @synchronized(self) {
         NSValue *key = [NSValue valueWithNonretainedObject:connection];
+        old = [[_contexts objectForKey:key] unsignedIntValue];
         if (context) [_contexts setObject:[NSNumber numberWithUnsignedInt:context] forKey:key];
         else [_contexts removeObjectForKey:key];
     }
+    if (old) qt_toolbox("_QTVisualContextRelease", &old, 1);
 }
 
 - (void)outputVideoFrame:(CVImageBufferRef)frame withSampleBuffer:(QTSampleBuffer *)buffer fromConnection:(QTCaptureConnection *)connection

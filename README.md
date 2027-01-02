@@ -14,6 +14,8 @@ https://github.com/user-attachments/assets/48f2bf1e-6b5d-4edc-9bb0-d7d4d61653d2
 
 </td></tr></table>
 
+<p align="center"><img src="docs/images/window.png" width="720" alt="32Silicon showing a Steam library as a carousel, with Portal 2 in the middle"></p>
+
 In 2019, macOS stopped running 32-bit programs, and a large part of Mac gaming history stopped with it. **32Silicon runs those programs again on today's Macs.** It takes the Intel Mac version you already own, from Steam or from an old disk, and runs it on Apple silicon without Rosetta, without Wine and without changing the program itself.
 
 Website and compatibility database: https://jacksondam.com/32Silicon/
@@ -50,9 +52,11 @@ cd 32Silicon
 
 Open 32Silicon:
 
-- **Steam Games** lists the 32-bit Mac games in your Steam library. Choose some and press **Patch**. Steam must be running when you play.
+- **Steam Games** shows the 32-bit Mac games in your Steam library as a carousel. Go to one and press **Patch**, or press **Patch All**. Steam must be running when you play.
 - **Apps** takes any 32-bit app, or a `.zip` or `.dmg` that contains one, tells you whether it uses functions that 32Silicon does not have, and makes a copy that opens like any other app.
 - **Installers** unpacks old installer packages that refuse to run on this Mac.
+
+After you get a new version of 32Silicon, press **Update All** to give it to the games and apps you already have.
 
 If a program does not work, choose **Save Diagnostics…** in the 32Silicon menu and attach the file to an issue. Nothing is sent by itself.
 
@@ -85,14 +89,7 @@ Four of them need an older build, because the current one does not start on any 
 - `previous_build` for Counter-Strike: Source, Day of Defeat: Source and Half-Life Deathmatch: Source
 - `steam_legacy` for Half-Life 2: Deathmatch
 
-Steam has no Play button for these four on a Mac. Start them in Terminal, for example Counter-Strike: Source:
-
-```
-cd ~/Library/Application\ Support/Steam/steamapps/common/Counter-Strike\ Source
-SteamAppId=240 ./hl2.sh -steam -game cstrike
-```
-
-For the others, use `300` and `dod`, `320` and `hl2mp`, or `360` and `hl1mp`, in the game's own folder.
+After patching, Steam's Play button starts them.
 
 Apps and free games that also start and work include Firefox 45, iMovie HD 6, QuickTime Player 7, Angry Birds, VLC 1.1, Adium 1.4, DOSBox 0.74, ScummVM, Battle for Wesnoth 1.8, SuperTuxKart 0.6, Neverball, Nexuiz, Sauerbraten and AssaultCube.
 

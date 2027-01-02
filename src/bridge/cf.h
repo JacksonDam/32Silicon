@@ -36,6 +36,7 @@ CFArrayRef cf_array_of_objects(CFArrayRef array);
 CFPropertyListRef cf_plist_of_objects(CFPropertyListRef plist);
 CFArrayRef cf_array_of_words(const uint32_t *words, CFIndex count);
 CFArrayRef cf_array_of_raw_values(CFArrayRef array);
+CFArrayRef cf_copy_number_keys(CFDictionaryRef d); /* in order, NULL for a dictionary with other keys */
 int cf_is_tagged(const void *host);
 const void *cf_settle(const void *object);
 uint32_t cf_give(const void *object);
@@ -63,6 +64,8 @@ void cf_bundle_releasing(const void *object);
 struct gimage *cf_bundle_image(CFBundleRef bundle);
 struct gimage *cf_bundle_load(CFBundleRef bundle);
 void cf_bundle_unload(CFBundleRef bundle);
+CFBundleRef cf_bundle_with_identifier(CFStringRef identifier);
+void cf_bundle_open_frameworks(void (*open)(const char *path));
 int cf_bundle_resource_file(CFBundleRef b, int localized, char *path, size_t size);
 int16_t s32_bundle_resources_open(CFBundleRef bundle, int16_t *localized);
 CFURLRef cf_copy_system_file_url(CFURLRef url);

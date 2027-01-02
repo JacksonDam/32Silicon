@@ -126,7 +126,8 @@ static void leave_workers(struct mgl_ctx *ctx)
     mgl_w_leave(ctx, "it shares a surface with a texture");
     if (!ctx->exec) return;
     mgl_finish(ctx);
-    mgl_exec_destroy(ctx->exec);
+    if (ctx->exec == ctx->ahead_exec) mgl_ahead_leave(ctx);
+    else mgl_exec_destroy(ctx->exec);
     ctx->exec = NULL;
 }
 
@@ -258,8 +259,10 @@ int mgl_surface_texture(struct mgl_ctx *ctx, GLenum target, GLenum internal, str
     if (mgl_pixel_format(internal) == MTLPixelFormatInvalid) internal = GL_RGBA8;
     leave_workers(ctx);
     if (surface->single_buffered) leave_workers(surface); /* else its next swap does it, on the thread that draws */
-    else if (surface->exec) mgl_exec_drain(surface->exec);
-    else mgl_w_drain(surface);
+    else {
+        mgl_w_drain(surface);
+        mgl_exec_drain(surface->exec);
+    }
     ctx->tied = surface->tied = 1;
     __atomic_store_n(&mgl_ties, 1, __ATOMIC_RELAXED);
     struct mgl_texture *t = mgl_define_image(ctx, target, internal, MAX(width, 1), MAX(height, 1));

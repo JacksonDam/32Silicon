@@ -17,7 +17,7 @@ char **environ = 0;
 char *__progname = 0;
 extern const char _mh_execute_header[];
 __attribute__((used, section("__DATA,__dyld"))) const void *s32_vars[] = {
-    _mh_execute_header, &NXArgc, &NXArgv, &environ, &__progname};
+    0, 0, _mh_execute_header, &NXArgc, &NXArgv, &environ, &__progname};
 
 struct call { const char *name; uint32_t *slot; uint32_t ret, ebx, esi, edi, ebp, pad; };
 __attribute__((visibility("hidden"))) struct call s32_calls[8192];

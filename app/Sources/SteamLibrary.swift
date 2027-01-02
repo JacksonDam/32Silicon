@@ -22,14 +22,21 @@ struct SteamGame: Identifiable {
     let state: State
     let startsFromSteam: Bool
     let origin: Origin
+    /// What the disk said when it was found. The window asks for these at every step.
+    private(set) var settings: Settings.Game? // those that it can have instead of the ones for all
+    private(set) var realPath = ""
+    private var savedOriginal = false, savedPopSilicon = false
 
     init(app: URL, title: String, state: State, startsFromSteam: Bool = true) {
         self.app = app
         self.title = title
         self.state = state
-        self.startsFromSteam = startsFromSteam
+        self.startsFromSteam = startsFromSteam || state == .patched && !SteamStartFile.all(in: app.deletingLastPathComponent()).isEmpty
         let folder = app.pathExtension == "app" ? app.appendingPathComponent("Contents/SharedSupport") : app.deletingLastPathComponent()
         origin = state == .patched || state == .exported ? .of(folder.appendingPathComponent("32Silicon")) : .thisVersion
+        realPath = Shell.realPath(app)
+        if state == .patched { (savedOriginal, savedPopSilicon) = (hasBackup, hasPopSiliconCopy) }
+        if state == .patched || state == .exported { settings = Settings.game(at: app, named: title) }
     }
 
     /// The app itself where the library has a link to it, which would be changed in its place.
@@ -52,7 +59,7 @@ struct SteamGame: Identifiable {
     var popSiliconCopy: URL { app.appendingPathExtension("popsilicon") }
     var hasPopSiliconCopy: Bool { FileManager.default.fileExists(atPath: popSiliconCopy.path) }
 
-    var canRestore: Bool { state == .patched && (hasBackup || hasPopSiliconCopy) }
+    var canRestore: Bool { savedOriginal || savedPopSilicon }
     var canUpdate: Bool { if case .older = origin { return true } else { return false } }
 
     var canPatch: Bool {
@@ -74,13 +81,21 @@ struct SteamGame: Identifiable {
         case .popSilicon: return "Installed with PopSilicon; can switch to 32Silicon"
         case .patched:
             if !startsFromSteam { return "Patched with \(maker). Steam has no Play button for this game on a Mac" }
-            if hasPopSiliconCopy { return "Patched with \(maker); the PopSilicon copy is kept beside it" }
-            return hasBackup ? "Patched with \(maker)" : "Patched with \(maker) (no original saved)"
+            if savedPopSilicon { return "Patched with \(maker); the PopSilicon copy is kept beside it" }
+            return savedOriginal ? "Patched with \(maker)" : "Patched with \(maker) (no original saved)"
         case .exported: return "Exported with \(maker)"
         case .native: return "Already runs on this Mac"
         case .powerPC: return "PowerPC only; not supported"
         case .otherVersion(let advice): return advice
         case .unsupported(let reason): return reason
+        }
+    }
+
+    /// The processors that it was made for. An app for several is named after the one that counts here.
+    var architecture: String? {
+        switch state {
+        case .ready, .popSilicon, .patched, .exported: return MachOInfo.Arch.i386.name
+        default: return MachOFile.architecture(of: isExecutable ? app : BundleInfo(app)?.executableURL)
         }
     }
 }
@@ -232,6 +247,18 @@ enum SteamLibrary {
         }
     }
 
+    /// What Steam tells a game that it starts. A copy outside the library starts without Steam, and a game that doesn't know its
+    /// number has Steam start the original instead.
+    static func environment(of app: URL) -> [String: String]? {
+        guard let (directory, steamapps) = installation(of: app) else { return nil }
+        let ids = appIDs(installedIn: directory.lastPathComponent, of: steamapps)
+        return ids.count == 1 ? environment(number: ids[0]) : nil
+    }
+
+    static func environment(number: UInt32) -> [String: String] {
+        ["SteamAppId": String(number), "SteamGameId": String(number)]
+    }
+
     /// Half-Life, Half-Life 2 and the games made from them share a folder.
     private static func title(of folder: String, holding titles: [String]) -> String {
         guard titles.count > 1 else { return titles.first ?? folder }
@@ -356,6 +383,7 @@ enum SteamPatcher {
             guard case .ready = game.state else { throw ToolError("\(game.title) can't be patched: \(game.status).") }
             let remark = try SteamMissingFiles.add(to: game, progress: progress)
             try patchExecutable(game, progress: progress)
+            try? SteamStartFile.add(for: game.app)
             return remark
         }
         let fileManager = FileManager.default
@@ -549,6 +577,7 @@ enum SteamPatcher {
             if let script = StartScript.find(for: game.app, patched: true) {
                 _ = try fileManager.replaceItemAt(script.url, withItemAt: script.original)
                 try? fileManager.removeItem(at: script.runtime)
+                for file in SteamStartFile.all(in: game.app.deletingLastPathComponent()) { try? fileManager.removeItem(at: file) }
                 removeSupport(support)
                 return nil
             }

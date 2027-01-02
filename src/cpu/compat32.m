@@ -473,6 +473,7 @@ static void compat32_fault(int signal_number, siginfo_t *info, void *opaque)
         state_from_context(context, &s);
         char what[64];
         snprintf(what, sizeof(what), "signal %d in 32-bit code", signal_number);
+        s32_leave_to_exit(what);
         cpu_report_crash(what, s.eip, s.regs, s.eflags, (uint32_t)(uintptr_t)info->si_addr);
         _exit(128 + signal_number);
     }
@@ -783,6 +784,16 @@ static void compat32_flush(uint32_t address, uint32_t size)
     (void)size;
 }
 
+static void compat32_report_current(const char *what)
+{
+    struct gthread *g = gthread_signal_current();
+    struct c32_thread *t = g ? thread_of(g) : NULL;
+    if (!t || !t->level || !g->sp) return;
+    struct cpu_state s;
+    state_at_call(g, &s);
+    cpu_report_sample(what, s.eip, s.regs, s.eflags);
+}
+
 void compat32_mode_guard_report(void)
 {
     uint32_t to64 = gr32(kWrongModeTo64), to32 = gr32(kWrongModeTo32), failed = gr32(kModeGuardFailed);
@@ -801,6 +812,7 @@ const struct cpu_backend compat32_backend = {
     .call = compat32_call,
     .start = compat32_start,
     .flush = compat32_flush,
+    .report_current = compat32_report_current,
     .fpu = compat32_fpu,
     .thread_state = compat32_thread_state,
     .signal_here = compat32_signal_here,

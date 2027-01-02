@@ -1,0 +1,22 @@
+array then one         compiled 1 1 linked 1  a 0 a[0] 0 a[1] 1 a[2] -1 b 2 | 26 77 128 51 51 51 51 51  error 0
+second one bound       compiled 1 1 linked 1  a 1 b 0 | 128 26 51 51 51 51 51 51  error 0
+middle one bound       compiled 1 1 linked 1  a 1 b 0 c 2 | 128 26 229 51 51 51 51 51  error 0
+first one bound        compiled 1 1 linked 1  a 2 b 0 | 128 51 26 51 51 51 51 51  error 0
+array bound            compiled 1 1 linked 1  a 2 a[0] 2 a[1] 3 b 0 | 128 51 26 77 51 51 51 51  error 0
+array bound at [0]     compiled 1 1 linked 1  a 0 a[1] 1 b 2 | 26 77 128 51 51 51 51 51  error 0
+array bound, one first compiled 1 1 linked 1  a 1 b 0 | 128 26 77 178 51 51 51 51  error 0
+one in between         compiled 1 1 linked 1  a 2 b 1 | 51 128 26 77 51 51 51 51  error 0
+one not written        compiled 1 1 linked 1  z 0 a -1 m 1 | 128 229 51 51 51 51 51 51  error 0
+first not written      compiled 1 1 linked 1  z -1 a 0 | 229 51 51 51 51 51 51 51  error 0
+ten, early return      compiled 1 1 linked 1  a 0 | 128 51 51 51 51 51 51 51  error 0
+ten, return, two       compiled 1 1 linked 1  a 0 | 128 89 51 51 51 51 51 51  error 0
+ten, discard           compiled 1 1 linked 1  a 0 | 153 51 51 51 51 51 51 51  error 0
+ten, return, depth     compiled 1 1 linked 1  a 0 | 128 51 51 51 51 51 51 51  error 0
+ten and one            compiled 1 1 linked 1  a 0 b 1 | 128 178 51 51 51 51 51 51  error 0
+eight and a ninth      compiled 1 1 linked 1  a 0 b 1 | 128 255 51 51 51 51 51 51  error 0
+bound outside          compiled 1 1 linked 1  a 7 | 51 51 51 51 51 51 51 128  error 0
+layout                 compiled 1 1 linked 1  a 1 b 0 | 229 128 26 51 51 51 51 51  error 0
+as an argument         compiled 1 1 linked 1  a 0 | 128 51 153 51 51 51 51 51  error 0
+a changing index       compiled 1 1 linked 1  a 0 b 3 | 128 77 77 178 51 51 51 51  error 0
+gl_FragData            compiled 1 1 linked 1  | 128 51 26 51 51 51 51 51  error 0
+gl_FragColor           compiled 1 1 linked 1  | 128 128 128 128 128 128 128 128  error 0

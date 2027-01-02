@@ -22,6 +22,7 @@ enum {
     GMEM_STACK_TOP = 0xf0000000u,
     GMEM_PROGRAM_END = 0xf8000000u, /* above it are the handles and the runtime's memory */
     GMEM_RUNTIME_BASE = 0xff000000u,
+    GMEM_TOP_PART = 0xffc00000u, /* free again: mach_override puts its jumps from here to the end */
     GMEM_RUNTIME_END = 0xffff0000u,
 };
 
@@ -99,6 +100,15 @@ int gmem_is_unused(uint32_t address, uint32_t size);
 int gmem_is_mapped(uint32_t address, uint32_t size);
 int gmem_page_prot(uint32_t address);
 uint64_t gmem_mapped_size(void);
+/* How the 4 GB are used: reserved is what the program may not access. refused counts the times nothing was free that is
+   large enough. Waits for no lock either. */
+struct gmem_space {
+    uint64_t used, reserved, free, largest;
+    unsigned refused;
+    uint32_t refused_size;
+    uint64_t refused_at;
+};
+void gmem_look(struct gmem_space *space);
 /* A program without a page zero can have memory at 0, which looks like the failure of gmem_map. */
 static inline int gmem_map_failed(uint32_t result, uint32_t address, int fixed)
 {

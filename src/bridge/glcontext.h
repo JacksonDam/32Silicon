@@ -45,7 +45,7 @@ void s32_gl_forget_bindings(void);
 void s32_gl_forget_textures(void);
 void s32_gl_present_scaled(GLuint fbo, int width, int height, int shown_width, int shown_height, GLint guest[2]);
 void s32_gl_present_scaled_done(const GLint guest[2]);
-void s32_gl_view_attached(CGLContextObj host, int width, int height, int mode_width, int mode_height);
+void s32_gl_view_attached(CGLContextObj host, NSView *view, int width, int height, int mode_width, int mode_height);
 void s32_gl_view_entered(CGLContextObj host);
 int s32_gl_presents_scaled(CGLContextObj host);
 
@@ -97,6 +97,7 @@ CGLError s32_cgl_enable(struct cgl_ctx *ctx, CGLContextEnable which, int on);
 CGLError s32_cgl_is_enabled(struct cgl_ctx *ctx, CGLContextEnable which, GLint *v);
 void s32_cgl_attach_view(struct cgl_ctx *ctx, NSView *parent, const int *rect);
 void s32_cgl_attach_offscreen(struct cgl_ctx *ctx, int width, int height);
+void s32_cgl_attach_pbuffer(struct cgl_ctx *ctx, int width, int height); /* of this size, whatever the surface size is */
 void s32_cgl_attach_fullscreen(struct cgl_ctx *ctx, void *program); /* program: the NSOpenGLContext that was sent setFullScreen, or NULL */
 int s32_cgl_is_fullscreen(CGLContextObj host);
 void s32_cgl_leave_fullscreen(CGLContextObj host, NSView *view);

@@ -171,6 +171,13 @@ extension View {
         return AnyView(self)
     }
 
+    func compatProminent() -> some View {
+        if #available(macOS 12.0, *) {
+            return AnyView(buttonStyle(.borderedProminent))
+        }
+        return AnyView(self)
+    }
+
     func compatFileDrop(
         isTargeted: Binding<Bool>,
         perform: @escaping ([NSItemProvider]) -> Bool

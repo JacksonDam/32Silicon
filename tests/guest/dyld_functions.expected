@@ -1,0 +1,22 @@
+no fork_mach_init
+no get_objc_module_sect_for_module
+no lookup_and_bind_objc
+no NSCreateCoreFileImageFromFile
+no register_func_for_link_module
+no no_such_function
+no getpid
+known 72
+images 1 1
+slide 0 of 0x8ff00000
+path 1 1
+code of images 1, main's 1
+state 40, calls 1, all 1
+prebound 0 0
+section 1 __TEXT __text 3, in the header 0
+initializers 1
+  base starts, count 5
+linked 1, private 0, told of 1 image
+call 6
+  base ends
+  base atexit, count 6
+unlinked 1

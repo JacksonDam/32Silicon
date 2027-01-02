@@ -474,11 +474,15 @@ static int map_segment(struct gimage *image, const struct gsegment *s)
 {
     uint32_t address = s->vmaddr + image->slide, start = address & ~(uint32_t)(GMEM_PAGE - 1);
     uint32_t size = ((address + s->vmsize + GMEM_PAGE - 1) & ~(uint32_t)(GMEM_PAGE - 1)) - start;
-    gmem_map(start, size, GPROT_RW, 1);
-    if (gmem_page_prot(start) < 0) return fail(image->path, "could not map a segment");
-    gmem_retag(start, size, S32_VM_GUEST_IMAGES);
+    if (image->in_memory) {
+        if (!gmem_is_mapped(start, size) || gmem_protect(start, size, GPROT_RW)) return fail(image->path, "a segment is not in memory");
+    } else {
+        gmem_map(start, size, GPROT_RW, 1);
+        if (gmem_page_prot(start) < 0) return fail(image->path, "could not map a segment");
+        gmem_retag(start, size, S32_VM_GUEST_IMAGES);
+    }
     gmem_note(start, size, !strcmp(s->name, SEG_LINKEDIT) ? GKIND_LINKEDIT : s->initprot & VM_PROT_WRITE ? GKIND_DATA : GKIND_CODE);
-    fill_segment(image, s);
+    if (!image->in_memory) fill_segment(image, s);
     return 0;
 }
 
@@ -489,7 +493,7 @@ static int map_image(struct gimage *image, int fixed)
     uint32_t slide = 0;
     if (fixed || (low >= GMEM_PAGE && gmem_is_free(low, span))) {
         if (low < GMEM_PAGE && !gmem_open_zero()) return fail(image->path, "programs at address 0 need Apple silicon");
-        if (!gmem_is_free(low, span)) {
+        if (!image->in_memory && !gmem_is_free(low, span)) {
             char taken[120];
             snprintf(taken, sizeof(taken), "it can only load at 0x%08x-0x%08x, and 32Silicon uses part of that itself", low, low + span - 1);
             return fail(image->path, taken);
@@ -689,10 +693,9 @@ static void build_exports(struct gimage *image)
 
 static uint32_t lookup_depth(struct gimage *image, const char *name, int depth);
 
-static const struct gexport *find_export(const struct gimage *image, const char *name)
+static const struct gexport *find_hashed(const struct gimage *image, const char *name, uint32_t hash)
 {
     if (!image->export_capacity) return NULL;
-    uint32_t hash = export_hash(name);
     uint32_t h = hash & (image->export_capacity - 1);
     while (image->exports[h].name) {
         if (image->exports[h].hash == hash && !strcmp(image->exports[h].name, name)) return &image->exports[h];
@@ -701,11 +704,16 @@ static const struct gexport *find_export(const struct gimage *image, const char 
     return NULL;
 }
 
+static const struct gexport *find_export(const struct gimage *image, const char *name)
+{
+    return image->export_capacity ? find_hashed(image, name, export_hash(name)) : NULL;
+}
+
 static uint32_t coalesced_lookup(const char *name, uint32_t fallback)
 {
-    uint32_t first_weak = 0;
+    uint32_t first_weak = 0, hash = export_hash(name);
     for (struct gimage *image = loader_images; image; image = image->next) {
-        const struct gexport *e = find_export(image, name);
+        const struct gexport *e = find_hashed(image, name, hash);
         if (!e || e->reexport_from || e->reexport_name) continue;
         if (!e->weak) return e->address;
         if (!first_weak) first_weak = e->address;
@@ -715,8 +723,9 @@ static uint32_t coalesced_lookup(const char *name, uint32_t fallback)
 
 static uint32_t weak_adjusted(const char *name, uint32_t address)
 {
+    uint32_t hash = export_hash(name);
     for (struct gimage *image = loader_images; image; image = image->next) {
-        const struct gexport *e = find_export(image, name);
+        const struct gexport *e = find_hashed(image, name, hash);
         if (e && !e->reexport_from && !e->reexport_name && e->address == address) {
             return e->weak ? coalesced_lookup(name, address) : address;
         }
@@ -840,6 +849,7 @@ static uint32_t resolve_symbol(struct gimage *image, const char *name, int ordin
         library = dep->name;
         if (!target) {
             uint32_t v = lookup_runtime(name);
+            if (!v) v = bridge_steam_import(name, library);
             return v ? v : bridged(name, library, weak || dep->weak);
         }
     } else {
@@ -1133,16 +1143,14 @@ static int classic_bind(struct gimage *image)
     return 0;
 }
 
-static const char *dyld_func_names[] = {
-    "__dyld_func_lookup",
-};
+static uint32_t dyld_header;
 
 static void bind_dyld_section(struct gimage *image)
 {
     const struct gsection *s = loader_section(image, "__DATA", "__dyld");
     if (!s || s->size < 8) return;
-    gw32(s->addr, bridge_resolve("__dyld_stub_binding_helper", NULL, 0));
-    gw32(s->addr + 4, bridge_resolve(dyld_func_names[0], NULL, 0));
+    gw32(s->addr, dyld_header + DYLD_BINDER);
+    gw32(s->addr + 4, dyld_header + DYLD_LOOKUP);
 }
 
 static void setup_thread_locals(struct gimage *image)
@@ -1516,6 +1524,8 @@ static void append_image(struct gimage *image)
     images_tail = image;
 }
 
+enum { IN_MEMORY = 2 }; /* is_main for a program that the running one has put where it belongs */
+
 static struct gimage *open_bytes(const char *path, void *mapping, size_t size, int heap, int file_pages, struct gimage *parent,
                                  int is_main)
 {
@@ -1534,6 +1544,7 @@ static struct gimage *open_bytes(const char *path, void *mapping, size_t size, i
     image->mapping_size = size;
     image->heap_mapping = heap;
     image->file_pages = file_pages;
+    image->in_memory = is_main == IN_MEMORY;
     image->file = slice;
     image->file_size = slice_size;
     image->parent = parent;
@@ -1963,39 +1974,94 @@ static int insert_libraries(struct gimage *main_image)
     return insert_library(main_image, path);
 }
 
-static uint32_t dyld_header;
-
 uint32_t loader_dyld_image(void) { return dyld_header; }
+uint32_t loader_dyld_function(unsigned index) { return dyld_header + DYLD_FUNCTIONS + 8 * index; }
+
+static void dyld_jump(uint32_t offset, uint32_t target)
+{
+    uint32_t at = dyld_header + offset;
+    gw8(at, 0xe9);
+    gw32(at + 1, target - (at + 5));
+    memset(g2h(at + 5), 0x90, 3);
+}
 
 /* Until Mac OS X 10.7 dyld lay here in every i386 program. Steam's older copy protection reads the symbol table there, to get
-   at everything else through the one function in it. */
+   at everything else through the one function in it. Programs that import nothing find the header through the first pointer
+   in their __dyld section, which leads to the start of dyld's text as on a Mac. */
 static void map_dyld(void)
 {
-    enum { PLACE = 0x8fe00000, LINKEDIT = 0x1000, SIZE = 0x2000 };
-    static const char name[] = "/usr/lib/dyld", names[] = "\0_dyld_func_lookup";
+    enum { PLACE = 0x8fe00000, TEXT_SIZE = 0x2000, SIZE = 0x3000 };
+    static const char name[] = "/usr/lib/dyld", names[] = "\0_dyld_func_lookup\0__dyld_start\0_stub_binding_helper";
+    const uint32_t binder = bridge_resolve("__dyld_stub_binding_helper", NULL, 0);
+    const uint32_t lookup = bridge_resolve("__dyld_func_lookup", NULL, 0);
     dyld_header = gmem_map(gmem_is_free(PLACE, SIZE) ? PLACE : 0, SIZE, GPROT_RW, gmem_is_free(PLACE, SIZE));
-    if (!dyld_header) return;
+    if (!dyld_header) s32_fatal("out of guest address space for dyld");
+    const struct nlist symbols[] = {
+        {{1}, N_SECT | N_EXT, 1, 0, dyld_header + DYLD_LOOKUP},
+        {{20}, N_SECT | N_EXT, 1, 0, dyld_header + DYLD_START},
+        {{33}, N_SECT | N_EXT, 1, 0, dyld_header + DYLD_BINDER},
+    };
     struct {
         struct mach_header header;
-        struct segment_command text, linkedit;
+        struct segment_command text;
+        struct section code;
+        struct segment_command linkedit;
         struct symtab_command symbols;
         struct dylinker_command id;
         char name[(sizeof(name) + 3) & ~3u];
+        struct { uint32_t cmd, cmdsize, flavor, count, registers[16]; } thread;
     } image = {
-        {MH_MAGIC, CPU_TYPE_I386, CPU_SUBTYPE_I386_ALL, MH_DYLINKER, 4, sizeof(image) - sizeof(image.header), 0},
-        {LC_SEGMENT, sizeof(image.text), SEG_TEXT, dyld_header, LINKEDIT, 0, LINKEDIT, VM_PROT_ALL, VM_PROT_READ | VM_PROT_EXECUTE, 0, 0},
-        {LC_SEGMENT, sizeof(image.linkedit), SEG_LINKEDIT, dyld_header + LINKEDIT, SIZE - LINKEDIT, LINKEDIT, SIZE - LINKEDIT,
+        {MH_MAGIC, CPU_TYPE_I386, CPU_SUBTYPE_I386_ALL, MH_DYLINKER, 5, sizeof(image) - sizeof(image.header), 0},
+        {LC_SEGMENT, sizeof(image.text) + sizeof(image.code), SEG_TEXT, dyld_header, TEXT_SIZE, 0, TEXT_SIZE, VM_PROT_ALL,
+         VM_PROT_READ | VM_PROT_EXECUTE, 1, 0},
+        {SECT_TEXT, SEG_TEXT, dyld_header + DYLD_BINDER, TEXT_SIZE - DYLD_BINDER, DYLD_BINDER, 4, 0, 0,
+         S_ATTR_PURE_INSTRUCTIONS | S_ATTR_SOME_INSTRUCTIONS, 0, 0},
+        {LC_SEGMENT, sizeof(image.linkedit), SEG_LINKEDIT, dyld_header + TEXT_SIZE, SIZE - TEXT_SIZE, TEXT_SIZE, SIZE - TEXT_SIZE,
          VM_PROT_ALL, VM_PROT_READ, 0, 0},
-        {LC_SYMTAB, sizeof(image.symbols), LINKEDIT, 1, LINKEDIT + sizeof(struct nlist), sizeof(names)},
+        {LC_SYMTAB, sizeof(image.symbols), TEXT_SIZE, sizeof(symbols) / sizeof(symbols[0]), TEXT_SIZE + sizeof(symbols), sizeof(names)},
         {LC_ID_DYLINKER, sizeof(image.id) + sizeof(image.name), {sizeof(image.id)}},
         {0},
+        {LC_UNIXTHREAD, sizeof(image.thread), 1, 16, {[10] = dyld_header + DYLD_START}},
     };
-    struct nlist lookup = {{1}, N_ABS | N_EXT, NO_SECT, 0, bridge_resolve(dyld_func_names[0], NULL, 0)};
     memcpy(image.name, name, sizeof(name));
     memcpy(g2h(dyld_header), &image, sizeof(image));
-    memcpy(g2h(dyld_header + LINKEDIT), &lookup, sizeof(lookup));
-    memcpy(g2h(dyld_header + LINKEDIT + (uint32_t)sizeof(lookup)), names, sizeof(names));
+    memcpy(g2h(dyld_header + TEXT_SIZE), symbols, sizeof(symbols));
+    memcpy(g2h(dyld_header + TEXT_SIZE + (uint32_t)sizeof(symbols)), names, sizeof(names));
+    memset(g2h(dyld_header + DYLD_BINDER), 0x90, TEXT_SIZE - DYLD_BINDER);
+    dyld_jump(DYLD_BINDER, binder);
+    dyld_jump(DYLD_LOOKUP, lookup);
+    if (!loader_check_only) {
+        gw16(dyld_header + DYLD_START, 0xed31); /* xorl %ebp, %ebp */
+        dyld_jump(DYLD_START + 2, bridge_lookup("__dyld_start"));
+        for (uint32_t k = 0, function; (function = s32_dyld_function(k)); ++k) dyld_jump(DYLD_FUNCTIONS + 8 * k, function);
+    }
     gmem_protect(dyld_header, SIZE, GPROT_R | GPROT_X);
+}
+
+/* Steam starts Left 4 Dead's and Garry's Mod's program itself, not the script beside it that names the folder of its libraries to dyld. */
+static void look_in_bin(struct gimage *image)
+{
+    for (unsigned k = 0; k < image->ndeps; ++k) {
+        const struct gdep *dep = &image->deps[k];
+        if (dep->weak || (strncmp(dep->name, "@loader_path/", 13) && strncmp(dep->name, "@rpath/", 7))) continue;
+        char *found = resolve_dependency(image, dep->name);
+        if (found) {
+            free(found);
+            continue;
+        }
+        char *folder = image_directory(image), *bin = join_path(folder, "bin");
+        found = existing_i386(join_path(bin, strchr(dep->name, '/') + 1));
+        const char *list = getenv("DYLD_LIBRARY_PATH");
+        char *longer = NULL;
+        if (found && asprintf(&longer, "%s%s%s", bin, list && *list ? ":" : "", list ? list : "") >= 0)
+            setenv("DYLD_LIBRARY_PATH", longer, 1);
+        int done = found != NULL;
+        free(longer);
+        free(found);
+        free(bin);
+        free(folder);
+        if (done) return;
+    }
 }
 
 int loader_load_main(const char *path)
@@ -2026,6 +2092,7 @@ int loader_load_main(const char *path)
             if (!library || load_dependencies(library) != 0) return -1;
         }
     }
+    look_in_bin(image);
     if (!loader_check_only && insert_libraries(image) != 0) return -1;
     if (load_dependencies(image) != 0) return -1;
     return bind_all();
@@ -2137,6 +2204,27 @@ void loader_add_argument(const char *text)
     if (added_count < (int)(sizeof(added) / sizeof(added[0]))) added[added_count++] = text;
 }
 
+static void set_process_cells(const char *program)
+{
+    uint32_t system_environ = bridge_lookup("_environ");
+    if (!(loader_process.argc_cell = program_variable(1, "_NXArgc"))) loader_process.argc_cell = gcalloc(1, 4);
+    if (!(loader_process.argv_cell = program_variable(2, "_NXArgv"))) loader_process.argv_cell = gcalloc(1, 4);
+    if (!(loader_process.environ_cell = program_variable(3, "_environ"))) loader_process.environ_cell = system_environ;
+    if (!(loader_process.progname_cell = program_variable(4, "___progname"))) loader_process.progname_cell = gcalloc(1, 4);
+    gw32(loader_process.argc_cell, loader_process.argc);
+    gw32(loader_process.argv_cell, loader_process.argv);
+    gw32(system_environ, loader_process.envp);
+    gw32(loader_process.environ_cell, loader_process.envp);
+    const char *slash = strrchr(program, '/');
+    gw32(loader_process.progname_cell, gstrdup(slash ? slash + 1 : program));
+    loader_process.program_vars = gcalloc(5, 4);
+    gw32(loader_process.program_vars + 0, loader_main ? loader_main->header : 0);
+    gw32(loader_process.program_vars + 4, loader_process.argc_cell);
+    gw32(loader_process.program_vars + 8, loader_process.argv_cell);
+    gw32(loader_process.program_vars + 12, loader_process.environ_cell);
+    gw32(loader_process.program_vars + 16, loader_process.progname_cell);
+}
+
 int loader_setup_process(int argc, char **argv, char **envp)
 {
     s32_fork_lock(&images_lock, 1);
@@ -2155,25 +2243,85 @@ int loader_setup_process(int argc, char **argv, char **envp)
              loader_process.executable_path ? loader_process.executable_path : "");
     char *apple[] = {apple0, NULL};
     loader_process.apple = guest_string_array(apple, NULL);
-    uint32_t system_environ = bridge_lookup("_environ");
-    if (!(loader_process.argc_cell = program_variable(1, "_NXArgc"))) loader_process.argc_cell = gcalloc(1, 4);
-    if (!(loader_process.argv_cell = program_variable(2, "_NXArgv"))) loader_process.argv_cell = gcalloc(1, 4);
-    if (!(loader_process.environ_cell = program_variable(3, "_environ"))) loader_process.environ_cell = system_environ;
-    if (!(loader_process.progname_cell = program_variable(4, "___progname"))) loader_process.progname_cell = gcalloc(1, 4);
-    gw32(loader_process.argc_cell, count);
-    gw32(loader_process.argv_cell, loader_process.argv);
-    gw32(system_environ, loader_process.envp);
-    gw32(loader_process.environ_cell, loader_process.envp);
-    const char *progname = argv && argv[0] ? strrchr(argv[0], '/') : NULL;
-    progname = progname ? progname + 1 : (argv && argv[0] ? argv[0] : "");
-    gw32(loader_process.progname_cell, gstrdup(progname));
-    loader_process.program_vars = gcalloc(5, 4);
-    gw32(loader_process.program_vars + 0, loader_main ? loader_main->header : 0);
-    gw32(loader_process.program_vars + 4, loader_process.argc_cell);
-    gw32(loader_process.program_vars + 8, loader_process.argv_cell);
-    gw32(loader_process.program_vars + 12, loader_process.environ_cell);
-    gw32(loader_process.program_vars + 16, loader_process.progname_cell);
+    set_process_cells(argv && argv[0] ? argv[0] : "");
     return 0;
+}
+
+static const struct segment_command *next_segment(const struct mach_header *header, const struct segment_command *last)
+{
+    const uint8_t *at = (const uint8_t *)(header + 1), *end = at + header->sizeofcmds;
+    for (uint32_t k = 0; k < header->ncmds && at + sizeof(struct load_command) <= end; ++k) {
+        const struct segment_command *s = (const void *)at;
+        if (s->cmdsize < sizeof(struct load_command)) break;
+        if (s->cmd == LC_SEGMENT && s > last && s->cmdsize >= sizeof(*s) && at + sizeof(*s) <= end) return s;
+        at += s->cmdsize;
+    }
+    return NULL;
+}
+
+/* the file that the program at address was mapped from, put together from its segments */
+static uint8_t *file_in_memory(uint32_t address, size_t *size)
+{
+    const struct mach_header *header = g2h(address);
+    if (!gmem_is_mapped(address, sizeof(*header)) || header->magic != MH_MAGIC || header->filetype != MH_EXECUTE ||
+        header->sizeofcmds > 0x100000 || !gmem_is_mapped(address, (uint32_t)sizeof(*header) + header->sizeofcmds)) return NULL;
+    int whole = 0;
+    *size = 0;
+    for (const struct segment_command *s = NULL; (s = next_segment(header, s));) {
+        if (!s->filesize) continue;
+        if (!gmem_is_mapped(s->vmaddr, s->filesize)) return NULL;
+        if (!s->fileoff) whole = s->vmaddr == address;
+        if ((size_t)s->fileoff + s->filesize > *size) *size = (size_t)s->fileoff + s->filesize;
+    }
+    uint8_t *file = whole ? calloc(1, *size) : NULL;
+    for (const struct segment_command *s = NULL; file && (s = next_segment(header, s));)
+        memcpy(file + s->fileoff, g2h(s->vmaddr), s->filesize);
+    return file;
+}
+
+static void make_first(struct gimage *image)
+{
+    struct gimage *before = loader_images;
+    while (before != image && before->next != image) before = before->next;
+    if (before == image) return;
+    before->next = image->next;
+    if (images_tail == image) images_tail = before;
+    image->next = loader_images;
+    loader_images = image;
+    int index = 0;
+    for (struct gimage *k = loader_images; k; k = k->next) k->index = index++;
+    ++loader_changes;
+}
+
+/* What dyld's start does when a program jumps there: it takes the program at address, which the running one has put into
+   memory, for the main program. Returns where that starts. */
+uint32_t loader_start_in_memory(uint32_t address, uint32_t stack)
+{
+    size_t size;
+    uint8_t *file = file_in_memory(address, &size);
+    if (!file) return 0;
+    loader_lock();
+    struct gimage *last = loader_main, *image = open_bytes(last->path, file, size, 1, 0, NULL, IN_MEMORY);
+    int ready = 0;
+    if (image && image->entry && !image->entry_is_main) {
+        last->stays = 1;
+        remove_image(last);
+        make_first(image);
+        image->device = last->device;
+        image->inode = last->inode;
+        loader_main = image;
+        loader_process.argc = gr32(stack);
+        loader_process.argv = stack + 4;
+        loader_process.envp = loader_process.argv + 4 * (loader_process.argc + 1);
+        for (loader_process.apple = loader_process.envp; gr32(loader_process.apple);) loader_process.apple += 4;
+        loader_process.apple += 4;
+        set_process_cells(loader_process.argc ? gp(gr32(loader_process.argv)) : "");
+        ready = load_dependencies(image) == 0 && bind_all() == 0;
+    }
+    loader_unlock();
+    if (!ready) return 0;
+    loader_run_initializers(image);
+    return image->entry;
 }
 
 static const struct gsegment *steam_segment(const struct gimage *image)

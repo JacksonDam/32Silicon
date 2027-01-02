@@ -15,7 +15,7 @@ struct mgl_build {
     char *msl, *log;
     char name[80];
     id<MTLLibrary> library;
-    _Atomic int state, owners;
+    _Atomic int state, owners, shared;
 };
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
@@ -64,7 +64,7 @@ static void let_go(struct mgl_build *b)
     free(b);
 }
 
-static NSOperationQueue *builders(void)
+NSOperationQueue *mgl_builders(void)
 {
     static NSOperationQueue *queue;
     static dispatch_once_t once;
@@ -79,14 +79,29 @@ static NSOperationQueue *builders(void)
     return queue;
 }
 
-struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, const char *program)
+/* one that no thread begins with by itself */
+struct mgl_build *mgl_build_new(id<MTLDevice> device, const char *msl, int stage, const char *program)
 {
     struct mgl_build *b = calloc(1, sizeof(*b));
     b->device = [device retain];
     b->msl = strdup(msl);
     snprintf(b->name, sizeof(b->name), "the %s shader of %s", stage == MGL_VERTEX ? "vertex" : "fragment", program);
     atomic_init(&b->owners, 1);
-    NSOperationQueue *queue = builders();
+    return b;
+}
+
+/* each owner finishes or drops it once */
+struct mgl_build *mgl_build_share(struct mgl_build *b)
+{
+    atomic_fetch_add(&b->owners, 1);
+    atomic_store(&b->shared, 1);
+    return b;
+}
+
+struct mgl_build *mgl_build_begin(id<MTLDevice> device, const char *msl, int stage, const char *program)
+{
+    struct mgl_build *b = mgl_build_new(device, msl, stage, program);
+    NSOperationQueue *queue = mgl_builders();
     if (!queue) {
         build(b);
         return b;
@@ -118,6 +133,6 @@ id<MTLLibrary> mgl_build_finish(struct mgl_build *b, char **log)
 void mgl_build_drop(struct mgl_build *b)
 {
     int waiting = WAITING;
-    atomic_compare_exchange_strong(&b->state, &waiting, DONE);
+    if (!atomic_load(&b->shared)) atomic_compare_exchange_strong(&b->state, &waiting, DONE);
     let_go(b);
 }

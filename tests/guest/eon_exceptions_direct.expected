@@ -1,0 +1,11 @@
+status 3
+  it raised the Windows exception e06d7363, flags 1, parameters 19930520
+    a C++ exception of the type .PA_W
+    with the text No such map
+    from throws
+  it raised the Windows exception e06d7363, flags 1, parameters 19930520
+    a C++ exception of the type .?AVbad_alloc@std@@
+    with the text bad allocation
+    from throws
+  it raised the Windows exception c0000005, flags 0, parameters 00000001 00001234
+    from act

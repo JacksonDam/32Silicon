@@ -1,0 +1,3 @@
+ended with 0
+draws left out: 7
+textures: 2D 0x8058 x2, 3D 0x8051 x1; copied from the picture: 2D 0x8058 x5, 3D 0x8051 x1; drawn into: 2D 0x8058 x1; OpenGL errors: 0x0501 in glCopyTexSubImage3D x3, 0x8cd7 in glCheckFramebufferStatus x1, 0x0502 in glProgramStringARB x1

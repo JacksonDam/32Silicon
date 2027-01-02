@@ -19,7 +19,7 @@ Sources in tests/guest/:
                   build/guest/NAME/NAME.dylib, for programs that load a host library
                   through a bridge
   plug_NAME/      i386 dylibs, build/guest/plug_NAME/X.dylib from each plug_NAME/X.c or X.m, for programs that load
-                  them; a first line `// needs: Y` links X to Y.dylib
+                  them; a first line `// needs: Y` links X to Y.dylib, and `// program` makes it the classic program X
   NAME.expected   expected stdout of NAME (every variant prints the same)
 
 A source whose first line is `// sdk: 10.6` compiles against the Mac OS X 10.6 SDK's
@@ -104,7 +104,7 @@ def sdk_flags(src):
 def link_flags(src):
     with open(src, errors='replace') as f:
         lines = [f.readline() for _ in range(3)]
-    return [flag.replace('$SDK', SDK_10_6).replace('$RUNTIME', RUNTIME) for line in lines if line.startswith('// link: ')
+    return [flag.replace('$SDK', SDK_10_6).replace('$RUNTIME', RUNTIME).replace('$OUT', OUT) for line in lines if line.startswith('// link: ')
             for flag in line[len('// link: '):].split()]
 
 
@@ -304,14 +304,19 @@ def build_host_libraries():
 def build_plugs():
     count = 0
     for folder in sorted(glob.glob(os.path.join(GUEST, 'plug_*', ''))):
-        name = os.path.basename(folder.rstrip('/'))
+        name = os.path.basename(folder.rstrip('/')).replace('plug_bin', 'bin')
         for src in sorted(glob.glob(os.path.join(folder, '*.c')) + glob.glob(os.path.join(folder, '*.m'))):
             plug = os.path.splitext(os.path.basename(src))[0]
             objects = compile_sources([src], os.path.join(OUT, 'obj', name), [])
             first = open(src).readline().split()
+            if first == ['//', 'program']:
+                link(objects, os.path.join(OUT, name, plug), 'classic', link_flags(src))
+                count += 1
+                continue
             needs = [os.path.join(OUT, name, first[2] + '.dylib')] if first[:2] == ['//', 'needs:'] else []
+            place = first[2] if first[:2] == ['//', 'install:'] else '@loader_path'
             link(objects + needs, os.path.join(OUT, name, plug + '.dylib'), 'compressed',
-                 ['-dylib', '-install_name', '@loader_path/%s.dylib' % plug] + link_flags(src))
+                 ['-dylib', '-install_name', '%s/%s.dylib' % (place, plug)] + link_flags(src))
             count += 1
     return count
 

@@ -19,6 +19,7 @@ enum Settings {
         var besideCamera = false
         var squareCorners = false
         var steady = false
+        var overVPN = false // for one game only
     }
 
     static let limits = 10...1000
@@ -29,9 +30,15 @@ enum Settings {
     struct Game: Identifiable, Equatable {
         let id: String
         let name: String
+        var isGame = true // or another app
+
+        var kind: String { isGame ? "game" : "app" }
+
+        /// Age of Empires III, its trial and its expansions
+        var offersVPN: Bool { id.lowercased().hasPrefix("com.macsoft.age3") || name.hasPrefix("Age of Empires III") }
     }
 
-    private static let steadyKey = "SteadyFramesDoom3Prey", gamesKey = "Games", nameKey = "Name"
+    private static let steadyKey = "SteadyFramesDoom3Prey", vpnKey = "PlayOverVPN", gamesKey = "Games", nameKey = "Name", kindKey = "IsGame"
     private static let numberKeys: [(String, WritableKeyPath<Games, Int>)] = [("FrameLimit", \.limit), ("VSync", \.sync)]
     private static let pictureKeys: [(String, WritableKeyPath<Games, Bool>)] = [
         ("EnlargeFullScreen", \.enlarges), ("StretchFullScreen", \.stretches), ("SharpPixels", \.sharp),
@@ -61,6 +68,7 @@ enum Settings {
             }
         }
         games.steady = values[steadyKey] as? Bool ?? false
+        games.overVPN = id.flatMap { self.games(in: values)[$0]?[vpnKey] as? Bool } ?? false
         return games
     }
 
@@ -71,6 +79,8 @@ enum Settings {
         if let game = game {
             var all = values[gamesKey] as? [String: Any] ?? [:]
             picture[nameKey] = game.name
+            picture[kindKey] = game.isGame
+            if game.offersVPN { picture[vpnKey] = games.overVPN }
             all[game.id] = picture
             values[gamesKey] = all
         } else {
@@ -81,7 +91,7 @@ enum Settings {
     }
 
     static func savedGames() -> [Game] {
-        games(in: saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key) }
+        games(in: saved()).map { Game(id: $0.key, name: $0.value[nameKey] as? String ?? $0.key, isGame: $0.value[kindKey] as? Bool ?? true) }
             .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
@@ -93,10 +103,10 @@ enum Settings {
     }
 
     /// An exported copy has its app's identifier behind a prefix; both have the same settings.
-    static func game(identifier: String?, name: String) -> Game? {
+    static func game(identifier: String?, name: String, isGame: Bool) -> Game? {
         var id = identifier ?? ""
         if id.hasPrefix("32silicon.") { id.removeFirst("32silicon.".count) }
-        return id.isEmpty ? nil : Game(id: id, name: name)
+        return id.isEmpty ? nil : Game(id: id, name: name, isGame: isGame)
     }
 
     /// The game whose settings count for a program or an app: the outermost app it is in or, without an identifier, its folder
@@ -104,14 +114,16 @@ enum Settings {
     /// None for 64-bit ones, which have no settings.
     static func game(at url: URL, named title: String? = nil) -> Game? {
         if BundleInfo(url)?.engine == .x86_64 || Guest.image(behind: url).flatMap(MachOFile.inspect).map(Engine.x86_64.runs) == true { return nil }
+        let inSteam = SteamLibrary.installation(of: url)
         var found: Game?, folder = url.resolvingSymlinksInPath()
         while folder.pathComponents.count > 1 {
             if folder.pathExtension == "app" {
-                found = game(identifier: BundleInfo(folder)?.identifier, name: title ?? folder.deletingPathExtension().lastPathComponent) ?? found
+                let info = BundleInfo(folder), name = title ?? folder.deletingPathExtension().lastPathComponent
+                found = game(identifier: info?.identifier, name: name, isGame: inSteam != nil || info?.isGame == true) ?? found
             }
             folder.deleteLastPathComponent()
         }
-        return found ?? SteamLibrary.installation(of: url).map {
+        return found ?? inSteam.map {
             let name = $0.directory.lastPathComponent
             return Game(id: "steamapps/common/" + name, name: title ?? name)
         }

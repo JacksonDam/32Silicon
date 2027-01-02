@@ -1,0 +1,28 @@
+0 leave: saw 0, 0 new, sum 0, left 0, then 0
+0 replace: saw 0, 0 new, sum 0, left 0, then 0
+0 remove: saw 0, 0 new, sum 0, left 0, then 0
+0 append: saw 0, 0 new, sum 0, left 0, then 0
+0 insert: saw 0, 0 new, sum 0, left 0, then 0
+3 leave: saw 3, 0 new, sum 3, left 3, then 0
+3 replace: saw 3, 1 new, sum 2, left 3, then 0
+3 remove: saw 2, 0 new, sum 2, left 1, then 0
+3 append: saw 3, 0 new, sum 3, left 3, then 0
+3 insert: saw 3, 0 new, sum 3, left 3, then 0
+10 leave: saw 10, 0 new, sum 45, left 10, then 0
+10 replace: saw 10, 5 new, sum 20, left 10, then 0
+10 remove: saw 5, 0 new, sum 20, left 5, then 0
+10 append: saw 12, 2 new, sum 45, left 12, then 0
+10 insert: saw 13, 2 new, sum 54, left 13, then 0
+40 leave: saw 40, 0 new, sum 780, left 40, then 0
+40 replace: saw 40, 20 new, sum 380, left 40, then 0
+40 remove: saw 20, 0 new, sum 380, left 20, then 0
+40 append: saw 50, 10 new, sum 780, left 50, then 0
+40 insert: saw 49, 9 new, sum 780, left 49, then 0
+40 leave in reverse: saw 40, 0 new, sum 780, left 40, then 0
+40 remove in reverse: saw 40, 0 new, sum 780, left 0, then 0
+the rest: b c d
+the array is kept
+for in over the enumerator: saw 60, sum 2780, then 100
+the array lives with its enumerator: 0 gone
+the enumerator is let go of early: 1 gone
+other collections: 1 1

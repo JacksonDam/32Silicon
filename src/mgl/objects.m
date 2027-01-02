@@ -32,10 +32,15 @@ struct dead_storage {
 };
 
 enum { STORAGE_CLASSES = 18, STORAGE_TRIES = 8 };
+enum { MOST_DEAD = 512 << 20, MOST_WAITING = 256 << 20, MOST_HANDED = 128 << 20 };
 
 /* What buffers had before they got new memory: in the order of that while the GPU may still use it, by size after it. */
 struct mgl_storage {
     struct dead_storage *oldest, *newest, *ready[STORAGE_CLASSES];
+    struct dead_storage *foreign; /* last used by another context, whose serials are ahead of this one's */
+    size_t waiting;        /* bytes from oldest to newest */
+    _Atomic size_t handed; /* bytes the program's thread took that the worker hasn't come to */
+    uint32_t last;         /* where the buffer was that got new memory; its contents may still have to be copied */
     pthread_mutex_t lock; /* ready: with a gl worker, the program's thread takes from there as well */
 };
 
@@ -75,20 +80,27 @@ static void settle_storage(struct mgl_ctx *ctx, struct mgl_storage *s)
         struct dead_storage *d = s->oldest;
         s->oldest = d->next;
         if (!s->oldest) s->newest = NULL;
+        s->waiting -= d->reserved;
+        storage_ready(s, d);
+    }
+    for (struct dead_storage **p = &s->foreign; *p;) {
+        struct dead_storage *d = *p;
+        if (!mgl_serial_done(ctx, d->serial)) {
+            p = &d->next;
+            continue;
+        }
+        *p = d->next;
         storage_ready(s, d);
     }
 }
 
-void mgl_collect_storage(struct mgl_ctx *ctx)
+static void free_ready(struct mgl_ctx *ctx, struct mgl_storage *s, unsigned frames, size_t most)
 {
-    struct mgl_storage *s = ctx->storage;
-    if (!s) return;
-    settle_storage(ctx, s);
     pthread_mutex_lock(&s->lock);
     for (int k = 0; k < STORAGE_CLASSES; ++k)
         for (struct dead_storage **p = &s->ready[k]; *p;) {
             struct dead_storage *d = *p;
-            if (ctx->frames - d->frame > 120 || __atomic_load_n(&dead_bytes, __ATOMIC_RELAXED) > (512u << 20)) {
+            if (d->guest != s->last && (ctx->frames - d->frame > frames || __atomic_load_n(&dead_bytes, __ATOMIC_RELAXED) > most)) {
                 *p = d->next;
                 free_dead(d);
             } else {
@@ -98,12 +110,32 @@ void mgl_collect_storage(struct mgl_ctx *ctx)
     pthread_mutex_unlock(&s->lock);
 }
 
+void mgl_collect_storage(struct mgl_ctx *ctx)
+{
+    struct mgl_storage *s = ctx->storage;
+    if (!s) return;
+    settle_storage(ctx, s);
+    free_ready(ctx, s, 120, MOST_DEAD);
+}
+
+/* A program that refills a large buffer for every draw would have all of its memory waiting for the GPU. */
+static void limit_storage(struct mgl_ctx *ctx, struct mgl_storage *s)
+{
+    settle_storage(ctx, s);
+    if (s->waiting > MOST_WAITING)
+        while (s->oldest && s->waiting > MOST_WAITING / 2) {
+            mgl_wait_serial(ctx, s->oldest->serial);
+            settle_storage(ctx, s);
+        }
+    if (__atomic_load_n(&dead_bytes, __ATOMIC_RELAXED) > MOST_DEAD) free_ready(ctx, s, 120, MOST_DEAD);
+}
+
 void mgl_drop_storage(struct mgl_ctx *ctx)
 {
     struct mgl_storage *s = ctx->storage;
     if (!s) return;
-    for (int k = -1; k < STORAGE_CLASSES; ++k)
-        for (struct dead_storage *d = k < 0 ? s->oldest : s->ready[k], *next; d; d = next) {
+    for (int k = -2; k < STORAGE_CLASSES; ++k)
+        for (struct dead_storage *d = k == -2 ? s->foreign : k < 0 ? s->oldest : s->ready[k], *next; d; d = next) {
             next = d->next;
             free_dead(d);
         }
@@ -161,13 +193,18 @@ static void retire_storage(struct mgl_ctx *ctx, struct mgl_buffer *b)
     d->mtl = b->mtl;
     d->guest = b->guest;
     d->reserved = b->reserved;
+    s->last = d->guest;
     __atomic_fetch_add(&dead_bytes, d->reserved, __ATOMIC_RELAXED);
     if (mgl_serial_done(ctx, d->serial)) {
         storage_ready(s, d);
+    } else if (d->serial > ctx->serial) {
+        d->next = s->foreign;
+        s->foreign = d;
     } else {
         if (s->newest) s->newest->next = d;
         else s->oldest = d;
         s->newest = d;
+        s->waiting += d->reserved;
     }
     b->mtl = nil;
     b->data = NULL;
@@ -214,8 +251,14 @@ void mgl_buffer_storage(struct mgl_ctx *ctx, struct mgl_buffer *b, GLsizeiptr si
     mgl_buffer_resolve(ctx, b, 0);
     retire_storage(ctx, b);
     b->size = size;
-    if (ctx->storage) settle_storage(ctx, ctx->storage);
+    if (ctx->storage) limit_storage(ctx, ctx->storage);
     struct dead_storage *d = find_storage(ctx, size);
+    if (!d && ctx->storage) {
+        mgl_finish(ctx);
+        settle_storage(ctx, ctx->storage);
+        free_ready(ctx, ctx->storage, 0, 0);
+        d = find_storage(ctx, size);
+    }
     if (d) {
         put_storage(b, d);
         tell(b);
@@ -232,7 +275,9 @@ void mgl_w_storage(struct mgl_ctx *ctx) { storage_begin(ctx); }
 
 void *mgl_w_new_storage(struct mgl_ctx *ctx, GLsizeiptr size, void **memory)
 {
+    if (atomic_load(&ctx->storage->handed) > MOST_HANDED) return NULL;
     struct dead_storage *d = find_storage(ctx, size);
+    if (d) atomic_fetch_add(&ctx->storage->handed, d->reserved);
     *memory = d ? g2h(d->guest) : NULL;
     return d;
 }
@@ -240,6 +285,7 @@ void *mgl_w_new_storage(struct mgl_ctx *ctx, GLsizeiptr size, void **memory)
 void mgl_w_give_storage(struct mgl_ctx *ctx, GLenum target, GLsizeiptr size, GLenum usage, void *storage)
 {
     struct mgl_buffer *b = mgl_bound_buffer(ctx, target);
+    atomic_fetch_sub(&ctx->storage->handed, ((struct dead_storage *)storage)->reserved);
     if (!b) {
         storage_ready(ctx->storage, storage);
         __atomic_fetch_add(&dead_bytes, ((struct dead_storage *)storage)->reserved, __ATOMIC_RELAXED);
@@ -248,7 +294,7 @@ void mgl_w_give_storage(struct mgl_ctx *ctx, GLenum target, GLsizeiptr size, GLe
     }
     mgl_buffer_resolve(ctx, b, 0);
     retire_storage(ctx, b);
-    settle_storage(ctx, ctx->storage);
+    limit_storage(ctx, ctx->storage);
     put_storage(b, storage);
     b->size = size;
     b->mapped = 0;
@@ -471,6 +517,7 @@ void mgl_glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const 
     [staging release];
     mgl_note_buffer_use(ctx, b);
     b->gpu_write_serial = b->used_serial;
+    mgl_hand_over(ctx);
 }
 
 void mgl_glBufferSubDataARB(GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid *data) { mgl_glBufferSubData(target, offset, size, data); }
@@ -615,6 +662,7 @@ void mgl_glCopyBufferSubData(GLenum rt, GLenum wt, GLintptr ro, GLintptr wo, GLs
     mgl_note_buffer_use(ctx, r);
     mgl_note_buffer_use(ctx, w);
     w->gpu_write_serial = w->used_serial;
+    mgl_hand_over(ctx);
 }
 
 GLboolean mgl_glIsBuffer(GLuint name)
@@ -740,7 +788,7 @@ static void arrays_of(struct mgl_program *p)
 
 unsigned mgl_arrays_read(struct mgl_ctx *ctx)
 {
-    struct mgl_program *p = mgl_vertex_stage(ctx);
+    struct mgl_program *p = mgl_vertex_translated(ctx);
     if (p && p->arrays_serial != p->serial + 1) arrays_of(p);
     return p ? p->arrays_read : 0;
 }
@@ -749,7 +797,7 @@ unsigned mgl_arrays_read(struct mgl_ctx *ctx)
 void mgl_vao_choose(struct mgl_ctx *ctx)
 {
     struct mgl_vao *v = ctx->vao;
-    struct mgl_program *p = mgl_vertex_stage(ctx);
+    struct mgl_program *p = mgl_vertex_translated(ctx);
     if (p && p->arrays_serial != p->serial + 1) arrays_of(p);
     unsigned read = p ? p->arrays_read : 0, flip = 0;
     for (unsigned k = 0; k < MGL_ATTRIBS; ++k) {
@@ -1213,6 +1261,23 @@ void mgl_texture_retire_metal(struct mgl_ctx *ctx, struct mgl_texture *t)
     t->resolve_count = t->resolve_last = 0;
     t->mtl = t->view = t->twin = t->linear = t->undecoded = nil;
     t->twin_fresh = 0;
+    memset(t->filled, 0, sizeof(t->filled));
+    memset(t->empty, 0, sizeof(t->empty));
+    t->any_empty = 0;
+}
+
+/* the same levels in another Metal texture */
+static void replace_metal(struct mgl_ctx *ctx, struct mgl_texture *t, id<MTLTexture> fresh)
+{
+    uint16_t levels[2][6];
+    memcpy(levels[0], t->filled, sizeof(levels[0]));
+    memcpy(levels[1], t->empty, sizeof(levels[1]));
+    int any = t->any_empty;
+    mgl_texture_retire_metal(ctx, t);
+    memcpy(t->filled, levels[0], sizeof(levels[0]));
+    memcpy(t->empty, levels[1], sizeof(levels[1]));
+    t->any_empty = any;
+    t->mtl = fresh;
 }
 
 void mgl_release_texture(struct mgl_ctx *ctx, struct mgl_texture *t)
@@ -1476,6 +1541,58 @@ static id<MTLTexture> make_texture(struct mgl_ctx *ctx, struct mgl_texture *t, i
     return mtl;
 }
 
+static int face_of(const struct mgl_texture *t, int slice) { return t->target == GL_TEXTURE_CUBE_MAP ? slice : 0; }
+
+static void has_content(struct mgl_texture *t, int level, int slice)
+{
+    t->filled[face_of(t, slice)] |= (uint16_t)(1 << level);
+    t->empty[face_of(t, slice)] &= (uint16_t)~(1 << level);
+    t->bare = 0;
+}
+
+/* a level of the same size keeps what it holds */
+static void has_no_data(struct mgl_texture *t, int level, int slice)
+{
+    int f = face_of(t, slice);
+    if (t->filled[f] >> level & 1) return;
+    t->empty[f] |= (uint16_t)(1 << level);
+    t->any_empty = t->bare = 1;
+}
+
+/* Apple's OpenGL gives zeros for the colours of a level that was defined without data. New Metal memory holds anything, pink for one. */
+static void clear_empty(struct mgl_ctx *ctx, struct mgl_texture *t, int grows)
+{
+    if (!t->mtl || !t->any_empty) return;
+    t->any_empty = 0;
+    unsigned held = (1u << t->mtl.mipmapLevelCount) - 1;
+    int colour = !compressed(t->format) && !mgl_format_is_depth(t->format) && !mgl_format_has_stencil(t->format), ahead = 1;
+    for (int f = 0; f < 6; ++f) {
+        unsigned levels = t->empty[f] & held, later = grows ? t->empty[f] & ~held : 0;
+        t->filled[f] |= (uint16_t)levels;
+        t->empty[f] = (uint16_t)later;
+        t->any_empty |= later != 0;
+        if (!colour) continue;
+        for (int l = 0; levels >> l; ++l) {
+            if (!(levels >> l & 1)) continue;
+            @autoreleasepool {
+                MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+                MTLRenderPassColorAttachmentDescriptor *c = d.colorAttachments[0];
+                c.texture = t->mtl;
+                c.level = (NSUInteger)l;
+                c.slice = (NSUInteger)f;
+                c.loadAction = MTLLoadActionClear;
+                c.storeAction = MTLStoreActionStore;
+                c.clearColor = MTLClearColorMake(0, 0, 0, 0);
+                NSUInteger layers = t->target == GL_TEXTURE_3D ? MAX(t->mtl.depth >> l, 1) : t->target == GL_TEXTURE_2D_ARRAY ? t->mtl.arrayLength : 1;
+                if (layers > 1) d.renderTargetArrayLength = layers;
+                ahead &= mgl_pass_ahead(ctx, d);
+            }
+        }
+    }
+    if (!ahead) t->used_serial = ctx->serial;
+    mgl_texture_wrote(ctx, t);
+}
+
 static void copy_levels(struct mgl_ctx *ctx, id<MTLTexture> from, id<MTLTexture> to, int levels)
 {
     id<MTLBlitCommandEncoder> blit = mgl_blit_encoder(ctx);
@@ -1504,14 +1621,14 @@ void mgl_texture_allow_views(struct mgl_ctx *ctx, struct mgl_texture *t)
     t->needs_views = 1;
     id<MTLTexture> fresh = make_texture(ctx, t, (int)t->mtl.mipmapLevelCount);
     if (!fresh) return;
+    clear_empty(ctx, t, 1);
     copy_levels(ctx, t->mtl, fresh, (int)t->mtl.mipmapLevelCount);
     t->used_serial = ctx->serial;
     mgl_texture_wrote(ctx, t);
-    mgl_texture_retire_metal(ctx, t);
-    t->mtl = fresh;
+    replace_metal(ctx, t, fresh);
 }
 
-void mgl_texture_realize(struct mgl_ctx *ctx, struct mgl_texture *t)
+static void make_storage(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
     if (t->target == GL_TEXTURE_BUFFER || t->format == MTLPixelFormatInvalid) return;
     if (t->shown) mgl_texture_follow(ctx, t);
@@ -1528,16 +1645,35 @@ void mgl_texture_realize(struct mgl_ctx *ctx, struct mgl_texture *t)
     id<MTLTexture> fresh = make_texture(ctx, t, want);
     if (!fresh) return;
     if (t->mtl) {
+        clear_empty(ctx, t, 1);
         copy_levels(ctx, t->mtl, fresh, (int)t->mtl.mipmapLevelCount);
         t->used_serial = ctx->serial;
         mgl_texture_wrote(ctx, t);
-        mgl_texture_retire_metal(ctx, t);
+        replace_metal(ctx, t, fresh);
     }
     t->mtl = fresh;
     t->mtl_levels = want;
+    for (int l = 0; l < want && t->target != GL_TEXTURE_CUBE_MAP; ++l)
+        if (t->levels[l].defined) has_no_data(t, l, 0);
     [t->view release];
     [t->undecoded release];
     t->view = t->undecoded = nil;
+}
+
+/* A program that reads a texture without its first level, or a cube map without one of its faces, gets black. */
+int mgl_texture_complete(struct mgl_texture *t)
+{
+    int base = t->base_level < 0 ? 0 : t->base_level;
+    if (base > 15 || !t->levels[base].defined) return 0;
+    for (int f = 0; t->target == GL_TEXTURE_CUBE_MAP && f < 6; ++f)
+        if (!((t->filled[f] | t->empty[f]) >> base & 1)) return 0;
+    return 1;
+}
+
+void mgl_texture_realize(struct mgl_ctx *ctx, struct mgl_texture *t)
+{
+    make_storage(ctx, t);
+    if (__builtin_expect(t->any_empty, 0)) clear_empty(ctx, t, 0);
 }
 
 static int format_channels(GLenum format)
@@ -2030,6 +2166,8 @@ static void upload(struct mgl_ctx *ctx, struct mgl_texture *t, int level, int sl
 {
     const uint8_t *src = mgl_unpack_source(ctx, pixels);
     if (!src || w <= 0 || h <= 0 || d <= 0) return;
+    const struct mgl_level *l = &t->levels[level];
+    if (!x && !y && !z && w >= l->width && h >= l->height && d >= l->depth) has_content(t, level, slice);
     mgl_texture_flush_clear(ctx, t);
     mgl_texture_realize(ctx, t);
     if (!t->mtl || (NSUInteger)level >= t->mtl.mipmapLevelCount) return;
@@ -2141,6 +2279,7 @@ static int define_level(struct mgl_ctx *ctx, GLenum target, GLint level, GLenum 
         mgl_error(ctx, GL_INVALID_ENUM);
         return 0;
     }
+    if (!level) mgl_use(MGL_USE_TEXTURE, NULL, t->target, internal);
     *slice = target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z
                  ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                  : 0;
@@ -2170,11 +2309,11 @@ static int define_level(struct mgl_ctx *ctx, GLenum target, GLint level, GLenum 
                 (t->target == GL_TEXTURE_3D && (GLsizei)t->mtl.depth != whole.depth)) {
                 id<MTLTexture> fresh = make_texture(ctx, t, (int)t->mtl.mipmapLevelCount);
                 if (fresh) {
+                    clear_empty(ctx, t, 1);
                     copy_defined(ctx, t, fresh);
                     t->used_serial = ctx->serial;
                     mgl_texture_wrote(ctx, t);
-                    mgl_texture_retire_metal(ctx, t);
-                    t->mtl = fresh;
+                    replace_metal(ctx, t, fresh);
                 }
             }
             reset = 0;
@@ -2283,8 +2422,10 @@ void mgl_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLs
     struct mgl_texture *t;
     int slice;
     if (!define_level(ctx, target, level, (GLenum)internal, w, h, 1, &t, &slice)) return;
-    if (level == 0 || !t->mtl) mgl_texture_realize(ctx, t);
-    if (pixels || ctx->unpack_buffer) upload(ctx, t, level, slice, 0, 0, 0, w, h, 1, format, type, pixels, 0);
+    if (level == 0 || !t->mtl) make_storage(ctx, t);
+    if (!pixels && !ctx->unpack_buffer) has_no_data(t, level, slice);
+    else upload(ctx, t, level, slice, 0, 0, 0, w, h, 1, format, type, pixels, 0);
+    mgl_hand_over(ctx);
 }
 
 void mgl_glTexImage1D(GLenum target, GLint level, GLint internal, GLsizei w, GLint border, GLenum format, GLenum type,
@@ -2313,9 +2454,14 @@ void mgl_glTexImage3D(GLenum target, GLint level, GLint internal, GLsizei w, GLs
     struct mgl_texture *t;
     int slice;
     if (!define_level(ctx, target, level, (GLenum)internal, w, h, d, &t, &slice)) return;
-    mgl_texture_realize(ctx, t);
-    if (!pixels && !ctx->unpack_buffer) return;
+    make_storage(ctx, t);
+    if (!pixels && !ctx->unpack_buffer) {
+        has_no_data(t, level, slice);
+        mgl_hand_over(ctx);
+        return;
+    }
     if (t->target == GL_TEXTURE_2D_ARRAY) {
+        has_content(t, level, 0);
         for (int k = 0; k < d; ++k) {
             const uint8_t *p = (const uint8_t *)pixels;
             int rows = ctx->unpack_image_height > 0 ? ctx->unpack_image_height : h;
@@ -2325,6 +2471,7 @@ void mgl_glTexImage3D(GLenum target, GLint level, GLint internal, GLsizei w, GLs
     } else {
         upload(ctx, t, level, 0, 0, 0, 0, w, h, d, format, type, pixels, 0);
     }
+    mgl_hand_over(ctx);
 }
 
 static int part_fits(struct mgl_ctx *ctx, const struct mgl_texture *t, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d)
@@ -2361,6 +2508,7 @@ void mgl_glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w
                     ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                     : 0;
     if (part_fits(ctx, t, level, x, y, 0, w, h, 1)) upload(ctx, t, level, slice, x, y, 0, w, h, 1, format, type, pixels, 0);
+    mgl_hand_over(ctx);
 }
 
 void mgl_glTexSubImage3D(GLenum target, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d,
@@ -2396,6 +2544,7 @@ void mgl_glTexSubImage3D(GLenum target, GLint level, GLint x, GLint y, GLint z, 
     } else {
         upload(ctx, t, level, 0, x, y, z, w, h, d, format, type, pixels, 0);
     }
+    mgl_hand_over(ctx);
 }
 
 void mgl_glCompressedTexImage2D(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLint border,
@@ -2408,8 +2557,10 @@ void mgl_glCompressedTexImage2D(GLenum target, GLint level, GLenum internal, GLs
     struct mgl_texture *t;
     int slice;
     if (!define_level(ctx, target, level, internal, w, h, 1, &t, &slice)) return;
-    mgl_texture_realize(ctx, t);
-    if (data || ctx->unpack_buffer) upload(ctx, t, level, slice, 0, 0, 0, w, h, 1, 0, 0, data, size);
+    make_storage(ctx, t);
+    if (!data && !ctx->unpack_buffer) has_no_data(t, level, slice);
+    else upload(ctx, t, level, slice, 0, 0, 0, w, h, 1, 0, 0, data, size);
+    mgl_hand_over(ctx);
 }
 
 void mgl_glCompressedTexImage2DARB(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLint border,
@@ -2433,6 +2584,7 @@ void mgl_glCompressedTexSubImage2D(GLenum target, GLint level, GLint x, GLint y,
                     ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                     : 0;
     upload(ctx, t, level, slice, x, y, 0, w, h, 1, 0, 0, data, size);
+    mgl_hand_over(ctx);
 }
 
 /* Every compressed format here is made of blocks of four rows, which a one-dimensional image does not have. */
@@ -2458,7 +2610,10 @@ void mgl_glCompressedTexImage3D(GLenum target, GLint level, GLenum internal, GLs
     int slice;
     if (!define_level(ctx, target, level, internal, w, h, d, &t, &slice)) return;
     mgl_texture_realize(ctx, t);
-    if (!data && !ctx->unpack_buffer) return;
+    if (!data && !ctx->unpack_buffer) {
+        mgl_hand_over(ctx);
+        return;
+    }
     if (t->target == GL_TEXTURE_2D_ARRAY) {
         size_t image = (size_t)size / (size_t)(d ? d : 1);
         for (int k = 0; k < d; ++k)
@@ -2466,6 +2621,7 @@ void mgl_glCompressedTexImage3D(GLenum target, GLint level, GLenum internal, GLs
     } else {
         upload(ctx, t, level, 0, 0, 0, 0, w, h, d, 0, 0, data, size);
     }
+    mgl_hand_over(ctx);
 }
 
 void mgl_glCompressedTexImage3DARB(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLsizei d,
@@ -2492,6 +2648,7 @@ void mgl_glCompressedTexSubImage3D(GLenum target, GLint level, GLint x, GLint y,
     } else {
         upload(ctx, t, level, 0, x, y, z, w, h, d, 0, 0, data, size);
     }
+    mgl_hand_over(ctx);
 }
 
 /* the smallest count the GPU has that is not below the one asked for, as in Apple's OpenGL; 0 if there is none */
@@ -2522,7 +2679,8 @@ void mgl_glTexImage2DMultisample(GLenum target, GLsizei samples, GLint internal,
     t->levels[0].height = h;
     t->levels[0].depth = 1;
     t->levels[0].defined = 1;
-    mgl_texture_realize(ctx, t);
+    make_storage(ctx, t);
+    has_no_data(t, 0, 0);
 }
 
 static void texture_param(struct mgl_texture *t, struct mgl_sampler_params *p, GLenum pname, const GLfloat *f, const GLint *i)
@@ -2803,6 +2961,7 @@ void mgl_glGenerateMipmap(GLenum target)
         return;
     }
     mipmaps(ctx, t);
+    mgl_hand_over(ctx);
 }
 
 static void shrink_blocks(struct mgl_ctx *ctx, struct mgl_texture *t, int slice)
@@ -2835,6 +2994,7 @@ static void mipmaps(struct mgl_ctx *ctx, struct mgl_texture *t)
         t->levels[l].height = h > 0 ? h : 1;
         t->levels[l].depth = d > 0 ? d : 1;
         t->levels[l].defined = 1;
+        for (int f = 0; f < 6; ++f) has_content(t, l, f);
     }
     mgl_texture_realize(ctx, t);
     mgl_texture_flush_clear(ctx, t);
@@ -2919,7 +3079,9 @@ static void storage(GLenum target, GLsizei levels, GLenum internal, GLsizei w, G
         t->levels[l].defined = 1;
     }
     t->max_level = levels - 1 < t->max_level ? levels - 1 : t->max_level;
-    mgl_texture_realize(ctx, t);
+    make_storage(ctx, t);
+    for (int l = 0; l < levels; ++l)
+        for (int f = 0; f < 6; ++f) has_no_data(t, l, f);
     ctx->dirty |= MGL_DIRTY_TEXTURES;
 }
 
@@ -3158,7 +3320,8 @@ void mgl_glRenderbufferStorageMultisample(GLenum target, GLsizei samples, GLenum
     t->levels[0].height = h;
     t->levels[0].depth = 1;
     t->levels[0].defined = 1;
-    mgl_texture_realize(ctx, t);
+    make_storage(ctx, t);
+    has_no_data(t, 0, 0);
     for (int k = 0; k < 2; ++k) {
         struct mgl_framebuffer *fb = k ? ctx->read_fb : ctx->draw_fb;
         for (int a = 0; a < MGL_ATTACHMENTS; ++a)

@@ -118,9 +118,7 @@ static int draw_outputs(struct mgl_ctx *ctx)
 
 static int texture_usable(struct mgl_texture *t)
 {
-    if (!t || t->format == MTLPixelFormatInvalid) return 0;
-    int base = t->base_level < 0 ? 0 : t->base_level > 15 ? 15 : t->base_level;
-    return t->levels[base].defined;
+    return t && t->format != MTLPixelFormatInvalid && mgl_texture_complete(t);
 }
 
 static void build_key(struct mgl_ctx *ctx, struct ffp_key *k)

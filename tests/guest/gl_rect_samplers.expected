@@ -1,0 +1,7 @@
+each alone: linked 1, rectangle, rectangle, rectangle: 50 110 170, error 0
+one line: linked 1, rectangle, rectangle, rectangle: 50 110 170, error 0
+several lines: linked 1, rectangle, rectangle, rectangle: 50 110 170, error 0
+beside a plain one: linked 1, rectangle, rectangle, 2d: 50 110 200, error 0
+arrays: linked 1, rectangle, rectangle, 2d: 50 110 200, error 0
+handed to a function: linked 1, rectangle, rectangle, 2d: 125 155 0, error 0
+names of later versions: linked 1, rectangle, rectangle, rectangle: 50 110 170, error 0

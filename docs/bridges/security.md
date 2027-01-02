@@ -31,6 +31,7 @@ These bridges cover the Security functions the generator leaves out (see [`gener
 - **User interaction.** `SecKeychainSetUserInteractionAllowed` is per process on the host (a second process does not see the change). In headless runs the bridge turns it off once before the first keychain call that could prompt, keeps the guest's own setting for `SecKeychainGetUserInteractionAllowed`, and never passes `true` to the host.
 - `SecKeychainCreate` with `promptUser`, `SecKeychainUnlock` without a password, and `SecKeychainItemExport`/`Import` with `kSecKeySecurePassphrase` bring up SecurityAgent even with interaction turned off. When interaction is off or the run is headless they answer `errSecInteractionNotAllowed` without calling the host; otherwise they are forwarded.
 - `SecKeychainSetDomainDefault` and `SecKeychainSetDomainSearchList` are forwarded for `kSecPreferencesDomainUser`. The system, common and dynamic domains are machine-wide and answer `errSecWrPerm`.
+- `SecItemCopyMatching` for a certificate whose subject has "Apple Root CA" in it leaves out "Apple Root CA - G2" and "- G3", which came in 2014. Programs from before that take the first or the last certificate they get, and today's order is G3, the one they mean, G2. A search for one of the newer two finds it.
 - `SecKeychainCreate` does not add the new keychain to the search list on this host (checked natively and in every test run).
 
 ## Secure Transport

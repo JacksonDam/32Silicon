@@ -83,6 +83,7 @@ extern const unsigned bridge_gl_leaf_count;
 extern uint64_t s32_gl_epoch;
 static inline void s32_gl_changed(void) { __atomic_fetch_add(&s32_gl_epoch, 1, __ATOMIC_RELAXED); }
 void s32_gl_drawn(void);
+void s32_gl_memory_read(uint32_t base);
 int s32_cgl_steady_frames(void);
 void s32_gl_one_stage_program(struct gcall *c); /* glCreateShaderProgramv */
 
@@ -95,6 +96,7 @@ int s32_objc_host_class_exists(const char *name);
 void bridge_register(const struct bridge_def *defs, size_t count);
 uint32_t bridge_resolve(const char *name, const char *library, int weak);
 uint32_t bridge_resolve_call(const char *name, const char *library, int weak, int later);
+uint32_t bridge_steam_import(const char *name, const char *library); /* of the steamclient.dylib a program is linked to, or 0 */
 void bridge_need_host(void);
 uint32_t bridge_fail_soft(const char *name);
 uint32_t bridge_lookup(const char *name);
@@ -124,6 +126,7 @@ void bridge_upp_invoke5(struct gcall *c);
 void bridge_upp_invoke6(struct gcall *c);
 void bridge_upp_invoke7(struct gcall *c);
 uint32_t s32_dyld_all_image_infos(void);
+uint32_t s32_dyld_function(unsigned index); /* of those that _dyld_func_lookup knows, 0 after the last */
 int s32_sysctlnametomib(const char *name, int *mib, size_t *size);
 uint32_t s32_tsd_key_create(uint32_t destructor);
 void s32_tlv_exit(void);
@@ -145,7 +148,9 @@ void s32_hid_warp(double h, double v, double host_x, double host_y, void (^warp)
 int s32_event_poll_skip(uint32_t kinds, const void *mode);
 void s32_event_poll_done(int got_event, uint32_t kinds); /* the mask that was asked for */
 void s32_event_poll_reset(void);
+int s32_guest_waits(void);
 int s32_event_poll_empty(const void *mode);
+int s32_event_wait(const void *mode, double seconds);
 void s32_event_peek_found(const void *event);
 void s32_input_script_take_delta(int32_t *dx, int32_t *dy);
 void s32_input_warp(double h, double v);
@@ -193,6 +198,7 @@ void bridge_generated_register(void);
 void bridge_libc_register(void);
 void bridge_malloc_register(void);
 void bridge_stdio_register(void);
+void bridge_flush_files(void);
 void bridge_system_register(void);
 void bridge_pthread_register(void);
 void bridge_math_register(void);
@@ -324,7 +330,9 @@ int s32_library_behind(const char *path, char *out, size_t size); /* the folder 
 int s32_access(const char *path, int mode); /* a folder where s32_new_file can make something counts as writable */
 int s32_chdir(int result);                  /* after the working folder changed */
 void s32_note_missing(const char *path);
+void s32_note_closed(const char *path); /* errno says that this user may not read it */
 char *s32_shell_command(const char *command);
+int s32_attached_disk(const char *command, char *folder, char *answer); /* both hold PATH_MAX */
 /* from: an address in the program, or this */
 #define S32_MAIN_RETURNED 1
 void bridge_guest_exit_from(int status, uint32_t from) __attribute__((noreturn));
