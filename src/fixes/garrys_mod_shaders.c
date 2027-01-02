@@ -19,7 +19,7 @@
    Mac. Most shaders that mods bring are shader model 3. The library loses its place in them: some become text that
    doesn't compile, others end the game with "GetSwizzleComponentVectorIndex( '.' ) - invalid parameter".
 
-   The fix translates those shaders, and the pixel shaders of model 2 with an instruction the library lacks. Constants,
+   The fix translates those shaders, and those of model 2 with an instruction or an output that the library lacks. Constants,
    textures, attributes and what goes from a vertex to a pixel shader keep the library's names, so either kind works
    with the library's translations of the game's shaders. */
 
@@ -33,7 +33,7 @@ enum {
 };
 
 enum {
-    R_TEMP = 0, R_INPUT, R_CONST, R_ADDRESS, R_OUTPUT = 6, R_INT, R_COLOR, R_DEPTH, R_SAMPLER, R_BOOL = 14, R_LOOP,
+    R_TEMP = 0, R_INPUT, R_CONST, R_ADDRESS, R_RASTER, R_OLD_COLOR, R_OUTPUT, R_INT, R_COLOR, R_DEPTH, R_SAMPLER, R_BOOL = 14, R_LOOP,
     R_MISC = 17, R_PREDICATE = 19,
 };
 
@@ -45,14 +45,18 @@ enum { FIX_Z = 2, FIX_Y = 4, CLIP_PLANES = 8 };
 enum {
     PIXEL = 0xffff,
     VERTEX = 0xfffe,
+    DIRECT3D_11 = 0x43425844, /* "DXBC" */
     PREDICATED = 1 << 28,
     RELATIVE = 1 << 13,
     ALL = 15,
     REGISTERS = 32,
     DEEPEST = 32,
+    MOST_CALLS = 4, /* in each other, Direct3D's limit */
+    LARGEST = 1 << 17, /* text that may still grow by a call */
     LAST_CONSTANT = 218, /* the last one the library sends for c[a0.x] */
     LONGEST = 600,
     LENGTH = 9056, /* the library's function */
+    POINT_SIZE = R_RASTER << 28 | 2,
 };
 
 static const uint32_t HASH = 0xda1ff7fe;
@@ -73,7 +77,8 @@ struct operand {
 
 struct shader {
     struct text body;
-    int pixel, major, lod, failed, depth;
+    int pixel, major, lod, failed, depth, branches, calls;
+    const uint32_t *code;
     uint32_t shadow, centroid, temps, predicates, address, place, face, highest, ints, bools;
     uint8_t defined[32], sampler[16];
     int32_t defined_int[16][3];
@@ -84,6 +89,8 @@ struct shader {
     unsigned ins, outs;
     uint8_t loop[DEEPEST]; /* whether it counts aL */
 };
+
+static void block(struct shader *s, const uint32_t *code);
 
 static uint32_t library_translation;
 
@@ -119,7 +126,7 @@ static __attribute__((format(printf, 2, 3))) void add(struct text *t, const char
 
 static void fail(struct shader *s, const char *what, uint32_t number)
 {
-    if (!s->failed) s32_debug("game fix: Garry's Mod: a shader has %s %u, which has no translation", what, number);
+    if (!s->failed) s32_warn("a mod's shader draws nothing, because it has %s %u, which has no translation", what, number);
     s->failed = 1;
 }
 
@@ -246,6 +253,20 @@ static void name_register(struct shader *s, struct operand *o, const char *relat
     if (kind) snprintf(o->name, sizeof(o->name), "%s%u", kind, n);
 }
 
+/* Model 2 has a register for each thing a vertex shader gives, model 3 numbers them and declares what they are. */
+static void old_output(struct shader *s, struct operand *o)
+{
+    static const uint8_t uses[] = {USE_POSITION, USE_FOG, USE_PSIZE};
+    struct port port = {USE_TEXCOORD, o->number, 8 + (o->number & 7), ALL};
+    if (o->type == R_RASTER) port = (struct port){uses[o->number % 3], 0, o->number % 3, ALL};
+    else if (o->type == R_OLD_COLOR) port = (struct port){USE_COLOR, o->number & 1, 4 + (o->number & 1), ALL};
+    unsigned k = 0;
+    while (k < s->outs && s->out[k].number != port.number) ++k;
+    if (k == s->outs) s->out[s->outs++] = port;
+    o->type = R_OUTPUT;
+    o->number = port.number;
+}
+
 static const uint32_t *operand(struct shader *s, const uint32_t *at, struct operand *o, int destination)
 {
     uint32_t token = *at++, n = token & 0x7ff;
@@ -259,6 +280,7 @@ static const uint32_t *operand(struct shader *s, const uint32_t *at, struct oper
         o->modifier = token >> 24 & 15;
         if (o->modifier > MOD_NEG && o->modifier < MOD_ABS) fail(s, "modifier", o->modifier);
     }
+    if (destination && !s->pixel && s->major < 3 && o->type >= R_RASTER && o->type <= R_OUTPUT) old_output(s, o);
     for (unsigned k = 0; k < 4; ++k) o->part[k] = destination ? (uint8_t)k : token >> (16 + 2 * k) & 3;
     if (token & RELATIVE) {
         struct operand index;
@@ -425,6 +447,27 @@ static void end_loop(struct shader *s)
     line(s, s->loop[s->depth] ? "aL%1$d += sL%1$d;\n}\n}" : "}", s->depth);
 }
 
+/* A subroutine is written where it's called. They come after the main part, each from its label to a return. */
+static void call(struct shader *s, uint32_t label)
+{
+    const uint32_t *code = s->code;
+    if (s->calls == MOST_CALLS || s->body.length > LARGEST) {
+        fail(s, "calls in calls, number", (uint32_t)s->calls);
+        return;
+    }
+    while ((*code & 0xffff) != OP_END) {
+        uint32_t token = *code++;
+        if ((token & 0xffff) == OP_LABEL && (*code & 0x7ff) == (label & 0x7ff)) {
+            ++s->calls;
+            block(s, code + 1);
+            --s->calls;
+            return;
+        }
+        code += (token & 0xffff) == OP_COMMENT ? token >> 16 & 0x7fff : token >> 24 & 15;
+    }
+    fail(s, "a call without its label, number", label & 0x7ff);
+}
+
 /* instructions without a destination, or with one that isn't a vector of numbers */
 static int flow(struct shader *s, uint32_t token, const uint32_t *at)
 {
@@ -434,11 +477,22 @@ static int flow(struct shader *s, uint32_t token, const uint32_t *at)
         if (op == OP_LOOP && !k) ++at;
         else at = operand(s, at, &o[k], 0);
     }
+    if (op == OP_IFC || op == OP_BREAKC)
+        if (!*comparison[how]) fail(s, "comparison", how);
     switch (op) {
-    case OP_IF: line(s, "if (%s) {", pick(o, 1).s); break;
-    case OP_IFC: line(s, "if (%s) {", compared(o, how, 1).s); break;
+    case OP_IF:
+        line(s, "if (%s) {", pick(o, 1).s);
+        ++s->branches;
+        break;
+    case OP_IFC:
+        line(s, "if (%s) {", compared(o, how, 1).s);
+        ++s->branches;
+        break;
     case OP_ELSE: line(s, "} else {"); break;
-    case OP_ENDIF: line(s, "}"); break;
+    case OP_ENDIF:
+        line(s, "}");
+        --s->branches;
+        break;
     case OP_BREAK: line(s, "break;"); break;
     case OP_BREAKC: line(s, "if (%s) break;", compared(o, how, 1).s); break;
     case OP_BREAKP: line(s, "if (%s) break;", pick(o, 1).s); break;
@@ -455,6 +509,13 @@ static int flow(struct shader *s, uint32_t token, const uint32_t *at)
     }
     case OP_ENDREP:
     case OP_ENDLOOP: end_loop(s); break;
+    case OP_CALL: call(s, *at); break;
+    case OP_CALLNZ:
+        operand(s, at + 1, o, 0);
+        line(s, "if (%s) {", pick(o, 1).s);
+        call(s, *at);
+        line(s, "}");
+        break;
     default: return 0;
     }
     return 1;
@@ -488,7 +549,7 @@ static void instruction(struct shader *s, uint32_t token, const uint32_t *at, co
     struct operand to, when, from[4];
     struct piece v;
     memset(from, 0, sizeof(from));
-    if (op == OP_NOP || (op == OP_RET && !s->depth)) return;
+    if (op == OP_NOP) return;
     if (op == OP_DCL) {
         declare(s, at);
         return;
@@ -515,10 +576,14 @@ static void instruction(struct shader *s, uint32_t token, const uint32_t *at, co
     while (at < end && count < 4) at = operand(s, at, &from[count++], 0);
     unsigned m = to.mask;
     if (!m) return;
-    if (op == OP_TEXKILL) {
+    if (token & PREDICATED && (op == OP_TEXKILL || op == OP_MOVA || op == OP_SETP)) {
+        fail(s, "a predicate at instruction", op);
+    } else if (op == OP_TEXKILL) {
         line(s, width(m) > 1 ? "if (any(lessThan(%s%s, vec%u(0.0)))) discard;" : "if (%s%s < 0.0) discard;", to.name, parts(m).s, width(m));
     } else if (op == OP_MOVA) {
         line(s, width(m) > 1 ? "%1$s%2$s = ivec%4$u(floor(%3$s + 0.5));" : "%1$s%2$s = int(floor(%3$s + 0.5));", to.name, parts(m).s, pick(from, m).s, width(m));
+    } else if (op == OP_SETP && !*comparison[token >> 16 & 7]) {
+        fail(s, "comparison", token >> 16 & 7);
     } else if (op == OP_SETP) {
         line(s, "%s%s = %s;", to.name, parts(m).s, compared(from, token >> 16 & 7, m).s);
     } else if (value_of(s, token, &to, from, &v)) {
@@ -595,7 +660,7 @@ static void registers(struct shader *s, struct text *t)
 {
     const struct port *ports = s->pixel ? s->in : s->out;
     unsigned count = s->pixel ? s->ins : s->outs, declared = 0;
-    if (s->major < 3) return;
+    if (s->pixel && s->major < 3) return;
     for (unsigned k = 0; k < count; ++k) {
         if (!(declared >> (ports[k].number & 31) & 1)) add(t, "vec4 %c%u = vec4(0.0);\n", s->pixel ? 'v' : 'o', ports[k].number);
         declared |= 1u << (ports[k].number & 31);
@@ -637,19 +702,42 @@ static int library_can(const uint32_t *code)
 {
     uint32_t version = *code++;
     if (!known_version(version) || (version >> 8 & 255) == 3) return 0;
-    if (version >> 16 == VERTEX || (version >> 8 & 255) < 2) return 1;
+    if ((version >> 8 & 255) < 2) return 1;
+    const int vertex = version >> 16 == VERTEX;
     for (uint32_t token; (token = *code++), (token & 0xffff) != OP_END;) {
         uint32_t op = token & 0xffff;
         if (op == OP_COMMENT) {
             code += token >> 16 & 0x7fff;
             continue;
         }
-        if (token & PREDICATED || (op >= OP_CALL && op <= OP_LABEL) || op == OP_IFC || op == OP_BREAK || op == OP_BREAKC ||
-            (op >= OP_DSX && op <= OP_BREAKP))
+        if (vertex) {
+            if (token >> 24 & 15 && (*code & 0x700018ff) == POINT_SIZE) return 0;
+        } else if (token & PREDICATED || (op >= OP_CALL && op <= OP_LABEL) || op == OP_IFC || op == OP_BREAK || op == OP_BREAKC ||
+                   (op >= OP_DSX && op <= OP_BREAKP)) {
             return 0;
+        }
         code += token >> 24 & 15;
     }
     return 1;
+}
+
+static void block(struct shader *s, const uint32_t *code)
+{
+    const int branches = s->branches, depth = s->depth;
+    while (!s->failed && (*code & 0xffff) != OP_END) {
+        uint32_t token = *code++;
+        if ((token & 0xffff) == OP_COMMENT) {
+            code += token >> 16 & 0x7fff;
+            continue;
+        }
+        if ((token & 0xffff) == OP_RET) {
+            if (s->branches != branches || s->depth != depth) fail(s, "a return inside a branch or loop, instruction", OP_RET);
+            return;
+        }
+        const uint32_t *end = code + (token >> 24 & 15);
+        instruction(s, token, code, end);
+        code = end;
+    }
 }
 
 static void translate(struct text *t, const uint32_t *code, uint32_t options, uint32_t shadow, uint32_t centroid)
@@ -661,17 +749,9 @@ static void translate(struct text *t, const uint32_t *code, uint32_t options, ui
     s->major = (int)(version >> 8 & 255);
     s->shadow = s->pixel && shadow != 0xffffffff ? shadow : 0;
     s->centroid = centroid;
-    if (!known_version(version)) fail(s, "version", version);
-    while (!s->failed && (*code & 0xffff) != OP_END) {
-        uint32_t token = *code++;
-        if ((token & 0xffff) == OP_COMMENT) {
-            code += token >> 16 & 0x7fff;
-            continue;
-        }
-        const uint32_t *end = code + (token >> 24 & 15);
-        instruction(s, token, code, end);
-        code = end;
-    }
+    if (!known_version(version)) fail(s, version == DIRECT3D_11 ? "the format of Direct3D 11, number" : "version", version);
+    s->code = code;
+    block(s, code);
     while (s->depth) end_loop(s);
     header(s, t);
     if (!s->failed) {

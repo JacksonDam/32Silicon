@@ -11,7 +11,15 @@
 
 uint8_t *gmem_base, *gmem_low;
 
+static char warning[200];
 void s32_debug(const char *format, ...) { (void)format; }
+void s32_warn(const char *format, ...)
+{
+    va_list list;
+    va_start(list, format);
+    vsnprintf(warning, sizeof(warning), format, list);
+    va_end(list);
+}
 uint32_t fixes_code_hash(uint32_t address, uint32_t length) { return address + length; }
 int fixes_call(uint32_t from, uint32_t to) { return from == to; }
 uint32_t loader_local_symbol(const struct gimage *image, const char *name) { return !image && !name; }
@@ -20,12 +28,13 @@ const struct gsection *loader_section(const struct gimage *image, const char *se
     return image && segment == section ? NULL : NULL;
 }
 
-enum { TEMP = 0, IN = 1, CONST = 2, ADDRESS = 3, OUT3 = 6, INT = 7, COLOUR = 8, SAMPLER = 10, PREDICATE = 19 };
+enum { TEMP = 0, IN = 1, CONST = 2, ADDRESS = 3, RASTER = 4, OLD_COLOUR = 5, OUT3 = 6, INT = 7, COLOUR = 8, SAMPLER = 10, BOOL = 14, COUNTER = 15, LABEL_NAME = 18, PREDICATE = 19 };
 enum { X = 1, Y = 2, Z = 4, W = 8, XYZW = 15 };
 enum { ABS = 11 };
 enum { XXXX = 0, YYYY = 0x55, ZZZZ = 0xaa, AS_IT_IS = 0xe4 };
-enum { GREATER = 1, AT_LEAST = 3 };
-enum { QUARTER = 0x3e800000, HALF = 0x3f000000, SEVEN_TENTHS = 0x3f333333, ONE = 0x3f800000, RIGHT_ANGLE = 0x3fc90fdb };
+enum { GREATER = 1, EQUAL, AT_LEAST, LESS, DIFFERENT, AT_MOST };
+enum { QUARTER = 0x3e800000, HALF = 0x3f000000, SEVEN_TENTHS = 0x3f333333, ONE = 0x3f800000, EIGHTH = 0x3e000000, PART_16 = 0x3d800000,
+       PART_32 = 0x3d000000, PART_64 = 0x3c800000, RIGHT_ANGLE = 0x3fc90fdb };
 #define MINUS_HALF 0xbf000000
 
 #define KIND(type) (0x80000000u | ((type) & 7) << 28 | ((type) & 24) << 8)
@@ -35,12 +44,13 @@ enum { QUARTER = 0x3e800000, HALF = 0x3f000000, SEVEN_TENTHS = 0x3f333333, ONE =
 #define FROM(type, n, parts) (KIND(type) | (n) | (uint32_t)(parts) << 16)
 #define SIZE(x) ((x) | ABS << 24)
 #define BY_ADDRESS (1u << 13)
+#define NOT(x) ((x) | 13u << 24)
 #define USE(use, n) (0x80000000u | (use) | (n) << 16)
 #define CONSTANT(n, a, b, c, d) OP(81, 5), TO(CONST, n, XYZW), a, b, c, d
 #define END 0xffff
 
 enum { ADD = 2, MUL = 5, MOV = 1, SINCOS = 37, REP = 38, ENDREP = 39, IF = 41, ELSE = 42, ENDIF = 43, BREAK = 45, MOVA = 46,
-       DEFI = 48, TEXLD = 66, DSX = 91, DSY = 92, SETP = 94, TEXLDL = 95, DCL = 31 };
+       CALL = 25, CALLNZ, LOOP, RET, ENDLOOP, LABEL, IF_TRUE = 40, DEFB = 47, DEFI = 48, TEXLD = 66, CMP = 88, BREAKP = 96, DSX = 91, DSY = 92, SETP = 94, TEXLDL = 95, DCL = 31 };
 
 static const uint32_t vertex[] = {
     0xfffe0300,
@@ -89,6 +99,84 @@ static const uint32_t steps[] = {
     END,
 };
 
+/* r1.x is 1 on the right, r1.y in the lower half */
+#define TEST(how, c, part) \
+    HOW(IF, 2, how), FROM(TEMP, 1, XXXX), FROM(TEMP, 1, YYYY), OP(ADD, 3), TO(TEMP, 0, X), FROM(TEMP, 0, XXXX), FROM(CONST, c, part), OP(ENDIF, 0)
+#define GREEN(c, part) OP(MOV, 2), TO(TEMP, 0, Y), FROM(CONST, c, part)
+#define MORE(mask, part, c, by) OP(ADD, 3), TO(TEMP, 0, mask), FROM(TEMP, 0, part), FROM(CONST, c, by)
+#define NAMED(n) FROM(LABEL_NAME, n, AS_IT_IS)
+static const uint32_t flows[] = {
+    0xffff0300,
+    CONSTANT(0, MINUS_HALF, 0, ONE, QUARTER),
+    CONSTANT(1, HALF, EIGHTH, PART_16, PART_32),
+    CONSTANT(3, PART_64, 0, 0, 0),
+    OP(DEFI, 5), TO(INT, 1, XYZW), 4, 0, 1, 0,
+    OP(DEFB, 2), TO(BOOL, 0, XYZW), 1,
+    OP(DCL, 2), USE(5, 0), TO(IN, 3, X | Y),
+    OP(ADD, 3), TO(TEMP, 1, X | Y), FROM(IN, 3, AS_IT_IS), FROM(CONST, 0, XXXX),
+    OP(CMP, 4), TO(TEMP, 1, X | Y), FROM(TEMP, 1, AS_IT_IS), FROM(CONST, 0, ZZZZ), FROM(CONST, 0, YYYY),
+    OP(MOV, 2), TO(TEMP, 0, XYZW), FROM(CONST, 0, YYYY),
+    /* red: every comparison of x with y */
+    TEST(GREATER, 3, XXXX), TEST(EQUAL, 1, 0xff), TEST(AT_LEAST, 1, ZZZZ), TEST(LESS, 1, YYYY), TEST(DIFFERENT, 0, 0xff), TEST(AT_MOST, 1, XXXX),
+    /* green: a branch in a branch in a branch */
+    HOW(IF, 2, GREATER), FROM(TEMP, 1, XXXX), FROM(CONST, 0, YYYY),
+    HOW(IF, 2, DIFFERENT), FROM(TEMP, 1, YYYY), FROM(CONST, 0, YYYY),
+    GREEN(0, 0xff),
+    OP(ELSE, 0),
+    HOW(IF, 2, LESS), FROM(TEMP, 1, XXXX), FROM(CONST, 1, XXXX),
+    GREEN(0, ZZZZ),
+    OP(ELSE, 0),
+    GREEN(1, XXXX),
+    OP(ENDIF, 0),
+    OP(ENDIF, 0),
+    OP(ELSE, 0),
+    HOW(IF, 2, EQUAL), FROM(TEMP, 1, YYYY), FROM(TEMP, 1, XXXX),
+    GREEN(1, YYYY),
+    OP(ELSE, 0),
+    GREEN(0, ZZZZ),
+    OP(ENDIF, 0),
+    OP(ENDIF, 0),
+    /* blue: a subroutine until there is a quarter, then another one that calls it twice */
+    OP(LOOP, 2), FROM(COUNTER, 0, AS_IT_IS), FROM(INT, 1, AS_IT_IS),
+    OP(CALL, 1), NAMED(0),
+    HOW(BREAK, 2, AT_LEAST), FROM(TEMP, 0, ZZZZ), FROM(CONST, 0, 0xff),
+    OP(ENDLOOP, 0),
+    OP(IF_TRUE, 1), FROM(BOOL, 0, AS_IT_IS),
+    OP(CALLNZ, 2), NAMED(1), FROM(BOOL, 0, AS_IT_IS),
+    OP(CALLNZ, 2), NAMED(1), NOT(FROM(BOOL, 0, AS_IT_IS)),
+    OP(ENDIF, 0),
+    /* alpha: branches and a break that hang on a predicate */
+    HOW(SETP, 3, GREATER), TO(PREDICATE, 0, X | Y), FROM(TEMP, 1, AS_IT_IS), FROM(CONST, 0, YYYY),
+    OP(IF_TRUE, 1), FROM(PREDICATE, 0, XXXX),
+    MORE(W, 0xff, 1, XXXX),
+    OP(ELSE, 0),
+    MORE(W, 0xff, 0, 0xff),
+    OP(ENDIF, 0),
+    OP(IF_TRUE, 1), NOT(FROM(PREDICATE, 0, YYYY)),
+    MORE(W, 0xff, 1, YYYY),
+    OP(ENDIF, 0),
+    OP(REP, 1), FROM(INT, 1, AS_IT_IS),
+    OP(BREAKP, 1), FROM(PREDICATE, 0, YYYY),
+    MORE(W, 0xff, 1, 0xff),
+    OP(ENDREP, 0),
+    OP(MOV, 2), TO(COLOUR, 0, XYZW), FROM(TEMP, 0, AS_IT_IS),
+    OP(RET, 0),
+    OP(LABEL, 1), NAMED(0),
+    HOW(IF, 2, GREATER), FROM(TEMP, 1, XXXX), FROM(CONST, 0, YYYY),
+    MORE(Z, ZZZZ, 1, YYYY),
+    OP(ELSE, 0),
+    MORE(Z, ZZZZ, 1, ZZZZ),
+    OP(ENDIF, 0),
+    OP(RET, 0),
+    OP(LABEL, 1), NAMED(1),
+    OP(CALL, 1), NAMED(0),
+    OP(CALL, 1), NAMED(0),
+    OP(RET, 0),
+    END,
+};
+static const uint32_t unknown[] = {0xffff0300, OP(MOV, 2), TO(COLOUR, 0, XYZW), FROM(CONST, 0, AS_IT_IS), OP(77, 1), TO(TEMP, 0, XYZW), END};
+static const uint32_t endless[] = {0xffff0300, OP(CALL, 1), NAMED(0), OP(RET, 0), OP(LABEL, 1), NAMED(0), OP(CALL, 1), NAMED(0), OP(RET, 0), END};
+
 static const uint32_t lookup[] = {
     0xffff0300,
     CONSTANT(0, QUARTER, QUARTER, 0, ONE),
@@ -104,6 +192,18 @@ static const uint32_t lookup[] = {
 };
 
 static const uint32_t model_2[] = {0xffff0200, OP(MOV, 2), TO(COLOUR, 0, XYZW), FROM(CONST, 0, AS_IT_IS), END};
+static const uint32_t points[] = {
+    0xfffe0200,
+    CONSTANT(0, HALF, ONE, 0, 0),
+    OP(DCL, 2), USE(0, 0), TO(IN, 0, XYZW),
+    OP(MOV, 2), TO(RASTER, 0, XYZW), FROM(IN, 0, AS_IT_IS),
+    OP(MOV, 2), TO(RASTER, 2, X), FROM(CONST, 1, XXXX),
+    OP(MOV, 2), TO(OLD_COLOUR, 0, XYZW), FROM(CONST, 0, 0x10),
+    END,
+};
+static const uint32_t colour[] = {0xffff0300, OP(DCL, 2), USE(10, 0), TO(IN, 0, XYZW), OP(MOV, 2), TO(COLOUR, 0, XYZW), FROM(IN, 0, AS_IT_IS), END};
+static const uint32_t model_2_plain[] = {0xfffe0200, OP(DCL, 2), USE(0, 0), TO(IN, 0, XYZW), OP(MOV, 2), TO(RASTER, 0, XYZW),
+                                         FROM(IN, 0, AS_IT_IS), END};
 static const uint32_t model_2_steps[] = {0xffff0201, OP(DSX, 2), TO(TEMP, 0, XYZW), FROM(IN, 0, AS_IT_IS), OP(MOV, 2), TO(COLOUR, 0, XYZW),
                                          FROM(TEMP, 0, AS_IT_IS), END};
 static const uint32_t later[] = {0x43425844, 1, 2, 3, END};
@@ -124,9 +224,9 @@ static GLuint compile(GLenum kind, const char *source)
     return shader;
 }
 
-static void draw(const char *name, const uint32_t *code, const int (*expected)[4])
+static void draw(const char *name, const uint32_t *code, const int (*expected)[4], GLenum shape)
 {
-    static const float constants[4][4] = {{0.5f, 0, 0, 0}, {0}, {1, 1, 1, 1}, {0.2f, 0.4f, 0.6f, 0.8f}};
+    static const float constants[4][4] = {{0.5f, 0, 0, 0}, {2, 0, 0, 0}, {1, 1, 1, 1}, {0.2f, 0.4f, 0.6f, 0.8f}};
     static const float corners[4][4] = {{-1, -1, 0, 0}, {1, -1, 1, 0}, {1, 1, 1, 1}, {-1, 1, 0, 1}};
     struct text text = {0};
     translate(&text, code, 0x11, 0xffffffff, 0);
@@ -143,10 +243,12 @@ static void draw(const char *name, const uint32_t *code, const int (*expected)[4
     glUniform4fv(glGetUniformLocation(program, "pc"), 3, (const float[12]){[8] = 0.5f});
     glClearColor(1, 1, 1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
-    glBegin(GL_QUADS);
-    for (int k = 0; k < 4; ++k) {
+    const float size = shape == GL_POINTS ? 0.5f : 1;
+    glEnable(GL_VERTEX_PROGRAM_POINT_SIZE);
+    glBegin(shape);
+    for (int k = 0; k < (shape == GL_POINTS ? 1 : 4); ++k) {
         glVertexAttrib4f(1, corners[k][2], corners[k][3], 0, 1);
-        glVertexAttrib4f(0, corners[k][0], corners[k][1], 0, 1);
+        glVertexAttrib4f(0, corners[k][0] * size, corners[k][1] * size, 0, 1);
     }
     glEnd();
     unsigned char pixels[4][4][4];
@@ -192,6 +294,7 @@ int main(void)
 {
     /* the quarters of a picture: lower left and right, upper left and right; y grows downwards as in Direct3D */
     static const int flowed[4][4] = {{128, 191, 128, 128}, {128, 0, 128, 128}, {0, 191, 128, 128}, {255, 0, 128, 128}};
+    static const int branched[4][4] = {{223, 255, 96, 64}, {151, 64, 128, 128}, {151, 32, 96, 128}, {84, 128, 128, 191}};
     static const int looked[4][4] = {{51, 153, 153, 102}, {51, 153, 153, 102}, {51, 153, 153, 102}, {51, 153, 153, 102}};
     static const int nothing[4][4] = {{255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255}, {255, 255, 255, 255}};
     static const float levels[2][4][4] = {{{1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}, {1, 1, 1, 1}}, {{0.2f, 0.6f, 0, 1}}};
@@ -204,14 +307,24 @@ int main(void)
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     expect("model 2 stays with the library", library_can(model_2));
     expect("model 2 with derivatives doesn't", !library_can(model_2_steps));
+    expect("nor does a vertex shader with a size for points", library_can(model_2_plain) && !library_can(points));
     expect("model 3 doesn't", !library_can(vertex) && !library_can(steps) && !library_can(lookup));
     translate(&vertex_text, vertex, 0x117, 0xffffffff, 0);
-    draw("branches, loops and steps", steps, flowed);
-    draw("a level of a texture", lookup, looked);
-    draw("a shader of Direct3D 11 draws nothing", later, nothing);
+    draw("branches, loops and steps", steps, flowed, GL_QUADS);
+    draw("every branch, comparison, loop and call", flows, branched, GL_QUADS);
+    draw("an unknown instruction draws nothing", unknown, nothing, GL_QUADS);
+    expect("and the log names it", strstr(warning, "instruction 77") != NULL);
+    draw("so does a subroutine that calls itself", endless, nothing, GL_QUADS);
+    draw("a level of a texture", lookup, looked, GL_QUADS);
+    draw("a shader of Direct3D 11 draws nothing", later, nothing, GL_QUADS);
     free(vertex_text.p);
     vertex_text = (struct text){0};
     translate(&vertex_text, later, 0x117, 0xffffffff, 0);
-    draw("nor does a vertex shader of Direct3D 11", lookup, nothing);
+    draw("nor does a vertex shader of Direct3D 11", lookup, nothing, GL_QUADS);
+    static const int quarter[4][4] = {{255, 255, 255, 255}, {255, 255, 255, 255}, {128, 128, 255, 128}, {255, 255, 255, 255}};
+    free(vertex_text.p);
+    vertex_text = (struct text){0};
+    translate(&vertex_text, points, 0x117, 0xffffffff, 0);
+    draw("a point with a size", colour, quarter, GL_POINTS);
     return wrong != 0;
 }
