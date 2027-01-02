@@ -989,10 +989,11 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
     ctx->showing = 1;
     if (ctx->imm_pending && !ctx->draw_fb->name) ctx->fine_shown = 0;
     if (ctx->imm_pending) mgl_imm_flush(ctx);
-    if (ctx->fine_shown && !ctx->front_shown) {
+    if (ctx->fine_shown && !ctx->front_shown && width < (int)ctx->fine.width) {
         width = (int)ctx->fine.width;
         height = (int)ctx->fine.height;
     }
+    ctx->shown_sharp = [layer.magnificationFilter isEqualToString:kCAFilterNearest];
     @autoreleasepool {
         int changed = ctx->presented_layer != layer;
         ctx->presented_layer = layer;

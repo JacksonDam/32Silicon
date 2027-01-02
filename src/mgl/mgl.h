@@ -597,7 +597,7 @@ struct mgl_ctx {
     id<MTLTexture> blit_copy[2]; /* a color and a depth picture on their way from one framebuffer to another */
     id<MTLBuffer> blit_values[2];
     int fb0_ms_stale[6];
-    int front_drawn, front_shown, front_idle, aux_buffers;
+    int front_drawn, front_shown, front_idle, aux_buffers, shown_sharp;
     int fb0_width, fb0_height;
     int fb0_samples;
     int fb0_has_depth, fb0_has_stencil;
