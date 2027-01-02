@@ -3859,6 +3859,7 @@ void objc_foundation_register(void)
     objc_bundles_install();
     if (s32_network_disabled()) [NSURLProtocol registerClass:[S32ClosedNetwork class]];
     s32_ui_threads_install();
+    s32_label_width_install();
     if (s32_headless()) install_headless();
     else if (getenv("S32_PANEL_ANSWERS")) answer_panels();
     else install_on_screen();

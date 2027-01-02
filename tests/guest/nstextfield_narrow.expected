@@ -1,0 +1,12 @@
+fits: left 1, right 1
+  another text: left 1, right 1
+  it wraps 1
+fitted before: left 1, right 1
+  another text: left 1, right 1
+  it wraps 1
+never fitted: left 1, right 1
+  another text: left 1, right 1
+  it wraps 1
+two lines: left 1, right 1
+  another text: left 1, right 1
+  it wraps 1

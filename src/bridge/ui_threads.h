@@ -18,5 +18,6 @@ int s32_ui_in_use(int rule, id target);
 void s32_ui_load_window(id target);
 void s32_ui_launched(void);
 void s32_ui_threads_install(void);
+void s32_label_width_install(void);
 
 #endif
