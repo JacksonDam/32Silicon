@@ -36,6 +36,7 @@ CFArrayRef cf_array_of_objects(CFArrayRef array);
 CFPropertyListRef cf_plist_of_objects(CFPropertyListRef plist);
 CFArrayRef cf_array_of_words(const uint32_t *words, CFIndex count);
 CFArrayRef cf_array_of_raw_values(CFArrayRef array);
+CFArrayRef cf_copy_number_keys(CFDictionaryRef d); /* in order, NULL for a dictionary with other keys */
 int cf_is_tagged(const void *host);
 const void *cf_settle(const void *object);
 uint32_t cf_give(const void *object);

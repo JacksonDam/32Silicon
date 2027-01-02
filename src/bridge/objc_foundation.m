@@ -373,6 +373,65 @@ BUNDLE_URL(builtInPlugInsURL)
 }
 @end
 
+/* walks over a dictionary whose keys are whole numbers, in the order of the keys */
+@interface S32NumberEnumerator : NSEnumerator {
+    NSDictionary *dictionary;
+    NSArray *keys;
+    NSUInteger next;
+    BOOL wants_keys;
+}
+@end
+
+@implementation S32NumberEnumerator
+- (id)initWithDictionary:(NSDictionary *)d keys:(NSArray *)list wantsKeys:(BOOL)wants
+{
+    if ((self = [super init])) dictionary = [d retain], keys = [list retain], wants_keys = wants;
+    return self;
+}
+- (id)nextObject
+{
+    while (next < [keys count]) {
+        id key = [keys objectAtIndex:next++], object = [dictionary objectForKey:key];
+        if (object) return wants_keys ? key : object;
+    }
+    return nil;
+}
+- (void)dealloc
+{
+    [dictionary release];
+    [keys release];
+    [super dealloc];
+}
+@end
+
+static NSArray *number_keys(NSDictionary *d)
+{
+    if (gclass_for_host_class(object_getClass(d))) return nil;
+    return [(NSArray *)cf_copy_number_keys((CFDictionaryRef)d) autorelease];
+}
+
+@implementation NSDictionary (S32Enumerator)
+- (NSEnumerator *)s32_objectEnumerator
+{
+    NSArray *keys = number_keys(self);
+    return keys ? [[[S32NumberEnumerator alloc] initWithDictionary:self keys:keys wantsKeys:NO] autorelease] : [self objectEnumerator];
+}
+- (NSEnumerator *)s32_keyEnumerator
+{
+    NSArray *keys = number_keys(self);
+    return keys ? [[[S32NumberEnumerator alloc] initWithDictionary:self keys:keys wantsKeys:YES] autorelease] : [self keyEnumerator];
+}
+- (NSArray *)s32_allKeys
+{
+    return number_keys(self) ?: [self allKeys];
+}
+- (NSArray *)s32_allValues
+{
+    NSArray *keys = number_keys(self);
+    return keys ? [self objectsForKeys:keys notFoundMarker:[NSNull null]] : [self allValues];
+}
+@end
+
 @implementation NSSavePanel (S32Path)
 - (NSURL *)s32_URL
 {
