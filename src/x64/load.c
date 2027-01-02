@@ -520,7 +520,7 @@ static uint64_t from_system(void *library, const char *name)
 {
     uint64_t found = library ? (uint64_t)dlsym(library, name + 1) : 0;
     if (!found) found = (uint64_t)dlsym(RTLD_DEFAULT, name + 1);
-    return found ? x64_by_name(name + 1, inserted(found)) : 0;
+    return found ? x64_by_name(name + 1, x64_event_tap(name, inserted(found))) : 0;
 }
 
 uint64_t x64_system_symbol(void *library, const char *name)

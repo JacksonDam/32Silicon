@@ -96,6 +96,7 @@ struct x64_replacement {
 /* call.c: the system calls the program. What a function pointer's type says decides where the arguments are; without a
    description every register is passed on as it is. */
 const struct x64_signature *x64_signature_of(uint64_t host_function);
+uint64_t x64_event_tap(const char *name, uint64_t function); /* event_tap.c: function, or what takes its place for a program */
 const struct x64_signature *x64_signature_objc(const char *types); /* a method's type encoding */
 const char *x64_numbers_method(const char *selector, int (*is)(const char *class, void *context), void *context); /* with other numbers for arm64, or NULL */
 const struct x64_signature *x64_signature_method(const char *selector, const char *types); /* also for what types leave out */

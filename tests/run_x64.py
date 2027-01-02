@@ -6,7 +6,8 @@ build/arm64/x64silicon; what they print and their exit status must be the same.
 
 Lines at the top of a test: "// link: -framework CoreGraphics" adds to the command, "// library: part.c" builds
 tests/x64/part.c as libpart.dylib beside the program, "// expected: file" compares with tests/x64/NAME.expected
-instead of Rosetta's answer (for what Rosetta itself does in another way), "// arguments: a b", "// environment: NAME=value" for x64silicon alone.
+instead of Rosetta's answer (for what Rosetta itself does in another way), "// arguments: a b", "// environment: NAME=value" for x64silicon alone,
+"// inserted: stand.c" builds that for this Mac and puts it into x64silicon.
 "// contents: folder" makes a bundle NAME.app with what lies in tests/x64/folder, "// framework: kit.m" and "// plugin: more.m" go into it, "// also: flags" builds
 and compares it once more with these flags (SDK10.6 among them: with that SDK, from $S32_SDK_10_6, if there is one).
 """
@@ -129,7 +130,7 @@ def main():
     parser.add_argument('--limit', type=int, default=60)
     options = parser.parse_args()
     paths = sorted(p for p in glob.glob(SOURCE + '/*') if p.endswith(('.c', '.m', '.cc', '.mm')))
-    libraries = {os.path.join(SOURCE, l) for p in paths for k in ('library', 'framework', 'plugin') for l in ' '.join(settings(p).get(k, [])).split()}
+    libraries = {os.path.join(SOURCE, l) for p in paths for k in ('library', 'framework', 'plugin', 'inserted') for l in ' '.join(settings(p).get(k, [])).split()}
     paths = [p for p in paths if p not in libraries and (not options.names or any(n in os.path.basename(p) for n in options.names))]
     failed = []
     old = os.environ.get('S32_SDK_10_6', '')
@@ -148,7 +149,13 @@ def main():
                 want = (f.read(), int(how.get('status', ['0'])[0]))
         else:
             want = run([program] + arguments, folder, options.limit)
-        got = run([options.runtime, program] + arguments, folder, options.limit, dict(p.split('=', 1) for p in ' '.join(how.get('environment', [])).split()))
+        environment = dict(p.split('=', 1) for p in ' '.join(how.get('environment', [])).split())
+        for stand in how.get('inserted', []):
+            library = os.path.join(folder, 'inserted.dylib')
+            flags = ['-dynamiclib', '-arch', 'arm64', '-framework', 'ApplicationServices']
+            subprocess.run(['clang'] + flags + [os.path.join(SOURCE, stand), '-o', library], check=True)
+            environment['DYLD_INSERT_LIBRARIES'] = library
+        got = run([options.runtime, program] + arguments, folder, options.limit, environment)
         same = got[:2] == want[:2]
         print('%-20s %s%s' % (name + (' %d' % number if number else ''), 'ok' if same else 'FAILED', '  %.2f s, Rosetta %.2f s' % (got[3], want[3]) if options.time and len(want) > 3 else ''))
         if same:

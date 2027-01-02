@@ -734,6 +734,27 @@ BRIDGE(b_CGEventTapCreateForPSN)
     R32(c, created(port));
 }
 
+static void quiet_tap(CFMachPortRef port, void *message, CFIndex size, void *info)
+{
+    (void)port, (void)message, (void)size, (void)info;
+}
+
+/* Before macOS 10.14 a program got its tap for everything but the keyboard without asking, and some count on that: VLC ends without
+   one for the media keys. Where macOS gives none now, the program gets one that stays quiet. */
+BRIDGE(b_CGEventTapCreate)
+{
+    const CGEventMask mask = (CGEventMask)AQ(c, 3), keyboard = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp);
+    CFMachPortRef port = NULL;
+    if (A(c, 5) && !s32_headless()) {
+        struct tap *t = calloc(1, sizeof(*t));
+        *t = (struct tap){A(c, 5), A(c, 6)};
+        port = CGEventTapCreate((CGEventTapLocation)A(c, 0), (CGEventTapPlacement)A(c, 1), (CGEventTapOptions)A(c, 2), mask, tap_callback, t);
+        if (!port) free(t);
+    }
+    if (!port && A(c, 5) && (mask & ~keyboard)) port = CFMachPortCreate(NULL, quiet_tap, NULL, NULL);
+    R32(c, created(port));
+}
+
 BRIDGE(b_CGGetEventTapList)
 {
     uint32_t max = A(c, 0), list = A(c, 1);
@@ -1509,6 +1530,7 @@ static const struct bridge_def defs[] = {
     BFN("_CGPathApply", b_CGPathApply),
     BFN("_CGPathApplyWithBlock", b_CGPathApplyWithBlock),
     BFN("_CGEventPostToPSN", b_CGEventPostToPSN),
+    BFN("_CGEventTapCreate", b_CGEventTapCreate),
     BFN("_CGEventTapCreateForPSN", b_CGEventTapCreateForPSN),
     BFN("_CGGetEventTapList", b_CGGetEventTapList),
     BFN("_CGPDFArrayGetName", b_CGPDFArrayGetName),
