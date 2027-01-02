@@ -150,7 +150,7 @@ static int32_t last_sp_extra;
 static uint32_t be16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
 static uint32_t be32(const uint8_t *p) { return be16(p) << 16 | be16(p + 2); }
 
-static int device_width(CFDataRef hdmx, int size, CGGlyph glyph)
+int s32_device_width(CFDataRef hdmx, int size, CGGlyph glyph)
 {
     if (!hdmx || CFDataGetLength(hdmx) < 8) return -1;
     const uint8_t *p = CFDataGetBytePtr(hdmx);
@@ -390,7 +390,7 @@ static struct qd_font *font_entry(uint32_t ref, int size, int synthetic, int mod
         CGSize advance;
         CTFontGetAdvancesForGlyphs(use, kCTFontOrientationHorizontal, &g, &advance, 1);
         f->advances[b] = advance.width;
-        int device = use == f->font ? device_width(hdmx, size, g) : -1;
+        int device = use == f->font ? s32_device_width(hdmx, size, g) : -1;
         f->widths[b] = device >= 0 ? device : (int)lround(advance.width);
     }
     if (hdmx) CFRelease(hdmx);

@@ -994,25 +994,52 @@ static CTFontRef style_font_ref(uint32_t style)
 
 static uint16_t glyph_at(uint32_t glyphs, uint32_t k, uint32_t stride) { return gr16(glyphs + k * (stride ? stride : 2)); }
 
+struct glyph_measures { double advance, device, left, right, top, bottom; };
+
+static double to_64th(double v) { return floor(v * 64 + 0.5) / 64; }
+
+static struct glyph_measures measure_glyph(CTFontRef font, CFDataRef hdmx, CGGlyph g)
+{
+    struct glyph_measures m = {0};
+    CGSize advance;
+    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, &g, &advance, 1);
+    double size = CTFontGetSize(font);
+    int device = size == floor(size) ? s32_device_width(hdmx, (int)size, g) : -1;
+    m.advance = advance.width;
+    m.device = device >= 0 ? device : floor(advance.width + 0.5);
+    CGRect box = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &g, NULL, 1);
+    if (!CGRectIsNull(box) && !CGRectIsEmpty(box)) {
+        m.left = CGRectGetMinX(box);
+        m.right = CGRectGetMaxX(box);
+        m.top = CGRectGetMaxY(box);
+        m.bottom = CGRectGetMinY(box);
+    }
+    return m;
+}
+
+static void put_bearings(uint32_t at, struct glyph_measures m)
+{
+    put_float(at, to_64th(m.left));
+    put_float(at + 4, 0);
+    put_float(at + 8, to_64th(m.right) - m.device);
+    put_float(at + 12, 0);
+}
+
 BRIDGE(b_ATSUGlyphGetIdealMetrics)
 {
     if (!atsu_style_of(A(c, 0))) FAIL(c, kATSUInvalidStyleErr);
     uint32_t n = A(c, 1), glyphs = A(c, 2), stride = A(c, 3), out = A(c, 4);
     if (n && (!glyphs || !out)) FAIL(c, paramErr);
     CTFontRef font = style_font_ref(A(c, 0));
+    CFDataRef hdmx = font ? CTFontCopyTable(font, kCTFontTableHdmx, kCTFontTableOptionNoOptions) : NULL;
     for (uint32_t k = 0; font && k < n; ++k) {
-        CGGlyph g = glyph_at(glyphs, k, stride);
-        CGSize advance;
-        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, &g, &advance, 1);
-        CGRect box = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &g, NULL, 1);
+        struct glyph_measures g = measure_glyph(font, hdmx, glyph_at(glyphs, k, stride));
         uint32_t m = out + 24 * k;
-        put_float(m, advance.width);
+        put_float(m, g.advance);
         put_float(m + 4, 0);
-        put_float(m + 8, CGRectIsNull(box) ? 0 : CGRectGetMinX(box));
-        put_float(m + 12, 0);
-        put_float(m + 16, CGRectIsNull(box) ? advance.width : advance.width - CGRectGetMaxX(box));
-        put_float(m + 20, 0);
+        put_bearings(m + 8, g);
     }
+    if (hdmx) CFRelease(hdmx);
     if (font) CFRelease(font);
     R32(c, noErr);
 }
@@ -1023,30 +1050,19 @@ BRIDGE(b_ATSUGlyphGetScreenMetrics)
     uint32_t n = A(c, 1), glyphs = A(c, 2), stride = A(c, 3), out = A(c, 6);
     if (n && (!glyphs || !out)) FAIL(c, paramErr);
     CTFontRef font = style_font_ref(A(c, 0));
+    CFDataRef hdmx = font ? CTFontCopyTable(font, kCTFontTableHdmx, kCTFontTableOptionNoOptions) : NULL;
     for (uint32_t k = 0; font && k < n; ++k) {
-        CGGlyph g = glyph_at(glyphs, k, stride);
-        CGSize advance;
-        CTFontGetAdvancesForGlyphs(font, kCTFontOrientationHorizontal, &g, &advance, 1);
-        CGRect box = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationHorizontal, &g, NULL, 1);
-        double left = 0, right = 0, top = 0, bottom = 0;
-        if (!CGRectIsNull(box) && !CGRectIsEmpty(box)) {
-            left = floor(CGRectGetMinX(box));
-            right = ceil(CGRectGetMaxX(box));
-            top = ceil(CGRectGetMaxY(box));
-            bottom = floor(CGRectGetMinY(box));
-        }
+        struct glyph_measures g = measure_glyph(font, hdmx, glyph_at(glyphs, k, stride));
         uint32_t m = out + 40 * k;
-        put_float(m, round(advance.width));
+        put_float(m, g.device);
         put_float(m + 4, 0);
-        put_float(m + 8, left);
-        put_float(m + 12, top);
-        gw32(m + 16, (uint32_t)(top - bottom));
-        gw32(m + 20, (uint32_t)(right - left));
-        put_float(m + 24, left);
-        put_float(m + 28, 0);
-        put_float(m + 32, round(advance.width) - right);
-        put_float(m + 36, 0);
+        put_float(m + 8, floor(g.left));
+        put_float(m + 12, ceil(g.top));
+        gw32(m + 16, (uint32_t)(ceil(g.top) - floor(g.bottom)));
+        gw32(m + 20, (uint32_t)(ceil(g.right) - floor(g.left)));
+        put_bearings(m + 24, g);
     }
+    if (hdmx) CFRelease(hdmx);
     if (font) CFRelease(font);
     R32(c, noErr);
 }

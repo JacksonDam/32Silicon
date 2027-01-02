@@ -17,6 +17,7 @@ uint32_t s32_font_from_ctfont(CTFontRef font);
 void s32_font_retire(uint32_t font);
 CTFontRef s32_font_create(uint32_t font, double size, int synthetic);
 const UniChar *s32_mac_roman(void);
+int s32_device_width(CFDataRef hdmx, int size, CGGlyph glyph);
 int16_t s32_font_app_family(void);
 int16_t s32_font_sys_family(void);
 int s32_font_default_size(void);

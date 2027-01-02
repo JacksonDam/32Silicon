@@ -1,0 +1,66 @@
+Verdana 12: 0
+  n: 8 wide, sides 1.078 -1.438; ideal 7.594 wide, sides 1.078 -1.438
+  A: 8 wide, sides 0.156 0.047; ideal 8.203 wide, sides 0.156 0.047
+  i: 3 wide, sides 1.031 -0.734; ideal 3.293 wide, sides 1.031 -0.734
+  f: 4 wide, sides 0.406 0.609; ideal 4.219 wide, sides 0.406 0.609
+  W: 13 wide, sides 0.547 -1.672; ideal 11.865 wide, sides 0.547 -1.672
+  j: 4 wide, sides -0.359 -0.875; ideal 4.131 wide, sides -0.359 -0.875
+   : 4 wide, sides 0.000 -4.000; ideal 4.219 wide, sides 0.000 -4.000
+  .: 4 wide, sides 1.484 -1.109; ideal 4.365 wide, sides 1.484 -1.109
+  m: 11 wide, sides 1.078 -0.359; ideal 11.672 wide, sides 1.078 -0.359
+  1: 8 wide, sides 1.625 -1.641; ideal 7.629 wide, sides 1.625 -1.641
+Verdana 18: 0
+  n: 11 wide, sides 1.625 -1.172; ideal 11.391 wide, sides 1.625 -1.172
+  A: 12 wide, sides 0.234 0.078; ideal 12.305 wide, sides 0.234 0.078
+  i: 5 wide, sides 1.531 -1.594; ideal 4.939 wide, sides 1.531 -1.594
+  f: 6 wide, sides 0.594 0.906; ideal 6.328 wide, sides 0.594 0.906
+  W: 18 wide, sides 0.812 -1.016; ideal 17.798 wide, sides 0.812 -1.016
+  j: 6 wide, sides -0.547 -1.312; ideal 6.196 wide, sides -0.547 -1.312
+   : 6 wide, sides 0.000 -6.000; ideal 6.328 wide, sides 0.000 -6.000
+  .: 7 wide, sides 2.219 -2.672; ideal 6.548 wide, sides 2.219 -2.672
+  m: 18 wide, sides 1.625 -2.047; ideal 17.508 wide, sides 1.625 -2.047
+  1: 11 wide, sides 2.438 -1.469; ideal 11.443 wide, sides 2.438 -1.469
+Lucida Grande 12: 0
+  n: 7 wide, sides 1.156 -0.641; ideal 7.447 wide, sides 1.156 -0.641
+  A: 8 wide, sides 0.094 0.141; ideal 8.279 wide, sides 0.094 0.141
+  i: 3 wide, sides 1.156 -0.688; ideal 3.469 wide, sides 1.156 -0.688
+  f: 4 wide, sides 0.469 0.766; ideal 4.412 wide, sides 0.469 0.766
+  W: 10 wide, sides 0.016 0.250; ideal 10.266 wide, sides 0.016 0.250
+  j: 4 wide, sides -0.906 -1.500; ideal 3.650 wide, sides -0.906 -1.500
+   : 4 wide, sides 0.000 -4.000; ideal 3.797 wide, sides 0.000 -4.000
+  .: 4 wide, sides 1.172 -1.375; ideal 3.797 wide, sides 1.172 -1.375
+  m: 11 wide, sides 1.156 -0.875; ideal 11.203 wide, sides 1.156 -0.875
+  1: 8 wide, sides 1.812 -1.562; ideal 7.588 wide, sides 1.812 -1.562
+Lucida Grande 18: 0
+  n: 11 wide, sides 1.734 -1.469; ideal 11.171 wide, sides 1.734 -1.469
+  A: 12 wide, sides 0.156 0.219; ideal 12.419 wide, sides 0.156 0.219
+  i: 5 wide, sides 1.734 -1.531; ideal 5.203 wide, sides 1.734 -1.531
+  f: 7 wide, sides 0.703 0.141; ideal 6.618 wide, sides 0.703 0.141
+  W: 15 wide, sides 0.016 0.375; ideal 15.398 wide, sides 0.016 0.375
+  j: 5 wide, sides -1.359 -1.250; ideal 5.476 wide, sides -1.359 -1.250
+   : 6 wide, sides 0.000 -6.000; ideal 5.695 wide, sides 0.000 -6.000
+  .: 6 wide, sides 1.766 -2.078; ideal 5.695 wide, sides 1.766 -2.078
+  m: 17 wide, sides 1.734 -1.828; ideal 16.805 wide, sides 1.734 -1.828
+  1: 11 wide, sides 2.703 -1.344; ideal 11.382 wide, sides 2.703 -1.344
+Trebuchet MS 12: 0
+  n: 7 wide, sides 0.797 -1.234; ideal 6.557 wide, sides 0.797 -1.234
+  A: 7 wide, sides 0.031 0.062; ideal 7.078 wide, sides 0.031 0.062
+  i: 3 wide, sides 0.469 -0.375; ideal 3.422 wide, sides 0.469 -0.375
+  f: 4 wide, sides 0.375 0.500; ideal 4.436 wide, sides 0.375 0.500
+  W: 10 wide, sides 0.078 0.156; ideal 10.225 wide, sides 0.078 0.156
+  j: 4 wide, sides 0.109 -0.781; ideal 4.400 wide, sides 0.109 -0.781
+   : 4 wide, sides 0.000 -4.000; ideal 3.615 wide, sides 0.000 -4.000
+  .: 4 wide, sides 1.203 -1.047; ideal 4.406 wide, sides 1.203 -1.047
+  m: 9 wide, sides 0.797 0.172; ideal 9.961 wide, sides 0.797 0.172
+  1: 6 wide, sides 1.172 -1.906; ideal 6.293 wide, sides 1.172 -1.906
+Trebuchet MS 18: 0
+  n: 10 wide, sides 1.188 -1.344; ideal 9.835 wide, sides 1.188 -1.344
+  A: 11 wide, sides 0.031 -0.422; ideal 10.617 wide, sides 0.031 -0.422
+  i: 5 wide, sides 0.703 -1.047; ideal 5.133 wide, sides 0.703 -1.047
+  f: 7 wide, sides 0.578 -0.266; ideal 6.653 wide, sides 0.578 -0.266
+  W: 15 wide, sides 0.109 0.219; ideal 15.337 wide, sides 0.109 0.219
+  j: 7 wide, sides 0.156 -2.172; ideal 6.601 wide, sides 0.156 -2.172
+   : 5 wide, sides 0.000 -5.000; ideal 5.423 wide, sides 0.000 -5.000
+  .: 7 wide, sides 1.797 -2.562; ideal 6.609 wide, sides 1.797 -2.562
+  m: 14 wide, sides 1.188 -0.250; ideal 14.941 wide, sides 1.188 -0.250
+  1: 9 wide, sides 1.766 -2.859; ideal 9.439 wide, sides 1.766 -2.859
