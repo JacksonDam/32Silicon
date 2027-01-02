@@ -52,8 +52,8 @@ cd 32Silicon
 
 Open 32Silicon:
 
-- **Steam Games** shows the 32-bit Mac games in your Steam library as a carousel. Go to one and press **Patch**, or press **Patch All**. Steam must be running when you play.
-- **Apps** takes any 32-bit app, or a `.zip` or `.dmg` that contains one, tells you whether it uses functions that 32Silicon does not have, and makes a copy that opens like any other app.
+- **Steam Games** shows the Intel Mac games in your Steam library as a carousel. Go to one and press **Patch**, or press **Patch All**. Steam must be running when you play.
+- **Apps** takes any 32-bit or 64-bit Intel app, or a `.zip` or `.dmg` that contains one, tells you whether it uses functions that 32Silicon does not have, and makes a copy that opens like any other app.
 - **Installers** unpacks old installer packages that refuse to run on this Mac.
 
 After you get a new version of 32Silicon, press **Update All** to give it to the games and apps you already have.
@@ -129,7 +129,7 @@ Each has its strengths:
 
 ## Known limits
 
-- PowerPC programs do not run. Neither do 64-bit Intel programs, which is what Rosetta is for.
+- PowerPC programs do not run. Support for 64-bit Intel apps is at an early stage: it needs Apple silicon and macOS 13 or later, and some apps do not work yet.
 - Programs that need their own kernel extension, such as some copy protection, do not run.
 - Controller support is hit and miss.
 - Online play on servers with Valve's anti-cheat (VAC) has not been tried. For most of Valve's games, 32Silicon only changes the script that starts the game, not its program or libraries. Valve hasn't said how VAC treats translated games, and a VAC ban is permanent. To stay off protected servers, add `-insecure` to the game's launch options in Steam.
