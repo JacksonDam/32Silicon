@@ -293,10 +293,111 @@ static const char *below_volumes(const char *path)
     return !strncmp(path, volumes_folder, n) && path[n] ? path + n : NULL;
 }
 
+/* Disks that this user, or a program, has mounted outside that folder or hidden: a game attaches an image with its data so. macOS
+   has them in its list of volumes. What it mounts for itself belongs to root and did not exist in the time of these programs. */
+struct disk {
+    char path[PATH_MAX], name[NAME_MAX + 1];
+    size_t length;
+};
+
+static struct {
+    pthread_mutex_t lock;
+    uint64_t looked;
+    uint32_t count;
+    struct disk disks[16];
+} elsewhere = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static int is_user_disk(const struct statfs *fs)
+{
+    const char *disk = strstr(fs->f_mntfromname, "disk");
+    return fs->f_owner && fs->f_owner == getuid() && disk && disk[4] >= '0' && disk[4] <= '9';
+}
+
+static void name_of_disk(struct disk *d)
+{
+    struct {
+        uint32_t length;
+        attrreference_t name;
+        char text[NAME_MAX * 3 + 1];
+    } __attribute__((packed)) reply;
+    struct attrlist wanted = {.bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_NAME};
+    const char *name = s32_base_name(d->path);
+    if (!getattrlist(d->path, &wanted, &reply, sizeof(reply), 0) && reply.name.attr_length > 1) name = (char *)&reply.name + reply.name.attr_dataoffset;
+    strlcpy(d->name, name, sizeof(d->name));
+}
+
+/* With the lock. */
+static void look_for_disks(void)
+{
+    static struct disk *test;
+    static int asked;
+    const uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (elsewhere.looked && now - elsewhere.looked < 10 * NSEC_PER_MSEC) return;
+    elsewhere.looked = now;
+    if (!asked) {
+        asked = 1;
+        char home[PATH_MAX], text[PATH_MAX];
+        const char *at = getenv("HOME");
+        char *name = strlcpy(text, getenv("S32_TEST_DISK") ?: "", sizeof(text)) < sizeof(text) ? strrchr(text, '=') : NULL;
+        if (name && at && realpath(at, home) && (test = calloc(1, sizeof(*test)))) {
+            *name++ = 0;
+            test->length = (size_t)snprintf(test->path, sizeof(test->path), "%s/%s", home, text);
+            strlcpy(test->name, name, sizeof(test->name));
+        }
+    }
+    elsewhere.count = 0;
+    struct stat st;
+    if (test && !stat(test->path, &st)) elsewhere.disks[elsewhere.count++] = *test;
+    int count = getfsstat(NULL, 0, MNT_NOWAIT) + 2;
+    struct statfs *all = count > 2 ? calloc((size_t)count, sizeof(*all)) : NULL;
+    if (all) count = getfsstat(all, count * (int)sizeof(*all), MNT_NOWAIT);
+    for (int k = 0; all && k < count && elsewhere.count < sizeof(elsewhere.disks) / sizeof(elsewhere.disks[0]); ++k) {
+        const char *path = all[k].f_mntonname, *name = below_volumes(path);
+        if (!is_user_disk(&all[k]) || (name && !strchr(name, '/') && !(all[k].f_flags & MNT_DONTBROWSE))) continue;
+        struct disk *d = &elsewhere.disks[elsewhere.count++];
+        d->length = strlcpy(d->path, path, sizeof(d->path));
+        name_of_disk(d);
+    }
+    free(all);
+}
+
+/* How much of the path leads to the disk that it is on, or 0 for none of those */
+static size_t disk_elsewhere(const char *path, char *name, size_t size)
+{
+    size_t found = 0;
+    s32_volumes_folder();
+    pthread_mutex_lock(&elsewhere.lock);
+    look_for_disks();
+    for (uint32_t k = 0; k < elsewhere.count; ++k) {
+        const struct disk *d = &elsewhere.disks[k];
+        if (d->length <= found || strncmp(path, d->path, d->length) || (path[d->length] && path[d->length] != '/')) continue;
+        found = d->length;
+        if (name) strlcpy(name, d->name, size);
+    }
+    pthread_mutex_unlock(&elsewhere.lock);
+    return found;
+}
+
+const char *s32_disk_name(const char *root, char *name, size_t size)
+{
+    size_t length = disk_elsewhere(root, name, size);
+    return length && !root[length] ? name : s32_base_name(root);
+}
+
+/* How much of the path leads to the disk that it is on, or 0 for the startup disk */
+static size_t length_of_root(const char *path)
+{
+    size_t length = disk_elsewhere(path, NULL, 0);
+    const char *name = length ? NULL : below_volumes(path);
+    return name ? (size_t)(name - path) + strcspn(name, "/") : length;
+}
+
 static int is_mounted(const char *path)
 {
     struct statfs fs;
     struct stat st;
+    size_t length = disk_elsewhere(path, NULL, 0);
+    if (length && !path[length]) return 1;
     if (volumes_are_folders) return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
     return statfs(path, &fs) == 0 && !strcmp(fs.f_mntonname, path);
 }
@@ -330,8 +431,8 @@ static int16_t volume_number(const char *root, size_t length)
 
 int16_t s32_volume_of(const char *path)
 {
-    const char *name = below_volumes(path);
-    return name ? volume_number(path, (size_t)(name - path) + strcspn(name, "/")) : S32_VOLUME_REFNUM;
+    size_t length = length_of_root(path);
+    return length ? volume_number(path, length) : S32_VOLUME_REFNUM;
 }
 
 const char *s32_volume_path(int16_t vref)
@@ -359,6 +460,16 @@ static int16_t test_volume(uint32_t index)
     return found;
 }
 
+static int16_t disk_number(uint32_t index)
+{
+    char path[PATH_MAX] = "";
+    pthread_mutex_lock(&elsewhere.lock);
+    look_for_disks();
+    if (index && index <= elsewhere.count) strcpy(path, elsewhere.disks[index - 1].path);
+    pthread_mutex_unlock(&elsewhere.lock);
+    return path[0] ? s32_volume_of(path) : 0;
+}
+
 int16_t s32_other_volume(uint32_t index, int hidden)
 {
     s32_volumes_folder();
@@ -370,10 +481,12 @@ int16_t s32_other_volume(uint32_t index, int hidden)
     int16_t found = 0;
     for (int k = 0; k < count && !found; ++k) {
         const char *path = all[k].f_mntonname, *name = below_volumes(path);
-        if (!name || strchr(name, '/') || (!hidden && (all[k].f_flags & MNT_DONTBROWSE))) continue;
+        size_t length = disk_elsewhere(path, NULL, 0);
+        if ((length && !path[length]) || !name || strchr(name, '/') || (!hidden && (all[k].f_flags & MNT_DONTBROWSE))) continue;
         if (--index == 0) found = s32_volume_of(path);
     }
     free(all);
+    if (!found) found = disk_number(index);
     return found == S32_VOLUME_REFNUM ? 0 : found;
 }
 
@@ -385,8 +498,8 @@ int16_t s32_volume_at(uint32_t index)
 
 int s32_is_volume_root(const char *path)
 {
-    const char *name = below_volumes(path);
-    return !strcmp(path, "/") || (name && !strchr(name, '/') && s32_volume_of(path) != S32_VOLUME_REFNUM);
+    size_t length = length_of_root(path);
+    return !strcmp(path, "/") || (length && !path[length] && s32_volume_of(path) != S32_VOLUME_REFNUM);
 }
 
 uint32_t s32_dir_id(const char *path) { return s32_is_volume_root(path) ? S32_ROOT_ID : s32_node_id(path); }
@@ -874,7 +987,8 @@ static void apply_catalog(const char *path, uint32_t which, uint32_t info)
 void s32_unicode_name_store(uint32_t out, const char *path)
 {
     if (!out) return;
-    const char *base = strcmp(path, "/") ? s32_base_name(path) : NULL;
+    char name[NAME_MAX + 1];
+    const char *base = strcmp(path, "/") ? s32_disk_name(path, name, sizeof(name)) : NULL;
     CFStringRef s = NULL;
     if (base) {
         s = CFStringCreateWithFileSystemRepresentation(NULL, base);

@@ -81,10 +81,10 @@ static int mac_bytes(CFStringRef s, CFRange range, UInt8 lossy, uint8_t *out, si
 }
 
 /* A name that is too long, or not of Mac Roman, ends with a number that finds it again. */
-static void short_name(const char *path, size_t most, uint32_t (*number)(const char *path), uint8_t *out)
+static void short_name(const char *path, const char *name, size_t most, uint32_t (*number)(const char *path), uint8_t *out)
 {
     out[0] = 0;
-    CFStringRef s = CFStringCreateWithFileSystemRepresentation(NULL, s32_base_name(path));
+    CFStringRef s = CFStringCreateWithFileSystemRepresentation(NULL, name);
     if (!s) return;
     CFMutableStringRef m = CFStringCreateMutableCopy(NULL, 0, s);
     CFRelease(s);
@@ -121,13 +121,17 @@ static void short_name(const char *path, size_t most, uint32_t (*number)(const c
 /* the same number each time the program runs, which may have kept the name */
 static uint32_t volume_name_number(const char *root) { return s32_path_hash(root) & 0xffff; }
 
-void s32_volume_name(const char *root, uint8_t out[S32_VOLUME_NAME_MAX + 1]) { short_name(root, S32_VOLUME_NAME_MAX, volume_name_number, out); }
+void s32_volume_name(const char *root, uint8_t out[S32_VOLUME_NAME_MAX + 1])
+{
+    char name[NAME_MAX + 1];
+    short_name(root, s32_disk_name(root, name, sizeof(name)), S32_VOLUME_NAME_MAX, volume_name_number, out);
+}
 
 void s32_mac_name(const char *path, uint8_t out[S32_MAC_NAME_MAX + 1])
 {
     struct s32_volume v;
     if (s32_is_volume_root(path) && s32_volume_get(s32_volume_of(path), &v)) memcpy(out, v.mac_name, (size_t)v.mac_name[0] + 1);
-    else short_name(path, S32_MAC_NAME_MAX, s32_node_id, out);
+    else short_name(path, s32_base_name(path), S32_MAC_NAME_MAX, s32_node_id, out);
 }
 
 static int volume_matches(int16_t vref, const uint8_t *name, size_t length)

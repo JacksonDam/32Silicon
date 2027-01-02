@@ -39,6 +39,7 @@ enum {
 void s32_canonical(const char *in, char *out, size_t size);
 void s32_parent_path(const char *path, char *out, size_t size);
 const char *s32_base_name(const char *path);
+const char *s32_disk_name(const char *root, char *name, size_t size); /* of a disk mounted outside /Volumes; the last part of any other path */
 void s32_join(char *out, size_t size, const char *directory, const char *name);
 int16_t s32_errno_oserr(int e);
 

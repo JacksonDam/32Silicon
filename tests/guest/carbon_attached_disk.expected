@@ -1,0 +1,13 @@
+before: 0
+listed 1 at /Library/A Game/Data.pack
+the disk: on the disk 1, on the home folder's disk 0, root 1, in the root 0, "Game Data", leads back 1
+a file: on the disk 1, on the home folder's disk 0, root 0, in the root 1, "bigfile.000", leads back 1
+a file in a folder: on the disk 1, on the home folder's disk 0, root 0, in the root 0, "one", leads back 1
+the settings folder: on the disk 0, on the home folder's disk 1, root 0, in the root 0, "Library", leads back 1
+the folder around it: on the disk 0, on the home folder's disk 1, root 0, in the root 0, "A Game", leads back 1
+Game Data:bigfile.000: 0 /Library/A Game/Data.pack/bigfile.000
+Game Data:Maps:one: 0 /Library/A Game/Data.pack/Maps/one
+asked for 0, has a size 1
+address 0
+  /Library/A Game/Data.pack
+after: 0, asked for -35
