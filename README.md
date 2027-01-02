@@ -1,4 +1,4 @@
-![32Silicon: 32-bit Mac apps and games, running on Apple silicon](docs/images/banner.png)
+![32Silicon: 32-bit and 64-bit Intel Mac apps and games, running on Apple silicon](docs/images/banner.png)
 
 **[Join the 32Silicon community on Discord](https://discord.gg/eprRswCCpw)** to talk about games, get help and share what works for you.
 
@@ -16,11 +16,12 @@ https://github.com/user-attachments/assets/48f2bf1e-6b5d-4edc-9bb0-d7d4d61653d2
 
 <p align="center"><img src="docs/images/window.png" width="720" alt="32Silicon showing a Steam library as a carousel, with Portal 2 in the middle"></p>
 
-In 2019, macOS stopped running 32-bit programs, and a large part of Mac gaming history stopped with it. **32Silicon runs those programs again on today's Macs.** It takes the Intel Mac version you already own, from Steam or from an old disk, and runs it on Apple silicon without Rosetta, without Wine and without changing the program itself.
+In 2019, macOS stopped running 32-bit programs, and a large part of Mac gaming history stopped with it. Rosetta, which 64-bit Intel programs need on Apple silicon, is on its way out too. **32Silicon runs both on today's Macs.** It takes the Intel Mac version you already own, from Steam or from an old disk, and runs it on Apple silicon without Rosetta, without Wine and without changing the program itself.
 
 Website and compatibility database: https://jacksondam.com/32Silicon/
 
 - **For any program.** 32Silicon rebuilds the 32-bit side of macOS instead of adapting one game at a time.
+- **32-bit and 64-bit.** 64-bit Intel apps run without Rosetta too. This is new in 0.6.0 and at an early stage, and Blender 2.79, CotEditor 3.8.9, HandBrake 1.3.3 and VLC 2.2.8 work.
 - **Native-feeling performance.** The program's code is translated to arm64 while it runs, and its OpenGL is drawn with Metal. Nothing depends on Rosetta, which Apple is winding down.
 The translation layer is so efficient that high-refresh and 4K gaming is possible in many titles and performance is excellent on M1 and A18 Pro systems.
 - **Works with Steam.** Patched games start from Steam as before, with your saves, and **Restore** undoes the patch.
@@ -72,7 +73,7 @@ Two Windows versions are missing from the charts. DiRT 3 needed several seconds 
 
 ## What runs
 
-About 150 games are known to play, and more than 20 apps work. We tested about half of the games, and users reported the rest. The [compatibility database](https://jacksondam.com/32Silicon/compatibility/) lists them all with notes, and also what does not work yet. Among them are:
+About 150 games are known to play, and almost 30 apps work. We tested about half of the games, and users reported the rest. The [compatibility database](https://jacksondam.com/32Silicon/compatibility/) lists them all with notes, and also what does not work yet. Among them are:
 
 | | |
 |---|---|
@@ -82,6 +83,7 @@ About 150 games are known to play, and more than 20 apps work. We tested about h
 | **PopCap** | Bejeweled 2, Bejeweled 3, Bookworm Deluxe, Chuzzle Deluxe, Feeding Frenzy, Peggle, Peggle Nights, Plants vs. Zombies, Zuma Deluxe, Zuma's Revenge |
 | **Other games** | Age of Empires III, Age of Wonders III, Amnesia: The Dark Descent, Braid, Garry's Mod, Halo: Combat Evolved, Killing Floor, Max Payne 3, Minecraft: Story Mode, Spec Ops: The Line, Surgeon Simulator 2013, The Walking Dead, Victoria 2 |
 | **Apps** | Adium 1.4, Blender 2.63, DOSBox 0.74, Firefox 45, GarageBand '06, iMovie HD 6, Keynote '09, Numbers '09, Pages '09, QuickTime Player 7, ScummVM, TextWrangler 3.5.3, VLC 1.1 |
+| **64-bit apps** | Blender 2.79, CotEditor 3.8.9, HandBrake 1.3.3, VLC 2.2.8 |
 
 The same game from Steam, the Mac App Store or a disc can behave differently. The database says where that is known.
 
@@ -105,6 +107,7 @@ A 32-bit program needs two things that macOS no longer has: something that runs 
 - **Code.** A translator turns i386 code, including x87, MMX and SSE, into arm64 while the program runs. An interpreter does what the translator leaves out. Both are checked against 900,000 random instruction sequences, whose correct results were recorded with Rosetta.
 - **System functions.** 32Silicon supplies about 18,900 functions of the 10.6 system. Most exist in macOS today and only need their numbers, structures, objects and callbacks converted. The rest, such as QuickTime, QuickDraw, the Carbon toolbox and the Sound Manager, are written again from Apple's public documentation.
 - **Graphics.** OpenGL is drawn with Metal by 32Silicon's own implementation.
+- **64-bit programs.** macOS still has the 64-bit system libraries that these programs call, so they mainly need a translator for their code. It is a separate one for x86-64, checked against 1.3 million results recorded with Rosetta.
 - **Checking.** More than 700 test programs also ran on a real Mac OS X 10.7.5, and 95% of the results they print are the same. Every other result has [a reason](docs/lion.md).
 
 32Silicon is written under [clean-room rules](docs/clean-room.md): Apple's code must not be disassembled, and what it does is learned from documentation and from running programs.
@@ -117,7 +120,7 @@ Each has its strengths:
 
 | | Good at | Costs |
 |---|---|---|
-| **32Silicon** | Original Mac programs, many of them, no Rosetta | A function that is missing or behaves differently can break a program |
+| **32Silicon** | Original Mac programs, 32-bit and 64-bit, many of them, no Rosetta | A function that is missing or behaves differently can break a program; 64-bit support is new |
 | **Rosetta wrapper**, such as [PopSilicon](https://github.com/JacksonDam/PopSilicon) | Runs the game’s code exactly as an Intel Mac would | Needs Rosetta; each game needs work of its own |
 | **[mac32](https://github.com/Shagulka/mac32)** by Boris Khesin | Original Mac programs of many kinds, such as Portal 2, Counter-Strike 1.6 and Telltale's games; other projects build on it | Needs Rosetta; some programs only work partly so far |
 | **[Valve32](https://github.com/vakesz/Valve32-MacOS)** by Gabor Pinkova, based on mac32 | Counter-Strike, Half-Life, Portal and other games by Valve, installed and started from one app | Needs Rosetta; only for Valve's games |
@@ -125,7 +128,7 @@ Each has its strengths:
 | **Recompilation**, such as [bioshock-infinite-recomp](https://github.com/bmbowdish/bioshock-infinite-recomp) and [portal2-recomp](https://github.com/yoshisuga/portal2-recomp) | Native code, can go to other devices such as the iPhone | This approach needs the user to reobtain recomps for each game and recomps are not always well optimised despite being native code |
 | **Rewrite**, such as [PvZ-Portable](https://github.com/wszqkzqk/PvZ-Portable) | Native, open to changes, runs almost anywhere | Some rewrites may not have full parity with the original game |
 | **Wine**, with DXMT or Apple's Game Porting Toolkit | Windows programs, a much larger library | Needs Rosetta and the Windows version, and used the most processor time in our tests |
-| **[AArchX](https://github.com/mont127/AArchX)** | 64-bit Intel programs too, no Rosetta | Fewer old games so far: in our test of version 1.0.7, 14 of the 16 games above did not get as far as playing, and the other two were not tested to the end |
+| **[AArchX](https://github.com/mont127/AArchX)** | Original Mac programs, 32-bit and 64-bit, no Rosetta | Fewer old games so far: in our test of version 1.0.7, 14 of the 16 games above did not get as far as playing, and the other two were not tested to the end |
 
 ## Known limits
 
