@@ -99,7 +99,7 @@
   {"name": "Ford Racing 2", "kind": "game", "publisher": "Feral Interactive", "status": "no", "version": "Demo", "note": "Waits for an update server that is gone.", "seen": "tests"},
   {"name": "Gabriel Knight: Sins of the Fathers 20th Anniversary Edition", "kind": "game", "publisher": "Pinkerton Road", "status": "plays", "since": "0.5.4", "version": "Steam", "note": "The crash after the tutorial is fixed in 0.5.4.", "seen": "tests", "issues": [87]},
   {"name": "GalacticGunner", "kind": "game", "status": "trouble", "since": "0.3.0", "note": "Playable again since 0.3.0. It runs without a frame limit. Version 0.5.0 adds settings for a frame limit and V-Sync.", "seen": "report", "issues": [80]},
-  {"name": "Garry's Mod", "kind": "game", "publisher": "Facepunch Studios", "status": "confirm", "since": "0.5.5", "version": "Steam, 32-bit", "issues": [177]},
+  {"name": "Garry's Mod", "kind": "game", "publisher": "Facepunch Studios", "status": "plays", "since": "0.5.6", "version": "Steam, 32-bit", "seen": "tests", "issues": [177]},
   {"name": "Grand Theft Auto III", "kind": "game", "publisher": "Rockstar Games", "status": "confirm", "since": "0.5.5", "version": "Steam", "issues": [170]},
   {"name": "Grand Theft Auto: San Andreas", "kind": "game", "publisher": "Rockstar Games", "status": "confirm", "since": "0.5.5", "version": "Steam", "issues": [170]},
   {"name": "Grand Theft Auto: The Trilogy", "kind": "game", "publisher": "Rockstar Games", "status": "plays", "since": "0.5.4", "version": "Disc", "note": "Grand Theft Auto III and San Andreas work. Vice City from the disc has a possible fix in 0.5.5.", "seen": "report", "issues": [170]},
