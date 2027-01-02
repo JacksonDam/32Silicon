@@ -57,6 +57,8 @@ struct tab {
     uint16_t type;
 };
 
+void atsu_forget_others(uint32_t style);
+
 struct glyph_record {
     uint16_t glyph;
     uint32_t flags, offset, style;

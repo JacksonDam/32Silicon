@@ -994,6 +994,70 @@ static CTFontRef style_font_ref(uint32_t style)
 
 static uint16_t glyph_at(uint32_t glyphs, uint32_t k, uint32_t stride) { return gr16(glyphs + k * (stride ? stride : 2)); }
 
+/* Glyphs a layout gave out that are from a substitute font. Lion measures their numbers with the style's font or fails, which
+   left Source's Chinese letters without a width; they are measured with the font they are drawn with. */
+enum { OTHERS = 256 };
+static struct {
+    uint32_t style;
+    uint16_t glyph;
+    CTFontRef font;
+} others[OTHERS];
+static unsigned others_next;
+static pthread_mutex_t others_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int find_other(uint32_t style, uint16_t glyph)
+{
+    for (int k = 0; k < OTHERS; ++k)
+        if (others[k].font && others[k].style == style && others[k].glyph == glyph) return k;
+    return -1;
+}
+
+static void drop_other(int k)
+{
+    if (others[k].font) CFRelease(others[k].font);
+    others[k].font = NULL;
+}
+
+static void note_other(uint32_t style, uint16_t glyph, CTFontRef font)
+{
+    pthread_mutex_lock(&others_lock);
+    int k = find_other(style, glyph);
+    if (k < 0 && font) k = (int)(others_next++ % OTHERS);
+    if (k >= 0) {
+        drop_other(k);
+        others[k].style = style;
+        others[k].glyph = glyph;
+        others[k].font = font ? (CTFontRef)CFRetain(font) : NULL;
+    }
+    pthread_mutex_unlock(&others_lock);
+}
+
+static CTFontRef copy_other(uint32_t style, uint16_t glyph, double size)
+{
+    pthread_mutex_lock(&others_lock);
+    int k = find_other(style, glyph);
+    CTFontRef font = k >= 0 ? CTFontCreateCopyWithAttributes(others[k].font, size, NULL, NULL) : NULL;
+    pthread_mutex_unlock(&others_lock);
+    return font;
+}
+
+void atsu_forget_others(uint32_t style)
+{
+    pthread_mutex_lock(&others_lock);
+    for (int k = 0; k < OTHERS; ++k)
+        if (others[k].style == style) drop_other(k);
+    pthread_mutex_unlock(&others_lock);
+}
+
+static int same_font(CTFontRef a, CTFontRef b)
+{
+    CFStringRef x = a ? CTFontCopyPostScriptName(a) : NULL, y = b ? CTFontCopyPostScriptName(b) : NULL;
+    int same = a == b || (x && y && CFEqual(x, y));
+    if (x) CFRelease(x);
+    if (y) CFRelease(y);
+    return same;
+}
+
 struct glyph_measures { double advance, device, left, right, top, bottom; };
 
 static double to_64th(double v) { return floor(v * 64 + 0.5) / 64; }
@@ -1025,6 +1089,21 @@ static void put_bearings(uint32_t at, struct glyph_measures m)
     put_float(at + 12, 0);
 }
 
+/* 0 when the style's font has no such glyph, as Lion says it */
+static int measure_for_style(uint32_t style, CTFontRef font, CFDataRef hdmx, CGGlyph g, struct glyph_measures *m)
+{
+    CTFontRef other = copy_other(style, g, CTFontGetSize(font));
+    *m = (struct glyph_measures){0};
+    if (other) {
+        *m = measure_glyph(other, NULL, g);
+        CFRelease(other);
+    } else if (g != 0xFFFF) {
+        if (g >= CTFontGetGlyphCount(font)) return 0;
+        *m = measure_glyph(font, hdmx, g);
+    }
+    return 1;
+}
+
 BRIDGE(b_ATSUGlyphGetIdealMetrics)
 {
     if (!atsu_style_of(A(c, 0))) FAIL(c, kATSUInvalidStyleErr);
@@ -1032,8 +1111,10 @@ BRIDGE(b_ATSUGlyphGetIdealMetrics)
     if (n && (!glyphs || !out)) FAIL(c, paramErr);
     CTFontRef font = style_font_ref(A(c, 0));
     CFDataRef hdmx = font ? CTFontCopyTable(font, kCTFontTableHdmx, kCTFontTableOptionNoOptions) : NULL;
+    int known = 1;
     for (uint32_t k = 0; font && k < n; ++k) {
-        struct glyph_measures g = measure_glyph(font, hdmx, glyph_at(glyphs, k, stride));
+        struct glyph_measures g;
+        known &= measure_for_style(A(c, 0), font, hdmx, glyph_at(glyphs, k, stride), &g);
         uint32_t m = out + 24 * k;
         put_float(m, g.advance);
         put_float(m + 4, 0);
@@ -1041,7 +1122,7 @@ BRIDGE(b_ATSUGlyphGetIdealMetrics)
     }
     if (hdmx) CFRelease(hdmx);
     if (font) CFRelease(font);
-    R32(c, noErr);
+    R32(c, known ? noErr : 1);
 }
 
 BRIDGE(b_ATSUGlyphGetScreenMetrics)
@@ -1051,8 +1132,10 @@ BRIDGE(b_ATSUGlyphGetScreenMetrics)
     if (n && (!glyphs || !out)) FAIL(c, paramErr);
     CTFontRef font = style_font_ref(A(c, 0));
     CFDataRef hdmx = font ? CTFontCopyTable(font, kCTFontTableHdmx, kCTFontTableOptionNoOptions) : NULL;
+    int known = 1;
     for (uint32_t k = 0; font && k < n; ++k) {
-        struct glyph_measures g = measure_glyph(font, hdmx, glyph_at(glyphs, k, stride));
+        struct glyph_measures g;
+        known &= measure_for_style(A(c, 0), font, hdmx, glyph_at(glyphs, k, stride), &g);
         uint32_t m = out + 40 * k;
         put_float(m, g.device);
         put_float(m + 4, 0);
@@ -1064,7 +1147,7 @@ BRIDGE(b_ATSUGlyphGetScreenMetrics)
     }
     if (hdmx) CFRelease(hdmx);
     if (font) CFRelease(font);
-    R32(c, noErr);
+    R32(c, known ? noErr : 1);
 }
 
 struct path_walk {
@@ -2107,6 +2190,26 @@ static int line_glyphs(const struct layout *l, uint32_t start, uint32_t count, s
     return n;
 }
 
+static void note_others(const struct layout *l, uint32_t start, uint32_t count)
+{
+    CTLineRef line = atsu_make_line(l, start, count, black4);
+    CFArrayRef runs = line ? CTLineGetGlyphRuns(line) : NULL;
+    for (CFIndex r = 0; runs && r < CFArrayGetCount(runs); ++r) {
+        CTRunRef run = CFArrayGetValueAtIndex(runs, r);
+        CFIndex n = CTRunGetGlyphCount(run), first = 0;
+        CGGlyph glyphs[OTHERS];
+        if (n > OTHERS) n = OTHERS;
+        CTRunGetGlyphs(run, CFRangeMake(0, n), glyphs);
+        if (n) CTRunGetStringIndices(run, CFRangeMake(0, 1), &first);
+        uint32_t style = atsu_style_at(l, start + (uint32_t)first);
+        CTFontRef used = CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName), wanted = style_font_ref(style);
+        int same = same_font(used, wanted);
+        for (CFIndex k = 0; k < n; ++k) note_other(style, glyphs[k], same ? NULL : used);
+        if (wanted) CFRelease(wanted);
+    }
+    if (line) CFRelease(line);
+}
+
 void atsu_forget_laid(struct layout *l)
 {
     while (l->laid) {
@@ -2293,6 +2396,7 @@ BRIDGE(b_ATSUDirectGetLayoutDataArrayPtrFromTextLayout)
     struct glyph_record *list;
     double width;
     int n = line_glyphs(l, offset, line_end(l, offset) - offset, &list, &width);
+    if (selector == kATSUDirectDataLayoutRecordATSLayoutRecordCurrent) note_others(l, offset, line_end(l, offset) - offset);
     uint32_t address = 0, items = (uint32_t)n;
     if (selector == kATSUDirectDataLayoutRecordATSLayoutRecordCurrent) {
         items = (uint32_t)n + 1;

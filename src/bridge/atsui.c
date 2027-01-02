@@ -190,6 +190,7 @@ BRIDGE(b_ATSUDisposeStyle)
         R32(c, (uint32_t)kATSUInvalidStyleErr);
         return;
     }
+    atsu_forget_others(A(c, 0));
     atsu_clear_attributes(&s->attributes);
     atsu_free_style_extras(s);
     s->magic = 0;
