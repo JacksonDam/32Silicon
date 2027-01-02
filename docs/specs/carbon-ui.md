@@ -131,7 +131,7 @@ Each of these is native-endian in memory unless a family says otherwise.
 | Dock tile | `NSDockTile` of the application | AppKit, from 32Silicon's image |
 | Cursor | `NSCursor` | AppKit |
 
-**Window levels.** Floating and utility windows have AppKit's floating level, others the normal one. While such a panel is visible and the program is active, windows of the modal classes get the modal panel level and help tags the help level, so that they are over the panels as in Carbon's window groups; otherwise they go back to the normal level, over the program's other windows, because a raised window also covers other programs.
+**Window levels.** Floating and utility windows have AppKit's floating level, others the normal one. While a floating panel is visible and the program is active, windows of the modal classes get the modal panel level, utility windows the utility level and help tags the help level, so that they are over the panels in the order of Carbon's window groups. Windows of other groups in front of a raised dialog get its level, as Carbon promotes such groups. Otherwise they all go back to their usual level, next to the program's other windows, because a raised window also covers other programs.
 
 **Every HIView is drawn by 32Silicon**, standard and custom alike, into the window's back buffer: standard views with the host's `HITheme` calls (which the host still exports and which draw into any `CGContext`), QuickDraw-era controls in non-compositing windows with QuickDraw or HITheme on a context over the same pixels, custom views by their own `kEventControlDraw` handlers or `ControlDefUPP`s. No AppKit view stands in for a Carbon control. The reasons:
 

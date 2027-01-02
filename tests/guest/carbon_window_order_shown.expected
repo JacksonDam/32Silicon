@@ -8,3 +8,11 @@ the cover shown: fourth third cover one two, on the screen fourth third cover on
 a dialog: dialog document, on the screen dialog document
 the document selected: dialog document, on the screen dialog document
 the document to the front: dialog document, on the screen dialog document
+a floating panel: dialog panel document, on the screen dialog panel document
+a list in the utility group: list dialog panel document, on the screen list dialog panel document
+the dialog to the front: list dialog panel document, on the screen list dialog panel document
+the list hidden: dialog panel document, on the screen dialog panel document
+the list in a group in front: list dialog panel document, on the screen list dialog panel document
+without the panel: list dialog document, on the screen list dialog document
+with the panel: list dialog panel document, on the screen list dialog panel document
+its group behind the dialogs: dialog list document, on the screen dialog list document

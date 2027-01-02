@@ -216,6 +216,7 @@ struct cwindow {
     int disposed;
     int dialog;
     int hilited;
+    int promoted; /* above its level because its group is in front of a raised dialog */
     int16_t kind;
     int16_t proc_id;
     double alpha;
