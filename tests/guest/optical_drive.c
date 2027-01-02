@@ -80,13 +80,22 @@ static void commands(io_service_t drive)
     printf("destroyed %x\n", IODestroyPlugInInterface(plug));
 }
 
-static void image(const char *name, off_t size, int label)
+enum { NOTHING, LABEL, TOAST_MAP, DISK_MAP };
+
+static void image(const char *name, off_t size, int holds)
 {
     char path[1024], line[1200], bsd[64] = "";
     snprintf(path, sizeof(path), "%s/%s", getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp", name);
     int fd = open(path, O_RDWR | O_CREAT | O_TRUNC, 0600);
     ftruncate(fd, size);
-    if (label) pwrite(fd, "\1CD001\1", 7, 16 * 2048);
+    if (holds == LABEL) pwrite(fd, "\1CD001\1", 7, 16 * 2048);
+    if (holds >= TOAST_MAP) {
+        static const unsigned char entry[16] = {'P', 'M', 0, 0, 0, 0, 0, 1, 0, 0, 0, 36, 0, 0, 0, 64};
+        pwrite(fd, "ER\2\0", 4, 0);
+        pwrite(fd, entry, sizeof(entry), 512);
+        pwrite(fd, holds == TOAST_MAP ? "Toast 7.1.3 HFS+ Builder" : "disk image", holds == TOAST_MAP ? 24 : 10, 512 + 16);
+        pwrite(fd, "Apple_Free", 10, 512 + 48);
+    }
     close(fd);
     snprintf(line, sizeof(line), "/usr/bin/hdiutil attach -readonly -nomount '%s' 2>/dev/null", path);
     FILE *out = popen(line, "r");
@@ -128,9 +137,11 @@ static void image(const char *name, off_t size, int label)
 
 int main(void)
 {
-    image("s32 test cd.iso", 4 << 20, 1);
-    image("s32 test dvd.cdr", (off_t)5 << 30, 1);
-    image("s32 whole disc.dmg", 4 << 20, 1);
-    image("s32 disk.dmg", 4 << 20, 0);
-    image("s32 test.img", 4 << 20, 1);
+    image("s32 test cd.iso", 4 << 20, LABEL);
+    image("s32 test dvd.cdr", (off_t)5 << 30, LABEL);
+    image("s32 whole disc.dmg", 4 << 20, LABEL);
+    image("s32 toast.dmg", 4 << 20, TOAST_MAP);
+    image("s32 disk.dmg", 4 << 20, DISK_MAP);
+    image("s32 empty.dmg", 4 << 20, NOTHING);
+    image("s32 test.img", 4 << 20, LABEL);
 }

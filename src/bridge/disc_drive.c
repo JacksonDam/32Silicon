@@ -14,15 +14,26 @@ static const uint64_t LARGEST_CD = UINT64_C(900) << 20, ONE_LAYER = UINT64_C(470
 
 int disc_is_dvd(uint64_t bytes) { return bytes > LARGEST_CD; }
 
+/* A Mac partition map is on hard disks too, so it has to be for the sectors of a disc or to come from Toast, which makes discs. */
+static int is_disc_map(const uint8_t *map, size_t bytes)
+{
+    enum { BLOCK = 512, NAME = 16 };
+    if (memcmp(map, "ER", 2)) return 0;
+    if (map[2] == DISC_SECTOR >> 8 && !map[3]) return 1;
+    for (const uint8_t *entry = map + BLOCK; entry + BLOCK <= map + bytes && !memcmp(entry, "PM", 2); entry += BLOCK) {
+        if (!memcmp(entry + NAME, "Toast ", 6)) return 1;
+    }
+    return 0;
+}
+
 int disc_is_whole(const char *device)
 {
-    uint8_t first[DISC_SECTOR], label[DISC_SECTOR];
+    uint8_t first[4 * DISC_SECTOR], label[DISC_SECTOR];
     int fd = open(device, O_RDONLY | O_CLOEXEC);
-    int read = fd >= 0 && pread(fd, first, DISC_SECTOR, 0) == DISC_SECTOR && pread(fd, label, DISC_SECTOR, 16 * DISC_SECTOR) == DISC_SECTOR;
+    int read = fd >= 0 && pread(fd, first, sizeof(first), 0) == sizeof(first) && pread(fd, label, DISC_SECTOR, 16 * DISC_SECTOR) == DISC_SECTOR;
     if (fd >= 0) close(fd);
-    if (!read) return 0;
-    /* an ISO 9660 or a UDF volume, or a Mac partition map for the sectors of a disc */
-    return !memcmp(label + 1, "CD001", 5) || !memcmp(label + 1, "BEA01", 5) || (!memcmp(first, "ER", 2) && first[2] == DISC_SECTOR >> 8 && !first[3]);
+    /* an ISO 9660 or a UDF volume, or a Mac disc */
+    return read && (!memcmp(label + 1, "CD001", 5) || !memcmp(label + 1, "BEA01", 5) || is_disc_map(first, sizeof(first)));
 }
 
 int disc_open(struct disc *d, const char *device, uint64_t bytes)
