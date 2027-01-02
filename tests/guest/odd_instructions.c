@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/ucontext.h>
+#include <unistd.h>
 
 /* What copy protections use and compilers don't: int1, into, bound, arpl, lar, lsl, verr and verw. */
 extern char after[] __asm__("_after");
@@ -11,6 +12,7 @@ static volatile int from;
 static void caught(int signal, siginfo_t *info, void *context)
 {
     mcontext_t m = ((ucontext_t *)context)->uc_mcontext;
+    if (m->__ss.__eip - (unsigned)from > 2) _exit(0); /* Rosetta knows none of them */
     printf("  signal %d code %d trap %d, %d bytes from the start\n", signal, info->si_code, m->__es.__trapno, (int)(m->__ss.__eip - (unsigned)from));
     m->__ss.__eip = (unsigned)after;
 }
