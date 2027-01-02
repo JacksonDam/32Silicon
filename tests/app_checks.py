@@ -424,6 +424,47 @@ def check_names(shop):
     print('names passed')
 
 
+def check_search(shop):
+    """the search finds a game by any of its names, however it is written, and the carousel follows each letter without a jump"""
+    pairs = [(query, name, 'yes') for query, name in (
+        ('arkham city', 'Batman: Arkham City™ GOTY'), ('CITY arkham', 'Batman: Arkham City™ GOTY'), ('half life', 'Half-Life 2'), ('halflife', 'Half-Life 2'),
+        ('half-life2', 'Half-Life 2'), ('lego star', 'LEGO® Star Wars™ Saga'), ('star   wars', 'LEGO® Star Wars™ Saga'), ('assassins', 'Assassin’s Creed'),
+        ("assassin's", 'Assassins Creed'), ('pokemon', 'Pokémon'), ('pokémon', 'POKEMON'), ('strasse', 'Straße'), ('STRASSE', 'Große Straße'), ('uber', 'Über'),
+        ('orsted', 'Ørsted'), ('ae', 'Æon'), ('lodz', 'Łódź'), ('dragon', 'ＤＲＡＧＯＮ'), ('ｄｒａｇｏｎ', 'Dragon'), ('tom and', 'Tom & Huck'), ('tom & huck', 'Tom and Huck'),
+        ('stalker', 'S.T.A.L.K.E.R.'), ('ポケット', 'ﾎﾟｹｯﾄ'), ('ぽけっと', 'ポケット'), ('石と', '鉱石とかまど'), ('зима', 'Долгая Зима'), ('', 'Anything'), ('!?', 'Anything'),
+        ('vii', 'Quest Ⅶ'), ('erz', 'Ores & Ovens|Erz und Ofen'), ('ovens', 'Ores & Ovens|Erz und Ofen'), ('light', 'Moonlight'))]
+    pairs += [(query, name, 'no') for query, name in (
+        ('legoset', 'LEGO® Star Wars™ Saga'), ('arkham town', 'Batman: Arkham City™ GOTY'), ('tm', 'LEGO® Star Wars™ Saga'), ('enst', 'Ores & Ovens|Steel'),
+        ('half  lives', 'Half-Life 2'), ('x', ''), ('owar', 'LEGO® Star Wars™ Saga'))]
+    for (query, name, wanted), found in zip(pairs, shop.run(PROGRAM, 'search', *(part for query, name, _ in pairs for part in (query, name))).splitlines(), strict=True):
+        expect(f'the search for {query!r} in {name!r}', found, wanted)
+    both = 'Harbor and 1 other game'
+    expect('the search in a library', shop.run(PROGRAM, 'found', shop.root / 'Steams/many files english', 'hafen', 'NACHT', 'かまど', 'ofen ores', 'o', 'nothing').splitlines(),
+           [both, both, 'Ores & Ovens', 'Ores & Ovens', f'{both} | Ores & Ovens', ''])
+
+    names = ['Amber Harbor', 'Copper Lighthouse', 'Half-Light', 'Half-Light 2', 'Harbor', 'Lighthouse', 'Zebra', 'かまど']
+    def line(what, left, middle, text, place='field'):
+        return f'{what}: {left} left, {middle} in the middle, “{text}” in the field, keys go to the {place}'
+    wanted = ['Search games Search games true', line('at first', 8, 'Half-Light', '', 'carousel'), line('typed h', 6, 'Half-Light', 'h'),
+              line('typed ha', 4, 'Half-Light', 'ha'), line('typed harbor', 2, 'Amber Harbor', 'harbor'), line('typed harbor x', 0, 'nothing', 'harbor x'),
+              line('typed ', 8, 'Half-Light', ''), line('typed half', 2, 'Half-Light', 'half'), line('typed light', 4, 'Half-Light', 'light'),
+              line('Return', 4, 'Half-Light', 'light', 'carousel'),
+              line('Right, twice', 4, 'Lighthouse', 'light', 'carousel'), line('Esc', 8, 'Lighthouse', ''), line('Esc again', 8, 'Lighthouse', '', 'carousel'),
+              line('composing k', 8, 'Lighthouse', 'k'), line('composing か', 1, 'かまど', 'か'),
+              line('typed copper', 1, 'Copper Lighthouse', 'copper', 'carousel'), line('typed nothing like this', 0, 'nothing', 'nothing like this', 'carousel'),
+              line('Esc in the carousel', 8, 'Lighthouse', '', 'carousel'),
+              'said: 4 games match.', 'said: 1 game matches.', 'said: No games match “nothing like this”.']
+    for mode in ('usual', 'calm'):
+        expect(f'the search field, {mode}', shop.run(PROGRAM, 'field', mode, *names).splitlines(), wanted)
+        # how far a box goes in one 144th of a second, how much that changes, the same for a flight, and how much it fades
+        words = shop.run(PROGRAM, 'flights', mode).split()
+        found = dict(zip(words[::2], map(float, words[1::2])))
+        limits = dict(step=0.9, push=0.15, lift=0.012, blink=0.1, popped=0, wrong=0)
+        if found.keys() != limits.keys() or any(found[name] > limit for name, limit in limits.items()):
+            raise SystemExit(f'the carousel while searching, {mode}: {found}, at most {limits}')
+    print('the search passed')
+
+
 def check_intel64(shop):
     """what the window says about an app for 64-bit Intel Macs, which has no settings and which nobody has to patch"""
     if not patch_apps_64.here():
@@ -494,6 +535,7 @@ def main():
             check_dropped(shop)
             check_list(shop)
             check_names(shop)
+            check_search(shop)
             check_intel64(shop)
             return
         library(shop)

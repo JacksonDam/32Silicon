@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     static let title = "32Silicon"
     private let apps = AppsModel()
     private let steam = SteamModel()
@@ -45,6 +45,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         releases.show(askingAgain: true)
     }
 
+    @objc func find(_ sender: Any?) { SearchField.shown?.begin() }
+
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        item.action != #selector(find(_:)) || SearchField.shown?.window != nil && window?.attachedSheet == nil
+    }
+
     @objc func saveDiagnostics(_ sender: Any?) {
         Diagnostics.saveInteractively()
     }
@@ -74,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
         edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
         edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Find…", action: #selector(AppDelegate.find(_:)), keyEquivalent: "f")
         main.addItem(submenu(edit))
 
         let windows = NSMenu(title: "Window")

@@ -124,7 +124,7 @@ struct AppShelf: View {
     private var items: [ShelfItem] {
         let new = model.package.map {
             ShelfItem(id: Shelf.droppedID, title: model.shownName, status: model.verdictText, app: $0.main,
-                      onChip: model.made != nil || model.exported != nil)
+                      onChip: model.made != nil || model.exported != nil, names: SearchText([model.shownName, model.mainName]))
         }
         return [new ?? ShelfItem(id: Shelf.emptyID, title: "Run an older Mac app", status: "", app: nil, onChip: false)] + others.map(\.shelfItem)
     }
@@ -150,7 +150,7 @@ struct AppShelf: View {
                     }
                 }
             }
-            CaptionArea(shelf: shelf) { game.map(caption) ?? newCaption }
+            CaptionArea(shelf: shelf) { game.map(caption) ?? (shelf.search.isInVain ? Caption() : newCaption) }
                 .frame(height: CaptionArea.height)
             HStack {
                 ShelfStylePicker()
@@ -168,6 +168,7 @@ struct AppShelf: View {
     }
 
     private func choose() {
+        shelf.search.clear()
         shelf.go(to: model.package == nil ? Shelf.emptyID : Shelf.droppedID)
         model.choose()
     }
@@ -231,5 +232,5 @@ struct AppShelf: View {
 }
 
 extension SteamGame {
-    var shelfItem: ShelfItem { ShelfItem(id: id, title: title, status: status, app: app, onChip: state == .patched || state == .exported) }
+    var shelfItem: ShelfItem { ShelfItem(id: id, title: title, status: status, app: app, onChip: state == .patched || state == .exported, names: search) }
 }

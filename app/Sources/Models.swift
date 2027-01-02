@@ -44,7 +44,7 @@ final class AppsModel: ObservableObject {
     private var checkToken = UUID()
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
-    let shelf = Shelf()
+    let shelf = Shelf("apps")
 
     init() {
         watches = [
@@ -101,6 +101,7 @@ final class AppsModel: ObservableObject {
     func load(_ url: URL) {
         guard !working else { return }
         clear()
+        shelf.search.clear() // which would leave it out
         guard AppSource.isArchive(url) else { return show(url) }
         working = true
         progress = "Opening \(url.lastPathComponent)…"
@@ -297,7 +298,7 @@ final class SteamModel: ObservableObject {
     let shelf: Shelf
     private var failed: String?
 
-    static func ofMadeApps(shelf: Shelf = Shelf()) -> SteamModel { SteamModel(scan: MadeApps.scan, looksForNew: true, shelf: shelf) }
+    static func ofMadeApps(shelf: Shelf = Shelf("apps")) -> SteamModel { SteamModel(scan: MadeApps.scan, looksForNew: true, shelf: shelf) }
 
     init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }, looksForNew: Bool = false, shelf: Shelf = Shelf()) {
         self.scan = scan

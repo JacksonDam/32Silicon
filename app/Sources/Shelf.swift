@@ -5,6 +5,9 @@ import SwiftUI
 /// window takes longer than the display shows a frame.
 final class Shelf {
     static let emptyID = "empty", droppedID = "dropped"
+    let search: ShelfSearch
+
+    init(_ kind: String = "games") { search = ShelfSearch(kind) }
 
     var middle: String? { didSet { if middle != oldValue { caption?.refresh() } } }
     fileprivate(set) var isTurned = false {
@@ -44,7 +47,9 @@ struct StageView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> FlowStage {
         let stage = FlowStage(frame: .zero)
-        stage.first = shelf.middle
+        stage.search = shelf.search
+        stage.first = (shelf.search.query.isEmpty ? shelf.search.before : nil) ?? shelf.middle ?? shelf.search.before
+        shelf.search.stage = stage
         stage.chosen = { [weak shelf] id in
             shelf?.caption?.passing = nil
             shelf?.middle = id

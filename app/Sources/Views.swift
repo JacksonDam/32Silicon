@@ -15,18 +15,29 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Page", selection: $page) {
-                Text("Apps").tag(Page.apps)
-                Text("Steam Games").tag(Page.steam)
-                Text("Installers").tag(Page.installers)
-                Text("Settings").tag(Page.settings)
+            ZStack {
+                Picker("Page", selection: $page) {
+                    Text("Apps").tag(Page.apps)
+                    Text("Steam Games").tag(Page.steam)
+                    Text("Installers").tag(Page.installers)
+                    Text("Settings").tag(Page.settings)
+                }
+                .pickerStyle(SegmentedPickerStyle())
+                .labelsHidden()
+                .fixedSize()
+                if search != nil {
+                    HStack {
+                        Spacer()
+                        SearchBar(search: search!).id(page).frame(width: 160)
+                    }
+                    .padding(.trailing, 20)
+                }
             }
-            .pickerStyle(SegmentedPickerStyle())
-            .labelsHidden()
-            .fixedSize()
             .frame(height: 52)
+            .zIndex(1) // over the boxes that fly out of the carousel
             NoticeBar(steam: steam, made: made, settings: settings, releases: releases, updateAll: updateAll)
                 .padding(.horizontal, 20)
+                .zIndex(1)
             shown
         }
         .frame(minWidth: 820, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
@@ -37,17 +48,19 @@ struct RootView: View {
         }
     }
 
+    private var search: ShelfSearch? { page == .apps ? apps.shelf.search : page == .steam ? steam.shelf.search : nil }
+
     @ViewBuilder private var shown: some View {
         switch page {
         case .apps:
             if style.isList {
-                AppsView(model: apps, made: made, updateAll: updateAll, showSettings: showSettings).padding(20)
+                AppsView(model: apps, made: made, search: apps.shelf.search, updateAll: updateAll, showSettings: showSettings).padding(20)
             } else {
                 AppShelf(model: apps, made: made, shelf: apps.shelf, updateAll: updateAll, showSettings: showSettings)
             }
         case .steam:
             if style.isList {
-                SteamView(model: steam, updateAll: updateAll, showSettings: showSettings).padding(20)
+                SteamView(model: steam, search: steam.shelf.search, updateAll: updateAll, showSettings: showSettings).padding(20)
             } else {
                 GameShelf(model: steam, shelf: steam.shelf, updateAll: updateAll, showSettings: showSettings)
             }
@@ -194,12 +207,19 @@ struct AppIcon: View {
 struct AppsView: View {
     @ObservedObject var model: AppsModel
     @ObservedObject var made: SteamModel
+    @ObservedObject var search: ShelfSearch
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
 
     private var others: [SteamGame] { model.others(of: made) }
     private var heading: some View { Text("Made with 32Silicon").font(.headline) }
-    private var rows: GameRows { GameRows(model: made, games: others, patches: false, showSettings: showSettings) }
+    private var rows: some View {
+        let found = search.filter(others) { $0.search }
+        return VStack(spacing: 0) {
+            if found.isEmpty { Text(search.nothing).foregroundColor(.secondary).frame(maxWidth: .infinity).padding(16) }
+            GameRows(model: made, games: found, patches: false, showSettings: showSettings)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -437,17 +457,19 @@ struct ImportSummary: View {
 
 struct SteamView: View {
     @ObservedObject var model: SteamModel
+    @ObservedObject var search: ShelfSearch
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
     @LocalState private var showAll = false
 
     private var visible: [SteamGame] {
-        let games = model.visible(all: showAll)
+        let games = search.filter(model.visible(all: showAll)) { $0.search }
         return (0...4).flatMap { rank in games.filter { self.rank($0) == rank } }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let visible = self.visible
+        return VStack(alignment: .leading, spacing: 12) {
             Text("Patch Steam games")
                 .font(.compatTitle2)
             Text("Choose the 32-bit games to patch. They keep starting from Steam's Play button, and each original is saved beside it.")
@@ -462,12 +484,12 @@ struct SteamView: View {
                         CompatSpinner()
                         Text("Looking through your Steam library…").foregroundColor(.secondary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
                 } else {
                     emptyState("No Mac games were found in your Steam library.")
                 }
             } else if visible.isEmpty {
-                emptyState("None of your installed Steam games need 32Silicon.")
+                emptyState(search.isInVain ? search.nothing : "None of your installed Steam games need 32Silicon.")
             } else {
                 ScrollView { GameRows(model: model, games: visible, showSettings: showSettings) }.listFrame()
             }
@@ -498,7 +520,7 @@ struct SteamView: View {
         Text(text)
             .foregroundColor(.secondary)
             .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: 200)
+            .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
     }
 
     private func rank(_ game: SteamGame) -> Int {

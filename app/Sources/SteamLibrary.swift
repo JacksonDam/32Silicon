@@ -20,7 +20,8 @@ struct SteamGame: Identifiable {
     let app: URL
     let title: String // as Steam or Finder shows it
     let name: String // the same in every language
-    let otherNames: [String]
+    let names: [String] // that it can be found by
+    let search: SearchText
     let state: State
     let startsFromSteam: Bool
     let origin: Origin
@@ -29,11 +30,12 @@ struct SteamGame: Identifiable {
     private(set) var realPath = ""
     private var savedOriginal = false, savedPopSilicon = false
 
-    init(app: URL, title: String, name: String? = nil, otherNames: [String] = [], state: State, startsFromSteam: Bool = true) {
+    init(app: URL, title: String, name: String? = nil, names: [String] = [], state: State, startsFromSteam: Bool = true) {
         self.app = app
         self.title = title
         self.name = name ?? title
-        self.otherNames = otherNames
+        self.names = names.isEmpty ? [title] : names
+        search = SearchText(self.names)
         self.state = state
         self.startsFromSteam = startsFromSteam || state == .patched && !SteamStartFile.all(in: app.deletingLastPathComponent()).isEmpty
         let folder = app.pathExtension == "app" ? app.appendingPathComponent("Contents/SharedSupport") : app.deletingLastPathComponent()
@@ -52,7 +54,7 @@ struct SteamGame: Identifiable {
     func now() -> SteamGame { now(at: place) }
 
     func now(at app: URL) -> SteamGame {
-        SteamGame(app: app, title: title, name: name, otherNames: otherNames, state: SteamLibrary.classify(app), startsFromSteam: startsFromSteam)
+        SteamGame(app: app, title: title, name: name, names: names, state: SteamLibrary.classify(app), startsFromSteam: startsFromSteam)
     }
 
     var id: String { app.path }
@@ -218,14 +220,14 @@ enum SteamLibrary {
                 if found.isEmpty, let starter = missingStarter(in: directory) { found = [(app: starter, state: classify(starter))] }
                 let title = Title(of: folder, holding: titles[folder] ?? [])
                 if let build = builds[folder], !FileManager.default.fileExists(atPath: directory.appendingPathComponent("hl2_osx").path) {
-                    games.append(SteamGame(app: directory, title: title.shown, name: title.name, otherNames: title.others, state: .otherVersion(
+                    games.append(SteamGame(app: directory, title: title.shown, name: title.name, names: title.others, state: .otherVersion(
                         "Needs Valve's older Mac build: in Steam, open Properties > Betas, choose \(build), then rescan")))
                     continue
                 }
                 for (app, state) in found {
                     let part = found.count > 1 ? " — \(app.deletingPathExtension().lastPathComponent)" : ""
-                    games.append(SteamGame(app: app, title: title.shown + part, name: title.name + part, otherNames: title.others, state: state,
-                                           startsFromSteam: builds[folder] == nil))
+                    games.append(SteamGame(app: app, title: title.shown + part, name: title.name + part,
+                                           names: title.others + (part.isEmpty ? [] : [title.shown + part]), state: state, startsFromSteam: builds[folder] == nil))
                 }
             }
         }
