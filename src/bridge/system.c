@@ -1876,15 +1876,24 @@ void s32_note_unwritable(const char *path)
     errno = saved;
 }
 
+static int of_the_system(const char *path)
+{
+    static const char *const system[] = {"/System/", "/usr/", "/dev/", "/etc/", "/var/", "/private/etc/", "/private/var/db/", "/Library/"};
+    static const char programs[] = "/Library/Application Support/";
+    for (size_t k = 0; strncmp(path, programs, sizeof(programs) - 1) && k < sizeof(system) / sizeof(system[0]); ++k)
+        if (!strncmp(path, system[k], strlen(system[k]))) return 1;
+    return 0;
+}
+
 /* errno says how a file that the program wanted to read could not be found */
 void s32_note_missing(const char *path)
 {
-    static const char *const system[] = {"/System/", "/usr/", "/dev/", "/etc/", "/var/", "/private/etc/", "/private/var/db/", "/Library/"};
-    if ((errno != ENOENT && errno != ENOTDIR) || !path || !*path) return;
-    static const char programs[] = "/Library/Application Support/";
-    for (size_t k = 0; strncmp(path, programs, sizeof(programs) - 1) && k < sizeof(system) / sizeof(system[0]); ++k)
-        if (!strncmp(path, system[k], strlen(system[k]))) return;
-    s32_record_note("looked for %s, which is not there", path);
+    if ((errno == ENOENT || errno == ENOTDIR) && path && *path && !of_the_system(path)) s32_record_note("looked for %s, which is not there", path);
+}
+
+void s32_note_closed(const char *path)
+{
+    if ((errno == EACCES || errno == EPERM) && path && *path && !of_the_system(path)) s32_record_note("could not read %s: %s", path, strerror(errno));
 }
 
 const char *s32_system_file(const char *path)
@@ -1902,6 +1911,7 @@ BRIDGE(b_open)
     int r = open((A(c, 1) & (O_CREAT | O_TRUNC) ? s32_new_file : s32_read_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
     if (r < 0) s32_note_missing(AS(c, 0));
+    if (r < 0 && !(A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_closed(AS(c, 0));
     fail_errno(c, r);
 }
 static const char *file_at(int folder, const char *path, const char *(*map)(const char *))
@@ -2526,7 +2536,12 @@ static void give_directory(struct gcall *c, struct s32_dir *host)
     if (!guest) guest_set_errno(errno);
     R32(c, guest);
 }
-BRIDGE(b_opendir) { give_directory(c, s32_opendir(s32_system_file(AS(c, 0)))); }
+BRIDGE(b_opendir)
+{
+    struct s32_dir *host = s32_opendir(s32_system_file(AS(c, 0)));
+    if (!host) s32_note_closed(AS(c, 0));
+    give_directory(c, host);
+}
 BRIDGE(b_fdopendir) { give_directory(c, s32_fdopendir((int)A(c, 0))); }
 
 static void read_dir(struct gcall *c, int wide)
@@ -3084,11 +3099,73 @@ static int steam_restart_allowed(const char *app)
     return 1;
 }
 
+static struct {
+    pthread_mutex_t lock;
+    char folders[8][PATH_MAX];
+    unsigned count;
+} attached = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static int is_shown(const struct dirent *e) { return e->d_name[0] != '.'; }
+
+static void note_disk(const char *folder)
+{
+    char outside[PATH_MAX], names[700] = "";
+    struct stat disk, around;
+    struct statfs fs;
+    struct dirent **items = NULL;
+    snprintf(outside, sizeof(outside), "%s", folder);
+    char *slash = strrchr(outside, '/');
+    if (slash) slash[slash == outside] = 0;
+    if (!slash || stat(folder, &disk) != 0 || stat(outside, &around) != 0 || disk.st_dev == around.st_dev) {
+        s32_note("no disk is mounted at %s", folder);
+        return;
+    }
+    int count = scandir(folder, &items, is_shown, alphasort);
+    if (count < 0) {
+        s32_note("the disk at %s can't be read: %s", folder, strerror(errno));
+        return;
+    }
+    for (int k = 0; k < count; ++k) {
+        if (k < 16) strlcat(names, k ? ", " : ": ", sizeof(names)), strlcat(names, items[k]->d_name, sizeof(names));
+        free(items[k]);
+    }
+    free(items);
+    s32_note("the disk at %s (%s) has %d items%s%s", folder, statfs(folder, &fs) ? "?" : fs.f_fstypename, count, names, count > 16 ? ", ..." : "");
+}
+
+/* A game that misses its data says so in a message, whether its disk is gone, closed or without the file. */
+void s32_note_disks(void)
+{
+    pthread_mutex_lock(&attached.lock);
+    for (unsigned k = 0; k < attached.count; ++k) note_disk(attached.folders[k]);
+    pthread_mutex_unlock(&attached.lock);
+}
+
+static void note_answer(const char *path, const char *folder)
+{
+    char text[32768];
+    const char *name = strrchr(folder, '/');
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : read(fd, text, sizeof(text) - 1);
+    if (fd >= 0) close(fd);
+    text[n > 0 ? n : 0] = 0;
+    if (!strstr(text, name ? name + 1 : folder)) s32_note("its answer in %s (%zd bytes) doesn't name that folder", path, n);
+}
+
 /* Games mount disk images and start helpers this way. */
 static void note_command(const char *command)
 {
     static _Atomic int noted;
+    char folder[PATH_MAX], answer[PATH_MAX];
     if (atomic_fetch_add(&noted, 1) < 20) s32_note("the program ran %s", command);
+    if (!s32_attached_disk(command, folder, answer)) return;
+    if (answer[0]) note_answer(answer, folder);
+    pthread_mutex_lock(&attached.lock);
+    unsigned k = 0;
+    while (k < attached.count && strcmp(attached.folders[k], folder)) ++k;
+    if (k == attached.count && k < sizeof(attached.folders) / sizeof(attached.folders[0])) strcpy(attached.folders[attached.count++], folder);
+    note_disk(folder);
+    pthread_mutex_unlock(&attached.lock);
 }
 
 BRIDGE(b_system)

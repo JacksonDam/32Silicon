@@ -10,6 +10,7 @@ int s32_record_noting(void);
 void s32_record_opengl(void);
 void s32_record_note(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void s32_record_alert(const char *message, const char *detail);
+void s32_note_disks(void); /* what the disks that the program has attached hold now */
 void s32_record_crash(const char *what, const char *where);
 void s32_record_fatal(const char *message);
 void s32_record_fault(int number, const char *function); /* in our code, from the handler of its signal */

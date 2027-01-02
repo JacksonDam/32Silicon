@@ -495,6 +495,27 @@ static int shows_disk(const char *at)
     return 0;
 }
 
+/* The folder that an hdiutil command mounts a disk at, if it names a whole path, and the file with its answer */
+int s32_attached_disk(const char *command, char *folder, char *answer)
+{
+    char word[PATH_MAX];
+    int known, tool = 0, attaches = 0, takes_folder = 0;
+    folder[0] = answer[0] = 0;
+    for (const char *at = command; *at;) {
+        const size_t between = strspn(at, " \t\n;&|()<>");
+        const char *output = memchr(at, '>', between), *begin = at + between;
+        if (output && output == at && at > command && at[-1] == '2') output = NULL;
+        at = shell_word(begin, word, &known);
+        if (output && known && word[0] == '/' && strncmp(word, "/dev/", 5)) strcpy(answer, word);
+        else if (takes_folder && known && word[0] == '/') strcpy(folder, word);
+        if (tool && (!strcmp(word, "attach") || !strcmp(word, "mount"))) attaches = 1;
+        tool = !strcmp(word, "hdiutil") || !strcmp(word, "/usr/bin/hdiutil");
+        takes_folder = !strcmp(word, "-mountpoint");
+        if (at == begin && *at) ++at;
+    }
+    return attaches && folder[0];
+}
+
 /* A shell can't start an i386 program that was not there when the app was prepared, such as one that another has just unpacked.
    The command with the runtime before each of those, or NULL when it has none. The runtime gets the name as it stands there and
    looks for it itself, because only the shell knows which folder it is in by then: a cd may fail or never be reached.

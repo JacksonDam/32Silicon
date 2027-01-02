@@ -553,6 +553,7 @@ void s32_record_alert(const char *message, const char *detail)
     if (r.nalerts < MAX_ALERTS) copy(r.alerts[r.nalerts++], TEXT, text);
     pthread_mutex_unlock(&lock);
     s32_note("the program shows a message: %s", text);
+    s32_note_disks();
 }
 
 void s32_record_crash(const char *what, const char *where)
