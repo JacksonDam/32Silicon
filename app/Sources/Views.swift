@@ -182,6 +182,26 @@ struct UpdateAllButton: View {
     }
 }
 
+/// While something is searched for, they only mean what it shows. Updating asks first and is for apps too, so it stays as it is.
+struct LibraryButtons: View {
+    @ObservedObject var model: SteamModel
+    @ObservedObject var search: ShelfSearch
+    let updateAll: (() -> Void)?
+
+    private var which: String { search.query.isEmpty ? "All" : "Shown" }
+    private var isBusy: Bool { model.scanning || model.busy != nil }
+
+    var body: some View {
+        HStack {
+            Button("Restore \(which)") { model.restoreAll(search.query) }
+                .disabled(isBusy || model.toRestore(search.query).isEmpty)
+            UpdateAllButton(run: updateAll)
+            Button("Patch \(which)") { model.patchAll(search.query) }
+                .disabled(isBusy || model.toPatch(search.query).isEmpty)
+        }
+    }
+}
+
 // In newer SDKs @State is a macro that needs Xcode; through this name it stays the property wrapper.
 typealias LocalState = SwiftUI.State
 
@@ -501,11 +521,7 @@ struct SteamView: View {
                 Button("Rescan") { model.rescan() }
                     .disabled(model.scanning || model.busy != nil)
                 Spacer()
-                Button("Restore All") { model.restoreAll() }
-                    .disabled(model.restorable.isEmpty || model.scanning || model.busy != nil)
-                UpdateAllButton(run: updateAll)
-                Button("Patch All") { model.patchAll() }
-                    .disabled(!model.patchable.contains { $0.needsPatch } || model.scanning || model.busy != nil)
+                LibraryButtons(model: model, search: search, updateAll: updateAll)
                 Button(model.selectedCount == 1 ? "Patch 1 Game" : "Patch \(model.selectedCount) Games") {
                     model.patchSelected()
                 }

@@ -52,11 +52,7 @@ struct GameShelf: View {
                 Button("Rescan") { model.rescan() }
                     .disabled(model.scanning || model.busy != nil)
                 Spacer()
-                Button("Restore All") { model.restoreAll() }
-                    .disabled(model.restorable.isEmpty || model.scanning || model.busy != nil)
-                UpdateAllButton(run: updateAll)
-                Button("Patch All") { model.patchAll() }
-                    .disabled(model.patchable.isEmpty || model.scanning || model.busy != nil)
+                LibraryButtons(model: model, search: shelf.search, updateAll: updateAll)
             }
             .padding(20)
         }

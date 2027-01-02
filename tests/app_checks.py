@@ -440,7 +440,8 @@ def check_search(shop):
         expect(f'the search for {query!r} in {name!r}', found, wanted)
     both = 'Harbor and 1 other game'
     expect('the search in a library', shop.run(PROGRAM, 'found', shop.root / 'Steams/many files english', 'hafen', 'NACHT', 'かまど', 'ofen ores', 'o', 'nothing').splitlines(),
-           [both, both, 'Ores & Ovens', 'Ores & Ovens', f'{both} | Ores & Ovens', ''])
+           [f'{found} | to patch: {count}' for found, count in
+            ((both, 1), (both, 1), ('Ores & Ovens', 1), ('Ores & Ovens', 1), (f'{both} | Ores & Ovens', 2), ('', 0))])
 
     names = ['Amber Harbor', 'Copper Lighthouse', 'Half-Light', 'Half-Light 2', 'Harbor', 'Lighthouse', 'Zebra', 'かまど']
     def line(what, left, middle, text, place='field'):
@@ -477,6 +478,7 @@ def check_intel64(shop):
     shutil.rmtree(shop.common)
     for name, source in (('Probe', app), ('Older', original)):
         shutil.copytree(source, shop.common / name / (name + '.app'))
+    expect('Patch Shown', shop.run(PROGRAM, 'games', 'probe').splitlines()[2:], ["Older Uses Steam's DRM; Steam must be running and signed in", 'Probe 64-bit Intel app'])
     expect('Patch All', shop.run(PROGRAM, 'games').splitlines(),
            ["Older true true Uses Steam's DRM; Steam must be running and signed in", 'Probe true false 64-bit Intel app', 'Older Patched with 32Silicon', 'Probe 64-bit Intel app'])
     print('64-bit apps passed')

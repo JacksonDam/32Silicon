@@ -218,7 +218,7 @@ case "found":
     for query in arguments[2...] {
         let search = ShelfSearch("games")
         search.look(for: query)
-        print(search.filter(steam.byTitle) { $0.search }.map { $0.title }.joined(separator: " | "))
+        print(search.filter(steam.byTitle) { $0.search }.map { $0.title }.joined(separator: " | "), "| to patch:", steam.toPatch(search.query).count)
     }
 case "field":
     FlowStage.wantsCalm = { arguments[1] == "calm" }
@@ -326,7 +326,7 @@ case "games":
     steam.rescan()
     wait(for: 20) { !steam.games.isEmpty && !steam.scanning }
     for game in steam.games.sorted(by: { $0.title < $1.title }) { print(game.title, game.canPatch, game.needsPatch, game.status) }
-    steam.patchAll()
+    steam.patchAll(SearchQuery(arguments.dropFirst().first ?? ""))
     wait(for: 60) { steam.busy == nil && !steam.scanning }
     for game in steam.games.sorted(by: { $0.title < $1.title }) { print(game.title, game.status) }
 case "kind":

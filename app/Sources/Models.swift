@@ -404,7 +404,11 @@ final class SteamModel: ObservableObject {
 
     func patchSelected() { patch(patchable.filter { selected.contains($0.id) }) }
 
-    func patchAll() { patch(patchable.filter { $0.needsPatch }) }
+    /// What Patch All and Restore All mean: all games, or those that the search shows.
+    func toPatch(_ query: SearchQuery) -> [SteamGame] { patchable.filter { $0.needsPatch && query.finds($0.search) } }
+    func toRestore(_ query: SearchQuery) -> [SteamGame] { restorable.filter { query.finds($0.search) } }
+
+    func patchAll(_ query: SearchQuery = SearchQuery()) { patch(toPatch(query)) }
 
     func patch(_ game: SteamGame) { patch([game]) }
 
@@ -424,17 +428,17 @@ final class SteamModel: ObservableObject {
         run(queue, result: "Updated") { try Updater.update($0, progress: $1).remark }
     }
 
-    func restoreAll() {
-        let queue = restorable
+    func restoreAll(_ query: SearchQuery = SearchQuery()) {
+        let queue = toRestore(query)
         guard !queue.isEmpty, busy == nil else { return }
         guard queue.count > 1 else { return restore(queue[0]) }
         let alert = NSAlert()
-        alert.messageText = "Put back the originals of all \(queue.count) patched games?"
+        alert.messageText = query.isEmpty ? "Put back the originals of all \(queue.count) patched games?" : "Put back the originals of the \(queue.count) patched games shown?"
         alert.informativeText = "The 32Silicon versions move to the Trash and Steam's original copies go back in place, with anything the games saved inside."
         if queue.contains(where: { $0.hasPopSiliconCopy }) {
             alert.informativeText += " Games that you switched from PopSilicon go back to PopSilicon."
         }
-        alert.addButton(withTitle: "Restore All")
+        alert.addButton(withTitle: query.isEmpty ? "Restore All" : "Restore Shown")
         alert.addButton(withTitle: "Cancel")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         run(queue, result: "Original restored", putBack)
