@@ -350,9 +350,12 @@ static void discard(id self, SEL _cmd, NSEventMask mask, NSEvent *before)
 static void watch_events(void)
 {
     Method m = class_getInstanceMethod([NSApplication class], @selector(nextEventMatchingMask:untilDate:inMode:dequeue:));
-    original_next_event = method_setImplementation(m, (IMP)next_event);
+    /* The main thread may ask for an event at this moment. */
+    __atomic_store_n(&original_next_event, method_getImplementation(m), __ATOMIC_RELEASE);
+    method_setImplementation(m, (IMP)next_event);
     m = class_getInstanceMethod([NSApplication class], @selector(discardEventsMatchingMask:beforeEvent:));
-    original_discard = method_setImplementation(m, (IMP)discard);
+    __atomic_store_n(&original_discard, method_getImplementation(m), __ATOMIC_RELEASE);
+    method_setImplementation(m, (IMP)discard);
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserverForName:NSApplicationDidResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         (void)note;
