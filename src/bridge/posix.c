@@ -224,10 +224,15 @@ static int beside_a_file(uint64_t start, uint64_t end)
 }
 
 /* memory at a fixed place, which macOS gives only where nothing is unless the program says that it may be replaced */
+static int is_for_programs(uint32_t address, uint64_t end)
+{
+    return end <= GMEM_PROGRAM_END || (address >= GMEM_TOP_PART && end <= GMEM_RUNTIME_END);
+}
+
 kern_return_t s32_claim(uint32_t address, uint32_t size, int prot, int replace)
 {
     uint64_t end = round_up((uint64_t)address + size, GMEM_PAGE);
-    if (end > GMEM_PROGRAM_END && (address < GMEM_TOP_PART || end > GMEM_RUNTIME_END)) return KERN_INVALID_ADDRESS;
+    if (!is_for_programs(address, end)) return KERN_INVALID_ADDRESS;
     size = (uint32_t)(end - address);
     if (replace) {
         release_range(address, size, 1);
@@ -258,7 +263,7 @@ static uint32_t guest_mmap(uint32_t address, uint32_t length, int prot, int flag
         *error = EINVAL;
         return G_MAP_FAILED;
     }
-    if ((uint64_t)address + length > GMEM_PROGRAM_END) {
+    if (!is_for_programs(address, round_up((uint64_t)address + length, GMEM_PAGE))) {
         if (fixed) {
             *error = ENOMEM;
             return G_MAP_FAILED;

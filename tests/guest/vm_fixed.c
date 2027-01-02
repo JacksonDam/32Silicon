@@ -1,4 +1,3 @@
-#include <errno.h>
 #include <mach/mach.h>
 #include <stdio.h>
 #include <string.h>
@@ -88,7 +87,7 @@ int main(void)
     at = there;
     printf(", where it is %d %d\n", vm_map(mach_task_self(), &at, P, 0, VM_FLAGS_FIXED, entry, 0, 0, VM_PROT_READ | VM_PROT_WRITE, VM_PROT_READ | VM_PROT_WRITE, VM_INHERIT_NONE), *(int *)there);
     void *high = mmap((void *)0xfff00000, 0x2000, PROT_NONE, MAP_ANON | MAP_PRIVATE | MAP_FIXED, -1, 0);
-    printf("mmap past the end %d\n", high == MAP_FAILED && errno == ENOMEM);
+    printf("mmap near the end %d, given back %d\n", high == (void *)0xfff00000, munmap(high, 0x2000));
     reserve(0x80000000u, 0x100000000ull);
     printf("reserved much %d in pieces %d, %s\n", total > 0x40000000, pieces > 1, text);
     FILE *f = fopen("/dev/null", "w");
