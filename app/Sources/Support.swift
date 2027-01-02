@@ -463,6 +463,8 @@ struct BundleInfo {
 enum Engine: String, CaseIterable {
     case i386, x86_64
 
+    var architecture: String? { MachOInfo.Arch(rawValue: rawValue)?.name }
+
     /// Whether this one has to run a program, since the Mac can't. An app keeps to one for all of its programs.
     func runs(_ machO: MachOInfo) -> Bool {
         if machO.runsNatively || !machO.isProgram { return false }

@@ -245,7 +245,7 @@ struct AppsView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Run an older Mac app")
                 .font(.compatTitle2)
-            Text("Drop a 32-bit \(Engine.hasX86_64 ? "or 64-bit " : "")Intel app to make a copy that runs on this Mac.")
+            Text("Drop \(Engine.hasX86_64 ? "an" : "a 32-bit") Intel app to make a copy that runs on this Mac.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -492,7 +492,7 @@ struct SteamView: View {
         return VStack(alignment: .leading, spacing: 12) {
             Text("Patch Steam games")
                 .font(.compatTitle2)
-            Text("Choose the 32-bit games to patch. They keep starting from Steam's Play button, and each original is saved beside it.")
+            Text("Choose the games to patch. They keep starting from Steam's Play button, and each original is saved beside it.")
                 .foregroundColor(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 

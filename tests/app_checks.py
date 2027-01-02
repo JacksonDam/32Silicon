@@ -473,15 +473,17 @@ def check_intel64(shop):
     original, app = patch_apps.Samples(shop).drm(shop.root / 'Wide'), shop.make(shop.root / 'Wide', 'Probe')
     shop.run(patch_apps.TOOL, '--export', app, app.with_name('Out.app'))
     expect('a 64-bit app', shop.run(PROGRAM, 'show', app, app.with_name('Out.app'), original).splitlines(),
-           ['true no settings 64-bit Intel app No missing functions', 'false no settings Exported with 32Silicon. There is nothing to update. not checked',
-            f"true {original.stem} Uses Steam's DRM; Steam must be running and signed in No missing functions"])
+           ['true no settings 64-bit Intel app No missing functions for 64-bit Intel', 'false no settings Exported with 32Silicon. There is nothing to update. not checked for 64-bit Intel',
+            f"true {original.stem} Uses Steam's DRM; Steam must be running and signed in No missing functions for 32-bit Intel"])
     shutil.rmtree(shop.common)
     for name, source in (('Probe', app), ('Older', original)):
         shutil.copytree(source, shop.common / name / (name + '.app'))
-    expect('Patch Shown', shop.run(PROGRAM, 'games', 'probe').splitlines()[2:], ["Older Uses Steam's DRM; Steam must be running and signed in", 'Probe Patched with 32Silicon'])
+    expect('Patch Shown', shop.run(PROGRAM, 'games', 'probe').splitlines()[2:],
+           ["Older Uses Steam's DRM; Steam must be running and signed in for 32-bit Intel", 'Probe Patched with 32Silicon for 64-bit Intel'])
     shop.run(patch_apps.TOOL, '--restore', shop.common / 'Probe/Probe.app')
     expect('Patch All', shop.run(PROGRAM, 'games').splitlines(),
-           ["Older true Uses Steam's DRM; Steam must be running and signed in", 'Probe true 64-bit Intel app', 'Older Patched with 32Silicon', 'Probe Patched with 32Silicon'])
+           ["Older true Uses Steam's DRM; Steam must be running and signed in", 'Probe true 64-bit Intel app', 'Older Patched with 32Silicon for 32-bit Intel',
+            'Probe Patched with 32Silicon for 64-bit Intel'])
     print('64-bit apps passed')
 
 

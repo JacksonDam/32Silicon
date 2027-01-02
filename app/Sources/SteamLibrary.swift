@@ -96,7 +96,10 @@ struct SteamGame: Identifiable {
     /// The processors that it was made for. An app for several is named after the one that counts here.
     var architecture: String? {
         switch state {
-        case .ready, .popSilicon, .patched, .exported: return MachOInfo.Arch.i386.name
+        case .ready(let treatment), .popSilicon(let treatment): return treatment.engine.architecture
+        case .patched, .exported:
+            if !isExecutable { return BundleInfo(app)?.engine.architecture }
+            return MachOFile.inspect(backup)?.isLegacyIntel == false ? Engine.x86_64.architecture : Engine.i386.architecture
         default: return MachOFile.architecture(of: isExecutable ? app : BundleInfo(app)?.executableURL)
         }
     }

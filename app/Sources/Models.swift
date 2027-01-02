@@ -75,7 +75,7 @@ final class AppsModel: ObservableObject {
 
     var architecture: String? {
         if made != nil { return made?.architecture }
-        if case .ready? = verdict { return MachOInfo.Arch.i386.name }
+        if case .ready(let treatment)? = verdict { return treatment.engine.architecture }
         return MachOFile.architecture(of: package?.mainInfo?.executableURL)
     }
 

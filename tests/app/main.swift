@@ -319,7 +319,7 @@ case "show":
     for app in arguments.dropFirst() {
         apps.load(URL(fileURLWithPath: app))
         wait(for: 30) { !apps.checkingImports }
-        print(apps.canExport, apps.settings?.name ?? "no settings", apps.verdictText, apps.imports?.lines.first ?? "not checked")
+        print(apps.canExport, apps.settings?.name ?? "no settings", apps.verdictText, apps.imports?.lines.first ?? "not checked", "for", apps.architecture ?? "-")
     }
 case "games":
     let steam = SteamModel()
@@ -328,7 +328,7 @@ case "games":
     for game in steam.games.sorted(by: { $0.title < $1.title }) { print(game.title, game.canPatch, game.status) }
     steam.patchAll(SearchQuery(arguments.dropFirst().first ?? ""))
     wait(for: 60) { steam.busy == nil && !steam.scanning }
-    for game in steam.games.sorted(by: { $0.title < $1.title }) { print(game.title, game.status) }
+    for game in steam.games.sorted(by: { $0.title < $1.title }) { print(game.title, game.status, "for", game.architecture ?? "-") }
 case "kind":
     for path in arguments.dropFirst() {
         let app = URL(fileURLWithPath: path), info = BundleInfo(app)

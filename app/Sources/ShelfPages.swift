@@ -182,7 +182,7 @@ struct AppShelf: View {
 
     private var newCaption: Caption {
         guard model.package != nil else {
-            return Caption("Run an older Mac app", status: model.error ?? model.progress ?? "Drop a 32-bit Intel app, or a .zip or .dmg with one inside, to make a copy that runs on this Mac.",
+            return Caption("Run an older Mac app", status: model.error ?? model.progress ?? "Drop \(Engine.hasX86_64 ? "an" : "a 32-bit") Intel app, or a .zip or .dmg with one inside, to make a copy that runs on this Mac.",
                            isWarning: model.error != nil, isWorking: model.progress != nil)
         }
         if let exported = model.exported {
