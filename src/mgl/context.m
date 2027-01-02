@@ -140,6 +140,7 @@ void mgl_reset_state(struct mgl_ctx *ctx)
     ctx->depth_func = GL_LESS;
     ctx->depth_mask = GL_TRUE;
     ctx->provoking = GL_LAST_VERTEX_CONVENTION;
+    ctx->depth_use = mgl_depth_uses[MGL_DEPTHS];
     ctx->line_width = 1;
     ctx->point_size = 1;
     ctx->sample_mask = 0xffffffffu;
@@ -208,6 +209,7 @@ struct mgl_ctx *mgl_context_create(struct mgl_ctx *share_with, int core)
         mgl_watch_memory(s, 0);
         s->queue = [s->device newCommandQueueWithMaxCommandBufferCount:64];
         s->last_vertex = knows_last_vertex(s->queue);
+        mgl_turns_triangles = !s->last_vertex;
         ctx->share = s;
     }
     ctx->device = ctx->share->device;

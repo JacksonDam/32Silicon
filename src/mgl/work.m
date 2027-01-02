@@ -166,7 +166,7 @@ static const char *target_name(unsigned target)
 
 static int describe_uses(char *out, size_t size)
 {
-    static const char *const titles[] = {"textures", "copied from the picture", "drawn into", "OpenGL errors"};
+    static const char *const titles[] = {"textures", "copied from the picture", "drawn into", "sampled while drawn into", "OpenGL errors"};
     size_t used = 0;
     int count = atomic_load_explicit(&nuses, memory_order_acquire);
     for (int kind = 0; kind <= MGL_USE_ERROR; ++kind) {
@@ -180,6 +180,36 @@ static int describe_uses(char *out, size_t size)
             else used += (size_t)snprintf(out + used, size - used, "%s 0x%04x", u->a ? target_name(u->a) : "buffer", u->b);
             used += (size_t)snprintf(out + used, size - used, " x%u", atomic_load_explicit(&u->count, memory_order_relaxed));
         }
+    }
+    return (int)used;
+}
+
+unsigned mgl_depth_uses[MGL_DEPTHS + 1][MGL_SHAPES + 1];
+int mgl_turns_triangles;
+
+/* Passes that should meet at equal depths and don't leave squares and runs of a surface out. Who wrote the depths and who compared
+   with them tells which two differ. */
+static int describe_depths(char *out, size_t size)
+{
+    static const char *const funcs[] = {"never", "less", "equal", "less or equal", "greater", "not equal", "greater or equal", "always"};
+    static const char *const stages[] = {"fixed function", "ARB at the fixed place", "ARB", "shader"};
+    static const char *const shapes[] = {"triangles", "strips", "fans", "quads", "joined"};
+    unsigned total = 0, last = ~0u;
+    size_t used = 0;
+    for (int k = 0; k < MGL_DEPTHS * (MGL_SHAPES + 1); ++k) total += mgl_depth_uses[0][k];
+    for (int n = 0, before = -1; n < 8; ++n) {
+        int best = -1;
+        for (int k = 0; k < MGL_DEPTHS * (MGL_SHAPES + 1); ++k) {
+            unsigned v = mgl_depth_uses[0][k];
+            if (k % (MGL_SHAPES + 1) == MGL_SHAPES || v > last || (v == last && k <= before) || (best >= 0 && v <= mgl_depth_uses[0][best])) continue;
+            best = k;
+        }
+        if (best < 0 || used + 120 > size || (last = mgl_depth_uses[0][best]) <= total / 200) break;
+        unsigned kind = (unsigned)best / (MGL_SHAPES + 1);
+        before = best;
+        used += (size_t)snprintf(out + used, size - used, "%s%s %s, %s, %s%s%s x%u", n ? "; " : mgl_turns_triangles ? "depths (flat triangles turned): " : "depths: ", kind & MGL_DEPTHS_WRITTEN ? "written if" : "compared",
+                                 funcs[kind / MGL_DEPTHS_FUNC & 7], stages[kind / MGL_DEPTHS_STAGE], shapes[best % (MGL_SHAPES + 1)],
+                                 kind & MGL_DEPTHS_CLIPPED ? ", clip planes" : "", kind & MGL_DEPTHS_FLAT ? ", flat" : "", last);
     }
     return (int)used;
 }
@@ -208,7 +238,9 @@ void mgl_work_describe(char *out, size_t size)
     static const char next[] = "\n32silicon:   ";
     if (atomic_load(&nuses) && n + 120 < (int)size) {
         n += snprintf(out + n, size - (size_t)n, "%s", next);
-        describe_uses(out + n, size - (size_t)n);
+        n += describe_uses(out + n, size - (size_t)n);
+        char depths[900];
+        if (describe_depths(depths, sizeof(depths)) && n < (int)size) snprintf(out + n, size - (size_t)n, "%s%s", next, depths);
     }
     pthread_mutex_unlock(&lock);
 }

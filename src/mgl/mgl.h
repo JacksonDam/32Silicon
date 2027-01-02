@@ -455,6 +455,8 @@ struct mgl_ctx {
         program_point_size, line_smooth, polygon_smooth;
     GLenum cull_face, front_face, polygon_mode, polygon_mode_back, depth_func, provoking;
     int first_vertex; /* for the draw at hand, whatever provoking says */
+    unsigned *depth_use;
+    int shape;
     int texture_barrier;
     GLboolean depth_mask;
     int clamp_vertex_color;
@@ -719,7 +721,7 @@ void mgl_w_wait(struct mgl_ctx *ctx, _Atomic uint32_t *count, uint32_t least);
 int mgl_gpu_passes(void);
 void mgl_gpu_note(struct mgl_ctx *ctx, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
-enum { MGL_USE_TEXTURE, MGL_USE_COPY, MGL_USE_TARGET, MGL_USE_ERROR };
+enum { MGL_USE_TEXTURE, MGL_USE_COPY, MGL_USE_TARGET, MGL_USE_TWIN, MGL_USE_ERROR };
 void mgl_use(int kind, const char *where, unsigned a, unsigned b); /* counts for the last lines of the log */
 
 static inline void mgl_error_in(struct mgl_ctx *ctx, GLenum error, const char *where)
@@ -1028,6 +1030,11 @@ enum { MGL_WORK_AGAIN = -1, MGL_WORK_SHADER, MGL_WORK_PROGRAM, MGL_WORK_RELINK, 
 int mgl_work_begin(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void mgl_work_end(int work, int kind);
 void mgl_work_describe(char *out, size_t size);
+/* Counts draws by what they do with depths and by shape. */
+enum { MGL_SHAPE_TRIANGLES, MGL_SHAPE_STRIPS, MGL_SHAPE_FANS, MGL_SHAPE_QUADS, MGL_SHAPE_JOINED, MGL_SHAPES };
+enum { MGL_DEPTHS_WRITTEN = 1, MGL_DEPTHS_FLAT = 2, MGL_DEPTHS_CLIPPED = 4, MGL_DEPTHS_FUNC = 8, MGL_DEPTHS_STAGE = 64, MGL_DEPTHS = 256 };
+extern unsigned mgl_depth_uses[MGL_DEPTHS + 1][MGL_SHAPES + 1];
+extern int mgl_turns_triangles;
 void mgl_left_out(void); /* a draw without a program that Metal takes */
 void mgl_refused(const char *log, const char *text, const char *format, ...) __attribute__((format(printf, 3, 4)));
 void mgl_lost(const char *name); /* notes the first call that has no context */

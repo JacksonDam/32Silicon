@@ -382,6 +382,7 @@ static void draw_mesh(struct mgl_ctx *ctx, struct mesh *m, GLenum mode, GLenum o
     ctx->points_variant = 2;
     ctx->dirty |= MGL_DIRTY_PIPELINE | MGL_DIRTY_VERTEX;
     mgl_fragment_draw(ctx, mode < GL_TRIANGLES ? MGL_KIND_LINE : MGL_KIND_POLYGON);
+    ctx->shape = MGL_SHAPES;
     if (mgl_draw_ready(ctx)) {
         data->used_serial = segments->used_serial = ctx->serial;
         id<MTLRenderCommandEncoder> enc = ctx->enc;
