@@ -1085,8 +1085,11 @@ static int in_front_unnoticed(void)
 
 static void see_that_it_is_active(int rounds, int ask)
 {
+    static int newest;
+    int mine = ++newest;
     s32_main_turn_after(0.25, ^{
         static int unnoticed;
+        if (mine != newest) return;
         if ([NSApp isActive] || (ask && app_was_active)) {
             unnoticed = 0;
             return;
@@ -1117,6 +1120,18 @@ void s32_request_activation(void)
 {
     if (s32_headless() || !NSApp) return;
     static int asked;
+    ask_to_be_active(asked++ ? 0 : 12);
+}
+
+/* macOS turns a program down that has no window yet, and its next request as well if that counts as older than the user's last click
+   or key. A game that loads once its window is there does not come back to ask for many seconds, so a new request goes out with it. */
+static void ask_with_window(NSWindow *window)
+{
+    static const void *asked_with; /* only compared */
+    static int asked;
+    if (window == asked_with || !s32_never_active() || ![window isVisible] ||
+        [NSApp activationPolicy] != NSApplicationActivationPolicyRegular) return;
+    asked_with = window;
     ask_to_be_active(asked++ ? 0 : 12);
 }
 
@@ -2874,18 +2889,21 @@ static void order_front_on_screen(id self, SEL _cmd, id sender)
 {
     s32_nsopengl_window_appears(self);
     ((void (*)(id, SEL, id))original_order_front)(self, _cmd, sender);
+    ask_with_window(self);
 }
 
 static void order_regardless_on_screen(id self, SEL _cmd)
 {
     s32_nsopengl_window_appears(self);
     ((void (*)(id, SEL))original_order_regardless)(self, _cmd);
+    ask_with_window(self);
 }
 
 static void order_on_screen(id self, SEL _cmd, NSWindowOrderingMode place, NSInteger other)
 {
     if (place != NSWindowOut) s32_nsopengl_window_appears(self);
     ((void (*)(id, SEL, NSWindowOrderingMode, NSInteger))original_order_on_screen)(self, _cmd, place, other);
+    ask_with_window(self);
 }
 
 static void make_key_front_on_screen(id self, SEL _cmd, id sender)
@@ -2894,6 +2912,7 @@ static void make_key_front_on_screen(id self, SEL _cmd, id sender)
     s32_nsopengl_window_appears(self);
     ((void (*)(id, SEL, id))original_make_key_front)(self, _cmd, sender);
     if (s32_never_active()) [self orderFrontRegardless];
+    ask_with_window(self);
 }
 
 /* A view may answer AppKit's question which part of it does not move the window, as Firefox does for its tab strip.
