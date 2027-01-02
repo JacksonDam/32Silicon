@@ -158,6 +158,8 @@ int twin_is_block(uint32_t guest);
 int objc_guest_owns(uint32_t value);
 
 uint32_t objc_to_guest(id object);
+int objc_is_object(uintptr_t value);
+int on_this_stack(uintptr_t address);
 id objc_from_guest(uint32_t value);
 id objc_const_string(uint32_t value);
 uint32_t objc_guest_cstring(const char *text);

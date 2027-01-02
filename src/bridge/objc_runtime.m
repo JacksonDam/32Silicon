@@ -708,22 +708,51 @@ static Class font_class(void)
     return (__bridge Class)found;
 }
 
+static int is_host_class(uintptr_t isa)
+{
+    static uintptr_t known[8];
+    if (isa < 0x100000000ull || (isa & 7)) return 0;
+    uintptr_t *cached = &known[(isa >> 3) & 7];
+    if (__atomic_load_n(cached, __ATOMIC_ACQUIRE) == isa) return 1;
+    Dl_info info;
+    if (!dladdr((const void *)isa, &info) && !malloc_size((const void *)isa)) return 0;
+    if (!object_isClass((id)isa)) return 0;
+    __atomic_store_n(cached, isa, __ATOMIC_RELEASE);
+    return 1;
+}
+
+int on_this_stack(uintptr_t address)
+{
+    const uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+    return address > (uintptr_t)__builtin_frame_address(0) && address < top;
+}
+
+/* whether a value that came without a type is an object of the host */
+int objc_is_object(uintptr_t value)
+{
+#if defined(__x86_64__)
+    const int tagged = value & 1;
+#else
+    const int tagged = value >> 63;
+#endif
+    if (tagged && !on_this_stack(value)) {
+        const char *name = class_getName(object_getClass((id)value));
+        return strcmp(name, "nil") && !strstr(name, "Unrecognized");
+    }
+    Dl_info info;
+    if (value < 0x100000000ull || (value & 7)) return 0;
+    if (!on_this_stack(value) && malloc_size((const void *)value) < 16 && !dladdr((const void *)value, &info)) return 0;
+    return is_host_class(*(const uintptr_t *)value & 0x7ffffffffff8ull);
+}
+
 /* With the identity-mapped window, an object that CoreFoundation made in the guest heap has an address below 4 GB, like
    the plain values that travel as ids. */
 static int object_in_guest_heap(uintptr_t address)
 {
 #if defined(__x86_64__)
-    static uintptr_t known[8];
     if (!gmem_identity() || address < 0x10000 || (address & 15) || !gmem_is_mapped((uint32_t)address, 16)) return 0;
     uintptr_t isa = *(const uintptr_t *)address & 0x7ffffffffff8ull;
-    if (isa < 0x100000000ull) return 0;
-    uintptr_t *cached = &known[(isa >> 3) & 7];
-    if (__atomic_load_n(cached, __ATOMIC_ACQUIRE) == isa) return 1;
-    Dl_info info;
-    if (!dladdr((const void *)isa, &info) && !malloc_size((const void *)isa)) return 0;
-    if (!object_isClass((id)isa) || class_isMetaClass((Class)isa)) return 0;
-    __atomic_store_n(cached, isa, __ATOMIC_RELEASE);
-    return 1;
+    return is_host_class(isa) && !class_isMetaClass((Class)isa);
 #else
     return 0;
 #endif

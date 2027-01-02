@@ -1740,9 +1740,27 @@ static void block_called(ffi_cif *cif, void *ret, void **args, void *data)
 
 static uintptr_t call_plain_block(S32GuestBlock *holder, const uintptr_t *in)
 {
-    uint32_t words[7] = {holder->block};
-    for (int i = 0; i < 6; ++i) words[i + 1] = in[i] >= 0x100000000ull ? objc_to_guest((id)in[i]) : (uint32_t)in[i];
-    return (uint32_t)cpu_call(gr32(holder->block + 12), words, 7);
+    uint32_t words[7] = {holder->block}, copies[6] = {0};
+    uint8_t given[6][16];
+    for (int i = 0; i < 6; ++i) {
+        words[i + 1] = (uint32_t)in[i];
+        if (in[i] < 0x100000000ull) continue;
+        if (objc_is_object(in[i])) words[i + 1] = objc_to_guest((id)in[i]);
+        else if (on_this_stack(in[i]) && on_this_stack(in[i] + sizeof(given[i]))) {
+            /* such as the BOOL that ends an enumeration */
+            memcpy(given[i], (const void *)in[i], sizeof(given[i]));
+            words[i + 1] = copies[i] = gcalloc(1, sizeof(given[i]));
+            memcpy(g2h(copies[i]), given[i], sizeof(given[i]));
+        }
+    }
+    const int32_t result = (int32_t)cpu_call(gr32(holder->block + 12), words, 7);
+    for (int i = 0; i < 6; ++i) {
+        if (!copies[i]) continue;
+        const uint8_t *now = g2h(copies[i]);
+        if (now[0] != given[i][0] && !memcmp(now + 1, given[i] + 1, sizeof(given[i]) - 1)) *(uint8_t *)in[i] = now[0];
+        gfree(copies[i]);
+    }
+    return (uintptr_t)(intptr_t)result;
 }
 
 /* a block of another kind may lie at the address by now: one of a library that was unloaded, or one the program built itself */
