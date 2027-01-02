@@ -877,6 +877,34 @@ static void system_register(struct icpu *c, const struct insn *i)
     else mw16(insn_ea(c, i), (uint16_t)value);
 }
 
+/* lar, lsl, verr and verw */
+static uint32_t descriptor_high(uint16_t selector, uint32_t *limit)
+{
+    uint64_t d = 0;
+    if (selector & 4) d = interp_ldt[selector >> 3];
+    else if (selector >> 3 == 3) d = 0x00cffb000000ffff;
+    else if (selector >> 3 == 4) d = 0x00cff3000000ffff;
+    else if (selector >> 3 == 5) d = 0x00affb000000ffff;
+    enum { MEMORY = 1u << 12, FOR_ALL = 3u << 13 };
+    uint32_t high = (uint32_t)(d >> 32);
+    if (!(high & MEMORY) || (high & FOR_ALL) != FOR_ALL) return 0;
+    *limit = (uint32_t)(d & 0xffff) | (high & 0xf0000);
+    if (high >> 23 & 1) *limit = *limit << 12 | 0xfff;
+    return high;
+}
+
+static void segment_query(struct icpu *c, const struct insn *i, unsigned osz)
+{
+    uint32_t addr, limit = 0, high = descriptor_high((uint16_t)rm_read(c, i, 2, &addr), &limit);
+    int code = high >> 11 & 1, readable_code_or_writable_data = high >> 9 & 1;
+    if (i->op == 0x100) {
+        set_flag(c, F_ZF, high && (i->reg == 4 ? !code || readable_code_or_writable_data : !code && readable_code_or_writable_data));
+        return;
+    }
+    if (high) sreg(c, i->reg, osz, i->op == 0x102 ? high & 0x00f0ff00 : limit);
+    set_flag(c, F_ZF, high != 0);
+}
+
 static void do_cpuid(struct icpu *c)
 {
     uint32_t leaf = c->r[R_EAX];
@@ -996,7 +1024,7 @@ static int two_byte_integer(unsigned op)
 {
     if ((op >= 0x140 && op <= 0x14f) || (op >= 0x180 && op <= 0x19f) || (op >= 0x1c8 && op <= 0x1cf)) return 1;
     switch (op) {
-    case 0x100: case 0x101: case 0x10b: case 0x105: case 0x134:
+    case 0x100: case 0x101: case 0x102: case 0x103: case 0x10b: case 0x105: case 0x134:
     case 0x119: case 0x11a: case 0x11b: case 0x11c: case 0x11d: case 0x11e: case 0x11f:
     case 0x131: case 0x1a2: case 0x1a0: case 0x1a8: case 0x1a1: case 0x1a9:
     case 0x1a3: case 0x1ab: case 0x1b3: case 0x1bb: case 0x1ba:
@@ -1122,6 +1150,22 @@ static void exec(struct icpu *c, const struct insn *i)
             if (k != R_ESP) sreg(c, (unsigned)k, osz, v);
         }
         return;
+    case 0x62: {
+        if (i->mod == 3) interp_raise(c, EXC_UD, op);
+        addr = insn_ea(c, i);
+        int32_t at = (int32_t)c->r[i->reg], low = (int32_t)gmem(addr, osz), high = (int32_t)gmem(addr + osz, osz);
+        if (osz == 2) at = (int16_t)at, low = (int16_t)low, high = (int16_t)high;
+        if (at < low || at > high) interp_raise(c, EXC_BR, 5);
+        return;
+    }
+    case 0x63: {
+        uint32_t level = c->r[i->reg] & 3;
+        a = rm_read(c, i, 2, &addr);
+        int raise = (a & 3) < level;
+        if (raise) rm_write(c, i, 2, addr, (a & ~3u) | level);
+        set_flag(c, F_ZF, raise);
+        return;
+    }
     case 0x68:
         if (osz == 2) push16(c, (uint16_t)i->imm);
         else push32(c, i->imm);
@@ -1337,6 +1381,11 @@ static void exec(struct icpu *c, const struct insn *i)
         return;
     case 0xcc:
         interp_raise(c, EXC_INT3, 3);
+    case 0xce:
+        if (cond(c, 0)) interp_raise(c, EXC_OF, 4);
+        return;
+    case 0xf1:
+        interp_raise(c, EXC_DB, 1);
     case 0xcd: {
         unsigned vector = i->imm & 0xff;
         uint32_t a = c->r[R_EAX];
@@ -1510,7 +1559,11 @@ static void exec_two(struct icpu *c, const struct insn *i)
     }
     switch (op) {
     case 0x100: case 0x101:
-        system_register(c, i);
+        if (op == 0x100 && (i->reg == 4 || i->reg == 5)) segment_query(c, i, 2);
+        else system_register(c, i);
+        return;
+    case 0x102: case 0x103:
+        segment_query(c, i, osz);
         return;
     case 0x10b:
         interp_raise(c, EXC_UD, op);
@@ -3607,7 +3660,7 @@ static int select_uop(struct uop *u, struct binfo *bi, const struct insn *in)
             goto generic_end;
         }
     case 0x9a: case 0xea: case 0xca: case 0xcb: case 0xcc: case 0xcd: case 0xce: case 0xcf:
-    case 0xe0: case 0xe1: case 0xf4:
+    case 0xe0: case 0xe1: case 0xf1: case 0xf4:
         goto generic_end;
     default:
         break;
@@ -4027,6 +4080,9 @@ static const char *exception_name(int exc)
     case EXC_PF: return "page fault";
     case EXC_HLT: return "hlt";
     case EXC_INT3: return "breakpoint";
+    case EXC_DB: return "int1";
+    case EXC_OF: return "into after an overflow";
+    case EXC_BR: return "bound with an index out of range";
     case EXC_INT: return "software interrupt";
     default: return "exception";
     }
@@ -4289,6 +4345,16 @@ static int fault_signal(struct icpu *c, struct cpu_fault *f)
     case EXC_INT3:
         c->insn_eip += *g2code(c->insn_eip) == 0xcc ? 1 : 2;
         *f = (struct cpu_fault){SIGTRAP, 1, c->insn_eip, 3, 0, 0};
+        return 1;
+    case EXC_DB:
+    case EXC_OF: {
+        struct insn in;
+        if (interp_decode(c->insn_eip, &in) > 0) c->insn_eip = in.next;
+        *f = c->exc == EXC_DB ? (struct cpu_fault){SIGTRAP, 1, c->insn_eip, 1, 0, 0} : (struct cpu_fault){SIGFPE, 8, c->insn_eip, 4, 0, 0};
+        return 1;
+    }
+    case EXC_BR:
+        *f = (struct cpu_fault){SIGTRAP, 1, c->insn_eip, 5, 0, 0};
         return 1;
     case EXC_INT:
         if (c->exc_info >= 0x80) return 0;

@@ -34,6 +34,9 @@ enum { S_ES, S_CS, S_SS, S_DS, S_FS, S_GS, S_NONE = 0xff };
 
 enum {
     EXC_DE = 0,
+    EXC_DB = 1,
+    EXC_OF = 4,
+    EXC_BR = 5,
     EXC_UD = 6,
     EXC_NM = 7,
     EXC_GP = 13,

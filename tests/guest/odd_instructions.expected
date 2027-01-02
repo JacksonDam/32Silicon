@@ -1,0 +1,20 @@
+int1
+  signal 5 code 1 trap 1, 1 bytes from the start
+into without an overflow
+into after an overflow
+  signal 8 code 8 trap 4, 1 bytes from the start
+bound inside
+bound below
+  signal 5 code 1 trap 5, 0 bytes from the start
+bound above
+  signal 5 code 1 trap 5, 0 bytes from the start
+bound of words above
+  signal 5 code 1 trap 5, 0 bytes from the start
+arpl 1b 1, in memory 1b 1
+arpl 1b 0, in memory 1b 0
+arpl 12342 1, in memory 2342 1
+lar 1 c0fb00  lsl 1 ffffffff  verr 1  verw 0
+lar 1 c0f300  lsl 1 ffffffff  verr 1  verw 1
+lar 0 5a505a5a  lsl 0 5a5a5a5a  verr 0  verw 0
+lar 0 5a505a5a  lsl 0 5a5a5a5a  verr 0  verw 0
+lar 0 5a505a5a  lsl 0 5a5a5a5a  verr 0  verw 0

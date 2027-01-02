@@ -182,6 +182,12 @@ static int kind_of(const struct cpu_fault *f, uint32_t codes[2])
     case 0:
         codes[0] = 1;
         return EXC_ARITHMETIC;
+    case 4:
+        codes[0] = 2;
+        return EXC_ARITHMETIC;
+    case 5:
+        codes[0] = 7;
+        return EXC_SOFTWARE;
     case 16:
         codes[0] = 5;
         return EXC_ARITHMETIC;
