@@ -2400,6 +2400,8 @@ static int is_set_already(const struct plan *p, id target, SEL sel, uint32_t arg
     return 0;
 }
 
+static int resize_from_bottom(NSWindow *window, uint32_t args);
+
 /* A window that fills the switched mode is shown over its picture: it goes back to where the program put it, gets the
    message there, and is placed again. */
 static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class start, SEL sel, uint32_t args,
@@ -2407,6 +2409,16 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
 {
     int orders = p->special == SP_PLACE_ORDER, content = sel == @selector(setContentView:);
     if (p->special == SP_REDRAW || p->special == SP_DISPLAY) s32_redraw_wanted(target);
+    if (s32_display_lift() && (orders || p->special == SP_PLACE) && pthread_main_np() && is_window(target)) {
+        if (orders) s32_mode_window_shows(target);
+        else s32_mode_to_desktop(target, sel, g2h(args));
+        if (s32_display_lift()) {
+            if (sel != @selector(setContentSize:) || start || !resize_from_bottom(target, args)) call_host(c, p, target, start, sel, args, hidden, stret, nil);
+            if (sel == @selector(center)) s32_mode_window_centered(target);
+            s32_display_check_cover();
+            return;
+        }
+    }
     if ((!orders && p->special != SP_PLACE && !content) || !s32_display_mode_switched() || !pthread_main_np() || !is_window(target)) {
         call_host(c, p, target, start, sel, args, hidden, stret, nil);
         if (orders) s32_display_check_cover();
@@ -2415,9 +2427,12 @@ static void call_in_mode(struct gcall *c, const struct plan *p, id target, Class
     if (orders) s32_mode_window_follow(target);
     else s32_mode_window_leave(target);
     if (content) s32_window_surface_uncover([target contentView], NULL);
+    NSWindow *before = s32_mode_window_told(s32_display_whole() && !orders ? target : nil);
     call_host(c, p, target, start, sel, args, hidden, stret, nil);
+    s32_mode_window_told(before);
     if (sel == @selector(center)) s32_mode_window_centered(target);
     s32_mode_window_follow(target);
+    s32_mode_window_placed(target);
     if (orders) s32_display_check_cover();
 }
 
@@ -3187,6 +3202,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         return 1;
     case SP_GEOMETRY:
         finite_geometry(target, args, sel == @selector(setFrameSize:) || sel == @selector(setBoundsSize:) || sel == @selector(setBoundsOrigin:) ? 2 : 4, 2);
+        if (s32_display_lift() && is_window(target)) s32_mode_to_desktop(target, sel, g2h(args));
         return s32_mode_placed && (sel == @selector(setFrame:) || sel == @selector(setFrameSize:)) && [target isKindOfClass:[NSView class]] &&
                s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); });
     case SP_PLACE:
@@ -3197,7 +3213,7 @@ static int handle_special(struct gcall *c, struct plan *p, id target, Class star
         if (sel == @selector(setFrameOrigin:) && s32_mode_placed && [target isKindOfClass:[NSView class]] &&
             s32_mode_content_moves(target, sel, g2h(args), ^{ call_host(c, p, target, start, sel, args, hidden, stret, nil); })) return 1;
         if (!pthread_main_np() || !is_window(target)) return 0;
-        if (p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched()) {
+        if (s32_display_lift() || (p->special == SP_PLACE_ORDER ? s32_display_mapped() : s32_display_mode_switched())) {
             call_in_mode(c, p, target, start, sel, args, hidden, stret);
             return 1;
         }
@@ -4089,7 +4105,7 @@ static void finish_guest_frame(struct hplan *p, struct guest_frame *f)
     }
 }
 
-static void call_guest_method(struct hplan *p, struct gmethod *m, uint32_t gself, void **host_args, void *hret)
+static void call_method(struct hplan *p, struct gmethod *m, uint32_t gself, void **host_args, void *hret)
 {
     struct thread_cache *t = thread_cache(__atomic_load_n(&objc_cache_generation, __ATOMIC_ACQUIRE));
     struct guest_frame *f = t && t->spare_frame ? t->spare_frame : malloc(sizeof(*f));
@@ -4127,6 +4143,37 @@ static void call_guest_method(struct hplan *p, struct gmethod *m, uint32_t gself
     if (f->hidden) gfree(f->hidden);
     if (t && !t->spare_frame) t->spare_frame = f;
     else free(f);
+}
+
+/* Retina Mode: where AppKit places a window, as the program is told of it. */
+static int window_place(SEL sel, uint32_t gself)
+{
+    static const char *const names[] = {"setFrame:display:", "setFrame:display:animate:", "setFrameOrigin:", "setFrameTopLeftPoint:",
+                                        "initWithContentRect:styleMask:backing:defer:", "initWithContentRect:styleMask:backing:defer:screen:",
+                                        "windowWillUseStandardFrame:defaultFrame:"};
+    static SEL places[7];
+    if (!places[6])
+        for (int k = 0; k < 7; ++k) places[k] = sel_registerName(names[k]);
+    for (int k = 0; k < 7; ++k)
+        if (sel == places[k]) return k == 6 ? 2 : is_window(objc_from_guest(gself));
+    return 0;
+}
+
+static void call_guest_method(struct hplan *p, struct gmethod *m, uint32_t gself, void **host_args, void *hret)
+{
+    const int lift = s32_display_lift(), place = lift ? window_place(sel_host(m->sel), gself) : 0;
+    if (!place || p->nargs < place || p->nargs > 5) {
+        call_method(p, m, gself, host_args, hret);
+        return;
+    }
+    NSRect to = {0};
+    void *args[5];
+    memcpy(args, host_args, (size_t)p->nargs * sizeof(*args));
+    memcpy(&to, args[place - 1], otype_size(p->htypes[place - 1], 0, NULL) < sizeof(to) ? sizeof(NSPoint) : sizeof(to));
+    to.origin.y += lift;
+    args[place - 1] = &to;
+    call_method(p, m, gself, args, hret);
+    if (place == 2 && hret && p->hret_size == sizeof(NSRect)) ((NSRect *)hret)->origin.y -= lift;
 }
 
 static struct umap original_imps;

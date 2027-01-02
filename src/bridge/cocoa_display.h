@@ -27,5 +27,13 @@ int s32_mode_window_fills(NSWindow *window); /* the screen of the mode the progr
 int s32_mode_window_spills(NSWindow *window); /* over the edges of that screen */
 void s32_make_room_when_left(void);          /* from now on, while another program is in front */
 int s32_menu_bar_hidden_by_program(void);
+/* Retina Mode */
+int s32_mode_covered(void);                        /* something the program shows needs the whole of the larger display */
+int s32_mode_pull_in(NSWindow *window, double *x, double *y, double width, double height);
+void s32_mode_to_desktop(NSWindow *window, SEL sel, float *to);
+void s32_mode_window_shows(NSWindow *window);      /* it is about to */
+NSWindow *s32_mode_window_told(NSWindow *window);
+void s32_mode_window_placed(NSWindow *window);
+void s32_mode_view_fills(int by);                  /* 1: a view enters full screen, -1: it has left */
 
 #endif

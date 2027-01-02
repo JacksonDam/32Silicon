@@ -1632,6 +1632,13 @@ BRIDGE(b_HISearchFieldCopyDescriptiveText)
 @end
 void bridge_forward(const char *name, uint32_t *id, struct gcall *c);
 
+/* They cover the content in its units, which are others after a change of the mode. */
+void carbon_cocoa_views_fit(NSView *content)
+{
+    for (NSView *view in [content subviews])
+        if ([view isKindOfClass:[S32CocoaHolder class]] && !NSEqualRects([view frame], [content bounds])) [view setFrame:[content bounds]];
+}
+
 struct cocoa_view_data {
     NSView *holder;
     NSView *view;

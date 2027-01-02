@@ -1,0 +1,39 @@
+desktop: bounds 3024x1890, pixels 3024x1890, mode 3024x1890, dictionary 3024x1890
+  screen 0,0 3024x1890, device 3024x1890, graphics device 3024x1890, screen bits 3024x1890, grey region 3024x1890
+  room for windows 1800x1125, visible part inside 1
+lists: up to 3024x1890 and 3024x1890, 2 sizes between, the display's size listed 1
+made in the middle: 400,1028 1000x600, from the top 262
+moved to 100,100: 100,1190 1000x600, from the top 100
+  the program's setFrame:display: gets 1012,645 1000x600
+moved to the middle: 400,1028 1000x600, from the top 262
+top right: 800,1290 1000x600, from the top 0
+out of sight: 5000,-5000 1000x600, from the top 6290
+in a window: pointer put at 30,50 is at 30,50, Carbon 30,50, from the bottom 30,1795, in the window 20,515
+beyond the desktop: pointer put at 3023,1889 is at 1799,1124, Carbon 1799,1124, from the bottom 1799,721, in the window 1789,-559
+  the program's setFrame:display: gets 0,0 3024x1890
+as large as the display: 0,0 3024x1890, from the top 0
+  its view 3024x1890
+everywhere: pointer put at 3019,1883 is at 3019,1883, Carbon 3019,1883, from the bottom 3019,7, in the window 3019,7
+  the program's setFrame:display: gets 1012,645 1000x600
+in the middle again: 400,1028 1000x600, from the top 262
+  the program's setFrame:display: gets 0,0 3024x1890
+covers the display: 0,0 3024x1890, from the top 0
+everywhere: pointer put at 3019,1883 is at 3019,1883, Carbon 3019,1883, from the bottom 3019,7, in the window 3019,7
+without it: pointer put at 3019,1883 is at 1799,1124, Carbon 1799,1124, from the bottom 1799,721
+Carbon, made in the middle: 400,262 1000x600
+Carbon, moved to 20,90: 20,90 1000x600
+Carbon, moved to the middle: 400,262 1000x600
+Carbon, as large as the display: 0,0 3024x1890
+everywhere: pointer put at 3019,1883 is at 3019,1883, Carbon 3019,1883, from the bottom 3019,7
+Carbon, in the middle again: 400,262 1000x600
+CGLSetFullScreen 0, viewport 3024x1890
+captured: pointer put at 3019,1883 is at 3019,1883, Carbon 3019,1883, from the bottom 3019,7
+released: pointer put at 3019,1883 is at 1799,1124, Carbon 1799,1124, from the bottom 1799,721
+switched: bounds 1024x768, pixels 1024x768, mode 1024x768, dictionary 1024x768
+  screen 0,0 1024x768, device 1024x768, graphics device 1024x768, screen bits 1024x768, grey region 1024x768
+  room for windows 1024x768, visible part inside 1
+switched: pointer put at 1020,760 is at 1020,760, Carbon 1020,760, from the bottom 1020,8
+back: bounds 3024x1890, pixels 3024x1890, mode 3024x1890, dictionary 3024x1890
+  screen 0,0 3024x1890, device 3024x1890, graphics device 3024x1890, screen bits 3024x1890, grey region 3024x1890
+  room for windows 1800x1125, visible part inside 1
+full screen view 3024x1890

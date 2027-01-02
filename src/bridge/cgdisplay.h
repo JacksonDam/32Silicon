@@ -28,6 +28,14 @@ int s32_display_sizes(uint32_t sizes[][2], int max);
 int s32_display_saved_whole(uint32_t size[2]); /* the size with the strip, if the program has saved it */
 const void *s32_display_mode_dictionary(uint32_t width, uint32_t height, uint32_t depth);
 void s32_display_native(uint32_t *width, uint32_t *height);
+/* Retina Mode */
+int s32_display_retina(void);
+void s32_display_desktop(uint32_t *width, uint32_t *height); /* what the program is told */
+void s32_display_room(uint32_t *width, uint32_t *height);    /* what of that there is: the real desktop until something covers the whole display */
+int s32_display_lift(void);                                  /* how much lower the real desktop ends, or 0 while there is no difference */
+int s32_display_whole(void);                                 /* the program's display of the panel's size is on the whole screen */
+void s32_display_review(void);
+int s32_display_pull_in(double *x, double *y, double width, double height);
 uint32_t s32_main_display_id(void);
 /* Programs get large display numbers, as on the Macs they were made for: several games take number 1 for "no display". */
 uint32_t s32_shown_display(uint32_t host);

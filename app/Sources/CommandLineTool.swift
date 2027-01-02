@@ -136,6 +136,8 @@ enum CommandLineTool {
                     case "camera=off": games.besideCamera = false
                     case "corners=square": games.squareCorners = true
                     case "corners=round": games.squareCorners = false
+                    case "retina=on": games.retina = true
+                    case "retina=off": games.retina = false
                     case "enlarge=on": games.enlarges = true
                     case "enlarge=off": games.enlarges = false
                     case "scaling=smooth": games.sharp = false
@@ -156,7 +158,7 @@ enum CommandLineTool {
                 if let game = game, resets { try Settings.followAll(game) }
                 if !changes.isEmpty || (resets && game == nil) { try Settings.save(games, for: game) }
                 print("enlarge=\(games.enlarges ? "on" : "off")\nscaling=\(games.sharp ? "sharp" : "smooth")\nsteady=\(games.steady ? "on" : "off")")
-                print("stretch=\(games.stretches ? "on" : "off")\ncamera=\(games.besideCamera ? "on" : "off")\ncorners=\(games.squareCorners ? "square" : "round")")
+                print("stretch=\(games.stretches ? "on" : "off")\ncamera=\(games.besideCamera ? "on" : "off")\ncorners=\(games.squareCorners ? "square" : "round")\nretina=\(games.retina ? "on" : "off")")
                 print("limit=\(games.limit == 0 ? "off" : String(games.limit))\nvsync=\(games.sync == Settings.asGameAsks ? "game" : games.sync == 0 ? "off" : "on")")
                 if game?.offersVPN == true { print("vpn=\(games.overVPN ? "on" : "off")") }
             default:
@@ -177,7 +179,8 @@ enum CommandLineTool {
                32Silicon --diagnostics [OUTPUT.zip]
                32Silicon --settings [game=APP] [reset] [limit=off|10...1000] [vsync=game|on|off]
                                  [enlarge=on|off] [scaling=smooth|sharp] [stretch=on|off]
-                                 [camera=on|off] [corners=round|square] [steady=on|off] [vpn=on|off]
+                                 [camera=on|off] [corners=round|square] [retina=on|off]
+                                 [steady=on|off] [vpn=on|off]
                32Silicon --inspect-package PKG | --install-package PKG ROOT [SKIPPED-DESTINATION...]
 
         """.data(using: .utf8)!)

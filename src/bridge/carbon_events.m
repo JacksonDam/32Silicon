@@ -1089,7 +1089,7 @@ static void ensure_input(void)
     NSRect frame = screen ? [screen frame] : NSMakeRect(0, 0, 1280, 800);
     if (s32_headless()) {
         uint32_t width = 0, height = 0;
-        s32_display_mode(&width, &height, NULL);
+        s32_display_room(&width, &height);
         if (!width || !height) {
             width = (uint32_t)frame.size.width;
             height = (uint32_t)frame.size.height;

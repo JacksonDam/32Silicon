@@ -35,6 +35,13 @@ static uint32_t native_pixels[2], screen_pixels[2], whole_pixels[2];
 static double camera_strip;
 static struct mode current_mode;
 static int switched;
+
+/* Retina Mode: the program is told the panel's pixels as the size of its desktop, whatever size in points macOS gives it. Its windows
+   stay where they are in points: the real desktop is the top left part of the larger one. What covers the larger one is shown
+   like a mode of that size, pixel for pixel. */
+static int retina; /* also: the panel has more pixels than the desktop has points */
+static struct mode desktop_mode;
+static int desktop_lift, covering;
 static double picture_aspect;
 static int captured;
 static int cursor_hidden;
@@ -87,6 +94,37 @@ static void read_screen_pixels(uint32_t size[2])
     if (modes) CFRelease(modes);
 }
 
+static int wants_retina(void)
+{
+    static int wants = -1;
+    if (wants < 0) {
+        const char *mode = getenv("S32_RETINA");
+        wants = mode && *mode ? atoi(mode) != 0 : s32_saved_setting("RetinaMode", 0) != 0;
+    }
+    return wants;
+}
+
+/* The panel's part that the desktop is shown on: a mode of another shape leaves some of it black. */
+static void fit_panel(uint32_t panel[2])
+{
+    double scale = fmin((double)panel[0] / native_pixels[0], (double)panel[1] / native_pixels[1]);
+    for (int k = 0; k < 2; ++k) {
+        uint32_t size = (uint32_t)lround(native_pixels[k] * scale);
+        if (size + 2 < panel[k]) panel[k] = size;
+    }
+}
+
+static int is_desktop(const struct mode *mode) { return mode->width == desktop_mode.width && mode->height == desktop_mode.height; }
+
+/* With the lock. */
+static void note_mapping(void)
+{
+    int larger = retina && is_desktop(&current_mode);
+    switched = (current_mode.width != native_mode.width || current_mode.height != native_mode.height) &&
+               (!larger || captured || covering || s32_cgl_fullscreen_contexts());
+    __atomic_store_n(&desktop_lift, larger && !switched ? (int)(desktop_mode.height - native_mode.height) : 0, __ATOMIC_RELEASE);
+}
+
 static void note_displays(void)
 {
     if (s32_headless() || !s32_log_in_file()) return;
@@ -131,6 +169,10 @@ static void ensure_native(void)
     }
     if (native_pixels[0] > native_mode.width && !s32_display_pretended()) read_screen_pixels(screen);
     int larger = screen[0] >= native_mode.width && screen[1] >= native_mode.height && screen[0] < native_pixels[0] && screen[1] < native_pixels[1];
+    if (wants_retina() && screen[0] && screen[1] && native_pixels[0] > native_mode.width) {
+        fit_panel(screen);
+        larger = screen[0] > native_mode.width && screen[1] > native_mode.height;
+    }
     memcpy(screen_pixels, larger ? screen : native_pixels, sizeof(screen_pixels));
     native_mode.depth = 32;
     camera_strip = 0;
@@ -144,9 +186,51 @@ static void ensure_native(void)
     native_pixels[1] -= (uint32_t)lround(camera_strip * native_pixels[1] / native_mode.height);
     screen_pixels[1] -= (uint32_t)lround(camera_strip * screen_pixels[1] / native_mode.height);
     native_mode.height -= (uint32_t)camera_strip;
+    retina = wants_retina() && native_pixels[0] > native_mode.width && screen_pixels[0] > native_mode.width && screen_pixels[1] > native_mode.height;
+    /* the strip is a whole number of points, which makes its pixels differ by one between macOS's scalings */
+    if (retina && camera_strip > 0 && (screen_pixels[1] + 1) % 4 <= 2) screen_pixels[1] = (screen_pixels[1] + 1) / 4 * 4;
+    desktop_mode = retina ? (struct mode){screen_pixels[0], screen_pixels[1], 32} : native_mode;
     if (camera_strip > 0) s32_debug("display: the %.0f points beside the camera are left out", camera_strip);
-    if (!current_mode.width) current_mode = native_mode;
+    if (retina) s32_note("Retina Mode: the program's display is %ux%u, the desktop %ux%u points", desktop_mode.width, desktop_mode.height,
+                         native_mode.width, native_mode.height);
+    if (!current_mode.width) {
+        current_mode = desktop_mode;
+        note_mapping();
+    }
     note_displays();
+}
+
+int s32_display_retina(void)
+{
+    pthread_mutex_lock(&lock);
+    ensure_native();
+    pthread_mutex_unlock(&lock);
+    return retina;
+}
+
+int s32_display_lift(void)
+{
+    static _Atomic int known;
+    if (!known) {
+        if (wants_retina()) s32_display_retina();
+        known = 1;
+    }
+    return __atomic_load_n(&desktop_lift, __ATOMIC_ACQUIRE);
+}
+
+int s32_display_whole(void) { return retina && switched && is_desktop(&current_mode); }
+
+/* The size of the display that what the program draws or points at is on. */
+static struct mode room(void) { return switched ? current_mode : native_mode; }
+
+void s32_display_room(uint32_t *width, uint32_t *height)
+{
+    pthread_mutex_lock(&lock);
+    ensure_native();
+    struct mode m = room();
+    pthread_mutex_unlock(&lock);
+    if (width) *width = m.width;
+    if (height) *height = m.height;
 }
 
 double s32_display_strip(void)
@@ -182,7 +266,7 @@ double s32_display_scale(void)
 {
     pthread_mutex_lock(&lock);
     ensure_native();
-    double scale = switched ? 1 : (double)native_pixels[0] / native_mode.width;
+    double scale = switched || desktop_lift ? 1 : (double)native_pixels[0] / native_mode.width;
     pthread_mutex_unlock(&lock);
     return scale;
 }
@@ -244,9 +328,10 @@ void s32_display_picture_in(double width, double height, double frame[4])
     read_scaling();
     pthread_mutex_lock(&lock);
     ensure_native();
-    double gw = picture_aspect > 0 ? picture_aspect : current_mode.width;
-    double gh = picture_aspect > 0 ? 1 : current_mode.height;
-    double scale = fmin(width / gw, height / gh), natural = fmin(current_mode.width / gw, current_mode.height / gh);
+    struct mode m = room();
+    double gw = picture_aspect > 0 ? picture_aspect : m.width;
+    double gh = picture_aspect > 0 ? 1 : m.height;
+    double scale = fmin(width / gw, height / gh), natural = fmin(m.width / gw, m.height / gh);
     int smaller = natural_size && switched && natural < scale;
     if (smaller) scale = natural;
     frame[2] = gw * scale;
@@ -257,7 +342,7 @@ void s32_display_picture_in(double width, double height, double frame[4])
         frame[0] = floor(frame[0]);
         frame[1] = floor(frame[1]);
     }
-    if (stretched && switched) {
+    if ((stretched && switched) || s32_display_whole()) {
         frame[0] = frame[1] = 0;
         frame[2] = width;
         frame[3] = height;
@@ -289,7 +374,7 @@ void s32_display_to_guest(double host_x, double host_y, double *guest_x, double 
     double frame[4];
     s32_display_host_frame(frame);
     uint32_t w, h;
-    s32_display_mode(&w, &h, NULL);
+    s32_display_room(&w, &h);
     *guest_x = (host_x - frame[0]) * w / frame[2];
     *guest_y = (host_y - frame[1]) * h / frame[3];
 }
@@ -299,7 +384,7 @@ void s32_display_to_host(double guest_x, double guest_y, double *host_x, double 
     double frame[4];
     s32_display_host_frame(frame);
     uint32_t w, h;
-    s32_display_mode(&w, &h, NULL);
+    s32_display_room(&w, &h);
     *host_x = frame[0] + guest_x * frame[2] / w;
     *host_y = frame[1] + guest_y * frame[3] / h;
 }
@@ -313,7 +398,7 @@ void s32_display_hold_pointer(double *x, double *y)
     s32_display_to_host(*x, *y, &at[0], &at[1]);
     s32_display_native(&real[0], &real[1]);
     if (at[0] < 0 || at[1] < 0 || at[0] > real[0] || at[1] > real[1] + s32_display_strip()) return;
-    s32_display_mode(&w, &h, NULL);
+    s32_display_room(&w, &h);
     if (*x < 0) *x = 0;
     else if (*x >= w) *x = w - 1;
     if (*y < 0) *y = 0;
@@ -345,13 +430,64 @@ static void set_mode(struct mode mode)
                   mode.depth != current_mode.depth;
     current_mode = mode;
     if (changed) picture_aspect = 0;
-    switched = mode.width != native_mode.width || mode.height != native_mode.height;
+    note_mapping();
     pthread_mutex_unlock(&lock);
     if (!changed) return;
     static _Atomic int noted;
     if (s32_verbose) s32_debug("display: emulated mode is now %ux%u@%u", mode.width, mode.height, mode.depth);
     else if (atomic_fetch_add(&noted, 1) < 40) s32_note("the program's display is now %ux%u", mode.width, mode.height);
     tell_observers();
+}
+
+/* Retina Mode: whether the program fills its display, and needs the whole screen for it. */
+static void review(int covers)
+{
+    pthread_mutex_lock(&lock);
+    int before = switched;
+    covering = covers;
+    note_mapping();
+    int changed = before != switched;
+    pthread_mutex_unlock(&lock);
+    if (!changed) return;
+    s32_debug("display: the picture of %ux%u %s", desktop_mode.width, desktop_mode.height, before ? "is gone" : "gets the whole screen");
+    tell_observers();
+}
+
+void s32_display_review(void)
+{
+    static int reviewing, again;
+    if (!retina) return;
+    if (!pthread_main_np()) {
+        s32_main_turn(^{ s32_display_review(); });
+        review(covering);
+        return;
+    }
+    again = 1;
+    if (reviewing) return;
+    reviewing = 1;
+    for (int k = 0; k < 4 && again; ++k) {
+        again = 0;
+        review(s32_mode_covered());
+    }
+    reviewing = 0;
+}
+
+/* A place the program has chosen for a window on its display, from the top left. In the middle there is in the middle of the real desktop,
+   and what would lie outside that is moved into it. */
+int s32_display_pull_in(double *x, double *y, double width, double height)
+{
+    if (!s32_display_lift()) return 0;
+    const double wide = desktop_mode.width, high = desktop_mode.height, left = *x, top = *y, title = 50;
+    const int centered = fabs(*x - (wide - width) / 2) < 24;
+    if (!centered && *x + width <= native_mode.width && *y + height <= native_mode.height) return 0;
+    if ((width >= wide && height >= high) || *x >= wide || *y >= high || *x + width <= 0 || *y + height <= 0) return 0;
+    if (centered) *x = (native_mode.width - width) / 2;
+    else if (*x + width > native_mode.width) *x = native_mode.width - width;
+    if (centered && high > height) *y *= (native_mode.height - height) / (high - height);
+    else if (*y + height > native_mode.height) *y = native_mode.height - height;
+    *x = floor(fmax(*x, fmin(left, 0)));
+    *y = floor(fmax(*y, fmin(top, title)));
+    return 1;
 }
 
 static void tell_reconfiguration(uint32_t flags)
@@ -474,7 +610,7 @@ static void read_native_again(void)
 {
     CGRect bounds = CGDisplayBounds(CGMainDisplayID());
     pthread_mutex_lock(&lock);
-    struct mode before = native_mode;
+    struct mode before = native_mode, told = desktop_mode;
     double strip = camera_strip;
     if (!before.width || bounds.size.width <= 0 || bounds.size.height <= 0) {
         pthread_mutex_unlock(&lock);
@@ -482,10 +618,12 @@ static void read_native_again(void)
     }
     native_mode.width = 0;
     ensure_native();
-    int size = memcmp(&before, &native_mode, sizeof(before)) != 0, changed = size || strip != camera_strip, follows = !switched;
-    struct mode now = {native_mode.width, native_mode.height, current_mode.depth};
+    int size = memcmp(&told, &desktop_mode, sizeof(told)) != 0;
+    int changed = size || memcmp(&before, &native_mode, sizeof(before)) || strip != camera_strip;
+    int follows = !switched || (current_mode.width == told.width && current_mode.height == told.height);
+    struct mode now = {desktop_mode.width, desktop_mode.height, current_mode.depth};
     if (follows) current_mode = now;
-    switched = current_mode.width != native_mode.width || current_mode.height != native_mode.height;
+    note_mapping();
     if (changed) given_modes = 0;
     pthread_mutex_unlock(&lock);
     if (!changed) return;
@@ -674,6 +812,15 @@ void s32_display_native(uint32_t *width, uint32_t *height)
     ensure_native();
     if (width) *width = native_mode.width;
     if (height) *height = native_mode.height;
+    pthread_mutex_unlock(&lock);
+}
+
+void s32_display_desktop(uint32_t *width, uint32_t *height)
+{
+    pthread_mutex_lock(&lock);
+    ensure_native();
+    if (width) *width = desktop_mode.width;
+    if (height) *height = desktop_mode.height;
     pthread_mutex_unlock(&lock);
 }
 
@@ -1041,6 +1188,7 @@ static void follow_menu_bar(void)
 
 void s32_display_check_cover(void)
 {
+    s32_display_review();
     if (s32_headless() || ![NSThread isMainThread]) return;
     int now = 0, strip = s32_display_strip() > 0;
     if ((switched || strip) && [[NSScreen screens] count]) {
@@ -1061,6 +1209,7 @@ static void capture(void)
 {
     if (captured) return;
     captured = 1;
+    s32_display_review();
     s32_main_turn(^{ update_shield(); });
     s32_screen_memory_hold(1);
     if (!s32_headless()) s32_main_turn(^{ s32_make_room_when_left(); });
@@ -1073,7 +1222,8 @@ static int release_capture(void)
     s32_main_turn(^{ update_shield(); });
     s32_screen_memory_hold(0);
     ensure_native();
-    set_mode(native_mode);
+    s32_display_review();
+    set_mode(desktop_mode);
     return 1;
 }
 
@@ -1344,7 +1494,8 @@ void s32_settle_pointer(void)
 
 static void warp(double x, double y)
 {
-    struct mode m = current();
+    struct mode m;
+    s32_display_room(&m.width, &m.height);
     x = fmin(fmax(x, 0), m.width - 1.0);
     y = fmin(fmax(y, 0), m.height - 1.0);
     mouse_put_x = x;

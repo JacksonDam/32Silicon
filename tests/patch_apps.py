@@ -605,7 +605,7 @@ def check_settings(shop):
     shop.run(TOOL, '--patch', game.parents[2])
     shop.env['S32_HEADLESS_SCREEN'] = '2560x1440'
 
-    def expect(settings, changes, name, picture='stretch=off\ncamera=off\ncorners=round\n', frames='limit=off\nvsync=game\n'):
+    def expect(settings, changes, name, picture='stretch=off\ncamera=off\ncorners=round\nretina=off\n', frames='limit=off\nvsync=game\n'):
         said = shop.run(TOOL, '--settings', *changes)
         if said != settings + picture + frames:
             raise SystemExit(f'the settings after {changes} are {said}')
@@ -623,7 +623,7 @@ def check_settings(shop):
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', [], 'nswindow_natural_points')
     expect('enlarge=off\nscaling=smooth\nsteady=off\n', ['enlarge=off'], 'nswindow_natural_points')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', [one, 'enlarge=on', 'camera=on', 'corners=square'],
-           'nswindow_switched_mode_points', 'stretch=off\ncamera=on\ncorners=square\n')
+           'nswindow_switched_mode_points', 'stretch=off\ncamera=on\ncorners=square\nretina=off\n')
     expect('enlarge=off\nscaling=smooth\nsteady=off\n', [one, 'reset'], 'nswindow_natural_points')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['enlarge=on'], 'nswindow_switched_mode_points')
     # an exported copy shares them; programs that are no apps have theirs by their folder in Steam's library
@@ -703,6 +703,21 @@ def check_settings(shop):
     expect('enlarge=on\nscaling=smooth\nsteady=on\n', ['steady=on'], 'steady_frames')
     expect('enlarge=on\nscaling=smooth\nsteady=off\n', ['steady=off'], 'steady_frames_off')
     print('settings passed')
+
+
+def check_retina(shop):
+    """Retina Mode for all games and for one of them"""
+    game = shop.app('Retina', ROOT / 'build/guest/retina_mode.classic') / 'MacOS/Game'
+    shop.run(TOOL, '--patch', game.parents[2])
+    shop.env['S32_HEADLESS_SCREEN'] = '1512x950@2'
+    one, expected = f'game={game.parents[2]}', (ROOT / 'tests/guest/retina_mode.expected').read_text()
+    for changes, said, seen in ((['retina=on'], 'on', True), ([one, 'retina=off'], 'off', False), ([one, 'limit=60'], 'off', False),
+                                (['retina=off'], 'off', False), ([one, 'retina=on'], 'on', True), ([one, 'reset'], 'off', False)):
+        answer, lines = shop.run(TOOL, '--settings', *changes), shop.run(game)
+        if f'retina={said}\n' not in answer or (lines == expected) != seen or lines.startswith('desktop: bounds 1512x950,') == seen:
+            raise SystemExit(f'Retina Mode after {changes}: {answer}{lines.splitlines()[0]}')
+    del shop.env['S32_HEADLESS_SCREEN']
+    print('Retina Mode passed')
 
 
 def check_vpn(shop):
@@ -2724,7 +2739,7 @@ system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", 
 
 
 def main():
-    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_uuids, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_start_file, check_starter, check_shell, check_projector, check_settings, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_uuids, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_start_file, check_starter, check_shell, check_projector, check_settings, check_retina, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

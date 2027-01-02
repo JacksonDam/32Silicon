@@ -125,7 +125,7 @@ def check_releases(shop, server):
     expect('switched on', shop.run(PROGRAM, 'want', 'on'), 'true true\n')
     look('a day later, switched on', 20 * day, '0.5.0.1', 1)
     kept = plistlib.loads(settings.read_bytes())
-    expect('the settings', sorted(kept), ['EnlargeFullScreen', 'FrameLimit', 'LastLookForReleases', 'LookForReleases', 'NewestRelease', 'SharpPixels',
+    expect('the settings', sorted(kept), ['EnlargeFullScreen', 'FrameLimit', 'LastLookForReleases', 'LookForReleases', 'NewestRelease', 'RetinaMode', 'SharpPixels',
                                              'SquareCorners', 'SteadyFramesDoom3Prey', 'StretchFullScreen', 'UseCameraStrip', 'VSync'])
     settings.unlink()
     print('looking for a new version passed')

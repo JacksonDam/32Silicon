@@ -18,6 +18,7 @@ enum Settings {
         var sharp = false
         var besideCamera = false
         var squareCorners = false
+        var retina = false
         var steady = false
         var overVPN = false // for one game only
     }
@@ -43,6 +44,7 @@ enum Settings {
     private static let pictureKeys: [(String, WritableKeyPath<Games, Bool>)] = [
         ("EnlargeFullScreen", \.enlarges), ("StretchFullScreen", \.stretches), ("SharpPixels", \.sharp),
         ("UseCameraStrip", \.besideCamera), ("SquareCorners", \.squareCorners),
+        ("RetinaMode", \.retina),
     ]
     private static var file: URL { store.deletingLastPathComponent().appendingPathComponent("Settings.plist") }
 
