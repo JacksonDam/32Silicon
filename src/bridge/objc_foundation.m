@@ -2705,6 +2705,33 @@ static NSNumber *take_host_tag(NSInteger guest)
 }
 @end
 
+/* Once AppKit of macOS 27 has laid out a slider or stepper with its plain cell, a cell with a trackMouse: method that
+   comes later gets no clicks, unless another plain one is laid out in between. */
+static void set_cell(NSControl *control, NSCell *cell, Class plain)
+{
+    IMP usual = class_getMethodImplementation(plain, @selector(trackMouse:inRect:ofView:untilMouseUp:));
+    BOOL tracks = [cell isKindOfClass:plain] && class_getMethodImplementation(object_getClass(cell), @selector(trackMouse:inRect:ofView:untilMouseUp:)) != usual;
+    NSCell *now = [control cell];
+    if (tracks && now && class_getMethodImplementation(object_getClass(now), @selector(trackMouse:inRect:ofView:untilMouseUp:)) == usual) {
+        IMP set = objc_native_imp(control, @selector(setCell:));
+        NSCell *between = [[plain alloc] init];
+        [[cell retain] autorelease];
+        if (set) ((void (*)(id, SEL, id))set)(control, @selector(setCell:), between);
+        [between release];
+        [control setNeedsLayout:YES];
+        [control layoutSubtreeIfNeeded];
+    }
+    [control setCell:cell];
+}
+
+@implementation NSSlider (S32Cell)
+- (void)s32_setCell:(NSCell *)cell { set_cell(self, cell, [NSSliderCell class]); }
+@end
+
+@implementation NSStepper (S32Cell)
+- (void)s32_setCell:(NSCell *)cell { set_cell(self, cell, [NSStepperCell class]); }
+@end
+
 /* Real macOS starts a program as the active one, but says so only after it has finished launching and
    done what it queued on the main thread by then. */
 enum { NOT_LAUNCHING, LAUNCHING, LAUNCHED };

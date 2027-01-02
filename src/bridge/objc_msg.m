@@ -295,6 +295,7 @@ static const struct special specials[] = {
     {"standardUserDefaults", SP_REPLACE, 0, -1, "s32_standardUserDefaults"},
     {"initWithAttributes:", SP_REPLACE, 0, -1, "s32_guestInitWithAttributes:"},
     {"setView:", SP_REPLACE, 0, -1, "s32_guestSetView:"},
+    {"setCell:", SP_REPLACE, 0, -1, "s32_setCell:"},
     {"CGLPBufferObj", SP_REPLACE, 0, -1, "s32_guestPBuffer"},
     {"initWithCGLPBufferObj:", SP_REPLACE, 0, -1, "s32_guestInitWithPBuffer:"},
     {"createTexture:fromView:internalFormat:", SP_REPLACE, 0, -1, "s32_guestCreateTexture:fromView:internalFormat:"},
