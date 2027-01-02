@@ -314,8 +314,9 @@ def build_plugs():
                 count += 1
                 continue
             needs = [os.path.join(OUT, name, first[2] + '.dylib')] if first[:2] == ['//', 'needs:'] else []
+            place = first[2] if first[:2] == ['//', 'install:'] else '@loader_path'
             link(objects + needs, os.path.join(OUT, name, plug + '.dylib'), 'compressed',
-                 ['-dylib', '-install_name', '@loader_path/%s.dylib' % plug] + link_flags(src))
+                 ['-dylib', '-install_name', '%s/%s.dylib' % (place, plug)] + link_flags(src))
             count += 1
     return count
 
