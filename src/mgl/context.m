@@ -319,6 +319,8 @@ void mgl_context_destroy(struct mgl_ctx *ctx)
     free(ctx->scratch);
     free(ctx->targets);
     struct mgl_share *s = ctx->share;
+    struct mgl_ctx *gone = ctx;
+    atomic_compare_exchange_strong(&s->presenter, &gone, NULL);
     pthread_mutex_lock(&s->lock);
     int last = --s->refs == 0;
     if (last) mgl_watch_memory(s, 1);
@@ -581,6 +583,17 @@ void mgl_flush(struct mgl_ctx *ctx)
     ctx->dirty = MGL_DIRTY_ALL;
 }
 
+/* After a change to a texture or buffer. Another context of the group may use it at once, and a thread that only loads may never
+   call glFlush. What the presenting context records gets there with its frame, and who draws has to call glFlush. */
+void mgl_hand_over(struct mgl_ctx *ctx)
+{
+    struct mgl_share *s = ctx->share;
+    if ((!ctx->cmd && !ctx->upload_cmd) || ctx->cmd_draws || __atomic_load_n(&s->refs, __ATOMIC_RELAXED) < 2 ||
+        atomic_load_explicit(&s->presenter, memory_order_relaxed) == ctx)
+        return;
+    mgl_flush(ctx);
+}
+
 int mgl_serial_done(struct mgl_ctx *ctx, uint64_t serial)
 {
     if (serial <= ctx->completed) return 1;
@@ -743,6 +756,7 @@ void mgl_present(struct mgl_ctx *ctx)
     frames_ahead(ctx);
     mgl_stream_trim(ctx);
     ++ctx->frames;
+    atomic_store_explicit(&ctx->share->presenter, ctx, memory_order_relaxed);
     mgl_queries_frame(ctx);
     mgl_ahead_frame(ctx);
 }
@@ -1041,6 +1055,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
     frames_ahead(ctx);
     mgl_stream_trim(ctx);
     ++ctx->frames;
+    atomic_store_explicit(&ctx->share->presenter, ctx, memory_order_relaxed);
     mgl_queries_frame(ctx);
     mgl_ahead_frame(ctx);
 }

@@ -383,6 +383,7 @@ struct mgl_share {
     struct mgl_exec *ahead[MGL_AHEAD_CONTEXTS]; /* the contexts that record (ahead.m) */
     _Atomic int nahead;
     struct mgl_ctx *_Atomic updating; /* the context whose queue may hold updates of textures */
+    struct mgl_ctx *_Atomic presenter; /* the context that presented last */
 };
 
 struct mgl_blend {
@@ -769,6 +770,7 @@ void mgl_present(struct mgl_ctx *ctx);
 void mgl_apply_surface(struct mgl_ctx *ctx);
 void mgl_fill_view(struct mgl_ctx *ctx);
 void mgl_flush(struct mgl_ctx *ctx);
+void mgl_hand_over(struct mgl_ctx *ctx);
 void mgl_finish(struct mgl_ctx *ctx);
 void mgl_wait_serial(struct mgl_ctx *ctx, uint64_t serial);
 int mgl_serial_done(struct mgl_ctx *ctx, uint64_t serial);

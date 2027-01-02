@@ -517,6 +517,7 @@ void mgl_glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const 
     [staging release];
     mgl_note_buffer_use(ctx, b);
     b->gpu_write_serial = b->used_serial;
+    mgl_hand_over(ctx);
 }
 
 void mgl_glBufferSubDataARB(GLenum target, GLintptr offset, GLsizeiptr size, const GLvoid *data) { mgl_glBufferSubData(target, offset, size, data); }
@@ -661,6 +662,7 @@ void mgl_glCopyBufferSubData(GLenum rt, GLenum wt, GLintptr ro, GLintptr wo, GLs
     mgl_note_buffer_use(ctx, r);
     mgl_note_buffer_use(ctx, w);
     w->gpu_write_serial = w->used_serial;
+    mgl_hand_over(ctx);
 }
 
 GLboolean mgl_glIsBuffer(GLuint name)
@@ -2422,6 +2424,7 @@ void mgl_glTexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, GLs
     if (level == 0 || !t->mtl) make_storage(ctx, t);
     if (!pixels && !ctx->unpack_buffer) has_no_data(t, level, slice);
     else upload(ctx, t, level, slice, 0, 0, 0, w, h, 1, format, type, pixels, 0);
+    mgl_hand_over(ctx);
 }
 
 void mgl_glTexImage1D(GLenum target, GLint level, GLint internal, GLsizei w, GLint border, GLenum format, GLenum type,
@@ -2453,6 +2456,7 @@ void mgl_glTexImage3D(GLenum target, GLint level, GLint internal, GLsizei w, GLs
     make_storage(ctx, t);
     if (!pixels && !ctx->unpack_buffer) {
         has_no_data(t, level, slice);
+        mgl_hand_over(ctx);
         return;
     }
     if (t->target == GL_TEXTURE_2D_ARRAY) {
@@ -2466,6 +2470,7 @@ void mgl_glTexImage3D(GLenum target, GLint level, GLint internal, GLsizei w, GLs
     } else {
         upload(ctx, t, level, 0, 0, 0, 0, w, h, d, format, type, pixels, 0);
     }
+    mgl_hand_over(ctx);
 }
 
 static int part_fits(struct mgl_ctx *ctx, const struct mgl_texture *t, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d)
@@ -2502,6 +2507,7 @@ void mgl_glTexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsizei w
                     ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                     : 0;
     if (part_fits(ctx, t, level, x, y, 0, w, h, 1)) upload(ctx, t, level, slice, x, y, 0, w, h, 1, format, type, pixels, 0);
+    mgl_hand_over(ctx);
 }
 
 void mgl_glTexSubImage3D(GLenum target, GLint level, GLint x, GLint y, GLint z, GLsizei w, GLsizei h, GLsizei d,
@@ -2537,6 +2543,7 @@ void mgl_glTexSubImage3D(GLenum target, GLint level, GLint x, GLint y, GLint z, 
     } else {
         upload(ctx, t, level, 0, x, y, z, w, h, d, format, type, pixels, 0);
     }
+    mgl_hand_over(ctx);
 }
 
 void mgl_glCompressedTexImage2D(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLint border,
@@ -2552,6 +2559,7 @@ void mgl_glCompressedTexImage2D(GLenum target, GLint level, GLenum internal, GLs
     make_storage(ctx, t);
     if (!data && !ctx->unpack_buffer) has_no_data(t, level, slice);
     else upload(ctx, t, level, slice, 0, 0, 0, w, h, 1, 0, 0, data, size);
+    mgl_hand_over(ctx);
 }
 
 void mgl_glCompressedTexImage2DARB(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLint border,
@@ -2575,6 +2583,7 @@ void mgl_glCompressedTexSubImage2D(GLenum target, GLint level, GLint x, GLint y,
                     ? (int)(target - GL_TEXTURE_CUBE_MAP_POSITIVE_X)
                     : 0;
     upload(ctx, t, level, slice, x, y, 0, w, h, 1, 0, 0, data, size);
+    mgl_hand_over(ctx);
 }
 
 /* Every compressed format here is made of blocks of four rows, which a one-dimensional image does not have. */
@@ -2600,7 +2609,10 @@ void mgl_glCompressedTexImage3D(GLenum target, GLint level, GLenum internal, GLs
     int slice;
     if (!define_level(ctx, target, level, internal, w, h, d, &t, &slice)) return;
     mgl_texture_realize(ctx, t);
-    if (!data && !ctx->unpack_buffer) return;
+    if (!data && !ctx->unpack_buffer) {
+        mgl_hand_over(ctx);
+        return;
+    }
     if (t->target == GL_TEXTURE_2D_ARRAY) {
         size_t image = (size_t)size / (size_t)(d ? d : 1);
         for (int k = 0; k < d; ++k)
@@ -2608,6 +2620,7 @@ void mgl_glCompressedTexImage3D(GLenum target, GLint level, GLenum internal, GLs
     } else {
         upload(ctx, t, level, 0, 0, 0, 0, w, h, d, 0, 0, data, size);
     }
+    mgl_hand_over(ctx);
 }
 
 void mgl_glCompressedTexImage3DARB(GLenum target, GLint level, GLenum internal, GLsizei w, GLsizei h, GLsizei d,
@@ -2634,6 +2647,7 @@ void mgl_glCompressedTexSubImage3D(GLenum target, GLint level, GLint x, GLint y,
     } else {
         upload(ctx, t, level, 0, x, y, z, w, h, d, 0, 0, data, size);
     }
+    mgl_hand_over(ctx);
 }
 
 /* the smallest count the GPU has that is not below the one asked for, as in Apple's OpenGL; 0 if there is none */
@@ -2946,6 +2960,7 @@ void mgl_glGenerateMipmap(GLenum target)
         return;
     }
     mipmaps(ctx, t);
+    mgl_hand_over(ctx);
 }
 
 static void shrink_blocks(struct mgl_ctx *ctx, struct mgl_texture *t, int slice)

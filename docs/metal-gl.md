@@ -98,6 +98,9 @@ deleted by the worker when it comes to that call. Until then a program that uses
 `glTexSubImage2D` from the program's memory takes up to 256 KB of pixels along in the queue.
 Another context of its group waits for those updates before every call that uses a texture's
 picture (`USES` in `tools/gen_mgl_bridges.py`), whether it binds the texture again or not.
+Without that engine, a context that changes a texture or buffer hands its commands over at once
+(`mgl_hand_over`) if its group has another context and it isn't the one that presents: Call of
+Duty 4 loads its pictures in a second context on a thread that never calls `glFlush`.
 A call waits for the worker only if it returns something, or takes more data or data of
 unknown size. A game that waits too often for the worker to be worth it (more than a few
 times a frame, for example while it loads) gets its calls run directly for 32 frames,
