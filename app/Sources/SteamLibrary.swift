@@ -77,12 +77,6 @@ struct SteamGame: Identifiable {
         }
     }
 
-    /// Those for 64-bit Intel Macs run with Rosetta as well.
-    var needsPatch: Bool {
-        if case .ready(let treatment) = state { return treatment.engine == .i386 }
-        return canPatch
-    }
-
     var status: String {
         switch state {
         case .ready(let treatment): return treatment.summary

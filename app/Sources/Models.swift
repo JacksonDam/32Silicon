@@ -333,7 +333,6 @@ final class SteamModel: ObservableObject {
             switch game.state {
             case .native, .unsupported: return false
             case .exported: return game.canUpdate
-            case .ready: return game.needsPatch
             default: return true
             }
         }
@@ -405,7 +404,7 @@ final class SteamModel: ObservableObject {
     func patchSelected() { patch(patchable.filter { selected.contains($0.id) }) }
 
     /// What Patch All and Restore All mean: all games, or those that the search shows.
-    func toPatch(_ query: SearchQuery) -> [SteamGame] { patchable.filter { $0.needsPatch && query.finds($0.search) } }
+    func toPatch(_ query: SearchQuery) -> [SteamGame] { patchable.filter { query.finds($0.search) } }
     func toRestore(_ query: SearchQuery) -> [SteamGame] { restorable.filter { query.finds($0.search) } }
 
     func patchAll(_ query: SearchQuery = SearchQuery()) { patch(toPatch(query)) }

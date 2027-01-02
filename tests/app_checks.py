@@ -467,7 +467,7 @@ def check_search(shop):
 
 
 def check_intel64(shop):
-    """what the window says about an app for 64-bit Intel Macs, which has no settings and which nobody has to patch"""
+    """what the window says about an app for 64-bit Intel Macs, which has no settings"""
     if not patch_apps_64.here():
         return
     original, app = patch_apps.Samples(shop).drm(shop.root / 'Wide'), shop.make(shop.root / 'Wide', 'Probe')
@@ -478,9 +478,10 @@ def check_intel64(shop):
     shutil.rmtree(shop.common)
     for name, source in (('Probe', app), ('Older', original)):
         shutil.copytree(source, shop.common / name / (name + '.app'))
-    expect('Patch Shown', shop.run(PROGRAM, 'games', 'probe').splitlines()[2:], ["Older Uses Steam's DRM; Steam must be running and signed in", 'Probe 64-bit Intel app'])
+    expect('Patch Shown', shop.run(PROGRAM, 'games', 'probe').splitlines()[2:], ["Older Uses Steam's DRM; Steam must be running and signed in", 'Probe Patched with 32Silicon'])
+    shop.run(patch_apps.TOOL, '--restore', shop.common / 'Probe/Probe.app')
     expect('Patch All', shop.run(PROGRAM, 'games').splitlines(),
-           ["Older true true Uses Steam's DRM; Steam must be running and signed in", 'Probe true false 64-bit Intel app', 'Older Patched with 32Silicon', 'Probe 64-bit Intel app'])
+           ["Older true Uses Steam's DRM; Steam must be running and signed in", 'Probe true 64-bit Intel app', 'Older Patched with 32Silicon', 'Probe Patched with 32Silicon'])
     print('64-bit apps passed')
 
 
