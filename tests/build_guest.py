@@ -296,7 +296,7 @@ def build_host_libraries():
         output = os.path.join(OUT, name, name + '.dylib')
         sources = sorted(glob.glob(os.path.join(path, '*.c')))
         make(['clang', '-arch', 'arm64', '-arch', 'x86_64', '-dynamiclib', '-O1', '-Wall', '-Wno-unused-parameter',
-              '-o', output] + sources, output, sources + glob.glob(os.path.join(path, '*.h')))
+              '-lobjc', '-o', output] + sources, output, sources + glob.glob(os.path.join(path, '*.h')))
         count += 1
     return count
 

@@ -202,7 +202,9 @@ static id window_or_none(NSView *view, SEL selector)
 @implementation S32MetalSurface
 - (void)dealloc
 {
-    [layer release];
+    /* a thread may have shown pictures in it before the main thread came to make the view, which gives it back otherwise */
+    if (view) [layer release];
+    else if (layer) give_layer_back(layer);
     [view release];
     [super dealloc];
 }
