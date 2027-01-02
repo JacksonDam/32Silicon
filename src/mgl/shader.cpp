@@ -9,6 +9,7 @@
 #include <SPIRV/GlslangToSpv.h>
 #include <spirv_msl.hpp>
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <memory>
@@ -694,6 +695,61 @@ extern "C" char *mgl_sl_broadcast(const char *msl, unsigned mask)
     return out.empty() ? nullptr : copy(out);
 }
 
+/* Names that GLSL leaves to programs and that mean something in Metal's language, a C++: its words, its types, and the
+   functions that the translation calls. */
+static const std::set<std::string> metal_names = {
+    "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "catch", "char", "char16_t", "char32_t", "class",
+    "compl", "concept", "const_cast", "constexpr", "decltype", "delete", "dynamic_cast", "enum", "explicit", "export", "extern",
+    "friend", "goto", "inline", "mutable", "namespace", "new", "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq",
+    "private", "protected", "public", "register", "reinterpret_cast", "requires", "restrict", "short", "signed", "sizeof", "static",
+    "static_assert", "static_cast", "template", "this", "thread_local", "throw", "try", "typedef", "typeid", "typename", "typeof",
+    "union", "unsigned", "using", "virtual", "volatile", "wchar_t", "xor", "xor_eq",
+    "threadgroup_imageblock", "ray_data", "object_data", "half", "bfloat", "uchar", "ushort", "ulong", "long", "array", "packed_float3",
+    "access", "sampler", "depth2d", "depth2d_array", "depthcube", "texture1d", "texture1d_array", "texture2d", "texture2d_array",
+    "texture3d", "texturecube", "texture_buffer",
+    "all", "any", "as_type", "atan2", "dfdx", "dfdy", "discard_fragment", "fast", "fmod", "powr", "precise", "rint", "rsqrt", "select",
+};
+
+static bool means_something_in_metal(const std::string &name)
+{
+    if (metal_names.count(name)) return true;
+    size_t n = name.find_last_not_of("0123456789x");
+    if (n == std::string::npos || n + 1 == name.size()) return false;
+    const std::string type = name.substr(0, n + 1);
+    return type == "float" || type == "half" || type == "int" || type == "uint" || type == "bool" || type == "short" || type == "ushort" ||
+           type == "char" || type == "uchar";
+}
+
+struct translator : CompilerMSL {
+    using CompilerMSL::CompilerMSL;
+
+    /* Functions and structures stand beside all of Metal's library, in which no name but those of macros has a capital. */
+    void rename_for_metal()
+    {
+        auto beside = [](const std::string &n) {
+            const std::string word = n.substr(0, n.find('('));
+            return !word.empty() && word.compare(0, 4, "mgl_") && word.compare(0, 3, "gl_") &&
+                   (std::none_of(word.begin(), word.end(), isupper) || std::none_of(word.begin(), word.end(), islower));
+        };
+        std::vector<std::pair<uint32_t, std::string>> names;
+        std::vector<std::pair<uint32_t, uint32_t>> members;
+        ir.for_each_typed_id<spirv_cross::SPIRFunction>([&](uint32_t id, const spirv_cross::SPIRFunction &) {
+            if (id != ir.default_entry_point && beside(get_name(id))) names.push_back({id, get_name(id)});
+        });
+        ir.for_each_typed_id<SPIRType>([&](uint32_t id, const SPIRType &t) {
+            if (t.basetype != SPIRType::Struct) return;
+            if (beside(get_name(id))) names.push_back({id, get_name(id)});
+            for (uint32_t k = 0; k < t.member_types.size(); ++k)
+                if (means_something_in_metal(get_member_name(id, k))) members.push_back({id, k});
+        });
+        ir.for_each_typed_id<spirv_cross::SPIRVariable>([&](uint32_t id, const spirv_cross::SPIRVariable &) {
+            if (means_something_in_metal(get_name(id))) names.push_back({id, get_name(id)});
+        });
+        for (const auto &n : names) set_name(n.first, n.second.substr(0, n.second.find('(')) + "_mgl");
+        for (const auto &m : members) set_member_name(m.first, m.second, get_member_name(m.first, m.second) + "_mgl");
+    }
+};
+
 static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl_sl_binding *attributes,
                          int nattributes, const struct mgl_sl_binding *outputs, int noutputs,
                          struct mgl_sl_program *out)
@@ -730,7 +786,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
         return 0;
     }
 
-    std::unique_ptr<CompilerMSL> comp[MGL_STAGES];
+    std::unique_ptr<translator> comp[MGL_STAGES];
     try {
         for (int s = 0; s < MGL_STAGES; ++s) {
             if (!shaders[s]) continue;
@@ -738,7 +794,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
             glslang::SpvOptions options;
             options.disableOptimizer = true;
             glslang::GlslangToSpv(*program.getIntermediate(language(s)), spirv, &options);
-            comp[s].reset(new CompilerMSL(std::move(spirv)));
+            comp[s].reset(new translator(std::move(spirv)));
         }
 
         linker link;
@@ -947,6 +1003,7 @@ static int link_uncached(const char *const sources[MGL_STAGES], const struct mgl
                 common.vertex.fixup_clipspace = true;
             }
             c.set_common_options(common);
+            comp[s]->rename_for_metal();
             std::string msl = varyings.applied(clamped_references(upright_points(without_empty_padding(c.compile()))));
             out->msl[s] = copy(s == MGL_FRAGMENT ? eight_outputs(msl) : msl);
             for (auto &sc : c.get_specialization_constants())

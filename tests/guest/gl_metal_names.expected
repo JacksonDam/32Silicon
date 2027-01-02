@@ -1,0 +1,11 @@
+function: 128 128 64; the same with every name
+variable: 26 51 102; the same with every name
+uniform: 255 191 80; the same with every name
+sampler: 112 105 103; the same with every name
+structure: 128 32 8; the same with every name
+member: 128 77 83; the same with every name
+varying: 102 26 6; the same with every name
+attribute: 51 26 13; the same with every name
+length: 191 128 51
+a structure called length: right
+error 0x0000

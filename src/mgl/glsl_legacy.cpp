@@ -693,6 +693,10 @@ std::string rewriter::ident(size_t &k, size_t end)
         return "uint";
     }
     if (is_later(name)) return name + renamed;
+    if (name == "length") {
+        const token &next = toks_[k + 1];
+        if (next.k == END ? k && toks_[k - 1].text == "." : next.k == PUNCT && next.text != "(" && next.text != "{") return name + renamed;
+    }
     for (const auto &f : texture_functions)
         if (name == f.from) {
             if (!strncmp(f.to, "mgl_", 4)) wrappers_.insert(f.to);
@@ -1098,7 +1102,7 @@ std::string given_name(const std::string &name)
         const size_t dot = part[0] == '.', size = part.size();
         if (size > n + dot && part.compare(size - n, n, renamed) == 0) {
             const std::string word = part.substr(dot, size - n - dot);
-            if (LISTED(later_names, word) || LISTED(vulkan_names, word)) part.resize(size - n);
+            if (word == "length" || LISTED(later_names, word) || LISTED(vulkan_names, word)) part.resize(size - n);
         }
         out += part;
         at = end;
