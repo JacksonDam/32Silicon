@@ -315,6 +315,7 @@ static int defer_clears(struct mgl_ctx *ctx, struct targets *t)
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
         if (!(ctx->load.color_mask & (1u << k))) continue;
         struct mgl_texture *x = t->color[k].texture;
+        x->twin_fresh = 0;
         x->clear.color = 1;
         x->clear.level = t->color[k].level;
         x->clear.layer = t->color[k].layer;
@@ -322,6 +323,7 @@ static int defer_clears(struct mgl_ctx *ctx, struct targets *t)
     }
     if (ctx->load.has_depth) {
         struct mgl_texture *x = t->depth.texture;
+        x->twin_fresh = 0;
         x->clear.depth = 1;
         x->clear.level = t->depth.level;
         x->clear.layer = t->depth.layer;
@@ -329,6 +331,7 @@ static int defer_clears(struct mgl_ctx *ctx, struct targets *t)
     }
     if (ctx->load.has_stencil) {
         struct mgl_texture *x = t->stencil.texture;
+        x->twin_fresh = 0;
         x->clear.stencil = 1;
         x->clear.level = t->stencil.level;
         x->clear.layer = t->stencil.layer;
@@ -1314,6 +1317,8 @@ static void refresh_twins(struct mgl_ctx *ctx, struct mgl_program *p)
                 begin_encoder(ctx);
                 mgl_end_pass(ctx);
             }
+            /* the end of a pass can put off a clear and leave the texture as it was before */
+            if (tex->clear.color || tex->clear.depth || tex->clear.stencil) mgl_texture_flush_clear(ctx, tex);
             if (!tex->twin) {
                 MTLTextureDescriptor *d = [MTLTextureDescriptor new];
                 d.textureType = tex->mtl.textureType;
@@ -2530,6 +2535,9 @@ static int defer_tail(struct mgl_ctx *ctx, const struct clear_request *r)
     if (!ctx->pass_open || r->color_mask || !covers_all(ctx) || ctx->load.pending) return 0;
     unsigned writemask = ctx->stencil[0].writemask & 0xff;
     if (r->stencil && writemask && writemask != 0xff) return 0;
+    struct targets *t = ctx_targets(ctx);
+    if (t->depth.texture) t->depth.texture->twin_fresh = 0;
+    if (t->stencil.texture) t->stencil.texture->twin_fresh = 0;
     if (r->depth && ctx->depth_mask && !(ctx->known.depth && ctx->known.depth_value == r->depth_value)) {
         ctx->tail.depth = ctx->known.depth = 1;
         ctx->tail.depth_value = ctx->known.depth_value = r->depth_value;

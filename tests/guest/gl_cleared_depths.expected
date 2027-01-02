@@ -1,0 +1,19 @@
+sampled while attached, cleared to 0.75: 0 wrong
+sampled while attached, cleared to 0.25: 0 wrong
+sampled detached, cleared to 0.75: 0 wrong
+sampled detached, cleared to 0.25: 0 wrong
+copied, cleared to 0.75: 0 wrong
+copied, cleared to 0.25: 0 wrong
+read, cleared to 0.75: 0 wrong
+read, cleared to 0.25: 0 wrong
+fetched, cleared to 0.75: 0 wrong
+fetched, cleared to 0.25: 0 wrong
+blitted, cleared to 0.75: 0 wrong
+blitted, cleared to 0.25: 0 wrong
+kept, cleared to 0.75: 0 wrong
+kept, cleared to 0.25: 0 wrong
+sampled before and after, cleared to 0.75: 0 wrong
+sampled before and after, cleared to 0.25: 0 wrong
+sampled before, another target between, cleared to 0.75: 0 wrong
+sampled before, another target between, cleared to 0.25: 0 wrong
+error 0x0000
