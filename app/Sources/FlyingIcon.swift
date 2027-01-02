@@ -182,7 +182,10 @@ final class FlyingIcon {
         all.isRemovedOnCompletion = false
         all.fillMode = .forwards
         CATransaction.begin()
-        CATransaction.setCompletionBlock { shadow.removeFromSuperlayer() }
+        CATransaction.setCompletionBlock {
+            CATransaction.setDisableActions(true) // or the layer that it was in fades
+            shadow.removeFromSuperlayer()
+        }
         shadow.add(all, forKey: nil)
         CATransaction.commit()
         world.isHidden = true
