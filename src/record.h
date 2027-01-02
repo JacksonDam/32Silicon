@@ -22,6 +22,7 @@ void s32_record_exit_from(const char *how, int status, const char *where);
 void s32_record_write(void);
 void (*s32_record_default_action(int number))(int); /* what ends the program at this signal: SIG_DFL or the record's handler */
 void s32_record_handled(int number);                /* the program has a handler for this signal, which runs now */
+int s32_record_running(void); /* this program itself, and its end is not in the log yet */
 int s32_record_early(void); /* this program itself, before it has shown anything */
 
 #endif

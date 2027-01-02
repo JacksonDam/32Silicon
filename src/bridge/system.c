@@ -7,6 +7,7 @@
 #include "handles.h"
 #include "objc.h"
 #include "window.h"
+#include "../ending.h"
 #include "../record.h"
 #include "../host.h"
 #include "../loader/loader.h"
@@ -77,7 +78,10 @@ void bridge_note_exit(const char *how, int status, uint32_t from)
     char where[512] = "";
     if (from) cpu_describe(where, sizeof(where), from - 1);
     int returned = from == S32_MAIN_RETURNED || !strncmp(where, "start+", 6) || !strncmp(where, "_start+", 7);
-    if ((status && getenv("S32_EXIT_BACKTRACE")) || (!returned && s32_log_in_file() && s32_record_early())) cpu_report_current(how);
+    int shown = getenv("S32_EXIT_BACKTRACE") != NULL, failed = status && (shown || (s32_log_in_file() && s32_record_running()));
+    if (failed && (shown || !returned)) cpu_report_end(how);
+    else if (failed) s32_end_report(0, 0, 0);
+    else if (!returned && s32_log_in_file() && s32_record_early()) cpu_report_current(how);
     s32_record_exit_from(how, status, returned ? "the end of main" : where);
 }
 
@@ -157,7 +161,7 @@ BRIDGE(b_abort)
     const char *caller = loader_symbol_for(c->ret, &offset);
     fflush(stdout);
     s32_error("guest called abort() from 0x%08x (%s+0x%x)", c->ret, caller ? caller : "?", offset);
-    cpu_report_current("abort()");
+    cpu_report_end("abort()");
     fflush(stderr);
     s32_guest_abort("abort()", c->ret);
 }
@@ -172,7 +176,7 @@ BRIDGE(b_eprintf)
     fwrite(text.data, 1, text.length, stderr);
     fflush(stderr);
     s32_buffer_free(&text);
-    cpu_report_current("__eprintf");
+    cpu_report_end("__eprintf");
     s32_guest_abort("__eprintf", c->ret);
 }
 BRIDGE(b_assert_rtn)
@@ -181,7 +185,7 @@ BRIDGE(b_assert_rtn)
     fflush(stdout);
     fprintf(stderr, "Assertion failed: (%s), function %s, file %s, line %d.\n",
             AS(c, 3) ? AS(c, 3) : "?", AS(c, 0) ? AS(c, 0) : "?", AS(c, 1) ? AS(c, 1) : "?", (int)A(c, 2));
-    cpu_report_current("assertion failure");
+    cpu_report_end("assertion failure");
     s32_guest_abort("assertion failure", c->ret);
 }
 
@@ -1888,7 +1892,9 @@ static int of_the_system(const char *path)
 /* errno says how a file that the program wanted to read could not be found */
 void s32_note_missing(const char *path)
 {
-    if ((errno == ENOENT || errno == ENOTDIR) && path && *path && !of_the_system(path)) s32_record_note("looked for %s, which is not there", path);
+    if ((errno != ENOENT && errno != ENOTDIR) || !path || !*path || of_the_system(path)) return;
+    s32_record_note("looked for %s, which is not there", path);
+    s32_end_missing(path);
 }
 
 void s32_note_closed(const char *path)
@@ -1911,6 +1917,7 @@ BRIDGE(b_open)
     int r = open((A(c, 1) & (O_CREAT | O_TRUNC) ? s32_new_file : s32_read_file)(AS(c, 0)), (int)A(c, 1), (int)A(c, 2));
     if (r < 0 && (A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_refused(AS(c, 0));
     if (r < 0) s32_note_missing(AS(c, 0));
+    else s32_end_opened(AS(c, 0), (A(c, 1) & O_ACCMODE) != O_RDONLY);
     if (r < 0 && !(A(c, 1) & (O_ACCMODE | O_CREAT))) s32_note_closed(AS(c, 0));
     fail_errno(c, r);
 }

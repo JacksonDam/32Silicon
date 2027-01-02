@@ -217,9 +217,14 @@ void s32_record_handled(int number)
     s32_record_write();
 }
 
+int s32_record_running(void)
+{
+    return r.active && r.pid == getpid() && !r.exit_how[0];
+}
+
 int s32_record_early(void)
 {
-    return r.active && r.pid == getpid() && !r.exit_how[0] && (!r.windows || (!r.frames && now() - r.started < 60));
+    return s32_record_running() && (!r.windows || (!r.frames && now() - r.started < 60));
 }
 
 static void own_signals(void)

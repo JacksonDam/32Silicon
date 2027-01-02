@@ -1,6 +1,7 @@
 #include "bridge.h"
 #include "../loader/loader.h"
 #include "../log.h"
+#include "../ending.h"
 #include "../record.h"
 
 #include <pthread.h>
@@ -82,7 +83,7 @@ static void type_name(uint32_t type, char *out, size_t size)
 BRIDGE(b_note_exception)
 {
     uint32_t raised = A(c, 0), object = raised + 32;
-    if (!s32_record_noting() || !gmem_is_mapped(raised - 48, 48 + 32 + 8)) return;
+    if (!gmem_is_mapped(raised - 48, 48 + 32 + 8)) return;
     char name[256], base[256], text[300] = "";
     uint32_t type = gr32(raised - 48), message = 0, offset;
     type_name(type, name, sizeof(name));
@@ -101,6 +102,7 @@ BRIDGE(b_note_exception)
     }
     if (message && gmem_is_mapped(message, 1)) snprintf(text, sizeof(text), ": %s", (const char *)g2h(message));
     s32_record_note("threw the C++ exception %s%s", name, text);
+    s32_end_thrown("the C++ exception %s%s", name, text);
 }
 
 BRIDGE(b_allocate_exception) { R32(c, gcalloc(1, A(c, 0) + 64) + 64); }

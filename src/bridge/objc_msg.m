@@ -8,6 +8,7 @@
 #include "printing.h"
 #include "glcontext.h"
 #include "../log.h"
+#include "../ending.h"
 #include "../record.h"
 #include "thread_alert.h"
 #include "ui_threads.h"
@@ -3719,14 +3720,16 @@ static const char *exception_text(id exception, const char *which)
 
 BRIDGE(b_note_caught)
 {
-    if (!s32_record_noting()) return;
+    char text[400];
     id exception = objc_from_guest(A(c, 0));
     Class class = exception ? object_getClass(exception) : Nil;
     while (class && class != [NSException class]) class = class_getSuperclass(class);
     if (class)
-        s32_record_note("threw the exception %s: %s", exception_text(exception, "name"), exception_text(exception, "reason"));
+        snprintf(text, sizeof(text), "the exception %s: %s", exception_text(exception, "name"), exception_text(exception, "reason"));
     else
-        s32_record_note("threw an object of the class %s", exception ? object_getClassName(exception) : "nil");
+        snprintf(text, sizeof(text), "an object of the class %s", exception ? object_getClassName(exception) : "nil");
+    s32_record_note("threw %s", text);
+    s32_end_thrown("%s", text);
 }
 
 BRIDGE(b_report_uncaught)

@@ -1,0 +1,14 @@
+#ifndef S32_ENDING_H
+#define S32_ENDING_H
+
+#include <stdint.h>
+
+/* What the log says about a program that ends with an error. Noting any of this costs next to nothing while it runs. */
+void s32_end_opened(const char *path, int writes);
+void s32_end_missing(const char *path);
+void s32_end_fault(int sig, uint32_t eip, uint32_t address); /* one that the program handles itself */
+void s32_end_thrown(const char *format, ...) __attribute__((format(printf, 1, 2)));
+/* crashed: the program stopped anywhere, so nothing that takes a lock */
+void s32_end_report(uint32_t esp, uint32_t stack_high, int crashed);
+
+#endif

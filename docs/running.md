@@ -31,7 +31,7 @@ build/arm64/32silicon "Some App.app"                          # runs the bundle'
 | `S32_UNBRIDGE=name,name` | Treat these bridged functions (with their leading underscore) as unimplemented, so tests can exercise the fail-soft path |
 | `S32_TRACE=1` | Trace every instruction (interpreter only) |
 | `S32_GAME_FIXES=0` | Turn off the game fixes (see [Game fixes](game-fixes.md)) |
-| `S32_EXIT_BACKTRACE=1` | Print the guest backtrace when the program ends with a nonzero status, and a crash report for exceptions that go to its handler |
+| `S32_EXIT_BACKTRACE=1` | Print the guest backtrace and the report described under the log when the program ends with a nonzero status, and a crash report for exceptions that go to its handler |
 | `S32_HEAP_CHECK=n` | At every nth `malloc` and `free` of the program, look whether it wrote over the heap: behind the end of a block, or into one it had freed. The first time it did, say where and what, and print the call stack. 1 finds the place, but is slow |
 | `S32_JIT=0` | Turn off the arm64 block translator and run all guest code on the interpreter. `S32_TRACE` turns it off too |
 | `S32_JIT_NATIVE_RET=0` | Translate guest calls and returns as plain branches through the return table instead of host `bl`/`ret` pairs |
@@ -151,6 +151,16 @@ For a program that shows nothing, the log also has:
 - when OpenGL pictures stop within the first 300 (after 30 seconds, 1, 2, 5 and 10 minutes without a new one): how many different shaders and programs (GLSL or ARB) the program has compiled and linked, how many were refused, then the steps this took: links, also of a program that was linked before, runs of Metal's compiler and Metal pipelines. The slowest step and those still at work are named. Before the first picture the time counts from when the program made its OpenGL context. The first and the fourth of these messages also say where the program's threads are. `S32_STALL_SECONDS=2` makes the first one come after 2 seconds. Shaders are counted on Apple silicon only; there the log also names each step that took longer than 5 seconds, or than `S32_SLOW_SHADERS=seconds` (0: all).
 - the place in the program that ended it, when it ends within 10 seconds, without a window or with an error, and the last 12 things it looked for in vain, had no permission to read or caught as an exception ("earlier it looked for …").
 - programs it could not start and libraries it could not use, such as those for PowerPC Macs, and the programs that it starts ("helper NAME started").
+
+When a program ends with an error (a status other than 0, `abort`, a failed assertion or a signal to itself), the log also has what may say why, and after a crash all of this but the calls and the texts:
+
+- where the call came from: the chain of frames, then the return addresses on the stack, for code without frame pointers.
+- how much of its 4 GB of addresses is in use, only reserved and free, the largest free piece, and how often no room was left for more memory.
+- the last faults that the program handled itself, and the last exception it threw within 30 seconds.
+- texts on its stack that speak of an error. Many programs make a message and then show it nowhere.
+- the last files it opened and did not find, if they belong to the program or lie in `~/Library`, and the last three lines of a `.log` or `.txt` file it wrote.
+
+Names of the user, addresses and long numbers are left out of these texts.
 
 Bytes in a program's file names and messages that are not UTF-8 stand there as `\xNN`, also in the record of the run.
 

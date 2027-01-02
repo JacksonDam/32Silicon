@@ -163,6 +163,8 @@ int cpu_many_left(uint32_t esp);
 uint32_t cpu_leaf_work(uint32_t (*work)(void *), void *opaque);
 
 void cpu_report_current(const char *what);
+void cpu_report_end(const char *what); /* the same, and all that may say why the program gives up */
+int cpu_follows_call(uint32_t address);
 void cpu_report_main_thread(void);
 void cpu_report_threads(void);
 void cpu_describe(char *out, size_t size, uint32_t address);

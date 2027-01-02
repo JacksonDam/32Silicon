@@ -2,6 +2,7 @@
 #include "gabi.h"
 #include "../cpu/backend.h"
 #include "../loader/loader.h"
+#include "../ending.h"
 #include "../record.h"
 #include "../log.h"
 #include "../fork_locks.h"
@@ -398,7 +399,7 @@ static int note_end(int sig, uint32_t from)
         char where[512] = "", what[64];
         cpu_describe(where, sizeof(where), from - 1);
         snprintf(what, sizeof(what), "signal %d that the program sent itself", sig);
-        cpu_report_current(what);
+        cpu_report_end(what);
         s32_record_crash(what, where);
         s32_record_exit_from("signal from itself", sig, where);
     } else if (from) bridge_note_exit("signal from itself", sig, from);
@@ -612,7 +613,7 @@ int s32_signal_fault(struct gthread *t, struct cpu_fault *f, struct cpu_state *s
         set_thread_mask(t, t->sig_mask);
     } else {
         uint32_t area = sigreturn_stub ? fault_area(t, f, s, &h) : 0;
-        if (area) enter_handler(t, &h, f->sig, area, s);
+        if (area) s32_end_fault(f->sig, s->eip, f->addr), enter_handler(t, &h, f->sig, area, s);
         taken = area != 0;
     }
     --t->sig_held;
@@ -626,6 +627,7 @@ static int fault_nested(struct gthread *t, struct cpu_fault *f, struct cpu_state
     if (s32_exception_raise(t, f, s)) return same_state(&before, s) ? 1 : 2;
     uint32_t area = fault_area(t, f, s, &h);
     if (!area) return 0;
+    s32_end_fault(f->sig, s->eip, f->addr);
     uint32_t sp = t->sp, uc = area + 32 + INFO_SIZE;
     uint32_t args[3] = {(uint32_t)f->sig, area + 32, uc};
     set_thread_mask(t, handler_mask(t, &h, f->sig));

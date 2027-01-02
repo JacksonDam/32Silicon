@@ -1,6 +1,7 @@
 #include "../record.h"
 #include "backend.h"
 #include "../bridge/bridge.h"
+#include "../ending.h"
 #include "../footprint.h"
 #include "../gmem.h"
 #include "../loader/loader.h"
@@ -447,9 +448,10 @@ void cpu_report_crash(const char *what, uint32_t eip, const uint32_t regs[8],
     loader_each_library(report_library);
     char damage[600];
     if (!gheap_check(damage, sizeof(damage))) fprintf(s32_log_stream(), "  %s\n", damage);
+    s32_end_report(regs[4], self ? self->stack_high : 0, 1);
 }
 
-static int follows_call(uint32_t address)
+int cpu_follows_call(uint32_t address)
 {
     if (address < 0x1000 || address >= STUB_BASE || !gmem_is_mapped(address - 7, 7) || gmem_page_prot(address) <= 0) return 0;
     const uint8_t *p = g2code(address);
@@ -489,7 +491,7 @@ void cpu_report_lost(uint32_t eip, const uint32_t regs[8], uint32_t eflags, uint
     if (gmem_is_mapped(regs[4], 4)) print_code(seen[calls++] = gr32(regs[4]), 96, 160);
     for (unsigned k = 0; k < WORDS && calls < CALLS && gmem_is_mapped(from + k * 4, 4); ++k) {
         uint32_t address = gr32(from + k * 4);
-        int known = !follows_call(address);
+        int known = !cpu_follows_call(address);
         for (unsigned n = 0; n < calls; ++n) known |= seen[n] == address;
         if (known) continue;
         seen[calls++] = address;
@@ -516,9 +518,19 @@ void cpu_report_taken(int kind, uint32_t eip, const uint32_t regs[8], uint32_t e
     report_state("guest fault", what, eip, regs, eflags, fault_address);
 }
 
+static _Thread_local uint32_t sampled_esp;
+
 void cpu_report_sample(const char *what, uint32_t eip, const uint32_t regs[8], uint32_t eflags)
 {
+    sampled_esp = regs[4];
     report_state("guest sample", what, eip, regs, eflags, 0);
+}
+
+void cpu_report_end(const char *what)
+{
+    sampled_esp = 0;
+    cpu_report_current(what);
+    s32_end_report(sampled_esp, self ? self->stack_high : 0, 0);
 }
 
 static void report_state(const char *title, const char *what, uint32_t eip, const uint32_t regs[8],
