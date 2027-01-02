@@ -324,6 +324,10 @@ int s32_mode_covered(void)
         Method out = class_getInstanceMethod([NSWindow class], @selector(orderOut:)), close = class_getInstanceMethod([NSWindow class], @selector(close));
         *(IMP *)&original_order_out = method_setImplementation(out, (IMP)order_out);
         *(IMP *)&original_close = method_setImplementation(close, (IMP)close_window);
+        [[NSNotificationCenter defaultCenter] addObserverForName:NSApplicationDidUnhideNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            (void)note;
+            s32_display_review();
+        }];
     });
     if (full_views > 0) return 1;
     if ([NSApp isHidden]) return s32_display_whole();

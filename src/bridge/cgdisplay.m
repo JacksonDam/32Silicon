@@ -440,24 +440,36 @@ static void set_mode(struct mode mode)
 }
 
 /* Retina Mode: whether the program fills its display, and needs the whole screen for it. */
-void s32_display_review(void)
+static void review(int covers)
 {
-    static int reviewing;
-    if (!retina) return;
-    if (!pthread_main_np()) s32_main_turn(^{ s32_display_review(); });
-    else if (reviewing++) return;
-    int covers = pthread_main_np() ? s32_mode_covered() : covering;
     pthread_mutex_lock(&lock);
     int before = switched;
     covering = covers;
     note_mapping();
     int changed = before != switched;
     pthread_mutex_unlock(&lock);
-    if (changed) {
-        s32_debug("display: the picture of %ux%u %s", desktop_mode.width, desktop_mode.height, before ? "is gone" : "gets the whole screen");
-        tell_observers();
+    if (!changed) return;
+    s32_debug("display: the picture of %ux%u %s", desktop_mode.width, desktop_mode.height, before ? "is gone" : "gets the whole screen");
+    tell_observers();
+}
+
+void s32_display_review(void)
+{
+    static int reviewing, again;
+    if (!retina) return;
+    if (!pthread_main_np()) {
+        s32_main_turn(^{ s32_display_review(); });
+        review(covering);
+        return;
     }
-    if (pthread_main_np()) reviewing = 0;
+    again = 1;
+    if (reviewing) return;
+    reviewing = 1;
+    for (int k = 0; k < 4 && again; ++k) {
+        again = 0;
+        review(s32_mode_covered());
+    }
+    reviewing = 0;
 }
 
 /* A place the program has chosen for a window on its display, from the top left. In the middle there is in the middle of the real desktop,
