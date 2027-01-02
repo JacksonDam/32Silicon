@@ -324,7 +324,7 @@ static void look_for_next_picture(double t)
     ++told;
     if (frames > SETTLED || !s32_log_in_file() || r.pid != getpid()) return;
     ++r.stalls;
-    char line[2048], shaders[1600];
+    char line[3072], shaders[2600];
     describe_shaders(shaders, sizeof(shaders));
     snprintf(line, sizeof(line), "32silicon: no new OpenGL picture for %d s, %lu until now%s%s\n", (int)(t - since), frames, shaders[0] ? "; " : "", shaders);
     log_line(line);
@@ -595,7 +595,7 @@ void s32_record_exit_from(const char *how, int status, const char *where)
     if (!r.started || r.exit_how[0]) return;
     copy(r.exit_how, sizeof(r.exit_how), how);
     r.exit_status = status;
-    char line[2048], from[256] = "", shaders[1600] = "";
+    char line[3072], from[256] = "", shaders[2600] = "";
     double t = now() - r.started;
     int early = r.helper[0] ? status != 0 : (!r.windows && !r.frames) || t < 10 || status;
     if (early && where && *where) snprintf(from, sizeof(from), ", from %s", where);
@@ -606,6 +606,12 @@ void s32_record_exit_from(const char *how, int status, const char *where)
                  r.frames, from);
     log_line(line);
     if (!r.helper[0]) describe_shaders(shaders, sizeof(shaders));
+    if (shaders[0]) {
+        snprintf(line, sizeof(line), "32silicon:   %s\n", shaders);
+        log_line(line);
+    }
+    shaders[0] = 0;
+    if (!r.helper[0] && s32_host && s32_host->mouse) s32_host->mouse(shaders, sizeof(shaders));
     if (shaders[0]) {
         snprintf(line, sizeof(line), "32silicon:   %s\n", shaders);
         log_line(line);

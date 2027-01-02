@@ -39,5 +39,9 @@ void s32_cursor_obscure(void);
 void s32_cursor_image_start(void);
 void s32_cursor_image_hide(int hide);
 int s32_is_display(uint32_t id);
+/* How a program follows the mouse once it has put the pointer back or detached it, for the log. */
+enum { S32_MOUSE_PLACE, S32_MOUSE_DELTA, S32_MOUSE_LAST_DELTA, S32_MOUSE_DEVICE, S32_MOUSE_WAYS };
+void s32_mouse_read(int way, double x, double y);
+void s32_mouse_describe(char *out, size_t size);
 
 #endif

@@ -381,7 +381,8 @@ bridge_leaf_fn s32_mgl_leaf(const char *name)
     return mgl_w_leaf(name);
 }
 
-/* primitives as indexed lists; the provoking vertex comes first when that matters */
+/* Primitives as indexed lists. The gpu works out the depth of a triangle from its last vertex, so each has the same last vertex as
+   in a list or a strip that the gpu takes as it is: a second pass drawn in another way still finds equal depths. */
 
 size_t mgl_index_capacity(GLenum mode, GLsizei n)
 {
@@ -397,11 +398,11 @@ size_t mgl_index_capacity(GLenum mode, GLsizei n)
     }
 }
 
-MTLPrimitiveType mgl_index_primitive(GLenum mode)
+MTLPrimitiveType mgl_index_primitive(GLenum mode, int order)
 {
     if (mode == GL_POINTS) return MTLPrimitiveTypePoint;
     if (mode == GL_LINES || mode == GL_LINE_STRIP || mode == GL_LINE_LOOP) return MTLPrimitiveTypeLine;
-    return MTLPrimitiveTypeTriangle;
+    return mode == GL_POLYGON && order == MGL_ORDER_LAST ? MTLPrimitiveTypeTriangle | MGL_PRIMITIVE_FIRST : MTLPrimitiveTypeTriangle;
 }
 
 static inline uint32_t fetch_index(const void *src, GLenum type, GLsizei i)
@@ -419,85 +420,77 @@ static inline uint32_t fetch_index(const void *src, GLenum type, GLsizei i)
     return ((const uint8_t *)src)[i];
 }
 
-size_t mgl_emit_indices(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int flat, uint32_t *out)
+size_t mgl_emit_indices(GLenum mode, GLsizei n, GLenum type, const void *src, int64_t bias, int order, uint32_t *out)
 {
     uint32_t *o = out;
-    int last = flat == 1, first = flat == 2;
+    int turned = order == MGL_ORDER_LAST_FIRST, first = order == MGL_ORDER_FIRST;
 #define I(i) ((uint32_t)((src ? (int64_t)fetch_index(src, type, (GLsizei)(i)) : (int64_t)(i)) + bias))
+#define TRIANGLE(a, b, c) (turned ? (*o++ = I(c), *o++ = I(a), *o++ = I(b)) : (*o++ = I(a), *o++ = I(b), *o++ = I(c)))
     switch (mode) {
     case GL_POINTS:
         for (GLsizei i = 0; i < n; ++i) *o++ = I(i);
         break;
     case GL_LINES:
         for (GLsizei i = 0; i + 1 < n; i += 2) {
-            *o++ = I(i + last);
-            *o++ = I(i + !last);
+            *o++ = I(i + turned);
+            *o++ = I(i + !turned);
         }
         break;
     case GL_LINE_STRIP: case GL_LINE_LOOP:
         for (GLsizei i = 0; i + 1 < n; ++i) {
-            *o++ = I(i + last);
-            *o++ = I(i + !last);
+            *o++ = I(i + turned);
+            *o++ = I(i + !turned);
         }
         if (mode == GL_LINE_LOOP && n > 1) {
-            *o++ = I(last ? 0 : n - 1);
-            *o++ = I(last ? n - 1 : 0);
+            *o++ = I(turned ? 0 : n - 1);
+            *o++ = I(turned ? n - 1 : 0);
         }
         break;
     case GL_TRIANGLES:
-        for (GLsizei i = 0; i + 2 < n; i += 3) {
-            *o++ = I(first ? i : i + 2);
-            *o++ = I(first ? i + 1 : i);
-            *o++ = I(first ? i + 2 : i + 1);
-        }
+        for (GLsizei i = 0; i + 2 < n; i += 3) TRIANGLE(i, i + 1, i + 2);
         break;
     case GL_TRIANGLE_STRIP:
         for (GLsizei i = 0; i + 2 < n; ++i) {
-            if (first) *o++ = I(i);
-            *o++ = I(first && !(i & 1) ? i + 1 : i + 2);
-            *o++ = I(first ? (i & 1 ? i + 1 : i + 2) : i & 1 ? i + 1 : i);
-            if (!first) *o++ = I(i & 1 ? i : i + 1);
+            if (first && i & 1) TRIANGLE(i, i + 2, i + 1);
+            else if (i & 1) TRIANGLE(i + 1, i, i + 2);
+            else TRIANGLE(i, i + 1, i + 2);
         }
         break;
     case GL_TRIANGLE_FAN:
         for (GLsizei i = 0; i + 2 < n; ++i) {
-            *o++ = I(first ? i + 1 : i + 2);
-            *o++ = I(first ? i + 2 : 0);
-            *o++ = I(first ? 0 : i + 1);
+            if (first) TRIANGLE(i + 1, i + 2, 0);
+            else TRIANGLE(0, i + 1, i + 2);
         }
         break;
     case GL_POLYGON:
-        for (GLsizei i = 0; i + 2 < n; ++i) {
-            *o++ = I(0);
-            *o++ = I(i + 1);
-            *o++ = I(i + 2);
-        }
+        for (GLsizei i = 0; i + 2 < n; ++i) *o++ = I(0), *o++ = I(i + 1), *o++ = I(i + 2);
         break;
     case GL_QUADS:
         for (GLsizei q = 0; q + 3 < n; q += 4) {
-            if (last) {
-                *o++ = I(q + 3); *o++ = I(q); *o++ = I(q + 1);
-                *o++ = I(q + 3); *o++ = I(q + 1); *o++ = I(q + 2);
+            if (first) {
+                TRIANGLE(q, q + 1, q + 2);
+                TRIANGLE(q, q + 2, q + 3);
             } else {
-                *o++ = I(q); *o++ = I(q + 1); *o++ = I(q + 2);
-                *o++ = I(q); *o++ = I(q + 2); *o++ = I(q + 3);
+                TRIANGLE(q, q + 1, q + 3);
+                TRIANGLE(q + 1, q + 2, q + 3);
             }
         }
         break;
     case GL_QUAD_STRIP:
         for (GLsizei i = 0; i + 3 < n; i += 2) {
             if (first) {
-                *o++ = I(i); *o++ = I(i + 1); *o++ = I(i + 3);
-                *o++ = I(i); *o++ = I(i + 3); *o++ = I(i + 2);
+                TRIANGLE(i, i + 1, i + 3);
+                TRIANGLE(i, i + 3, i + 2);
             } else {
-                *o++ = I(i + 3); *o++ = I(i); *o++ = I(i + 1);
-                *o++ = I(i + 3); *o++ = I(i + 2); *o++ = I(i);
+                TRIANGLE(i, i + 1, i + 3);
+                TRIANGLE(i + 2, i, i + 3);
             }
         }
         break;
     default:
         break;
     }
+#undef TRIANGLE
 #undef I
     return (size_t)(o - out);
 }
@@ -530,7 +523,7 @@ void mgl_glBegin(GLenum mode)
             int loc = p->sl.attributes[k].location;
             if (loc >= 0 && loc < MGL_ATTRIBS) layout |= 1u << loc;
         }
-    int prim = mode == GL_POINTS ? 0 : mode <= GL_LINE_STRIP ? 1 : 2;
+    MTLPrimitiveType prim = mgl_index_primitive(mode, mgl_vertex_order(ctx));
     if (ctx->imm_pending && (im->prim != prim || im->layout != layout || im->program != p)) mgl_imm_flush(ctx);
     if (!ctx->imm_pending) {
         im->nverts = im->nidx = 0;
@@ -628,7 +621,7 @@ void mgl_glEnd(void)
         return;
     }
     grow_indices(im, im->nidx + cap);
-    im->nidx += mgl_emit_indices(im->mode, n, 0, NULL, (int64_t)im->begin_vertex, mgl_flat_shading(ctx), im->idx + im->nidx);
+    im->nidx += mgl_emit_indices(im->mode, n, 0, NULL, (int64_t)im->begin_vertex, mgl_vertex_order(ctx), im->idx + im->nidx);
     ctx->imm_pending = MGL_PENDING_PRIMITIVES;
     if (im->nverts >= 65536) mgl_imm_flush(ctx);
 }
@@ -685,8 +678,7 @@ void mgl_imm_flush(struct mgl_ctx *ctx)
             struct mgl_vao *saved = ctx->vao;
             ctx->vao = v;
             ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
-            MTLPrimitiveType prim = im->prim == 0 ? MTLPrimitiveTypePoint : im->prim == 1 ? MTLPrimitiveTypeLine : MTLPrimitiveTypeTriangle;
-            mgl_draw_indexed(ctx, prim, ib, ioff, im->nidx);
+            mgl_draw_indexed(ctx, im->prim, ib, ioff, im->nidx);
             ctx->vao = saved;
             ctx->dirty |= MGL_DIRTY_VERTEX | MGL_DIRTY_PIPELINE;
         }

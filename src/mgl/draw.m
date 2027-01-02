@@ -315,6 +315,7 @@ static int defer_clears(struct mgl_ctx *ctx, struct targets *t)
     for (int k = 0; k < MGL_DRAW_BUFFERS; ++k) {
         if (!(ctx->load.color_mask & (1u << k))) continue;
         struct mgl_texture *x = t->color[k].texture;
+        x->twin_fresh = 0;
         x->clear.color = 1;
         x->clear.level = t->color[k].level;
         x->clear.layer = t->color[k].layer;
@@ -322,6 +323,7 @@ static int defer_clears(struct mgl_ctx *ctx, struct targets *t)
     }
     if (ctx->load.has_depth) {
         struct mgl_texture *x = t->depth.texture;
+        x->twin_fresh = 0;
         x->clear.depth = 1;
         x->clear.level = t->depth.level;
         x->clear.layer = t->depth.layer;
@@ -329,6 +331,7 @@ static int defer_clears(struct mgl_ctx *ctx, struct targets *t)
     }
     if (ctx->load.has_stencil) {
         struct mgl_texture *x = t->stencil.texture;
+        x->twin_fresh = 0;
         x->clear.stencil = 1;
         x->clear.level = t->stencil.level;
         x->clear.layer = t->stencil.layer;
@@ -1314,6 +1317,8 @@ static void refresh_twins(struct mgl_ctx *ctx, struct mgl_program *p)
                 begin_encoder(ctx);
                 mgl_end_pass(ctx);
             }
+            /* the end of a pass can put off a clear and leave the texture as it was before */
+            if (tex->clear.color || tex->clear.depth || tex->clear.stencil) mgl_texture_flush_clear(ctx, tex);
             if (!tex->twin) {
                 MTLTextureDescriptor *d = [MTLTextureDescriptor new];
                 d.textureType = tex->mtl.textureType;
@@ -1331,6 +1336,7 @@ static void refresh_twins(struct mgl_ctx *ctx, struct mgl_program *p)
             }
             [mgl_blit_encoder(ctx) copyFromTexture:tex->mtl toTexture:tex->twin];
             tex->twin_fresh = 1;
+            mgl_use(MGL_USE_TWIN, NULL, tex->target, tex->internal);
         }
     }
     ctx->untwinned.program = untwinned ? p : NULL;
@@ -1611,6 +1617,19 @@ static void compare_depths(struct mgl_ctx *ctx, struct mgl_program *fp)
     ctx->dirty |= MGL_DIRTY_PIPELINE;
 }
 
+static void note_depth_kind(struct mgl_ctx *ctx, const struct mgl_program *p, const struct targets *t)
+{
+    unsigned kind = MGL_DEPTHS;
+    if (ctx->depth_test && depth_format(ctx, t) != MTLPixelFormatInvalid) {
+        int shader = ctx->program ? !ctx->program->made[MGL_VERTEX] : ctx->pipeline_obj != NULL;
+        int stage = shader ? 3 : !ctx->arb_enabled[MGL_VERTEX] ? 0 : p->clip_from == MGL_CLIP_EYE ? 1 : 2;
+        kind = (unsigned)((ctx->depth_mask ? MGL_DEPTHS_WRITTEN : 0) | (mgl_flat_shading(ctx) ? MGL_DEPTHS_FLAT : 0) |
+                          (ctx->ffp && ctx->ffp->s.clip_enabled ? MGL_DEPTHS_CLIPPED : 0)) +
+               MGL_DEPTHS_FUNC * (ctx->depth_func & 7) + MGL_DEPTHS_STAGE * (unsigned)stage;
+    }
+    ctx->depth_use = mgl_depth_uses[kind];
+}
+
 static int prepare(struct mgl_ctx *ctx)
 {
     struct mgl_program *progs[MGL_STAGES];
@@ -1664,6 +1683,8 @@ static int prepare(struct mgl_ctx *ctx)
         }
     }
     if (!ctx->bound_pipeline) return 0;
+    if (ctx->dirty & (MGL_DIRTY_PIPELINE | MGL_DIRTY_DEPTH)) note_depth_kind(ctx, p, t);
+    ++ctx->depth_use[ctx->shape];
     if (form) mgl_clip_bind(ctx, p, form);
     if (ctx->dirty & MGL_DIRTY_DEPTH) {
         id<MTLDepthStencilState> ds = depth_state(ctx, depth_format(ctx, t) != MTLPixelFormatInvalid,
@@ -1689,6 +1710,7 @@ static int prepare(struct mgl_ctx *ctx)
         if (offset) [ctx->enc setDepthBias:ctx->polygon_units slopeScale:ctx->polygon_factor clamp:0];
         else [ctx->enc setDepthBias:0 slopeScale:0 clamp:0];
         [ctx->enc setDepthClipMode:ctx->depth_clamp ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
+        if (ctx->share->last_vertex) [(id<S32ProvokingVertex>)ctx->enc setProvokingVertexMode:ctx->provoking != GL_FIRST_VERTEX_CONVENTION && !ctx->first_vertex];
     }
     if (ctx->dirty & MGL_DIRTY_VIEWPORT) {
         [ctx->enc setViewport:viewport_of(ctx)];
@@ -1768,8 +1790,20 @@ static void points_draw(struct mgl_ctx *ctx, int points)
     ctx->dirty |= MGL_DIRTY_PIPELINE;
 }
 
+static MTLPrimitiveType take_colour(struct mgl_ctx *ctx, MTLPrimitiveType prim)
+{
+    int first = (prim & MGL_PRIMITIVE_FIRST) != 0;
+    if (first != ctx->first_vertex) {
+        ctx->first_vertex = first;
+        ctx->dirty |= MGL_DIRTY_RASTER;
+    }
+    return prim & ~(MTLPrimitiveType)MGL_PRIMITIVE_FIRST;
+}
+
 int mgl_draw_indexed(struct mgl_ctx *ctx, MTLPrimitiveType prim, struct mgl_buffer *ib, size_t offset, size_t count)
 {
+    prim = take_colour(ctx, prim);
+    ctx->shape = prim == MTLPrimitiveTypeTriangleStrip ? MGL_SHAPE_STRIPS : prim == MTLPrimitiveTypeTriangle ? MGL_SHAPE_JOINED : MGL_SHAPES;
     if (__builtin_expect((ctx->detour | (prim == MTLPrimitiveTypePoint)) != 0, 0)) {
         mgl_fragment_draw(ctx, prim == MTLPrimitiveTypePoint ? MGL_KIND_POINT : prim == MTLPrimitiveTypeLine ? MGL_KIND_LINE : MGL_KIND_POLYGON);
         points_draw(ctx, prim == MTLPrimitiveTypePoint);
@@ -1884,8 +1918,12 @@ float *mgl_capture_vertices(struct mgl_ctx *ctx, struct mgl_program *p, GLint fi
 
 static int needs_conversion(struct mgl_ctx *ctx, GLenum mode, MTLPrimitiveType *prim)
 {
-    if (!primitive(mode, prim)) return 1;
-    return mode != GL_POINTS && mgl_flat_shading(ctx);
+    static const uint8_t shapes[] = {MGL_SHAPES, MGL_SHAPES, MGL_SHAPES, MGL_SHAPES, MGL_SHAPE_TRIANGLES, MGL_SHAPE_STRIPS, MGL_SHAPE_FANS, MGL_SHAPE_QUADS,
+                                     MGL_SHAPE_QUADS, MGL_SHAPE_FANS};
+    ctx->shape = mode < sizeof(shapes) ? shapes[mode] : MGL_SHAPES;
+    if (!primitive(mode, prim) || (mode != GL_POINTS && mgl_vertex_order(ctx) == MGL_ORDER_LAST_FIRST)) return 1;
+    take_colour(ctx, *prim);
+    return 0;
 }
 
 static void draw_converted(struct mgl_ctx *ctx, GLenum mode, GLsizei count, GLenum type, const void *src, int64_t bias,
@@ -1897,10 +1935,11 @@ static void draw_converted(struct mgl_ctx *ctx, GLenum mode, GLsizei count, GLen
     size_t offset;
     uint32_t *out = mgl_stream_alloc(ctx, cap * sizeof(uint32_t), &ib, &offset);
     if (!out) return;
-    size_t n = mgl_emit_indices(mode, count, type, src, bias, mgl_flat_shading(ctx), out);
+    size_t n = mgl_emit_indices(mode, count, type, src, bias, mgl_vertex_order(ctx), out);
+    MTLPrimitiveType prim = take_colour(ctx, mgl_index_primitive(mode, mgl_vertex_order(ctx)));
     if (!n || !prepare(ctx)) return;
     ib->used_serial = ctx->serial;
-    [ctx->enc drawIndexedPrimitives:mgl_index_primitive(mode)
+    [ctx->enc drawIndexedPrimitives:prim
                          indexCount:(NSUInteger)n
                           indexType:MTLIndexTypeUInt32
                         indexBuffer:ib->mtl
@@ -2516,6 +2555,9 @@ static int defer_tail(struct mgl_ctx *ctx, const struct clear_request *r)
     if (!ctx->pass_open || r->color_mask || !covers_all(ctx) || ctx->load.pending) return 0;
     unsigned writemask = ctx->stencil[0].writemask & 0xff;
     if (r->stencil && writemask && writemask != 0xff) return 0;
+    struct targets *t = ctx_targets(ctx);
+    if (t->depth.texture) t->depth.texture->twin_fresh = 0;
+    if (t->stencil.texture) t->stencil.texture->twin_fresh = 0;
     if (r->depth && ctx->depth_mask && !(ctx->known.depth && ctx->known.depth_value == r->depth_value)) {
         ctx->tail.depth = ctx->known.depth = 1;
         ctx->tail.depth_value = ctx->known.depth_value = r->depth_value;

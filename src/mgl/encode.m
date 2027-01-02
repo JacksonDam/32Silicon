@@ -42,6 +42,7 @@ enum {
     OP_FILL,
     OP_BIAS,
     OP_CLIP,
+    OP_PROVOKING,
     OP_STENCIL2,
     OP_STENCIL1,
     OP_BLEND_COLOR,
@@ -315,6 +316,7 @@ static void forward(struct mgl_exec *x, int target, NSInvocation *invocation)
 - (void)setFrontFacingWinding:(MTLWinding)w { put_value(x, OP_WINDING, &w, sizeof(w)); }
 - (void)setTriangleFillMode:(MTLTriangleFillMode)m { put_value(x, OP_FILL, &m, sizeof(m)); }
 - (void)setDepthClipMode:(MTLDepthClipMode)m { put_value(x, OP_CLIP, &m, sizeof(m)); }
+- (void)setProvokingVertexMode:(NSUInteger)m { put_value(x, OP_PROVOKING, &m, sizeof(m)); }
 - (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp
 {
     float v[3] = {bias, slope, clamp};
@@ -816,6 +818,7 @@ static int execute(struct mgl_exec *x, const struct header *h)
     case OP_WINDING: [x->enc setFrontFacingWinding:*(const MTLWinding *)p]; break;
     case OP_FILL: [x->enc setTriangleFillMode:*(const MTLTriangleFillMode *)p]; break;
     case OP_CLIP: [x->enc setDepthClipMode:*(const MTLDepthClipMode *)p]; break;
+    case OP_PROVOKING: [(id<S32ProvokingVertex>)x->enc setProvokingVertexMode:*(const NSUInteger *)p]; break;
     case OP_BIAS: {
         const float *v = p;
         [x->enc setDepthBias:v[0] slopeScale:v[1] clamp:v[2]];

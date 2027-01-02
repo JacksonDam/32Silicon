@@ -140,6 +140,7 @@ void mgl_reset_state(struct mgl_ctx *ctx)
     ctx->depth_func = GL_LESS;
     ctx->depth_mask = GL_TRUE;
     ctx->provoking = GL_LAST_VERTEX_CONVENTION;
+    ctx->depth_use = mgl_depth_uses[MGL_DEPTHS];
     ctx->line_width = 1;
     ctx->point_size = 1;
     ctx->sample_mask = 0xffffffffu;
@@ -172,6 +173,20 @@ static void framebuffer_defaults(struct mgl_framebuffer *fb, int is_default)
     fb->read_buffer = is_default ? GL_BACK : GL_COLOR_ATTACHMENT0;
 }
 
+static int knows_last_vertex(id<MTLCommandQueue> queue)
+{
+    const char *text = getenv("S32_MGL_LAST_VERTEX");
+    if (text && !atoi(text)) return 0;
+    @autoreleasepool {
+        MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+        d.renderTargetWidth = d.renderTargetHeight = d.defaultRasterSampleCount = 1;
+        id<MTLRenderCommandEncoder> e = [[queue commandBuffer] renderCommandEncoderWithDescriptor:d];
+        int knows = [e respondsToSelector:@selector(setProvokingVertexMode:)];
+        [e endEncoding];
+        return knows;
+    }
+}
+
 struct mgl_ctx *mgl_context_create(struct mgl_ctx *share_with, int core)
 {
     struct mgl_ctx *ctx = calloc(1, sizeof(*ctx));
@@ -193,6 +208,8 @@ struct mgl_ctx *mgl_context_create(struct mgl_ctx *share_with, int core)
         s->device = MTLCreateSystemDefaultDevice();
         mgl_watch_memory(s, 0);
         s->queue = [s->device newCommandQueueWithMaxCommandBufferCount:64];
+        s->last_vertex = knows_last_vertex(s->queue);
+        mgl_turns_triangles = !s->last_vertex;
         ctx->share = s;
     }
     ctx->device = ctx->share->device;

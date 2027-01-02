@@ -1,5 +1,6 @@
 #include "bridge.h"
 #include "carbon_ui.h"
+#include "cgdisplay.h"
 #include "hid_pads.h"
 
 #import <AppKit/AppKit.h>
@@ -70,6 +71,7 @@ static void report_mouse(double x, double y, double wheel, double pan)
     int32_t dw = whole(&left_wheel, wheel, 127), dp = whole(&left_pan, pan, 127);
     const uint8_t r[] = {(uint8_t)buttons, (uint8_t)dx, (uint8_t)(dx >> 8), (uint8_t)dy, (uint8_t)(dy >> 8), (uint8_t)dw, (uint8_t)dp};
     pads_report(mouse, r, sizeof(r));
+    if (dx || dy) s32_mouse_read(S32_MOUSE_DEVICE, dx, dy);
 }
 
 static int is_held(uint32_t usage) { return held[usage >> 3] >> (usage & 7) & 1; }

@@ -35,6 +35,7 @@ struct s32_host {
     int (*steady_frames)(void);
     int (*saved_setting)(const char *name, int otherwise);
     int (*title_bar_height)(void);
+    void (*mouse)(char *out, size_t size);
     void (*main_run_loop)(void (*work)(void));
     const struct bridge_leaf *gl_leaves;
     const unsigned *gl_leaf_count;

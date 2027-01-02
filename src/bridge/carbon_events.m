@@ -1138,7 +1138,7 @@ void carbon_live_mouse(double *h, double *v)
         }
         *h = asked_h;
         *v = asked_v;
-    } else {
+    } else if (!s32_pointer_now(h, v)) {
         *h = input.h;
         *v = input.v;
     }
@@ -2898,6 +2898,7 @@ static int synthesized_param(struct cevent *e, uint32_t name, uint32_t desired, 
     }
     case kEventParamMouseDelta: {
         if (!mouse || (!drag && e->kind != kEventMouseMoved)) return 0;
+        s32_mouse_read(S32_MOUSE_DELTA, [native deltaX], [native deltaY]);
         *length = point_param(desired, [native deltaX], [native deltaY], out, type);
         return 1;
     }
@@ -3556,6 +3557,7 @@ BRIDGE(b_HIGetMousePosition)
     uint32_t space = A(c, 0), object = A(c, 1);
     double h, v;
     carbon_live_mouse(&h, &v);
+    s32_mouse_read(S32_MOUSE_PLACE, h, v);
     int ok = 1;
     if (space == kHICoordSpaceWindow) {
         struct cwindow *w = carbon_window(object);
@@ -4168,6 +4170,7 @@ BRIDGE(b_GetGlobalMouse)
     double h, v;
     s32_picture_due(0);
     carbon_live_mouse(&h, &v);
+    s32_mouse_read(S32_MOUSE_PLACE, h, v);
     if (A(c, 0)) {
         gw16(A(c, 0), (uint16_t)(int16_t)lround(v));
         gw16(A(c, 0) + 2, (uint16_t)(int16_t)lround(h));

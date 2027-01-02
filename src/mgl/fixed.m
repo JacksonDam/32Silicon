@@ -7,6 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A program that multiplies its matrices itself and gives them to a shader has to get what glMultMatrix and ftransform() get. An Intel
+   Mac rounds after every product. */
+#pragma STDC FP_CONTRACT OFF
+
 #define CTX                                                                                                            \
     struct mgl_ctx *ctx = mgl_current;                                                                                 \
     if (!ctx || !ctx->ffp) return
@@ -905,6 +909,12 @@ int mgl_flat_shading(struct mgl_ctx *ctx)
 {
     if (!ctx->ffp || ctx->ffp->s.shade_model != GL_FLAT) return 0;
     return ctx->provoking == GL_FIRST_VERTEX_CONVENTION ? 2 : 1;
+}
+
+int mgl_vertex_order(struct mgl_ctx *ctx)
+{
+    int flat = mgl_flat_shading(ctx);
+    return !flat ? MGL_ORDER_ANY : flat == 2 ? MGL_ORDER_FIRST : ctx->share->last_vertex ? MGL_ORDER_LAST : MGL_ORDER_LAST_FIRST;
 }
 
 static void fog(struct mgl_ctx *ctx, GLenum pname, const GLfloat *v)

@@ -484,6 +484,7 @@ void mgl_glProvokingVertex(GLenum mode)
     MGL_LISTS(mgl_glProvokingVertex(mode));
     CTX;
     ctx->provoking = mode;
+    ctx->dirty |= MGL_DIRTY_RASTER;
 }
 
 void mgl_glProvokingVertexEXT(GLenum mode) { mgl_glProvokingVertex(mode); }

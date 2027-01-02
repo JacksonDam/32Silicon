@@ -21,7 +21,7 @@ struct run {
     size_t start, end, nverts, nidx, draws;
     unsigned set;
     _Atomic int state;
-    int flat;
+    int order;
     GLsizei stride;
     struct mgl_buffer vertices, indices;
     struct mgl_vao vao;
@@ -123,7 +123,7 @@ static struct segment *segment_for(struct run *r, MTLPrimitiveType prim, size_t 
     return s;
 }
 
-static void fill_draws(const float *words, struct run *r, int flat, uint8_t *to, uint32_t *idx)
+static void fill_draws(const float *words, struct run *r, int order, uint8_t *to, uint32_t *idx)
 {
     size_t nverts = 0, nidx = 0, stride = (size_t)r->stride;
     for (size_t i = r->start; i < r->end; i += 2 + (size_t)words[i + 1]) {
@@ -135,15 +135,15 @@ static void fill_draws(const float *words, struct run *r, int flat, uint8_t *to,
             uint8_t *out = to + nverts * stride + r->vao.attribs[k].offset;
             for (GLsizei n = 0; n < d->nverts; ++n) memcpy(out + (size_t)n * stride, from + (size_t)(n * a->stride), (size_t)a->stride);
         }
-        struct segment *s = segment_for(r, mgl_joined_primitive(d->mode, flat), nidx);
-        size_t n = mgl_emit_joined(d->mode, d->count, GL_UNSIGNED_INT, d->indexed ? d->indices.data : NULL, (int64_t)nverts, flat, idx + nidx, s->count);
+        struct segment *s = segment_for(r, mgl_joined_primitive(d->mode, order), nidx);
+        size_t n = mgl_emit_joined(d->mode, d->count, GL_UNSIGNED_INT, d->indexed ? d->indices.data : NULL, (int64_t)nverts, order, idx + nidx, s->count);
         s->count += n;
         nidx += n;
         nverts += (size_t)d->nverts;
     }
 }
 
-static int build(struct mgl_ctx *ctx, const float *words, struct run *r, int flat)
+static int build(struct mgl_ctx *ctx, const float *words, struct run *r, int order)
 {
     uint8_t locs[MGL_ATTRIBS];
     size_t nlocs = 0;
@@ -177,7 +177,7 @@ static int build(struct mgl_ctx *ctx, const float *words, struct run *r, int fla
     float *to = vertices.contents;
     uint32_t *idx = indices.contents;
     GLenum mode = 0;
-    if (r->draws) fill_draws(words, r, flat, vertices.contents, idx);
+    if (r->draws) fill_draws(words, r, order, vertices.contents, idx);
     for (size_t i = r->draws ? r->end : r->start; i < r->end; i += 2 + (size_t)words[i + 1]) {
         const float *a = words + i + 2;
         switch ((int)words[i]) {
@@ -186,9 +186,9 @@ static int build(struct mgl_ctx *ctx, const float *words, struct run *r, int fla
             first = nverts;
             break;
         case MGL_OP_END: {
-            size_t n = mgl_emit_indices(mode, (GLsizei)(nverts - first), 0, NULL, (int64_t)first, flat, idx + nidx);
+            size_t n = mgl_emit_indices(mode, (GLsizei)(nverts - first), 0, NULL, (int64_t)first, order, idx + nidx);
             if (!n) break;
-            segment_for(r, mgl_index_primitive(mode), nidx)->count += n;
+            segment_for(r, mgl_index_primitive(mode, order), nidx)->count += n;
             nidx += n;
             break;
         }
@@ -216,7 +216,7 @@ static int build(struct mgl_ctx *ctx, const float *words, struct run *r, int fla
         a->stride = r->stride;
         a->offset = k * 16;
     }
-    r->flat = flat;
+    r->order = order;
     return 1;
 }
 
@@ -239,12 +239,12 @@ size_t mgl_play_run(struct mgl_ctx *ctx, const float *words, struct mgl_runs *ru
     if (r->draws ? ctx->ffp->imm.active || ctx->primitive_restart || mgl_polygon_detour(ctx) || mgl_draw_counts(ctx) : ctx->ffp->imm.active || ctx->render_mode ||
         (ctx->detour & (MGL_DETOUR_MODE | MGL_DETOUR_TRANSFORM | MGL_DETOUR_SKIP | MGL_DETOUR_LINES)) || reads_integers(ctx, r->set))
         return 0;
-    int flat = mgl_flat_shading(ctx), was = UNBUILT;
+    int order = mgl_vertex_order(ctx), was = UNBUILT;
     if (atomic_load_explicit(&r->state, memory_order_acquire) != READY) {
-        if (!atomic_compare_exchange_strong(&r->state, &was, BUILDING) || !build(ctx, words, r, flat)) return 0;
+        if (!atomic_compare_exchange_strong(&r->state, &was, BUILDING) || !build(ctx, words, r, order)) return 0;
         atomic_store_explicit(&r->state, READY, memory_order_release);
     }
-    if (r->flat != flat) return 0;
+    if (r->order != order) return 0;
     mgl_imm_sync();
     struct mgl_vao *vao = ctx->vao;
     ctx->vao = &r->vao;

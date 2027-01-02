@@ -1,0 +1,10 @@
+display 2336 x 1467
+pause 0.00
+GetGlobalMouse: all of the way
+GetGlobalMouse on a thread: all of the way
+CGEventGetLocation: all of the way
+mouseLocation: all of the way
+deltaX: all of the way
+CGGetLastMouseDelta: all of the way
+detached: all of the way
+mouse: put back x427, detached x1, the pause after it off; read places x241, deltas of events x60, last deltas x127, x60 on another thread
