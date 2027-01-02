@@ -19,7 +19,7 @@ static const struct game_fix *const fixes[] = {&fix_portal_fonts, &fix_zuma_reve
                                                &fix_source_window, &fix_source_panels, &fix_source_shaders,
                                                &fix_source_workers, &fix_source_drawing_system, &fix_source_drawing_device,
                                                &fix_source_drawing_togl, &fix_source_drawing_launcher, &fix_left_4_dead_2_steam, &fix_garrys_mod_formats,
-                                               &fix_garrys_mod_shaders,
+                                               &fix_garrys_mod_shaders, &fix_garrys_mod_drawing,
                                                &fix_age_of_wonders_3, &fix_age_of_wonders_3_debug,
                                                &fix_duke_nukem_forever_focus, &fix_civilization_iv_messages,
                                                &fix_civilization_iv_sizes, &fix_aspyr_first_display,

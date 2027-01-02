@@ -65,6 +65,7 @@ extern const struct game_fix fix_source_drawing_launcher;
 extern const struct game_fix fix_left_4_dead_2_steam;
 extern const struct game_fix fix_garrys_mod_formats;
 extern const struct game_fix fix_garrys_mod_shaders;
+extern const struct game_fix fix_garrys_mod_drawing;
 extern const struct game_fix fix_age_of_empires_3_shaders;
 extern const struct game_fix fix_age_of_wonders_3;
 extern const struct game_fix fix_age_of_wonders_3_debug;
