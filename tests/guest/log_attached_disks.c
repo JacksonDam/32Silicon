@@ -1,8 +1,9 @@
 // sdk: 10.6
 // The log says what is mounted where the program has attached a disk image, and says it again when the program shows a message.
-// An hdiutil of the test takes the place of the one of macOS: no disk is attached, and /dev is the one that is always there.
+// An hdiutil of the test takes the place of the one of macOS: no disk is attached. /dev and the disk that macOS starts from are always there.
 #include <Carbon/Carbon.h>
 #include <dirent.h>
+#include <glob.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,11 +20,13 @@ static void attach(const char *folder, const char *answer, const char *output)
 
 static int act(const char *folder)
 {
-    char output[1200], disk[1200];
+    char output[1200], disk[1200], start_disk[1200];
     snprintf(output, sizeof(output), "> \"%s/the answer\" 2>/dev/null", folder);
     snprintf(disk, sizeof(disk), "\"%s/Game Data\"/Pack.data", folder);
     attach("/dev", "mounted at /dev", output);
     attach(disk, "", output);
+    snprintf(start_disk, sizeof(start_disk), "\"%s/Start\"", folder);
+    attach(start_disk, "mounted at Start", output);
     attach(disk, "", "> /dev/null 2>&1");
     attach("Game\\ Data", "", output);
     FSRef ref;
@@ -48,6 +51,12 @@ int main(int argc, char **argv)
     mkdir("bin", 0755);
     mkdir("Game Data", 0755);
     mkdir("Game Data/Pack.data", 0755);
+    glob_t found = {0};
+    glob("/System/Volumes/Preboot/*/restore/SystemVersion.plist", 0, NULL, &found);
+    glob("/System/Volumes/Preboot/*/System/Library/CoreServices/SystemVersion.plist", GLOB_APPEND, NULL, &found);
+    if (!found.gl_pathc) return 4;
+    *strrchr(found.gl_pathv[0], '/') = 0;
+    symlink(found.gl_pathv[0], "Start");
     mkdir("Closed", 0755);
     f = fopen("bin/hdiutil", "w");
     fprintf(f, "#!/bin/sh\necho \"$ANSWER\"\n");
@@ -71,7 +80,12 @@ int main(int argc, char **argv)
         char *text = strstr(line, "32silicon: "), *count;
         if (!text || (!strstr(text, "disk") && !strstr(text, "answer in") && !strstr(text, "message") && !strstr(text, "could not read"))) continue;
         if (strstr(text, "the program ran")) continue;
-        if ((count = strstr(text, " items: ")) && atoi(strstr(text, " has ") + 5) > 16) strcpy(strstr(text, " has "), " has many items\n");
+        if ((count = strstr(text, " items: ")) && atoi(strstr(text, " has ") + 5) > 1) strcpy(strstr(text, " has "), " has many items\n");
+        char *says = strstr(text, " says: ");
+        if (says) {
+            printf("a property list on that disk says %s\n", strlen(says) > 30 ? "what it holds" : says);
+            continue;
+        }
         char *place = strstr(text, folder);
         if (place) memmove(place, place + strlen(folder) + 1, strlen(place + strlen(folder)));
         printf("%s", text + 11);

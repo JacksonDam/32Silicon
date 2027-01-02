@@ -451,7 +451,7 @@ enum SteamPatcher {
         guard case .ready(let treatment) = verdict, let info = BundleInfo(app), let executableName = info.executableName else {
             throw ToolError("\(app.lastPathComponent) can't be patched. \(verdict.text)")
         }
-        let contents = app.appendingPathComponent("Contents"), engine = treatment.engine
+        let contents = app.appendingPathComponent("Contents"), engine = treatment.engine, owner = ProgramOwner(app, identifier: info.identifier)
         try Runtime.check(engine)
         if !treatment.isScript { try Guest.keepSignedFiles(of: app, in: contents) }
         var plist = info.plist
@@ -459,15 +459,15 @@ enum SteamPatcher {
             plist["CFBundleExecutable"] = executableName
             try BundleInfo.write(plist, to: app)
         }
-        try Guest.wrapPrograms(in: app, with: engine, progress: progress)
-        try Guest.wrapHelpers(in: app, with: engine, progress: progress)
+        try Guest.wrapPrograms(in: app, of: owner, with: engine, progress: progress)
+        try Guest.wrapHelpers(in: app, of: owner, with: engine, progress: progress)
         plist = BundleInfo(app)?.plist ?? plist
         if !treatment.isScript {
             let image = contents.appendingPathComponent("SharedSupport/32Silicon/\(executableName)")
             try Guest.writeImage(from: app, treatment: treatment, to: image, progress: progress)
 
             progress("Adding the 32Silicon runtime…")
-            try Runtime.install(engine, into: contents, executableName: executableName, sdk: engine == .i386 ? nil : MachOFile.sdk(of: image))
+            try Runtime.install(engine, into: contents, executableName: executableName, for: image, of: owner)
             plist["S32GuestImage"] = "SharedSupport/32Silicon/\(executableName)"
         }
         plist["S32Treatment"] = treatment.key
@@ -478,7 +478,7 @@ enum SteamPatcher {
         try Shell.sign(app)
     }
 
-    static func patchExecutable(_ game: SteamGame, progress: (String) -> Void) throws {
+    static func patchExecutable(_ game: SteamGame, in folder: URL? = nil, progress: (String) -> Void) throws {
         let fileManager = FileManager.default
         let executable = game.app
         let addsStarter = game.state == .ready(.noStarter), engine = game.state == .ready(.intel64) ? Engine.x86_64 : .i386
@@ -495,7 +495,8 @@ enum SteamPatcher {
         let staging = executable.deletingLastPathComponent().appendingPathComponent(".\(executable.lastPathComponent).32silicon-staging")
         if fileManager.fileExists(atPath: staging.path) { try fileManager.removeItem(at: staging) }
         defer { try? fileManager.removeItem(at: staging) }
-        try Runtime.place(engine, at: staging, sdk: engine == .i386 ? nil : MachOFile.sdk(of: executable))
+        let owner = ProgramOwner(executable.deletingLastPathComponent(), named: folder?.lastPathComponent)
+        try Runtime.place(engine, at: staging, for: addsStarter ? Runtime.sourceStarter : executable, of: owner)
         progress("Signing…")
         Shell.run("/usr/bin/xattr", ["-c", staging.path])
         Shell.run("/usr/bin/xattr", ["-cr", libraries.path])

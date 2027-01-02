@@ -671,6 +671,47 @@ static CTLineRef line_of(CFAttributedStringRef text)
     return line;
 }
 
+/* Without antialiasing macOS now paints every pixel that an outline of PingFang touches, which closes small letters. Heiti,
+   the font for Chinese of the systems before it, is still there and has instructions for pixels. */
+static CTFontRef pixel_font(CTFontRef font)
+{
+    CFStringRef name = CTFontCopyPostScriptName(font), heiti = NULL;
+    if (CFStringFind(name, CFSTR("PingFang"), 0).length) {
+        int simplified = CFStringFind(name, CFSTR("PingFangSC"), 0).length != 0;
+        int heavy = CFStringHasSuffix(name, CFSTR("-Medium")) || CFStringHasSuffix(name, CFSTR("-Semibold"));
+        heiti = CFStringCreateWithFormat(NULL, NULL, CFSTR("STHeiti%s-%s"), simplified ? "SC" : "TC", heavy ? "Medium" : "Light");
+    }
+    CTFontRef out = heiti ? s32_font_named(heiti, CTFontGetSize(font), NULL) : NULL;
+    CFStringRef found = out ? CTFontCopyPostScriptName(out) : NULL;
+    if (out && !CFEqual(found, heiti)) {
+        CFRelease(out);
+        out = NULL;
+    }
+    if (found) CFRelease(found);
+    if (heiti) CFRelease(heiti);
+    CFRelease(name);
+    return out;
+}
+
+static int use_pixel_fonts(const struct layout *l, uint32_t start, CFMutableAttributedStringRef text, CTLineRef line)
+{
+    CFArrayRef runs = line ? CTLineGetGlyphRuns(line) : NULL;
+    int changed = 0;
+    for (CFIndex k = 0; runs && k < CFArrayGetCount(runs); ++k) {
+        CTRunRef run = CFArrayGetValueAtIndex(runs, k);
+        CFRange range = CTRunGetStringRange(run);
+        struct style *s = atsu_style_of(atsu_style_at(l, start + (uint32_t)range.location));
+        uint32_t options = 0;
+        if (!s || !atsu_attribute_u32(&s->attributes, kATSUStyleRenderingOptionsTag, &options) || !(options & kATSStyleNoAntiAliasing)) continue;
+        CTFontRef font = pixel_font(CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName));
+        if (!font) continue;
+        CFAttributedStringSetAttribute(text, range, kCTFontAttributeName, font);
+        CFRelease(font);
+        changed = 1;
+    }
+    return changed;
+}
+
 CTLineRef atsu_make_line_with(const struct layout *l, uint32_t start, uint32_t count, const CGFloat *fallback, int controls)
 {
     CFStringRef string = CFStringCreateWithCharacters(NULL, count ? g2h(atsu_layout_text(l) + 2 * start) : NULL, count);
@@ -698,6 +739,10 @@ CTLineRef atsu_make_line_with(const struct layout *l, uint32_t start, uint32_t c
     add_tabs(l, text, (CFIndex)count);
     CFAttributedStringEndEditing(text);
     CTLineRef line = line_of(text);
+    if (use_pixel_fonts(l, start, text, line)) {
+        CFRelease(line);
+        line = line_of(text);
+    }
     CFRelease(text);
     uint32_t width = 0, justify = 0;
     if (line && controls && control_u32(l, start, kATSULineWidthTag, &width) && (int32_t)width > 0 &&

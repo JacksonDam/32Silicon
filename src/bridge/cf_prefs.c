@@ -1,10 +1,12 @@
 #include "cf.h"
+#include "directories.h"
 #include "objc.h"
 #include "../host.h"
 #include "../log.h"
 
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -606,6 +608,40 @@ static const struct bridge_def defs[] = {
     BFN("_CFPreferencesRemoveSuitePreferencesFromApp", b_CFPreferencesRemoveSuitePreferencesFromApp),
     BFN("_CFPreferencesCopyApplicationList", b_CFPreferencesCopyApplicationList),
 };
+
+/* Games name the files of a disk in a property list on it, and look for no other. */
+void s32_note_list(const char *folder, const char *name)
+{
+    char path[PATH_MAX], said[1200];
+    struct stat st;
+    snprintf(path, sizeof(path), "%s/%s", folder, name);
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) s32_note("%s on that disk can't be read: %s", name, strerror(errno));
+    if (fd < 0) return;
+    size_t size = !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size < 1 << 20 ? (size_t)st.st_size : 0, length = 0;
+    UInt8 *bytes = malloc(size + 1);
+    ssize_t n = read(fd, bytes, size);
+    close(fd);
+    CFDataRef data = CFDataCreate(NULL, bytes, n > 0 ? n : 0);
+    CFPropertyListRef list = CFPropertyListCreateWithData(NULL, data, kCFPropertyListImmutable, NULL, NULL);
+    CFDataRef xml = list ? CFPropertyListCreateData(NULL, list, kCFPropertyListXMLFormat_v1_0, 0, NULL) : NULL;
+    const char *text = xml ? (const char *)CFDataGetBytePtr(xml) : NULL, *end = text ? text + CFDataGetLength(xml) : NULL;
+    for (text = text ? strnstr(text, "<plist", (size_t)(end - text)) : NULL; text && text < end && length < sizeof(said) - 3; ++text) {
+        if (*text == '<') {
+            int key = !strncmp(text, "</key", 5), value = text[1] == '/' && !key && length && said[length - 1] != ' ';
+            if (key || value) said[length++] = key ? ':' : ',', said[length++] = ' ';
+            while (text < end && *text != '>') ++text;
+        } else if (*text != '\n' && *text != '\t') {
+            said[length++] = *text;
+        }
+    }
+    said[length] = 0;
+    s32_note("%s on that disk (%zd bytes) %s%s%s", name, n, list ? "says: " : "is no property list", said, text && text < end ? "..." : "");
+    if (xml) CFRelease(xml);
+    if (list) CFRelease(list);
+    CFRelease(data);
+    free(bytes);
+}
 
 void cf_prefs_register(void)
 {

@@ -2,9 +2,13 @@ ended with 7
 the disk at /dev (devfs) has many items
 its answer in the answer (1 bytes) doesn't name that folder
 no disk is mounted at Game Data/Pack.data
+the disk at Start (apfs) has many items
+a property list on that disk says what it holds
+a property list on that disk says what it holds
 no disk is mounted at Game Data/Pack.data
 the program shows a message: Can't find the data -- Install it again.
 the disk at /dev (devfs) has many items
 no disk is mounted at Game Data/Pack.data
+the disk at Start (apfs) has many items
   earlier it could not read Closed: Permission denied
   earlier it could not read Closed/file: Permission denied

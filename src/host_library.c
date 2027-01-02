@@ -159,6 +159,7 @@ const struct s32_host s32_host_table = {
     .string_constant = s32_objc_host_string_constant,
     .is_constant = is_constant,
     .fold_name = s32_fold_name,
+    .note_list = s32_note_list,
     .steamclient_open = s32_steamclient_open,
     .steamclient_handle = s32_steamclient_handle,
     .steamclient_symbol = s32_steamclient_symbol,

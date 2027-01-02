@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 import patch_apps
-from patch_apps import TOOL, Old, inspect, plist, same, tree, update
+from patch_apps import TOOL, Old, inspect, plist, same, tree, update, uuids
 
 RUNTIME = Path(TOOL).parents[1] / 'Resources/Runtime'
 LEOPARD, TIGER, YOSEMITE = 0x000A0500, 0x000A0400, 0x000A0A00
@@ -348,6 +348,30 @@ def check_helpers(shop):
     print('helpers passed')
 
 
+def check_uuids(shop):
+    """No two programs have the same UUID, and each has the same one when it is patched again."""
+    places = ('MacOS/Main', 'MacOS/Second', 'Resources/bin/third', 'Resources/Inner.app/Contents/MacOS/Main', 'XPCServices/example.s64.echo.xpc/Contents/MacOS/echo')
+    found = []
+    for turn in range(2):
+        folder, programs = shop.root / 'UUIDs', []
+        for name in ('One', 'Two'):
+            app, out = shop.helpers(folder, name, CFBundleIdentifier='example.s64.same'), folder / f'out {name}.app'
+            shop.run(TOOL, '--export', app, out)
+            shop.run(TOOL, '--patch', app)
+            guest = out / 'Contents/SharedSupport/32Silicon/Guest' / app.name
+            programs += [app / 'Contents' / place for place in places] + [guest / 'Contents' / place for place in places[1:]] + [out / 'Contents/MacOS' / out.stem]
+            (folder / ('loose ' + name)).mkdir()
+            programs.append(folder / ('loose ' + name) / 'game')
+            shutil.copy2(shop.program(), programs[-1])
+            shop.run(TOOL, '--patch', programs[-1])
+        found.append({str(program.relative_to(folder)): uuids(program) for program in programs})
+        shutil.rmtree(folder)
+    seen = [uuid for program in (uuids(RUNTIME / 'x64silicon'), *found[0].values()) for uuid in program.values()]
+    expect('UUIDs', (len(seen), len(set(seen))), (23, 23))
+    expect('UUIDs of the second time', found[1], found[0])
+    print('UUIDs passed')
+
+
 def check_older_inside(shop):
     """A 32-bit app inside a 64-bit one gets the runtime for 32-bit programs."""
     if not os.environ.get('S32_SDK_10_6'):
@@ -598,7 +622,7 @@ def main():
     if not here():
         print('not tested: 64-bit Intel apps need Apple silicon and macOS 13')
         return
-    checks = [check_export, check_patch, check_helpers, check_older_inside, check_unsealed, check_script, check_start_script, check_old, check_refused, check_report, check_update, check_replaced, check_forks, check_broken]
+    checks = [check_export, check_patch, check_helpers, check_uuids, check_older_inside, check_unsealed, check_script, check_start_script, check_old, check_refused, check_report, check_update, check_replaced, check_forks, check_broken]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

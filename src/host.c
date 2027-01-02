@@ -14,7 +14,6 @@
 #include <sys/resource.h>
 #include <sys/sysctl.h>
 #include <unistd.h>
-#include <uuid/uuid.h>
 
 const struct s32_host *s32_host;
 
@@ -101,20 +100,14 @@ static int found(char *path, const char *folder, const char *below)
     return access(path, R_OK) == 0;
 }
 
-/* the library carries the LC_UUID of the runtime it was linked against */
+/* the runtime's LC_UUID doesn't tell: every patched app gets another one */
 static int same_build(const struct s32_host *host)
 {
     Dl_info info;
-    unsigned long size = 0;
-    const char *wanted = host && dladdr(host, &info) ? (const char *)getsectiondata(info.dli_fbase, "__TEXT", "__core_uuid", &size) : NULL;
-    const struct load_command *lc = (const void *)(&_mh_execute_header + 1);
-    for (uint32_t k = 0; wanted && k < _mh_execute_header.ncmds; ++k, lc = (const void *)((const char *)lc + lc->cmdsize)) {
-        if (lc->cmd != LC_UUID) continue;
-        uuid_string_t own;
-        uuid_unparse_upper(((const struct uuid_command *)lc)->uuid, own);
-        return size == strlen(own) && !memcmp(own, wanted, size);
-    }
-    return 0;
+    unsigned long size = 0, wanted_size = 0;
+    const void *build = getsectiondata(&_mh_execute_header, "__TEXT", "__build", &size);
+    const void *wanted = host && dladdr(host, &info) ? getsectiondata(info.dli_fbase, "__TEXT", "__build", &wanted_size) : NULL;
+    return build && wanted && size == wanted_size && !memcmp(build, wanted, size);
 }
 
 /* a program may have used up its descriptors */

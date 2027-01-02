@@ -134,9 +134,11 @@ HOST_OBJECTS := $(call objects,arm64,$(HOST_SOURCES))
 LTO_CACHE := -Wl$(comma)-cache_path_lto$(comma)$(LINK)/lto
 CORE_INPUT := $(if $(LTO),$(ENGINE_OBJECTS) $(BRIDGE_OBJECTS) -flto=thin $(LTO_CACHE) -Wl$(comma)-export_dynamic,$(LINK)/engine.o $(LINK)/bridges.o)
 HOST_INPUT := $(if $(LTO),$(HOST_OBJECTS) -flto=thin $(LTO_CACHE),$(LINK)/host.o)
+# the two files know by it that they belong together
+NAMED := -Wl,-sectcreate,__TEXT,__build,$(LINK)/build
 CORE_LINK := $(ARM64) $(RELATIVE) $(CORE_INPUT) -lobjc
 HOST_LINK = $(ARM64) $(RELATIVE) $(HOST_INPUT) $(SHADER_LIB) -lc++ $(FRAMEWORKS) -framework Metal -bundle -bundle_loader $(LINK)/32silicon \
-	-Wl,-sectcreate,__TEXT,__core_uuid,$(LINK)/uuid
+	$(NAMED)
 TRIAL := -Wl,-no_fixup_chains -o $(LINK)/trial
 
 $(BUILD)/arm64/32silicon: $(call objects,arm64,$(CORE_SOURCES) $(HOST_SOURCES)) $(SHADER_LIB) tools/lazy_imports.py Makefile
@@ -148,8 +150,8 @@ ifndef LTO
 endif
 	$(CORE_LINK) $(TRIAL)
 	python3 tools/lazy_imports.py $(LINK)/trial $(LINK)/core_imports.S $(ENGINE_OBJECTS)
-	$(CORE_LINK) $(LINK)/core_imports.S -o $(LINK)/32silicon
-	otool -l $(LINK)/32silicon | awk '/LC_UUID/ { getline; getline; printf "%s", $$2; exit }' > $(LINK)/uuid
+	{ otool -l $(LINK)/trial | grep -A 2 LC_UUID; cat $(LINK)/core_imports.S; } | shasum | cut -c 1-40 | tr -d '\n' > $(LINK)/build
+	$(CORE_LINK) $(LINK)/core_imports.S $(NAMED) -o $(LINK)/32silicon
 	$(HOST_LINK) $(TRIAL)
 	python3 tools/lazy_imports.py $(LINK)/trial $(LINK)/host_imports.S
 	$(HOST_LINK) $(LINK)/host_imports.S -o $(LINK)/libs32host.dylib
