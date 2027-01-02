@@ -1,0 +1,48 @@
+no engine, back buffer in a window
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
+engine, back buffer in a window
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
+no engine, back buffer in a texture
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
+engine, back buffer in a texture
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
+no engine, back buffer in a window, large
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
+engine, back buffer in a window, large
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
+no engine, back buffer in a texture, large
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
+engine, back buffer in a texture, large
+  kept       40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  scene      40c020ff 8010c0ff 8010c0ff 40c020ff 8010c0ff 8010c0ff
+  wipe       40c120ff 8110c1ff 206060ff 40c120ff 8110c1ff 206060ff
+  wipe       40c120ff 206060ff 206060ff 40c120ff 206060ff 206060ff
+  wipe       206060ff 206060ff 206060ff 206060ff 206060ff 206060ff
