@@ -102,12 +102,12 @@ static void compute_targets(struct mgl_ctx *ctx, struct targets *out)
         GLenum b = fb->draw_buffers[k];
         if (b < GL_COLOR_ATTACHMENT0 || b >= GL_COLOR_ATTACHMENT0 + MGL_DRAW_BUFFERS) continue;
         struct mgl_attachment *a = &fb->att[b - GL_COLOR_ATTACHMENT0];
-        if (!a->texture) continue;
+        if (!a->texture || mgl_format_is_depth(a->texture->format)) continue;
         out->color[k].texture = a->texture;
         out->color[k].level = a->level;
         out->color[k].layer = a->layer;
     }
-    if (fb->att[MGL_DEPTH].texture) {
+    if (fb->att[MGL_DEPTH].texture && mgl_format_is_depth(fb->att[MGL_DEPTH].texture->format)) {
         out->depth.texture = fb->att[MGL_DEPTH].texture;
         out->depth.level = fb->att[MGL_DEPTH].level;
         out->depth.layer = fb->att[MGL_DEPTH].layer;

@@ -10,11 +10,16 @@
 
    The library tells the engine that it has textures with one 32-bit float, but its list of formats has none. The engine
    makes _rt_ResolvedFullFrameDepth with that format at every start, and the library reads the sizes of an entry that isn't
-   there. Counter-Strike: Source has the same library with the entry, which the fix adds to a copy of the list. */
+   there. Counter-Strike: Source has the same library with the entry, which the fix adds to a copy of the list.
+
+   Formats with more than 8 bits have 0 for the sRGB kind of the format, and OpenGL makes no texture from that when the
+   game asks for one. Direct3D doesn't convert them, so the plain format takes that place. */
 
 enum {
     COUNT = 21,
+    RGBA16F = 18,
     R32F = 20,
+    RGBA32F = 21,
     HERE = 0x11, /* what the function's addresses count from */
     LIST = 0x32, /* leal list(%ebx), %edi */
 };
@@ -41,6 +46,8 @@ static void apply(struct gimage *image)
     memcpy(formats, old, COUNT * sizeof(*formats));
     formats[COUNT] = (struct format){text, R32F, 0x822e /* GL_R32F */, 0x822e, 0x1903 /* GL_RED */, 0x1406 /* GL_FLOAT */, 1, 4};
     memcpy(g2h(text), name, sizeof(name));
+    for (int k = 0; k < COUNT; ++k)
+        if (!formats[k].srgb && formats[k].d3d >= RGBA16F && formats[k].d3d <= RGBA32F) formats[k].srgb = formats[k].internal;
     const uint32_t now = COUNT + 1, to = page - (user + HERE);
     if (fixes_patch(user + LIST + 2, &to, sizeof(to)) || fixes_patch(count, &now, sizeof(now))) return;
     s32_debug("game fix: Garry's Mod can make its picture of the depth");
