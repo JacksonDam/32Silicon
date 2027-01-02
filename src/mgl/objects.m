@@ -1650,9 +1650,21 @@ static void make_storage(struct mgl_ctx *ctx, struct mgl_texture *t)
     }
     t->mtl = fresh;
     t->mtl_levels = want;
+    for (int l = 0; l < want && t->target != GL_TEXTURE_CUBE_MAP; ++l)
+        if (t->levels[l].defined) has_no_data(t, l, 0);
     [t->view release];
     [t->undecoded release];
     t->view = t->undecoded = nil;
+}
+
+/* A program that reads a texture without its first level, or a cube map without one of its faces, gets black. */
+int mgl_texture_complete(struct mgl_texture *t)
+{
+    int base = t->base_level < 0 ? 0 : t->base_level;
+    if (base > 15 || !t->levels[base].defined) return 0;
+    for (int f = 0; t->target == GL_TEXTURE_CUBE_MAP && f < 6; ++f)
+        if (!((t->filled[f] | t->empty[f]) >> base & 1)) return 0;
+    return 1;
 }
 
 void mgl_texture_realize(struct mgl_ctx *ctx, struct mgl_texture *t)

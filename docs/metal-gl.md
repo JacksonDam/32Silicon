@@ -120,6 +120,8 @@ When the newest finished frame is on the screen already, the copy waits for the 
 that the GPU will finish. It must not wait for the newest: that one is up to two frames
 behind, so a game that the GPU limits lost every frame in between (68 a second drawn, 23
 shown; now 64 and 64).
+`S32_MGL_FILL_NEW=1` fills every new render target with magenta, to find pictures that
+read one before it is written.
 `S32_MGL_GPU_TIME` and
 `S32_MGL_GPU_PASSES=seconds` log GPU time; `S32_MGL_PASS_DUMP` and
 `S32_MGL_DUMP_FRAME` (with `S32_MGL_DUMP_EVERY` and `S32_MGL_DUMP_COUNT` for
@@ -217,6 +219,9 @@ bits in `ctx->detour` (`variants.m`), and a draw tests that word once.
   With Apple's OpenGL a texture defined without data is black and transparent, or opaque
   where its format has no alpha. `clear_empty` (`objects.m`) clears the colour levels that
   nothing has filled before their first use (test `gl_unfilled_textures`).
+  A texture whose first level was never defined, or a cube map that misses a face, reads as
+  black in a program, and the fixed functions leave it out (test `gl_missing_levels`).
+  A texture that only misses smaller levels is still drawn, where Apple's OpenGL gives black.
 - Depths to compare with are kept between 0 and 1 as GL does for 16 and 24 bits;
   textures of 32 bits get a variant that leaves them alone. Another variant
   applies `GL_DEPTH_TEXTURE_MODE` to `shadow2D`.

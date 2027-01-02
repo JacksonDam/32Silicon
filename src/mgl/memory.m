@@ -179,8 +179,60 @@ static void *swap(id<MTLDevice> device, SEL selector, void *with)
     return m ? (void *)method_setImplementation(m, (IMP)with) : NULL;
 }
 
+static id (*unfilled_was)(id, SEL, MTLTextureDescriptor *);
+static id<MTLCommandQueue> fill_queue;
+
+static id filled_made(id self, SEL s, MTLTextureDescriptor *d)
+{
+    id<MTLTexture> t = unfilled_was(self, s, d);
+    if (!t || d.storageMode != MTLStorageModePrivate || !(d.usage & MTLTextureUsageRenderTarget)) return t;
+    MTLPixelFormat f = t.pixelFormat;
+    int depth = mgl_format_is_depth(f), stencil = mgl_format_has_stencil(f), solid = t.textureType == MTLTextureType3D;
+    @autoreleasepool {
+        id<MTLCommandBuffer> cb = [fill_queue commandBuffer];
+        for (NSUInteger l = 0; l < t.mipmapLevelCount; ++l) {
+            NSUInteger layers = solid ? MAX(t.depth >> l, 1) : t.arrayLength * (t.textureType == MTLTextureTypeCube ? 6 : 1);
+            for (NSUInteger z = 0; z < layers; ++z) {
+                MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor renderPassDescriptor];
+                MTLRenderPassAttachmentDescriptor *all[] = {p.colorAttachments[0], p.depthAttachment, p.stencilAttachment};
+                int used[] = {!depth && !stencil, depth, stencil};
+                p.colorAttachments[0].clearColor = MTLClearColorMake(1, 0, 1, 1);
+                p.depthAttachment.clearDepth = .37;
+                p.stencilAttachment.clearStencil = 0x5a;
+                for (int k = 0; k < 3; ++k) {
+                    if (!used[k]) continue;
+                    all[k].texture = t;
+                    all[k].level = l;
+                    if (solid) all[k].depthPlane = z;
+                    else all[k].slice = z;
+                    all[k].loadAction = MTLLoadActionClear;
+                    all[k].storeAction = MTLStoreActionStore;
+                }
+                [[cb renderCommandEncoderWithDescriptor:p] endEncoding];
+            }
+        }
+        [cb commit];
+        [cb waitUntilCompleted];
+    }
+    return t;
+}
+
+/* S32_MGL_FILL_NEW=1: new textures are pink on every Mac, so that a picture shows what nobody wrote */
+static void fill_new(id<MTLDevice> device)
+{
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        const char *text = getenv("S32_MGL_FILL_NEW");
+        if (!text || !atoi(text)) return;
+        fill_queue = [device newCommandQueue];
+        *(void **)&unfilled_was = swap(device, @selector(newTextureWithDescriptor:), (void *)filled_made);
+        mgl_log("new textures are filled with pink");
+    });
+}
+
 void mgl_watch_memory(struct mgl_share *share, int leaves)
 {
+    if (!leaves) fill_new(share->device);
     if (!s32_memory_reporting) return;
     pthread_mutex_lock(&share_lock);
     if (!leaves) watched_share = share;

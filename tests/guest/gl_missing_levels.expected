@@ -1,0 +1,12 @@
+only level 1: 255 255 255 255, error 0
+only level 1, program: 0 0 0 255, error 0
+from level 1 on: 255 255 255 255, error 0
+from level 1 on, program: 255 255 255 255, error 0
+base level missing: 255 255 255 255, error 0
+base level missing, program: 0 0 0 255, error 0
+one face: 255 255 255 255, error 0
+one face, program: 0 0 0 255, error 0
+all faces: 255 255 255 255, error 0
+all faces, program: 255 255 255 255, error 0
+nothing defined: 255 255 255 255, error 0
+nothing defined, program: 0 0 0 255, error 0

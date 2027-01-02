@@ -1192,6 +1192,11 @@ static id<MTLTexture> texture_for_sampling(struct mgl_ctx *ctx, struct mgl_textu
     }
     if (!t->shown) mgl_texture_realize(ctx, t);
     if (!t->mtl) return nil;
+    if (!mgl_texture_complete(t)) {
+        static int noted;
+        if (!noted++) mgl_log("a program reads texture %u, which has no first level or misses a face, and gets black", t->name);
+        return nil;
+    }
     int swizzled = custom_swizzle(t);
     int levels = (int)t->mtl.mipmapLevelCount;
     int base = t->base_level < 0 ? 0 : t->base_level >= levels ? levels - 1 : t->base_level;
@@ -3899,6 +3904,8 @@ static void copy_to_texture(struct mgl_ctx *ctx, struct mgl_texture *t, GLenum t
     struct mgl_texture *owner;
     id<MTLTexture> src = read_source(ctx, depth, &slevel, &sslice, &owner);
     if (!src || src.sampleCount > 1 || (!depth && integer_format(src.pixelFormat) != integer_format(t->format))) {
+        static int noted;
+        if (!noted++) mgl_log("refused to copy the picture into texture %u: %s", t->name, !src ? "there is none" : src.sampleCount > 1 ? "it has samples" : "another kind of format");
         mgl_error(ctx, GL_INVALID_OPERATION);
         return;
     }
