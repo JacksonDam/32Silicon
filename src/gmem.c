@@ -889,8 +889,9 @@ enum {
     HEAP_ARENA = 0x00400000,
     HEAP_LARGE = 0x10000,
     HEAP_TAIL = GMEM_PAGE,
-    HEAP_LIVE = 0x5333324c,
-    HEAP_FREE = 0x53333246,
+    /* Portal shows some pixels from behind a block, so the top byte, their opacity, is 0. */
+    HEAP_LIVE = 0x0033324c,
+    HEAP_FREE = 0x00333246,
     HEAP_CLASSES = 64,
     HEAP_TINY = 496,
     HEAP_SMALL = 127 * 1024,
