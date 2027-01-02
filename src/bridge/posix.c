@@ -227,7 +227,7 @@ static int beside_a_file(uint64_t start, uint64_t end)
 kern_return_t s32_claim(uint32_t address, uint32_t size, int prot, int replace)
 {
     uint64_t end = round_up((uint64_t)address + size, GMEM_PAGE);
-    if (end > GMEM_PROGRAM_END) return KERN_INVALID_ADDRESS;
+    if (end > GMEM_PROGRAM_END && (address < GMEM_TOP_PART || end > GMEM_RUNTIME_END)) return KERN_INVALID_ADDRESS;
     size = (uint32_t)(end - address);
     if (replace) {
         release_range(address, size, 1);
@@ -422,8 +422,10 @@ static void release_known(uint64_t start, uint64_t end)
 {
     start = round_down(start, GMEM_PAGE);
     end = round_up(end, GMEM_PAGE);
+    uint64_t top = start > GMEM_TOP_PART ? start : GMEM_TOP_PART, top_end = end < GMEM_RUNTIME_END ? end : GMEM_RUNTIME_END;
     if (end > GMEM_PROGRAM_END) end = GMEM_PROGRAM_END;
     if (start < end) release_range((uint32_t)start, (uint32_t)(end - start), 0);
+    if (top < top_end) release_range((uint32_t)top, (uint32_t)(top_end - top), 0);
 }
 
 BRIDGE(b_munmap)

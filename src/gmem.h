@@ -22,6 +22,7 @@ enum {
     GMEM_STACK_TOP = 0xf0000000u,
     GMEM_PROGRAM_END = 0xf8000000u, /* above it are the handles and the runtime's memory */
     GMEM_RUNTIME_BASE = 0xff000000u,
+    GMEM_TOP_PART = 0xffc00000u, /* free again: mach_override puts its jumps from here to the end */
     GMEM_RUNTIME_END = 0xffff0000u,
 };
 
