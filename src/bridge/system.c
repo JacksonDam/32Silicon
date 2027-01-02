@@ -3115,7 +3115,7 @@ static struct {
 
 static int is_shown(const struct dirent *e) { return e->d_name[0] != '.'; }
 
-static void note_disk(const char *folder)
+static void note_disk(const char *folder, int lists)
 {
     char outside[PATH_MAX], names[700] = "";
     struct stat disk, around;
@@ -3135,17 +3135,21 @@ static void note_disk(const char *folder)
     }
     for (int k = 0; k < count; ++k) {
         if (k < 16) strlcat(names, k ? ", " : ": ", sizeof(names)), strlcat(names, items[k]->d_name, sizeof(names));
+    }
+    s32_note("the disk at %s (%s) has %d items%s%s", folder, statfs(folder, &fs) ? "?" : fs.f_fstypename, count, names, count > 16 ? ", ..." : "");
+    for (int k = 0; k < count; ++k) {
+        const char *end = strrchr(items[k]->d_name, '.');
+        if (lists > 0 && end && !strcasecmp(end, ".plist")) s32_host_open()->note_list(folder, items[k]->d_name), --lists;
         free(items[k]);
     }
     free(items);
-    s32_note("the disk at %s (%s) has %d items%s%s", folder, statfs(folder, &fs) ? "?" : fs.f_fstypename, count, names, count > 16 ? ", ..." : "");
 }
 
 /* A game that misses its data says so in a message, whether its disk is gone, closed or without the file. */
 void s32_note_disks(void)
 {
     pthread_mutex_lock(&attached.lock);
-    for (unsigned k = 0; k < attached.count; ++k) note_disk(attached.folders[k]);
+    for (unsigned k = 0; k < attached.count; ++k) note_disk(attached.folders[k], 0);
     pthread_mutex_unlock(&attached.lock);
 }
 
@@ -3172,7 +3176,7 @@ static void note_command(const char *command)
     unsigned k = 0;
     while (k < attached.count && strcmp(attached.folders[k], folder)) ++k;
     if (k == attached.count && k < sizeof(attached.folders) / sizeof(attached.folders[0])) strcpy(attached.folders[attached.count++], folder);
-    note_disk(folder);
+    note_disk(folder, 2);
     pthread_mutex_unlock(&attached.lock);
 }
 
