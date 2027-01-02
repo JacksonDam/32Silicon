@@ -398,6 +398,17 @@ struct BundleInfo {
     }
 
     var fileName: String { url.deletingPathExtension().lastPathComponent }
+
+    /// What Finder shows instead of the file's name. An exported app has no names in other languages, but the app in it may.
+    static func localName(of app: URL) -> String? {
+        let file = app.deletingPathExtension().lastPathComponent
+        let inside = BundleInfo(app)?.guestApp.map { app.appendingPathComponent("Contents/" + $0) }
+        return [app, inside].compactMap { $0 }.filter { $0.deletingPathExtension().lastPathComponent == file }.lazy.map { app in
+            let name = FileManager.default.displayName(atPath: app.path)
+            return name.lowercased().hasSuffix(".app") ? String(name.dropLast(4)) : name
+        }.first { !$0.isEmpty && $0 != file }
+    }
+
     var identifier: String? { plist["CFBundleIdentifier"] as? String }
     var version: String? { plist["CFBundleShortVersionString"] as? String ?? plist["CFBundleVersion"] as? String }
     var executableName: String? {

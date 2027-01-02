@@ -130,6 +130,23 @@ case "apps":
     Activity.shared.end(path)
     wait(for: 20) { !made.scanning }
     print("-", list(), separator: "\n")
+case "names":
+    for root in arguments.dropFirst() {
+        setenv("S32_STEAM_ROOT", root, 1)
+        let steam = SteamModel()
+        steam.games = SteamLibrary.scan()
+        print(steam.byTitle.map { game in
+            let others = Set(game.otherNames).subtracting([game.title, game.name]).sorted().joined(separator: ", ")
+            return [game.title] + (game.name == game.title ? [] : ["saved as \(game.name)"]) + (others.isEmpty ? [] : ["also \(others)"])
+        }.map { $0.joined(separator: ", ") }.joined(separator: " | "))
+    }
+case "app names":
+    for game in MadeApps.scan() { print(game.title, game.name, game.settings?.name ?? "-", separator: ", ") }
+    for path in arguments.dropFirst() {
+        let apps = AppsModel()
+        apps.load(URL(fileURLWithPath: path))
+        print(apps.shownName, apps.settings?.name ?? "-", separator: ", ")
+    }
 case "show":
     let apps = AppsModel()
     for app in arguments.dropFirst() {

@@ -10,7 +10,7 @@ enum CommandLineTool {
             switch command {
             case "--scan", "--scan-apps":
                 for game in command == "--scan" ? SteamLibrary.scan() : MadeApps.scan() {
-                    print("\(game.title)\t\(describe(game))\t\(game.app.path)")
+                    print("\(game.name)\t\(describe(game))\t\(game.app.path)")
                 }
             case "--inspect":
                 guard let path = rest.first else { return usage() }

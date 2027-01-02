@@ -123,7 +123,7 @@ struct AppShelf: View {
     private var others: [SteamGame] { model.others(of: made) }
     private var items: [ShelfItem] {
         let new = model.package.map {
-            ShelfItem(id: Shelf.droppedID, title: model.mainName, status: model.verdictText, app: $0.main,
+            ShelfItem(id: Shelf.droppedID, title: model.shownName, status: model.verdictText, app: $0.main,
                       onChip: model.made != nil || model.exported != nil)
         }
         return [new ?? ShelfItem(id: Shelf.emptyID, title: "Run an older Mac app", status: "", app: nil, onChip: false)] + others.map(\.shelfItem)
@@ -138,7 +138,7 @@ struct AppShelf: View {
                     if let game = game {
                         GameBack(model: made, shelf: shelf, game: game)
                     } else if let package = model.package {
-                        ShelfBack(title: model.mainName, app: package.main, architecture: model.architecture, close: shelf.turnBack) {
+                        ShelfBack(title: model.shownName, app: package.main, architecture: model.architecture, close: shelf.turnBack) {
                             ScrollView {
                                 VStack(alignment: .leading, spacing: 10) {
                                     Text(model.verdictText).fixedSize(horizontal: false, vertical: true)
@@ -189,7 +189,7 @@ struct AppShelf: View {
                            isWarning: model.error != nil, isWorking: model.progress != nil)
         }
         if let exported = model.exported {
-            var caption = Caption(model.mainName, status: model.error ?? "\(model.updated ? "Updated" : "Saved") \(exported.lastPathComponent)",
+            var caption = Caption(model.shownName, status: model.error ?? "\(model.updated ? "Updated" : "Saved") \(exported.lastPathComponent)",
                                   isWarning: model.error != nil)
             caption.add("Start Over") { model.clear() }
             if let game = Settings.game(at: exported) { caption.add("Settings…") { showSettings(game) } }
@@ -197,7 +197,7 @@ struct AppShelf: View {
             caption.add("Open") { model.openExport() }
             return caption
         }
-        var caption = Caption(model.mainName, status: status, isWarning: isWarning, isWorking: model.working || model.checkingImports)
+        var caption = Caption(model.shownName, status: status, isWarning: isWarning, isWorking: model.working || model.checkingImports)
         caption.add("Start Over", if: !model.working) { model.clear() }
         caption.add("Info") { shelf.turn() }
         if let game = model.settings { caption.add("Settings…") { showSettings(game) } }

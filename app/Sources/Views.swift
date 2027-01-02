@@ -52,7 +52,7 @@ struct RootView: View {
                 GameShelf(model: steam, shelf: steam.shelf, updateAll: updateAll, showSettings: showSettings)
             }
         case .installers: InstallersView(model: installers, apps: apps, showApps: { page = .apps }).padding(20)
-        case .settings: SettingsView(model: settings, releases: releases).padding(20)
+        case .settings: SettingsView(model: settings, releases: releases, names: names).padding(20)
         }
     }
 
@@ -64,6 +64,11 @@ struct RootView: View {
             steam.updateAll()
             made.updateAll()
         }
+    }
+
+    /// The saved ones are the same in every language.
+    private var names: [String: String] {
+        Dictionary((steam.games + made.games).filter { $0.title != $0.name }.compactMap { game in game.settings.map { ($0.id, game.title) } }) { first, _ in first }
     }
 
     private func showSettings(_ game: Settings.Game) {
@@ -327,7 +332,7 @@ struct PackageCard: View {
                 HStack(alignment: .top, spacing: 14) {
                     AppIcon(url: package.main, size: 56)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(model.mainName).font(.headline)
+                        Text(model.shownName).font(.headline)
                         if let version = package.mainInfo?.version {
                             Text(version).font(.caption).foregroundColor(.secondary).lineLimit(1)
                         }
@@ -437,7 +442,8 @@ struct SteamView: View {
     @LocalState private var showAll = false
 
     private var visible: [SteamGame] {
-        model.visible(all: showAll).sorted { rank($0) < rank($1) || (rank($0) == rank($1) && $0.title < $1.title) }
+        let games = model.visible(all: showAll)
+        return (0...4).flatMap { rank in games.filter { self.rank($0) == rank } }
     }
 
     var body: some View {
@@ -575,6 +581,11 @@ struct GameRow: View {
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var releases: ReleaseModel
+    let names: [String: String]
+
+    private var list: [(id: String, name: String)] {
+        model.list.map { ($0.id, names[$0.id] ?? $0.name) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -583,7 +594,7 @@ struct SettingsView: View {
             HStack(spacing: 10) {
                 Picker("Settings for:", selection: model.choice) {
                     Text("All apps/games").tag("")
-                    ForEach(model.list) { game in Text(game.name).tag(game.id) }
+                    ForEach(list, id: \.id) { game in Text(game.name).tag(game.id) }
                 }
                 .fixedSize()
                 Button("Add App or Game…") { model.addGame() }

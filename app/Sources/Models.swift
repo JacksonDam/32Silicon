@@ -58,6 +58,7 @@ final class AppsModel: ObservableObject {
     }
 
     var mainName: String { package?.mainInfo?.name ?? "" }
+    private(set) var shownName = ""
 
     var canExport: Bool {
         guard package != nil, !working, case .ready = verdict else { return false }
@@ -126,10 +127,11 @@ final class AppsModel: ObservableObject {
     private func show(_ url: URL) {
         do {
             let package = try PackageScanner.scan(url)
+            shownName = BundleInfo.localName(of: package.main) ?? package.mainInfo?.name ?? ""
             self.package = package
             let state = SteamLibrary.classify(url)
             if state == .patched || state == .exported {
-                made = SteamGame(app: url, title: package.mainInfo?.fileName ?? "", state: state)
+                made = SteamGame(app: url, title: shownName, name: package.mainInfo?.fileName, state: state)
                 return
             }
             verdict = Guest.verdict(for: package.main)
@@ -219,7 +221,7 @@ final class AppsModel: ObservableObject {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(package.mainInfo?.fileName ?? "App").app"
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.message = "Choose where to save the 32Silicon version of \(mainName)."
+        panel.message = "Choose where to save the 32Silicon version of \(shownName)."
         guard panel.runModal() == .OK, var output = panel.url else { return }
         if output.pathExtension != "app" { output.appendPathExtension("app") }
         guard let path = activity.begin(output) else { return error = Activity.refusal(output.lastPathComponent) }
@@ -345,8 +347,7 @@ final class SteamModel: ObservableObject {
             return
         }
         let now = { (game: SteamGame) -> SteamGame in
-            guard game.realPath == path else { return game }
-            return SteamGame(app: game.app, title: game.title, state: SteamLibrary.classify(game.app), startsFromSteam: game.startsFromSteam)
+            game.realPath == path ? game.now(at: game.app) : game
         }
         games = games.map(now)
         restorable = games.filter { $0.canRestore }

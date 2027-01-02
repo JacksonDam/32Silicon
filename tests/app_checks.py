@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import random
 import shutil
 import struct
 import subprocess
@@ -350,6 +351,79 @@ def check_list(shop):
     print('the list of apps passed')
 
 
+def check_names(shop):
+    """a game has the name that Steam shows for it, and an app the one that Finder shows"""
+    root = shop.root / 'Named'
+    apps = root / 'steamapps'
+    original = patch_apps.Samples(shop).drm(shop.root / 'named')
+    manifests = {600: ('Ores & Öfen', 'Ores'), 601: ('140', '140'), 602: ('Ärgernis', 'Aergernis'), 603: ('Harbor', 'Harbor'), 604: ('Harbor: Night', 'Harbor'),
+                 605: ('Zebra', 'Zebra')}
+    for id, (name, folder) in manifests.items():
+        if not (apps / 'common' / folder).exists():
+            shutil.copytree(original, apps / 'common' / folder / 'It.app')
+        (apps / f'appmanifest_{id}.acf').write_text(f'"AppState"\n{{\n\t"appid"\t\t"{id}"\n\t"name"\t\t"{name}"\n\t"installdir"\t\t"{folder}"\n}}\n')
+    common = {600: {'name': 'Ores & Ovens', 'name_localized': {'german': 'Erz und Ofen', 'japanese': '鉱石とかまど'}}, 601: {'name': 140},
+              603: {'name': 'Harbor', 'name_localized': {'german': 'Hafen'}}, 604: {'name': 'Harbor: Night', 'name_localized': {'german': 'Hafen: Nacht'}},
+              605: {'name': '', 'name_localized': {'german': ''}}, 999: {'name': 'Not here'}}
+    info = {id: {'common': values, 'config': {'launch': {'0': {'executable': 'It.app'}}}} for id, values in common.items()}
+
+    def registry(language):
+        return ('"Registry"\n{\n\t"HKLM"\n\t{\n\t}\n\t"HKCU"\n\t{\n\t\t"Software"\n\t\t{\n\t\t\t"Other"\n\t\t\t{\n\t\t\t\t"language"\t\t"french"\n\t\t\t}\n'
+                '\t\t\t"Valve"\n\t\t\t{\n\t\t\t\t"Steam"\n\t\t\t\t{\n\t\t\t\t\t"Path"\t\t"a \\"b\\" {"\n\t\t\t\t\t"Language"\t\t"%s"\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n' % language)
+
+    def steam(name, language=None, folder=None, single=None):
+        place = shop.root / 'Steams' / name
+        (place / 'appcache').mkdir(parents=True)
+        (place / 'steamapps').symlink_to(apps)
+        if language:
+            (place / 'registry.vdf').write_text(registry(language))
+        if folder:
+            (place / 'appcache/appinfo').mkdir()
+            for number, data in enumerate(folder):
+                (place / f'appcache/appinfo/appinfo_{number:02x}.vdf').write_bytes(data)
+        if single:
+            (place / 'appcache/appinfo.vdf').write_bytes(single)
+        return place
+
+    parts = [patch_apps.app_info({id: info[id] for id in ids}) for ids in ((600, 999), (601, 603), (604, 605))]
+    plain = '140 | Ärgernis | Harbor and 1 other game, also Harbor, Harbor: Night | Ores & Öfen | Zebra'
+    english = ('140 | Ärgernis | Harbor and 1 other game, also Hafen, Hafen: Nacht, Harbor, Harbor: Night | '
+               'Ores & Ovens, saved as Ores & Öfen, also Erz und Ofen, 鉱石とかまど | Zebra')
+    german = ('140 | Ärgernis | Erz und Ofen, saved as Ores & Öfen, also Ores & Ovens, 鉱石とかまど | '
+              'Hafen and 1 other game, saved as Harbor and 1 other game, also Hafen, Hafen: Nacht, Harbor, Harbor: Night | Zebra')
+    forms = {f'version {version:x}': dict(single=patch_apps.app_info(info, version)) for version in (0x27, 0x28, 0x29)}
+    forms['many files'] = dict(folder=[b'', b'not this', *parts])
+    forms['both'] = dict(folder=parts, single=patch_apps.app_info({600: {'common': {'name': 'Old'}}}, 0x28))
+    cases = [(f'{form}, {language}', steam(f'{form} {language}', language, **files), german if language == 'German' else english)
+             for form, files in forms.items() for language in ('German', 'english', 'klingon', None)]
+    cases += [('no file', steam('none', 'german'), plain)]
+    for (what, _, wanted), found in zip(cases, shop.run(PROGRAM, 'names', *(place for _, place, _ in cases), '-AppleLocale', 'de_DE').splitlines()):
+        expect(f'the names of games, {what}', found, wanted)
+    damaged, chance = [], random.Random(6)
+    for version in (0x27, 0x28, 0x29, 0x2a):
+        whole = patch_apps.app_info(info, version)
+        for number in range(60):
+            data = bytearray(whole[:chance.randrange(len(whole))] if number % 2 else whole)
+            for _ in range(number // 4):
+                data[chance.randrange(len(data))] = chance.choice((0, 255, chance.randrange(256)))
+            damaged.append(steam(f'damaged {version} {number}', 'german', **(dict(folder=[bytes(data)]) if version == 0x2a else dict(single=bytes(data)))))
+    lines = shop.run(PROGRAM, 'names', *damaged).splitlines()
+    expect('the names of games, damaged files', [line.count(' | ') for line in lines], [4] * len(damaged))
+
+    folder = shop.root / 'Named apps'
+    folder.mkdir()
+    shop.env['S32_APPLICATIONS'] = str(folder)
+    (original / 'Contents/Resources/en.lproj').mkdir(parents=True)
+    (original / 'Contents/Resources/en.lproj/InfoPlist.strings').write_text(f'CFBundleDisplayName = "Shown";\n')
+    information = plistlib.loads((original / 'Contents/Info.plist').read_bytes())
+    patch_apps.plist(original / 'Contents/Info.plist', **{**information, 'CFBundleDisplayName': original.stem, 'CFBundleName': original.stem})
+    for name in (original.stem, 'Renamed'):
+        shop.run(patch_apps.TOOL, '--export', original, folder / (name + '.app'))
+    expect('the names of apps', sorted(shop.run(PROGRAM, 'app names', original, folder / f'{original.stem}.app').splitlines()),
+           sorted(['Renamed, Renamed, Renamed'] + [f'Shown, {original.stem}, {original.stem}'] + [f'Shown, {original.stem}'] * 2))
+    print('names passed')
+
+
 def check_intel64(shop):
     """what the window says about an app for 64-bit Intel Macs, which has no settings and which nobody has to patch"""
     if not patch_apps_64.here():
@@ -419,6 +493,7 @@ def main():
             check_update_all(shop)
             check_dropped(shop)
             check_list(shop)
+            check_names(shop)
             check_intel64(shop)
             return
         library(shop)

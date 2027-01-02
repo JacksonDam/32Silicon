@@ -18,7 +18,9 @@ struct SteamGame: Identifiable {
     }
 
     let app: URL
-    let title: String
+    let title: String // as Steam or Finder shows it
+    let name: String // the same in every language
+    let otherNames: [String]
     let state: State
     let startsFromSteam: Bool
     let origin: Origin
@@ -27,16 +29,18 @@ struct SteamGame: Identifiable {
     private(set) var realPath = ""
     private var savedOriginal = false, savedPopSilicon = false
 
-    init(app: URL, title: String, state: State, startsFromSteam: Bool = true) {
+    init(app: URL, title: String, name: String? = nil, otherNames: [String] = [], state: State, startsFromSteam: Bool = true) {
         self.app = app
         self.title = title
+        self.name = name ?? title
+        self.otherNames = otherNames
         self.state = state
         self.startsFromSteam = startsFromSteam || state == .patched && !SteamStartFile.all(in: app.deletingLastPathComponent()).isEmpty
         let folder = app.pathExtension == "app" ? app.appendingPathComponent("Contents/SharedSupport") : app.deletingLastPathComponent()
         origin = state == .patched || state == .exported ? .of(folder.appendingPathComponent("32Silicon")) : .thisVersion
         realPath = Shell.realPath(app)
         if state == .patched { (savedOriginal, savedPopSilicon) = (hasBackup, hasPopSiliconCopy) }
-        if state == .patched || state == .exported { settings = Settings.game(at: app, named: title) }
+        if state == .patched || state == .exported { settings = Settings.game(at: app, named: self.name) }
     }
 
     /// The app itself where the library has a link to it, which would be changed in its place.
@@ -45,8 +49,10 @@ struct SteamGame: Identifiable {
     }
 
     /// What it is by now.
-    func now() -> SteamGame {
-        SteamGame(app: place, title: title, state: SteamLibrary.classify(place), startsFromSteam: startsFromSteam)
+    func now() -> SteamGame { now(at: place) }
+
+    func now(at app: URL) -> SteamGame {
+        SteamGame(app: app, title: title, name: name, otherNames: otherNames, state: SteamLibrary.classify(app), startsFromSteam: startsFromSteam)
     }
 
     var id: String { app.path }
@@ -188,14 +194,18 @@ enum SteamLibrary {
         var games: [SteamGame] = []
         for library in libraries() where disks || !library.path.hasPrefix("/Volumes/") {
             let steamapps = library.appendingPathComponent("steamapps")
-            var titles: [String: [String]] = [:]
+            var titles: [String: [Title]] = [:]
             var builds: [String: String] = [:]
             let common = steamapps.appendingPathComponent("common")
-            for name in (try? FileManager.default.contentsOfDirectory(atPath: steamapps.path)) ?? []
-            where name.hasPrefix("appmanifest_") && name.hasSuffix(".acf") {
-                guard let text = try? String(contentsOf: steamapps.appendingPathComponent(name), encoding: .utf8) else { continue }
-                guard let folder = value("installdir", in: text), let title = value("name", in: text) else { continue }
-                titles[folder, default: []].append(title)
+            let manifests = ((try? FileManager.default.contentsOfDirectory(atPath: steamapps.path)) ?? [])
+                .filter { $0.hasPrefix("appmanifest_") && $0.hasSuffix(".acf") }
+                .compactMap { try? String(contentsOf: steamapps.appendingPathComponent($0), encoding: .utf8) }
+            let number = { (text: String) in value("appid", in: text).flatMap { UInt32($0) } }
+            let names = SteamNames(of: Set(manifests.compactMap(number)))
+            for text in manifests {
+                guard let folder = value("installdir", in: text), let name = value("name", in: text) else { continue }
+                titles[folder, default: []].append(Title(name: name, shown: number(text).flatMap(names.shown) ?? name,
+                                                         others: [name] + (number(text).map(names.all) ?? [])))
                 if let id = value("appid", in: text), let build = olderBuilds[id] { builds[folder] = build }
             }
             for folder in ((try? FileManager.default.contentsOfDirectory(atPath: common.path)) ?? []).sorted() {
@@ -206,15 +216,16 @@ enum SteamLibrary {
                     if !programs.isEmpty { found = programs }
                 }
                 if found.isEmpty, let starter = missingStarter(in: directory) { found = [(app: starter, state: classify(starter))] }
-                let name = title(of: folder, holding: titles[folder] ?? [])
+                let title = Title(of: folder, holding: titles[folder] ?? [])
                 if let build = builds[folder], !FileManager.default.fileExists(atPath: directory.appendingPathComponent("hl2_osx").path) {
-                    games.append(SteamGame(app: directory, title: name, state: .otherVersion(
+                    games.append(SteamGame(app: directory, title: title.shown, name: title.name, otherNames: title.others, state: .otherVersion(
                         "Needs Valve's older Mac build: in Steam, open Properties > Betas, choose \(build), then rescan")))
                     continue
                 }
                 for (app, state) in found {
-                    let title = found.count > 1 ? "\(name) — \(app.deletingPathExtension().lastPathComponent)" : name
-                    games.append(SteamGame(app: app, title: title, state: state, startsFromSteam: builds[folder] == nil))
+                    let part = found.count > 1 ? " — \(app.deletingPathExtension().lastPathComponent)" : ""
+                    games.append(SteamGame(app: app, title: title.shown + part, name: title.name + part, otherNames: title.others, state: state,
+                                           startsFromSteam: builds[folder] == nil))
                 }
             }
         }
@@ -259,11 +270,19 @@ enum SteamLibrary {
         ["SteamAppId": String(number), "SteamGameId": String(number)]
     }
 
-    /// Half-Life, Half-Life 2 and the games made from them share a folder.
-    private static func title(of folder: String, holding titles: [String]) -> String {
-        guard titles.count > 1 else { return titles.first ?? folder }
-        let main = titles.contains(folder) ? folder : titles.sorted()[0]
-        return titles.count == 2 ? "\(main) and 1 other game" : "\(main) and \(titles.count - 1) other games"
+    private struct Title {
+        let name: String, shown: String, others: [String]
+
+        init(name: String, shown: String, others: [String]) {
+            (self.name, self.shown, self.others) = (name, shown, others)
+        }
+
+        /// Half-Life, Half-Life 2 and the games made from them share a folder.
+        init(of folder: String, holding games: [Title]) {
+            let main = games.first { $0.name == folder } ?? games.min { $0.name < $1.name }
+            let more = games.count < 2 ? "" : games.count == 2 ? " and 1 other game" : " and \(games.count - 1) other games"
+            self.init(name: (main?.name ?? folder) + more, shown: (main?.shown ?? folder) + more, others: games.flatMap { $0.others })
+        }
     }
 
     static func guestImage(for executable: URL) -> URL {
