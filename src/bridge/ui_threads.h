@@ -19,5 +19,6 @@ void s32_ui_load_window(id target);
 void s32_ui_launched(void);
 void s32_ui_threads_install(void);
 void s32_label_width_install(void);
+void s32_silent_servers_install(void);
 
 #endif

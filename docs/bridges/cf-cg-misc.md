@@ -65,6 +65,10 @@ Under `S32_NO_NETWORK` only loopback destinations are used, as `cf_stream.c` and
 - `SCNetworkConnectionStart` and `Stop` fail with `kSCStatusAccessError`, since they bring a connection up or down for the whole machine;
 - `WSMethodInvocationInvoke` on an invocation created for another host returns a fault result shaped like the host's own network fault (probed with a refused loopback connection): `kWSFaultString` is `kWSNetworkStreamFaultString`, `kWSFaultCode` is `errWSTransportError`, `kWSFaultExtra` holds the stream error domain (POSIX), error (`EACCES`) and message, and the private `/kWSResultIsFault` key is true, which is what the host's `WSMethodResultIsFault` reads. `WSMethodInvocationCreate` is registered by hand to remember each invocation's URL.
 
+### Servers that no longer answer (`src/bridge/silent_servers.m`)
+
+A program from 2008 may ask a server at every start whose address drops every packet today. The request then runs into its timeout, and the program waits for that (Doom 3: 15 seconds of black picture). For each server that Foundation loads something from over `http` or `https`, the runtime tries one connection beside the request. A server that stays silent for 5 seconds is noted in `~/Library/Caches/32Silicon/silent-servers.plist`. In later starts its requests get 1.5 seconds and then end with `NSURLErrorTimedOut`, which is what they ended with before. Any answer, also a refused connection, removes the server from the list. Without a network and behind a proxy nothing is noted or cut short. Test: `url_silent_server`.
+
 ### SystemConfiguration
 
 - **`SCDynamicStoreKeyCreate`** formats its variadic arguments with the runtime's CF formatter.

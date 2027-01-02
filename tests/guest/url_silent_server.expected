@@ -1,0 +1,10 @@
+first: nothing, error -1001, late
+remembered: 127.0.0.2:8123
+later: nothing, error -1001, soon
+one that answers: hello, error 0, soon
+remembered: 127.0.0.2:8123
+the next start: nothing, error -1001, soon
+the next start, another port: nothing, error -1001, soon
+one that answers again: hello, error 0, soon
+ended with 0
+remembered: 127.0.0.2:8123

@@ -3877,6 +3877,7 @@ void objc_foundation_register(void)
     objc_memory_install();
     objc_bundles_install();
     if (s32_network_disabled()) [NSURLProtocol registerClass:[S32ClosedNetwork class]];
+    s32_silent_servers_install();
     s32_ui_threads_install();
     s32_label_width_install();
     if (s32_headless()) install_headless();
