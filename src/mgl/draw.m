@@ -1423,6 +1423,7 @@ static void bind_textures(struct mgl_ctx *ctx, struct mgl_program *p, unsigned s
                 }
             }
             if (t) t->used_serial = ctx->serial;
+            if (t && __builtin_expect(mgl_pink_lists, 0)) mgl_pink_read(ctx, t);
         }
     }
 }

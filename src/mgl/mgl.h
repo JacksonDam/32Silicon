@@ -170,6 +170,9 @@ struct mgl_texture {
     GLenum storage_hint;
     struct mgl_kept *kept;
     int drawn; /* the GPU may have written to it, other than by an upload */
+    int bare; /* defined without data */
+    unsigned writes, written_frame;
+    uint32_t written_from; /* what texture unit 0 had then */
     struct mgl_shown *shown; /* another context's surface */
     struct mgl_picture *picture;
 };
@@ -645,7 +648,11 @@ static inline void mgl_texture_wrote(struct mgl_ctx *ctx, struct mgl_texture *t)
 
 static inline void mgl_texture_drawn(struct mgl_ctx *ctx, struct mgl_texture *t)
 {
+    const struct mgl_texture *from = ctx->units[0][1];
     t->drawn = 1;
+    ++t->writes;
+    t->written_frame = ctx->frames;
+    t->written_from = from && from != t ? from->name : 0;
     mgl_texture_wrote(ctx, t);
 }
 
@@ -999,6 +1006,9 @@ int mgl_debug_bytes(MTLPixelFormat f);
 void mgl_debug_decode(MTLPixelFormat f, const uint8_t *p, float out[4]);
 void mgl_debug_pass(struct mgl_ctx *ctx, const char *what, id<MTLTexture> const *colors, int ncolors, id<MTLTexture> depth, int draws);
 void mgl_debug_frame_end(struct mgl_ctx *ctx);
+extern int mgl_pink_lists;
+void mgl_pink_read(struct mgl_ctx *ctx, struct mgl_texture *t);
+void mgl_pink_frame(struct mgl_ctx *ctx);
 void mgl_debug_draw(struct mgl_ctx *ctx, struct mgl_program *vp, struct mgl_program *fp);
 void mgl_debug_targets(struct mgl_ctx *ctx, const char *names);
 void mgl_arb_debug(struct mgl_ctx *ctx, unsigned names[2], const char *dir);

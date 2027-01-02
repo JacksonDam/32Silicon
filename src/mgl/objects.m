@@ -1547,6 +1547,7 @@ static void has_content(struct mgl_texture *t, int level, int slice)
 {
     t->filled[face_of(t, slice)] |= (uint16_t)(1 << level);
     t->empty[face_of(t, slice)] &= (uint16_t)~(1 << level);
+    t->bare = 0;
 }
 
 /* a level of the same size keeps what it holds */
@@ -1555,7 +1556,7 @@ static void has_no_data(struct mgl_texture *t, int level, int slice)
     int f = face_of(t, slice);
     if (t->filled[f] >> level & 1) return;
     t->empty[f] |= (uint16_t)(1 << level);
-    t->any_empty = 1;
+    t->any_empty = t->bare = 1;
 }
 
 /* Apple's OpenGL gives zeros for the colours of a level that was defined without data. New Metal memory holds anything, pink for one. */

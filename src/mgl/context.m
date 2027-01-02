@@ -748,6 +748,7 @@ void mgl_present(struct mgl_ctx *ctx)
     mgl_gpu_frame(ctx);
     if (ctx->shown) mgl_shown_draw(ctx);
     else if (ctx->load.pending && !ctx->pass_open && ctx->fb0_color) mgl_ensure_pass(ctx);
+    mgl_pink_frame(ctx);
     mgl_flush(ctx);
     if (ctx->shown) mgl_shown_ready(ctx);
     ctx->fb0_drawn = 0;
@@ -1033,6 +1034,7 @@ void mgl_present_layer(struct mgl_ctx *ctx, CAMetalLayer *layer, int width, int 
         if (ctx->shown) mgl_shown_draw(ctx);
         int show = ctx->fb0_color && width > 0 && height > 0;
         if (show) look_at_picture(ctx, layer);
+        if (show) mgl_pink_frame(ctx);
         ctx->presented_later = show && !sync;
         if (show && !sync) {
             present_later(ctx, layer, width, height, changed, every);

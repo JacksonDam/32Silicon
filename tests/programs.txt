@@ -7,6 +7,8 @@
 game_center here an older build would ask the real Game Center
 shader_log arm64 the messages are those of our OpenGL
 log_gl_uses arm64 our OpenGL counts them
+gl_pink_picture arm64 our OpenGL looks for them
+gl_pink_colours arm64 our OpenGL looks for them
 program_at_zero arm64 programs at address 0 need it
 map_at_zero arm64 programs at address 0 need it
 reserved_addresses arm64 programs at address 0 need it

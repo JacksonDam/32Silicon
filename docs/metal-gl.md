@@ -163,7 +163,9 @@ first draw. The log names every shader that is refused (the first 20, then how m
 with the compiler's first complaint and the line it is about, and every step that takes
 longer than 5 seconds (`work.m`, `S32_SLOW_SHADERS`). When the program ends, the log counts the
 draws that were left out, the formats of the textures, of those copied from the picture and of those
-drawn into, and OpenGL's errors with the call that made them. `S32_MGL_BUILDERS` sets the number
+drawn into, and OpenGL's errors with the call that made them. New memory of Apple's GPUs looks pink, so when
+a good part of a picture is pink, the log says once which of the textures it was drawn with hold that
+colour and how they came by it (`pink.m`). `S32_MGL_BUILDERS` sets the number
 of threads (default: two fewer than the Mac has cores, `0`: compile while linking).
 
 That gains nothing in a game that makes a program and draws with it at once, hundreds of
