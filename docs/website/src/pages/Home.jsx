@@ -21,8 +21,8 @@ export default function Home() {
     <>
       <Stage>
         <section data-pins="line">
-          <h1><span>Run 32-bit Mac</span> <span>apps and games</span> <span>on modern macOS</span></h1>
-          <p><strong>32Silicon</strong> is a free and <span className="whole">open-source</span> translation layer for 32-bit Mac apps and games. It runs them with <strong>breakthrough performance</strong> and rapidly improving compatibility.</p>
+          <h1><span>Run Intel Mac</span> <span>apps and games</span> <span>on Apple silicon</span></h1>
+          <p><strong>32Silicon</strong> is a free and <span className="whole">open-source</span> translation layer for <span className="whole">32-bit</span> and <span className="whole">64-bit</span> Intel Mac apps and games. It runs them without Rosetta, with <strong>breakthrough performance</strong> and rapidly improving compatibility.</p>
           <div className="actions"><a className="button large" href={DOWNLOAD}>Download for Mac</a><a className="link" href="#film" onClick={watch}>Watch the video</a></div>
           <div className="actions more"><Link className="link" to="/compatibility/">See what runs</Link><a className="link" href={DISCORD}>Join the Discord</a></div>
           <p className="small">Compatible with macOS 14 or later</p>
@@ -30,6 +30,7 @@ export default function Home() {
         <section data-pins="code">
           <h2>The code is translated as it runs</h2>
           <p>Many older Mac games were compiled for 32-bit x86 (i386), which Apple silicon cannot execute natively. 32Silicon translates x86 instructions into arm64 machine code at runtime. Its translator and interpreter are tested against 900,000 randomly generated instruction sequences using reference results recorded under Rosetta.</p>
+          <p>64-bit Intel apps (x86-64) are translated too, without Rosetta. Support for them is new in version 0.6.0 and at an early stage.</p>
         </section>
         <section data-pins="cube">
           <h2>OpenGL in, Metal out</h2>
@@ -59,7 +60,7 @@ export default function Home() {
         <ol className="steps">
           <li style={{'--n': 1}}><h4>Download</h4><p>Get 32Silicon from the <a href={DOWNLOAD}>releases page</a>, unzip it and move it to your Applications folder.</p></li>
           <li style={{'--n': 2}}><h4>Allow it once</h4><p>The app is not notarized yet. Open it, then go to System Settings, Privacy &amp; Security, and click Open Anyway.</p></li>
-          <li style={{'--n': 3}}><h4>Patch</h4><p>Choose games from your Steam library and press Patch, or drop in any other 32-bit app.</p></li>
+          <li style={{'--n': 3}}><h4>Patch</h4><p>Choose games from your Steam library and press Patch, or drop in any other Intel app.</p></li>
         </ol>
       </section>
 

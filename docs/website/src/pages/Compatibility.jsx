@@ -9,12 +9,13 @@ const plain = s => s.normalize('NFD').replace(/[^\p{L}\p{N}]+/gu, '').toLowerCas
 const all = programs.map(p => ({...p, find: plain(p.name + ' ' + (p.publisher ?? ''))}));
 const KINDS = [{value: 'game', text: 'Games'}, {value: 'app', text: 'Apps'}];
 const shown = Object.keys(STATES).filter(s => all.some(p => p.status === s));
-const FROM = {Disc: 'Disc version.', Trial: 'Trial version.', 'Mac App Store': 'Version from the Mac App Store.'};
+const FROM = {Disc: 'Disc version.', Trial: 'Trial version.', Demo: 'Demo version.', 'Mac App Store': 'Version from the Mac App Store.'};
+const from = v => FROM[v] ?? (v.startsWith('Steam') ? `Version from ${v}.` : `Version ${v}.`);
 
 const read = query => ({kind: query.get('kind') === 'apps' ? 'app' : 'game', state: STATES[query.get('state')] ? query.get('state') : '', text: query.get('q') ?? ''});
 
 function Row({p}) {
-  const facts = [p.version && (FROM[p.version] ?? `Version from ${p.version}.`), p.seen === 'report' && p.status !== 'no' && 'Reported by a user.'].filter(Boolean).join(' ');
+  const facts = [p.version && from(p.version), p.seen === 'report' && p.status !== 'no' && 'Reported by a user.'].filter(Boolean).join(' ');
   const line = <><h3>{p.name}</h3><span className="publisher">{p.publisher}</span><State state={p.status} /><span className="since">{p.since && 'since ' + p.since}</span></>;
   if (!p.note && !p.online && !p.issues && !facts) return <div className="row"><div>{line}</div></div>;
   return (
