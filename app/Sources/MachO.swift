@@ -259,6 +259,23 @@ enum MachOFile {
         program.replaceSubrange((program.startIndex + at)..<(program.startIndex + at + 4), with: withUnsafeBytes(of: version.littleEndian) { Data($0) })
     }
 
+    /// Gives the code for each processor in a program another UUID. Its signature is void after that.
+    static func setUUIDs(in program: inout Data, to uuid: (_ old: Data) -> Data) {
+        var starts = [0]
+        if read32(program, 0, bigEndian: true) == fatMagic {
+            starts = (0..<min(Int(read32(program, 4, bigEndian: true)), 32)).map { Int(read32(program, 16 + $0 * 20, bigEndian: true)) }
+        }
+        for start in starts where start < program.count {
+            let slice = program[(program.startIndex + start)...]
+            var place: Int?
+            eachCommand(of: slice) { command, at, _ in
+                if command == 0x1b { place = slice.startIndex + at + 8 }
+                return place == nil
+            }
+            if let at = place { program.replaceSubrange(at..<(at + 16), with: uuid(slice[at..<(at + 16)])) }
+        }
+    }
+
     /// What tells two builds of a program or library apart and stays the same when it is signed: its identifier and the places of its
     /// sections. nil without code for 32-bit Intel Macs or, on Apple silicon, for 64-bit ones alone.
     static func build(of url: URL) -> Data? {

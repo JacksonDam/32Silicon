@@ -122,7 +122,7 @@ enum Updater {
         let state = addsStarter ? .ready(.noStarter) : SteamLibrary.classify(copy)
         let original = SteamGame(app: copy, title: game.title, state: state)
         guard case .ready = state else { throw ToolError("\(game.title) can't be patched: \(original.status).") }
-        try SteamPatcher.patchExecutable(original, progress: progress)
+        try SteamPatcher.patchExecutable(original, in: folder, progress: progress)
 
         try SteamPatcher.ensureNotRunning(game)
         var undo: [() throws -> Void] = []

@@ -48,6 +48,8 @@ enum Exporter {
         let engine = treatment.engine
         try Runtime.check(engine)
         let contents = staging.appendingPathComponent("Contents")
+        let identifier = "32silicon." + (info.identifier ?? launcherName.replacingOccurrences(of: " ", with: ""))
+        let owner = ProgramOwner(staging, identifier: identifier)
         let support = contents.appendingPathComponent("SharedSupport/32Silicon")
         let guest = support.appendingPathComponent("Guest").appendingPathComponent(package.main.lastPathComponent)
         try fileManager.createDirectory(at: guest.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -71,17 +73,18 @@ enum Exporter {
             try Guest.writeImage(from: package.main, treatment: treatment,
                                  to: guest.appendingPathComponent("Contents/MacOS/\(guestName)"), progress: progress)
         }
-        let wrapped = try Guest.wrapPrograms(in: guest, with: engine, sharing: engine == .x86_64, progress: progress) + Guest.wrapHelpers(in: guest, with: engine, progress: progress)
+        let wrapped = try Guest.wrapPrograms(in: guest, of: owner, with: engine, sharing: engine == .x86_64, progress: progress)
+            + Guest.wrapHelpers(in: guest, of: owner, with: engine, progress: progress)
         if wrapped > 0 {
             try Guest.keepSignedFiles(of: package.main, in: guest.appendingPathComponent("Contents"), programs: "../../../../../MacOS")
         }
 
         progress("Adding the 32Silicon runtime…")
         let program = guest.appendingPathComponent("Contents/MacOS/\(guestName)")
-        try Runtime.install(engine, into: contents, executableName: launcherName, sdk: engine == .i386 ? nil : MachOFile.sdk(of: program))
+        try Runtime.install(engine, into: contents, executableName: launcherName, for: program, of: owner)
         var plist: [String: Any] = [
             "CFBundleExecutable": launcherName,
-            "CFBundleIdentifier": "32silicon." + (info.identifier ?? launcherName.replacingOccurrences(of: " ", with: "")),
+            "CFBundleIdentifier": identifier,
             "CFBundleName": launcherName,
             "CFBundleDisplayName": launcherName,
             "CFBundlePackageType": "APPL",
@@ -119,11 +122,10 @@ enum Exporter {
         if let icon = info.plist["CFBundleIconFile"] as? String, let name = try copyIcon(icon) {
             plist["CFBundleIconFile"] = name
         }
-        let owner = plist["CFBundleIdentifier"] as? String ?? "32silicon.app"
         let own = Set(["UTExportedTypeDeclarations", "UTImportedTypeDeclarations"].flatMap {
             (info.plist[$0] as? [[String: Any]] ?? []).compactMap { $0["UTTypeIdentifier"] as? String }
         })
-        let documents = try documentTypes(info.plist["CFBundleDocumentTypes"], owner: owner, own: own, copyIcon: copyIcon)
+        let documents = try documentTypes(info.plist["CFBundleDocumentTypes"], owner: identifier, own: own, copyIcon: copyIcon)
         if !documents.types.isEmpty { plist["CFBundleDocumentTypes"] = documents.types }
         for key in ["UTExportedTypeDeclarations", "UTImportedTypeDeclarations"] {
             var declarations = try (info.plist[key] as? [[String: Any]] ?? []).map { declaration -> [String: Any] in

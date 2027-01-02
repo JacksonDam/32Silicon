@@ -1550,6 +1550,94 @@ def same(what, found, expected):
         raise SystemExit(f'{what}: {len(wrong)} differ: ' + ', '.join(wrong[:12]))
 
 
+def uuids(program):
+    """of a program's code for each processor"""
+    data, found = program.read_bytes(), {}
+    fat = struct.unpack_from('>2I', data)
+    for start in [struct.unpack_from('>I', data, 16 + 20 * k)[0] for k in range(fat[1])] if fat[0] == 0xcafebabe else [0]:
+        cpu, commands, at = *struct.unpack_from('<4xI8xI', data, start), start + 32
+        for _ in range(commands):
+            command, size = struct.unpack_from('<2I', data, at)
+            if command == 0x1b:
+                found[cpu] = data[at + 8:at + 24].hex()
+            at += size
+    return found
+
+
+def check_uuids(shop):
+    """macOS knows a program by its UUID when it asks whether it may use the local network"""
+    helper, shell = shop.build('uuid-helper', HELPER, room='400'), shop.build('uuid-shell', SHELL, room='400')
+    player, work, runtime = shop.build('uuid-player', PLAYER), shop.root / 'uuids', Path(TOOL).parents[1] / 'Resources/Runtime/32silicon'
+
+    def app(folder, name):
+        contents = folder / (name + '.app/Contents')
+        inner = contents / 'Resources/Inner.app/Contents'
+        for place, program in (('MacOS/Game', shell), ('MacOS/Second', helper), ('Resources/bin/third', helper), ('Resources/Inner.app/Contents/MacOS/Inner', helper)):
+            (contents / place).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(program, contents / place)
+        # as in players for films and games made with a kit, every one of them has the same identifier
+        plist(contents / 'Info.plist', CFBundleIdentifier='example.s32.player', CFBundleExecutable='Game', CFBundlePackageType='APPL', CFBundleName=name)
+        plist(inner / 'Info.plist', CFBundleIdentifier='example.s32.inner', CFBundleExecutable='Inner', CFBundlePackageType='APPL', CFBundleName='Inner')
+        return contents.parent
+
+    def loose(folder, scripted):
+        folder.mkdir(parents=True)
+        shutil.copy2(player, folder / 'hl2_osx')
+        if scripted:
+            (folder / 'hl2.sh').write_text(SCRIPT.replace('NAME', 'DEBUGGER'))
+            (folder / 'hl2.sh').chmod(0o755)
+        return folder / 'hl2_osx'
+
+    def make(place):
+        """every program of some apps and games, where the runtime is now"""
+        found = []
+        for name in ('One', 'Two'):
+            item = app(place, name)
+            exported = [place / f'out/{name}{more}.app' for more in ('', ' again')]
+            exported[0].parent.mkdir(exist_ok=True)
+            for output in exported:
+                shop.run(TOOL, '--export', item, output)
+            shop.run(TOOL, '--patch', item)
+            guest = 'SharedSupport/32Silicon/Guest/' + item.name + '/Contents/'
+            inside = ('MacOS/Second', 'Resources/bin/third', 'Resources/Inner.app/Contents/MacOS/Inner')
+            found += [item / 'Contents' / name for name in ('MacOS/Game', *inside)]
+            found += [output / 'Contents' / name for output in exported for name in ('MacOS/' + output.stem, *(guest + name for name in inside))]
+            if shop.run(item / 'Contents/MacOS/Game') != SHELL_EXPECTED or shop.run(exported[1] / 'Contents/MacOS' / exported[1].stem) != SHELL_EXPECTED:
+                raise SystemExit(f'{item.name} says something else')
+        for name in ('Loose', 'Half', 'Life'):
+            item = loose(place / name, name != 'Loose')
+            shop.run(TOOL, '--patch', item)
+            found.append(item if name == 'Loose' else item.parent / '32Silicon/32Silicon')
+            result = subprocess.run([item if name == 'Loose' else item.with_name('hl2.sh')], cwd=item.parent, env=shop.env, capture_output=True, text=True, timeout=60)
+            if result.returncode != (42 if name == 'Loose' else 7) or '/hl2_osx|' not in result.stdout:
+                raise SystemExit(f'{name} ended with {result.returncode}: {result.stdout}{result.stderr}')
+        # one that codesign can't seal as a whole
+        odd = app(place, 'Unsealed')
+        shutil.copy2(shop.build('uuid-full.dylib', ANSWER, install_name='@executable_path/libfull.dylib', room='0'), odd / 'Contents/MacOS/libfull.dylib')
+        shop.run(TOOL, '--patch', odd)
+        if (odd / 'Contents/_CodeSignature').exists() or shop.run(odd / 'Contents/MacOS/Game') != SHELL_EXPECTED:
+            raise SystemExit('the app that is not sealed says something else')
+        found += [odd / 'Contents/MacOS' / name for name in ('Game', 'Second')]
+        return {str(program.relative_to(place)): uuids(program) for program in found}
+
+    first, second = make(work / 'first'), make(work / 'second')
+    processors = uuids(runtime).keys()
+    if len(first) != 29 or any(found.keys() != processors for found in first.values()):
+        raise SystemExit(f'{len(first)} programs for {[sorted(found) for found in first.values()]}')
+    seen = [uuid for found in (uuids(runtime), *first.values()) for uuid in found.values()]
+    if len(set(seen)) != len(seen):
+        raise SystemExit('the same UUID twice:\n' + '\n'.join(f'{name} {found}' for name, found in first.items()))
+    if first != second:
+        raise SystemExit('patched again, these have another UUID: ' + ', '.join(name for name in first if first[name] != second[name]))
+    # macOS keeps the names of functions by UUID, so another build of the runtime needs others
+    item = app(work / 'older', 'One')
+    Old(shop).run('--patch', item)
+    if set(uuids(item / 'Contents/MacOS/Game').values()) & set(seen):
+        raise SystemExit('another runtime gave the same UUID')
+    shutil.rmtree(work)
+    print(f'UUIDs of {len(first)} programs passed')
+
+
 class Old:
     """An older version. Without S32_OLD_APP_TOOLS, this one with another runtime stands in for it."""
     def __init__(self, shop, tool=None):
@@ -2627,7 +2715,7 @@ system("defaults", "write", "/Library/Preferences/example.s32.Sketch", "Count", 
 
 
 def main():
-    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_start_file, check_starter, check_shell, check_projector, check_settings, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
+    checks = [check_installer, check_packages, check_launch_folder, check_language_files, check_chamber_tools, check_restore, check_uuids, check_update, check_update_keeps, check_protected_saves, check_steam_replaces, check_one_at_a_time, check_made_apps, check_steam_number, check_loose, check_script, check_older_build, check_start_file, check_starter, check_shell, check_projector, check_settings, check_vpn, check_typed_limit, check_log, check_ends, check_nameless, check_capitals, check_colon_paths, check_settings_app, check_resource_forks, check_plain_addresses, check_signed, check_release, check_started_by_another, check_full_header, check_frameworks, check_python, check_missing_names, check_other_processors, check_broken, check_diagnostics]
     names = sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix='patch apps ') as work:
         shop = Workshop(os.path.realpath(work))

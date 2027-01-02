@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 
 struct ToolError: LocalizedError {
@@ -236,7 +237,7 @@ enum Shell {
         for name in names {
             let target = bundle.appendingPathComponent("Contents/MacOS/\(name)")
             try signed(name, identifier: name == info.executableName ? info.identifier ?? name : name, write: {
-                try fileManager.copyItem(at: info.engine == .i386 ? Runtime.executable : target, to: $0)
+                try fileManager.copyItem(at: target, to: $0)
             }, to: target)
         }
     }
@@ -467,6 +468,29 @@ enum Engine: String, CaseIterable {
     var leastSystem: String { self == .i386 ? "10.15" : "13.0" }
 }
 
+/// The app that a program belongs to, or the folder of a game without one. macOS tells programs apart by their UUID when they want to
+/// use the local network, so each gets one that is made from what it is and where it belongs, always the same. It also finds the names
+/// of functions by the UUID, for crash reports, so the runtime's counts too: another version has others.
+struct ProgramOwner {
+    private let folder: String, names: [String]
+
+    init(_ folder: URL, named name: String? = nil, identifier: String? = nil) {
+        self.folder = folder.path
+        names = [name ?? folder.lastPathComponent, identifier ?? ""]
+    }
+
+    fileprivate func uuid(of program: URL, for image: URL, runtime: Data) -> Data {
+        var hash = SHA256()
+        hash.update(data: runtime)
+        for text in names + [String(program.path.dropFirst(folder.count))] { hash.update(data: Data(text.utf8) + [0]) }
+        hash.update(data: MachOFile.build(of: image) ?? Data())
+        var uuid = Data(hash.finalize().prefix(16))
+        uuid[6] = uuid[6] & 0x0f | 0x80
+        uuid[8] = uuid[8] & 0x3f | 0x80
+        return uuid
+    }
+}
+
 enum Runtime {
     static var directory: URL {
         if let override = ProcessInfo.processInfo.environment["S32_APP_RUNTIME"] {
@@ -504,21 +528,19 @@ enum Runtime {
         try Shell.copy(libraries(engine), to: folder)
     }
 
-    static func install(_ engine: Engine, into contents: URL, executableName: String, sdk: UInt32? = nil, sharing: Bool = false) throws {
+    static func install(_ engine: Engine, into contents: URL, executableName: String, for image: URL, of owner: ProgramOwner, sharing: Bool = false) throws {
         if !sharing { try installLibraries(engine, beside: contents.appendingPathComponent("SharedSupport/32Silicon")) }
         let macOS = contents.appendingPathComponent("MacOS")
         try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
-        try place(engine, at: macOS.appendingPathComponent(executableName), sdk: sdk)
+        try place(engine, at: macOS.appendingPathComponent(executableName), for: image, of: owner)
     }
 
-    /// Puts the runtime in the place of a program. macOS behaves as it did for the SDK that a program was made with, and takes that
-    /// from the running file, so the one for 64-bit programs gets the program's version. 32silicon answers for that itself.
-    static func place(_ engine: Engine, at target: URL, sdk: UInt32?) throws {
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: target.path) { try fileManager.removeItem(at: target) }
-        guard engine == .x86_64 else { return try fileManager.copyItem(at: executable, to: target) }
+    /// Puts the runtime in the place of a program, which is at `image` now. macOS behaves as it did for the SDK that a program was made
+    /// with, and takes that from the running file, so the one for 64-bit programs gets the program's version. 32silicon answers for that itself.
+    static func place(_ engine: Engine, at target: URL, for image: URL, of owner: ProgramOwner) throws {
         var program = try Data(contentsOf: executable(engine))
-        MachOFile.setSDK(sdk ?? oldestSDK, in: &program)
+        if engine == .x86_64 { MachOFile.setSDK(MachOFile.sdk(of: image) ?? oldestSDK, in: &program) }
+        MachOFile.setUUIDs(in: &program) { owner.uuid(of: target, for: image, runtime: $0) }
         try Shell.signed(target.lastPathComponent, identifier: target.lastPathComponent, write: { try program.write(to: $0) }, to: target)
     }
 

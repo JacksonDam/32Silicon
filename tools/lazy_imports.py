@@ -10,7 +10,7 @@ LATE = re.compile(r'_(access|atan2|atexit|atof|atoi|closedir|cos|dup2|execv|exp2
                   r'frexp|getcwd|getpwuid|getrusage|getsectiondata|gettimeofday|ilogb|isatty|ldexp|log|log10|log1p|log2|mkdir|'
                   r'nextafterf?|opendir|pipe|poll|printf|proc_pid_rusage|pthread_atfork|pthread_detach|pthread_is_threaded_np|'
                   r'pthread_key_create|putchar|qsort|readdir|realpath\$DARWIN_EXTSN|remainder|rename|setenv|setrlimit|sin|sleep|'
-                  r'stat|strdup|strndup|strsep|strtoul|sysctlbyname|tan|task_info|unlink|unsetenv|usleep|uuid_unparse_upper)$')
+                  r'stat|strdup|strndup|strsep|strtoul|sysctlbyname|tan|task_info|unlink|unsetenv|usleep)$')
 TAKEN = ('_strcmp', '_strxfrm', '_wcscoll', '_wcslcpy', '_wcsxfrm', '_getopt_long', '_getopt_long_only')
 
 
