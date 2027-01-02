@@ -89,14 +89,7 @@ Four of them need an older build, because the current one does not start on any 
 - `previous_build` for Counter-Strike: Source, Day of Defeat: Source and Half-Life Deathmatch: Source
 - `steam_legacy` for Half-Life 2: Deathmatch
 
-Steam has no Play button for these four on a Mac. Start them in Terminal, for example Counter-Strike: Source:
-
-```
-cd ~/Library/Application\ Support/Steam/steamapps/common/Counter-Strike\ Source
-SteamAppId=240 ./hl2.sh -steam -game cstrike
-```
-
-For the others, use `300` and `dod`, `320` and `hl2mp`, or `360` and `hl1mp`, in the game's own folder.
+After patching, Steam's Play button starts them.
 
 Apps and free games that also start and work include Firefox 45, iMovie HD 6, QuickTime Player 7, Angry Birds, VLC 1.1, Adium 1.4, DOSBox 0.74, ScummVM, Battle for Wesnoth 1.8, SuperTuxKart 0.6, Neverball, Nexuiz, Sauerbraten and AssaultCube.
 
