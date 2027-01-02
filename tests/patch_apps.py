@@ -2322,8 +2322,8 @@ def check_made_apps(shop):
     print('finding exported apps passed')
 
 
-def app_info(apps):
-    """a file as in Steam's appcache/appinfo"""
+def app_info(apps, version=0x2a):
+    """a file as in Steam's appcache/appinfo, or the one that older versions of Steam have instead"""
     names, entries, settings = [], b'', b''
 
     def group(values):
@@ -2331,7 +2331,7 @@ def app_info(apps):
         for key, value in values.items():
             if key not in names:
                 names.append(key)
-            number = struct.pack('<I', names.index(key))
+            number = struct.pack('<I', names.index(key)) if version > 0x28 else key.encode() + b'\0'
             if isinstance(value, dict):
                 data += b'\0' + number + group(value)
             elif isinstance(value, int):
@@ -2340,6 +2340,15 @@ def app_info(apps):
                 data += b'\1' + number + value.encode() + b'\0'
         return data + b'\x08'
 
+    if version < 0x2a:
+        for id, info in apps.items():
+            data = bytes(40 if version < 0x28 else 60) + group({'appinfo': dict(appid=id, **info)})
+            settings += struct.pack('<2I', id, len(data)) + data
+        settings += bytes(4)
+        if version < 0x29:
+            return struct.pack('<2I', 0x07564400 + version, 1) + settings
+        return struct.pack('<2IQ', 0x07564400 + version, 1, 16 + len(settings)) + settings + struct.pack('<I', len(names)) + \
+            b''.join(name.encode() + b'\0' for name in names)
     for id, info in apps.items():
         data = bytes(20) + group({'appinfo': dict(appid=id, **info)})
         entries += struct.pack('<3I', id, len(settings), len(data)) + bytes(68)

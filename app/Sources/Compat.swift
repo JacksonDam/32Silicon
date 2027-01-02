@@ -78,6 +78,17 @@ struct CompatSpinner: View {
     }
 }
 
+struct CompatLazyVStack<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        if #available(macOS 11.0, *) {
+            return AnyView(LazyVStack(spacing: 0, content: content))
+        }
+        return AnyView(VStack(spacing: 0, content: content))
+    }
+}
+
 private struct LegacySpinner: NSViewRepresentable {
     func makeNSView(context: Context) -> NSProgressIndicator {
         let indicator = NSProgressIndicator()

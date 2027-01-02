@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import random
 import shutil
 import struct
 import subprocess
@@ -334,6 +335,136 @@ def check_dropped(shop):
     print('dropping an app passed')
 
 
+def check_list(shop):
+    """the list of the apps that 32Silicon made, up to date or not, and a new one as soon as it is there"""
+    folder = shop.root / 'Listed'
+    folder.mkdir()
+    shop.env['S32_APPLICATIONS'] = str(folder)
+    original = patch_apps.Samples(shop).helpers(folder.with_name('originals'))
+    for name in ('Firefox', 'Adium'):
+        shop.run(patch_apps.TOOL, '--export', original, folder / (name + '.app'))
+    shutil.copytree(original, folder / 'Not ours.app')
+    patch_apps.age(folder / 'Firefox.app')
+    adium, firefox = 'Adium: Exported with 32Silicon, settings', 'Firefox: Exported with 32Silicon 0.4, update, settings'
+    expect('the list of apps', shop.run(PROGRAM, 'apps', folder / 'Pingus.app').splitlines(),
+           [adium, firefox, '-', firefox, '-', adium, firefox, adium.replace('Adium', 'Pingus')])
+    print('the list of apps passed')
+
+
+def check_names(shop):
+    """a game has the name that Steam shows for it, and an app the one that Finder shows"""
+    root = shop.root / 'Named'
+    apps = root / 'steamapps'
+    original = patch_apps.Samples(shop).drm(shop.root / 'named')
+    manifests = {600: ('Ores & Öfen', 'Ores'), 601: ('140', '140'), 602: ('Ärgernis', 'Aergernis'), 603: ('Harbor', 'Harbor'), 604: ('Harbor: Night', 'Harbor'),
+                 605: ('Zebra', 'Zebra')}
+    for id, (name, folder) in manifests.items():
+        if not (apps / 'common' / folder).exists():
+            shutil.copytree(original, apps / 'common' / folder / 'It.app')
+        (apps / f'appmanifest_{id}.acf').write_text(f'"AppState"\n{{\n\t"appid"\t\t"{id}"\n\t"name"\t\t"{name}"\n\t"installdir"\t\t"{folder}"\n}}\n')
+    common = {600: {'name': 'Ores & Ovens', 'name_localized': {'german': 'Erz und Ofen', 'japanese': '鉱石とかまど'}}, 601: {'name': 140},
+              603: {'name': 'Harbor', 'name_localized': {'german': 'Hafen'}}, 604: {'name': 'Harbor: Night', 'name_localized': {'german': 'Hafen: Nacht'}},
+              605: {'name': '', 'name_localized': {'german': ''}}, 999: {'name': 'Not here'}}
+    info = {id: {'common': values, 'config': {'launch': {'0': {'executable': 'It.app'}}}} for id, values in common.items()}
+
+    def registry(language):
+        return ('"Registry"\n{\n\t"HKLM"\n\t{\n\t}\n\t"HKCU"\n\t{\n\t\t"Software"\n\t\t{\n\t\t\t"Other"\n\t\t\t{\n\t\t\t\t"language"\t\t"french"\n\t\t\t}\n'
+                '\t\t\t"Valve"\n\t\t\t{\n\t\t\t\t"Steam"\n\t\t\t\t{\n\t\t\t\t\t"Path"\t\t"a \\"b\\" {"\n\t\t\t\t\t"Language"\t\t"%s"\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n' % language)
+
+    def steam(name, language=None, folder=None, single=None):
+        place = shop.root / 'Steams' / name
+        (place / 'appcache').mkdir(parents=True)
+        (place / 'steamapps').symlink_to(apps)
+        if language:
+            (place / 'registry.vdf').write_text(registry(language))
+        if folder:
+            (place / 'appcache/appinfo').mkdir()
+            for number, data in enumerate(folder):
+                (place / f'appcache/appinfo/appinfo_{number:02x}.vdf').write_bytes(data)
+        if single:
+            (place / 'appcache/appinfo.vdf').write_bytes(single)
+        return place
+
+    parts = [patch_apps.app_info({id: info[id] for id in ids}) for ids in ((600, 999), (601, 603), (604, 605))]
+    plain = '140 | Ärgernis | Harbor and 1 other game, also Harbor, Harbor: Night | Ores & Öfen | Zebra'
+    english = ('140 | Ärgernis | Harbor and 1 other game, also Hafen, Hafen: Nacht, Harbor, Harbor: Night | '
+               'Ores & Ovens, saved as Ores & Öfen, also Erz und Ofen, 鉱石とかまど | Zebra')
+    german = ('140 | Ärgernis | Erz und Ofen, saved as Ores & Öfen, also Ores & Ovens, 鉱石とかまど | '
+              'Hafen and 1 other game, saved as Harbor and 1 other game, also Hafen, Hafen: Nacht, Harbor, Harbor: Night | Zebra')
+    forms = {f'version {version:x}': dict(single=patch_apps.app_info(info, version)) for version in (0x27, 0x28, 0x29)}
+    forms['many files'] = dict(folder=[b'', b'not this', *parts])
+    forms['both'] = dict(folder=parts, single=patch_apps.app_info({600: {'common': {'name': 'Old'}}}, 0x28))
+    cases = [(f'{form}, {language}', steam(f'{form} {language}', language, **files), german if language == 'German' else english)
+             for form, files in forms.items() for language in ('German', 'english', 'klingon', None)]
+    cases += [('no file', steam('none', 'german'), plain)]
+    for (what, _, wanted), found in zip(cases, shop.run(PROGRAM, 'names', *(place for _, place, _ in cases), '-AppleLocale', 'de_DE').splitlines()):
+        expect(f'the names of games, {what}', found, wanted)
+    damaged, chance = [], random.Random(6)
+    for version in (0x27, 0x28, 0x29, 0x2a):
+        whole = patch_apps.app_info(info, version)
+        for number in range(60):
+            data = bytearray(whole[:chance.randrange(len(whole))] if number % 2 else whole)
+            for _ in range(number // 4):
+                data[chance.randrange(len(data))] = chance.choice((0, 255, chance.randrange(256)))
+            damaged.append(steam(f'damaged {version} {number}', 'german', **(dict(folder=[bytes(data)]) if version == 0x2a else dict(single=bytes(data)))))
+    lines = shop.run(PROGRAM, 'names', *damaged).splitlines()
+    expect('the names of games, damaged files', [line.count(' | ') for line in lines], [4] * len(damaged))
+
+    folder = shop.root / 'Named apps'
+    folder.mkdir()
+    shop.env['S32_APPLICATIONS'] = str(folder)
+    (original / 'Contents/Resources/en.lproj').mkdir(parents=True)
+    (original / 'Contents/Resources/en.lproj/InfoPlist.strings').write_text(f'CFBundleDisplayName = "Shown";\n')
+    information = plistlib.loads((original / 'Contents/Info.plist').read_bytes())
+    patch_apps.plist(original / 'Contents/Info.plist', **{**information, 'CFBundleDisplayName': original.stem, 'CFBundleName': original.stem})
+    for name in (original.stem, 'Renamed'):
+        shop.run(patch_apps.TOOL, '--export', original, folder / (name + '.app'))
+    expect('the names of apps', sorted(shop.run(PROGRAM, 'app names', original, folder / f'{original.stem}.app').splitlines()),
+           sorted(['Renamed, Renamed, Renamed'] + [f'Shown, {original.stem}, {original.stem}'] + [f'Shown, {original.stem}'] * 2))
+    print('names passed')
+
+
+def check_search(shop):
+    """the search finds a game by any of its names, however it is written, and the carousel follows each letter without a jump"""
+    pairs = [(query, name, 'yes') for query, name in (
+        ('arkham city', 'Batman: Arkham City™ GOTY'), ('CITY arkham', 'Batman: Arkham City™ GOTY'), ('half life', 'Half-Life 2'), ('halflife', 'Half-Life 2'),
+        ('half-life2', 'Half-Life 2'), ('lego star', 'LEGO® Star Wars™ Saga'), ('star   wars', 'LEGO® Star Wars™ Saga'), ('assassins', 'Assassin’s Creed'),
+        ("assassin's", 'Assassins Creed'), ('pokemon', 'Pokémon'), ('pokémon', 'POKEMON'), ('strasse', 'Straße'), ('STRASSE', 'Große Straße'), ('uber', 'Über'),
+        ('orsted', 'Ørsted'), ('ae', 'Æon'), ('lodz', 'Łódź'), ('dragon', 'ＤＲＡＧＯＮ'), ('ｄｒａｇｏｎ', 'Dragon'), ('tom and', 'Tom & Huck'), ('tom & huck', 'Tom and Huck'),
+        ('stalker', 'S.T.A.L.K.E.R.'), ('ポケット', 'ﾎﾟｹｯﾄ'), ('ぽけっと', 'ポケット'), ('石と', '鉱石とかまど'), ('зима', 'Долгая Зима'), ('', 'Anything'), ('!?', 'Anything'),
+        ('vii', 'Quest Ⅶ'), ('erz', 'Ores & Ovens|Erz und Ofen'), ('ovens', 'Ores & Ovens|Erz und Ofen'), ('light', 'Moonlight'))]
+    pairs += [(query, name, 'no') for query, name in (
+        ('legoset', 'LEGO® Star Wars™ Saga'), ('arkham town', 'Batman: Arkham City™ GOTY'), ('tm', 'LEGO® Star Wars™ Saga'), ('enst', 'Ores & Ovens|Steel'),
+        ('half  lives', 'Half-Life 2'), ('x', ''), ('owar', 'LEGO® Star Wars™ Saga'))]
+    for (query, name, wanted), found in zip(pairs, shop.run(PROGRAM, 'search', *(part for query, name, _ in pairs for part in (query, name))).splitlines(), strict=True):
+        expect(f'the search for {query!r} in {name!r}', found, wanted)
+    both = 'Harbor and 1 other game'
+    expect('the search in a library', shop.run(PROGRAM, 'found', shop.root / 'Steams/many files english', 'hafen', 'NACHT', 'かまど', 'ofen ores', 'o', 'nothing').splitlines(),
+           [both, both, 'Ores & Ovens', 'Ores & Ovens', f'{both} | Ores & Ovens', ''])
+
+    names = ['Amber Harbor', 'Copper Lighthouse', 'Half-Light', 'Half-Light 2', 'Harbor', 'Lighthouse', 'Zebra', 'かまど']
+    def line(what, left, middle, text, place='field'):
+        return f'{what}: {left} left, {middle} in the middle, “{text}” in the field, keys go to the {place}'
+    wanted = ['Search games Search games true', line('at first', 8, 'Half-Light', '', 'carousel'), line('typed h', 6, 'Half-Light', 'h'),
+              line('typed ha', 4, 'Half-Light', 'ha'), line('typed harbor', 2, 'Amber Harbor', 'harbor'), line('typed harbor x', 0, 'nothing', 'harbor x'),
+              line('typed ', 8, 'Half-Light', ''), line('typed half', 2, 'Half-Light', 'half'), line('typed light', 4, 'Half-Light', 'light'),
+              line('Return', 4, 'Half-Light', 'light', 'carousel'),
+              line('Right, twice', 4, 'Lighthouse', 'light', 'carousel'), line('Esc', 8, 'Lighthouse', ''), line('Esc again', 8, 'Lighthouse', '', 'carousel'),
+              line('composing k', 8, 'Lighthouse', 'k'), line('composing か', 1, 'かまど', 'か'),
+              line('typed copper', 1, 'Copper Lighthouse', 'copper', 'carousel'), line('typed nothing like this', 0, 'nothing', 'nothing like this', 'carousel'),
+              line('Esc in the carousel', 8, 'Lighthouse', '', 'carousel'),
+              'said: 4 games match.', 'said: 1 game matches.', 'said: No games match “nothing like this”.']
+    for mode in ('usual', 'calm'):
+        expect(f'the search field, {mode}', shop.run(PROGRAM, 'field', mode, *names).splitlines(), wanted)
+        # how far a box goes in one 144th of a second, how much that changes, the same for a flight, and how much it fades
+        words = shop.run(PROGRAM, 'flights', mode).split()
+        found = dict(zip(words[::2], map(float, words[1::2])))
+        limits = dict(step=0.9, push=0.15, lift=0.012, blink=0.1, popped=0, wrong=0)
+        if found.keys() != limits.keys() or any(found[name] > limit for name, limit in limits.items()):
+            raise SystemExit(f'the carousel while searching, {mode}: {found}, at most {limits}')
+    print('the search passed')
+
+
 def check_intel64(shop):
     """what the window says about an app for 64-bit Intel Macs, which has no settings and which nobody has to patch"""
     if not patch_apps_64.here():
@@ -402,6 +533,9 @@ def main():
             check_renewal(shop, server)
             check_update_all(shop)
             check_dropped(shop)
+            check_list(shop)
+            check_names(shop)
+            check_search(shop)
             check_intel64(shop)
             return
         library(shop)

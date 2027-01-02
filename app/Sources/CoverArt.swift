@@ -318,6 +318,9 @@ final class ArtStore {
 
     func ready(_ app: URL) -> BoxArt? { kept.object(forKey: app.path as NSString)?.art }
 
+    /// What is asked for from now on comes first.
+    func hurry() { for work in queue.operations { work.queuePriority = .low } }
+
     func box(for app: URL, title: String, done: @escaping (BoxArt?) -> Void) {
         if let art = ready(app) { return done(art) }
         waiting[app.path, default: []].append(done)

@@ -163,7 +163,8 @@ enum MadeApps {
         return (folders.flatMap { SteamLibrary.apps(in: $0, depth: 0) } + started()).compactMap { app in
             let path = Shell.realPath(app)
             guard !path.contains("/steamapps/common/"), seen.insert(path).inserted, let info = BundleInfo(app), info.isMade else { return nil }
-            return SteamGame(app: app, title: info.fileName, state: SteamLibrary.classify(app))
+            let title = BundleInfo.localName(of: app) ?? info.fileName
+            return SteamGame(app: app, title: title, name: info.fileName, names: [title, info.fileName], state: SteamLibrary.classify(app))
         }
     }
 

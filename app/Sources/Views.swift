@@ -15,18 +15,29 @@ struct RootView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Picker("Page", selection: $page) {
-                Text("Apps").tag(Page.apps)
-                Text("Steam Games").tag(Page.steam)
-                Text("Installers").tag(Page.installers)
-                Text("Settings").tag(Page.settings)
+            ZStack {
+                Picker("Page", selection: $page) {
+                    Text("Apps").tag(Page.apps)
+                    Text("Steam Games").tag(Page.steam)
+                    Text("Installers").tag(Page.installers)
+                    Text("Settings").tag(Page.settings)
+                }
+                .pickerStyle(SegmentedPickerStyle())
+                .labelsHidden()
+                .fixedSize()
+                if search != nil {
+                    HStack {
+                        Spacer()
+                        SearchBar(search: search!).id(page).frame(width: 160)
+                    }
+                    .padding(.trailing, 20)
+                }
             }
-            .pickerStyle(SegmentedPickerStyle())
-            .labelsHidden()
-            .fixedSize()
             .frame(height: 52)
+            .zIndex(1) // over the boxes that fly out of the carousel
             NoticeBar(steam: steam, made: made, settings: settings, releases: releases, updateAll: updateAll)
                 .padding(.horizontal, 20)
+                .zIndex(1)
             shown
         }
         .frame(minWidth: 820, maxWidth: .infinity, minHeight: 600, maxHeight: .infinity)
@@ -37,22 +48,24 @@ struct RootView: View {
         }
     }
 
+    private var search: ShelfSearch? { page == .apps ? apps.shelf.search : page == .steam ? steam.shelf.search : nil }
+
     @ViewBuilder private var shown: some View {
         switch page {
         case .apps:
             if style.isList {
-                AppsView(model: apps, made: made, updateAll: updateAll, showSettings: showSettings).padding(20)
+                AppsView(model: apps, made: made, search: apps.shelf.search, updateAll: updateAll, showSettings: showSettings).padding(20)
             } else {
                 AppShelf(model: apps, made: made, shelf: apps.shelf, updateAll: updateAll, showSettings: showSettings)
             }
         case .steam:
             if style.isList {
-                SteamView(model: steam, updateAll: updateAll, showSettings: showSettings).padding(20)
+                SteamView(model: steam, search: steam.shelf.search, updateAll: updateAll, showSettings: showSettings).padding(20)
             } else {
                 GameShelf(model: steam, shelf: steam.shelf, updateAll: updateAll, showSettings: showSettings)
             }
         case .installers: InstallersView(model: installers, apps: apps, showApps: { page = .apps }).padding(20)
-        case .settings: SettingsView(model: settings, releases: releases).padding(20)
+        case .settings: SettingsView(model: settings, releases: releases, names: names).padding(20)
         }
     }
 
@@ -64,6 +77,11 @@ struct RootView: View {
             steam.updateAll()
             made.updateAll()
         }
+    }
+
+    /// The saved ones are the same in every language.
+    private var names: [String: String] {
+        Dictionary((steam.games + made.games).filter { $0.title != $0.name }.compactMap { game in game.settings.map { ($0.id, game.title) } }) { first, _ in first }
     }
 
     private func showSettings(_ game: Settings.Game) {
@@ -189,8 +207,19 @@ struct AppIcon: View {
 struct AppsView: View {
     @ObservedObject var model: AppsModel
     @ObservedObject var made: SteamModel
+    @ObservedObject var search: ShelfSearch
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
+
+    private var others: [SteamGame] { model.others(of: made) }
+    private var heading: some View { Text("Made with 32Silicon").font(.headline) }
+    private var rows: some View {
+        let found = search.filter(others) { $0.search }
+        return VStack(spacing: 0) {
+            if found.isEmpty { Text(search.nothing).foregroundColor(.secondary).frame(maxWidth: .infinity).padding(16) }
+            GameRows(model: made, games: found, patches: false, showSettings: showSettings)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -201,10 +230,19 @@ struct AppsView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if model.package != nil {
-                PackageCard(model: model, showSettings: showSettings)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        PackageCard(model: model, showSettings: showSettings)
+                        if !others.isEmpty { heading; rows.listFrame() }
+                    }
+                    .padding(1)
+                }
             } else {
-                AppDropZone(model: model, height: made.outdated.isEmpty ? 190 : 110)
-                if !made.outdated.isEmpty { OutdatedApps(model: made, showSettings: showSettings) }
+                AppDropZone(model: model, height: others.isEmpty ? 190 : 100)
+                if !others.isEmpty {
+                    heading
+                    ScrollView { rows }.listFrame().frame(minHeight: 60)
+                }
             }
 
             Spacer(minLength: 0)
@@ -258,23 +296,18 @@ struct AppsView: View {
     }
 }
 
-struct OutdatedApps: View {
-    @ObservedObject var model: SteamModel
+struct GameRows: View {
+    let model: SteamModel
+    let games: [SteamGame]
+    var patches = true
     let showSettings: (Settings.Game) -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Made with an older version of 32Silicon").font(.headline)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(model.outdated) { game in
-                        GameRow(model: model, game: game, patches: false, showSettings: showSettings)
-                        Divider()
-                    }
-                }
+        CompatLazyVStack {
+            ForEach(games) { game in
+                GameRow(model: model, game: game, patches: patches, showSettings: showSettings)
+                Divider()
             }
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
         }
     }
 }
@@ -319,7 +352,7 @@ struct PackageCard: View {
                 HStack(alignment: .top, spacing: 14) {
                     AppIcon(url: package.main, size: 56)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(model.mainName).font(.headline)
+                        Text(model.shownName).font(.headline)
                         if let version = package.mainInfo?.version {
                             Text(version).font(.caption).foregroundColor(.secondary).lineLimit(1)
                         }
@@ -424,16 +457,19 @@ struct ImportSummary: View {
 
 struct SteamView: View {
     @ObservedObject var model: SteamModel
+    @ObservedObject var search: ShelfSearch
     let updateAll: (() -> Void)?
     let showSettings: (Settings.Game) -> Void
     @LocalState private var showAll = false
 
     private var visible: [SteamGame] {
-        model.visible(all: showAll).sorted { rank($0) < rank($1) || (rank($0) == rank($1) && $0.title < $1.title) }
+        let games = search.filter(model.visible(all: showAll)) { $0.search }
+        return (0...4).flatMap { rank in games.filter { self.rank($0) == rank } }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let visible = self.visible
+        return VStack(alignment: .leading, spacing: 12) {
             Text("Patch Steam games")
                 .font(.compatTitle2)
             Text("Choose the 32-bit games to patch. They keep starting from Steam's Play button, and each original is saved beside it.")
@@ -448,23 +484,14 @@ struct SteamView: View {
                         CompatSpinner()
                         Text("Looking through your Steam library…").foregroundColor(.secondary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 200)
+                    .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
                 } else {
                     emptyState("No Mac games were found in your Steam library.")
                 }
             } else if visible.isEmpty {
-                emptyState("None of your installed Steam games need 32Silicon.")
+                emptyState(search.isInVain ? search.nothing : "None of your installed Steam games need 32Silicon.")
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(visible) { game in
-                            GameRow(model: model, game: game, showSettings: showSettings)
-                            Divider()
-                        }
-                    }
-                }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+                ScrollView { GameRows(model: model, games: visible, showSettings: showSettings) }.listFrame()
             }
 
             HStack {
@@ -493,7 +520,7 @@ struct SteamView: View {
         Text(text)
             .foregroundColor(.secondary)
             .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: 200)
+            .frame(maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
     }
 
     private func rank(_ game: SteamGame) -> Int {
@@ -548,6 +575,7 @@ struct GameRow: View {
                 CompatSpinner()
             } else {
                 if game.settings != nil { Button("Settings…", action: openSettings) }
+                if !patches { Button("Show in Finder") { model.reveal(game) } }
                 if game.canUpdate {
                     Button("Update") { model.update(game) }
                         .disabled(model.busy != nil || Activity.shared.has(game.app))
@@ -575,6 +603,11 @@ struct GameRow: View {
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
     @ObservedObject var releases: ReleaseModel
+    let names: [String: String]
+
+    private var list: [(id: String, name: String)] {
+        model.list.map { ($0.id, names[$0.id] ?? $0.name) }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -583,7 +616,7 @@ struct SettingsView: View {
             HStack(spacing: 10) {
                 Picker("Settings for:", selection: model.choice) {
                     Text("All apps/games").tag("")
-                    ForEach(model.list) { game in Text(game.name).tag(game.id) }
+                    ForEach(list, id: \.id) { game in Text(game.name).tag(game.id) }
                 }
                 .fixedSize()
                 Button("Add App or Game…") { model.addGame() }
@@ -726,6 +759,11 @@ struct SettingsView: View {
 }
 
 private extension View {
+    func listFrame() -> some View {
+        background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+    }
+
     func settingsGroup() -> some View {
         padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -762,8 +800,7 @@ struct InstallersView: View {
                         }
                     }
                 }
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.gray.opacity(0.06)))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.25)))
+                .listFrame()
             } else {
                 InstallerDropZone(model: model)
             }

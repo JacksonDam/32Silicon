@@ -44,7 +44,7 @@ final class AppsModel: ObservableObject {
     private var checkToken = UUID()
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
-    let shelf = Shelf()
+    let shelf = Shelf("apps")
 
     init() {
         watches = [
@@ -58,6 +58,7 @@ final class AppsModel: ObservableObject {
     }
 
     var mainName: String { package?.mainInfo?.name ?? "" }
+    private(set) var shownName = ""
 
     var canExport: Bool {
         guard package != nil, !working, case .ready = verdict else { return false }
@@ -91,9 +92,16 @@ final class AppsModel: ObservableObject {
         return made.status + (made.origin == .thisVersion ? ". There is nothing to update." : ".")
     }
 
+    /// The apps that 32Silicon made, without the one that was dropped
+    func others(of made: SteamModel) -> [SteamGame] {
+        let shown = [package?.main, exported].compactMap { $0 }.map(Shell.realPath)
+        return shown.isEmpty ? made.byTitle : made.byTitle.filter { !shown.contains($0.realPath) }
+    }
+
     func load(_ url: URL) {
         guard !working else { return }
         clear()
+        shelf.search.clear() // which would leave it out
         guard AppSource.isArchive(url) else { return show(url) }
         working = true
         progress = "Opening \(url.lastPathComponent)…"
@@ -120,10 +128,11 @@ final class AppsModel: ObservableObject {
     private func show(_ url: URL) {
         do {
             let package = try PackageScanner.scan(url)
+            shownName = BundleInfo.localName(of: package.main) ?? package.mainInfo?.name ?? ""
             self.package = package
             let state = SteamLibrary.classify(url)
             if state == .patched || state == .exported {
-                made = SteamGame(app: url, title: package.mainInfo?.fileName ?? "", state: state)
+                made = SteamGame(app: url, title: shownName, name: package.mainInfo?.fileName, state: state)
                 return
             }
             verdict = Guest.verdict(for: package.main)
@@ -213,7 +222,7 @@ final class AppsModel: ObservableObject {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "\(package.mainInfo?.fileName ?? "App").app"
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.message = "Choose where to save the 32Silicon version of \(mainName)."
+        panel.message = "Choose where to save the 32Silicon version of \(shownName)."
         guard panel.runModal() == .OK, var output = panel.url else { return }
         if output.pathExtension != "app" { output.appendPathExtension("app") }
         guard let path = activity.begin(output) else { return error = Activity.refusal(output.lastPathComponent) }
@@ -283,13 +292,17 @@ final class SteamModel: ObservableObject {
     }
 
     private let scan: () -> [SteamGame]
+    private let looksForNew: Bool // after each export
     private let activity = Activity.shared
     private var watches: [AnyCancellable] = []
     let shelf: Shelf
     private var failed: String?
 
-    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }, shelf: Shelf = Shelf()) {
+    static func ofMadeApps(shelf: Shelf = Shelf("apps")) -> SteamModel { SteamModel(scan: MadeApps.scan, looksForNew: true, shelf: shelf) }
+
+    init(scan: @escaping () -> [SteamGame] = { SteamLibrary.scan() }, looksForNew: Bool = false, shelf: Shelf = Shelf()) {
         self.scan = scan
+        self.looksForNew = looksForNew
         self.shelf = shelf
         watches = [
             activity.objectWillChange.sink { [weak self] in self?.objectWillChange.send() },
@@ -330,10 +343,12 @@ final class SteamModel: ObservableObject {
 
     /// Another part of the window may have updated a game in the list.
     private func look(at path: String) {
-        guard (games + outdated).contains(where: { $0.realPath == path }) else { return }
+        guard (games + outdated).contains(where: { $0.realPath == path }) else {
+            if looksForNew { rescan() }
+            return
+        }
         let now = { (game: SteamGame) -> SteamGame in
-            guard game.realPath == path else { return game }
-            return SteamGame(app: game.app, title: game.title, state: SteamLibrary.classify(game.app), startsFromSteam: game.startsFromSteam)
+            game.realPath == path ? game.now(at: game.app) : game
         }
         games = games.map(now)
         restorable = games.filter { $0.canRestore }
