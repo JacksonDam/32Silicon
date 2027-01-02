@@ -40,7 +40,7 @@
   {"name": "Cake Mania", "kind": "game", "publisher": "Sandlot Games", "status": "starts", "version": "Trial", "note": "Reaches its menu in our tests and has not been played further.", "seen": "tests"},
   {"name": "Cake Mania 3", "kind": "game", "publisher": "Sandlot Games", "status": "starts", "version": "Trial", "note": "Reaches its menu in our tests and has not been played further.", "seen": "tests"},
   {"name": "Call of Duty 2 demo", "kind": "game", "publisher": "Aspyr", "status": "plays", "since": "0.1.2", "seen": "tests"},
-  {"name": "Call of Duty 4: Modern Warfare", "kind": "game", "publisher": "Aspyr", "status": "plays", "since": "0.5.5", "version": "Steam", "note": "The version from the Mac App Store has the same fix, which is not confirmed yet.", "seen": "tests", "issues": [59, 106]},
+  {"name": "Call of Duty 4: Modern Warfare", "kind": "game", "publisher": "Aspyr", "status": "plays", "since": "0.5.5", "version": "Steam, Mac App Store", "note": "On one Mac the buttons of the first menu in the Mac App Store version can't be clicked yet.", "seen": "tests", "issues": [59, 106, 155]},
   {"name": "Call of Duty: Black Ops", "kind": "game", "publisher": "Aspyr", "status": "confirm", "since": "0.5.5", "version": "Steam", "issues": [175]},
   {"name": "Cannons Lasers Rockets", "kind": "game", "publisher": "Net Games Distribution", "status": "no", "version": "Steam", "note": "Reaches its menu, but Play does nothing.", "seen": "report"},
   {"name": "Caster", "kind": "game", "publisher": "Elecorn", "status": "no", "version": "Steam", "note": "Crashes at the start.", "seen": "report"},
