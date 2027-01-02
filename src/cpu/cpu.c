@@ -516,6 +516,7 @@ void cpu_report_taken(int kind, uint32_t eip, const uint32_t regs[8], uint32_t e
     char what[64];
     snprintf(what, sizeof(what), "exception %d goes to a port of the program", kind);
     report_state("guest fault", what, eip, regs, eflags, fault_address);
+    if (kind == EXC_BAD_INSTRUCTION) print_code(eip, 64, 64);
 }
 
 static _Thread_local uint32_t sampled_esp;
