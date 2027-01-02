@@ -362,7 +362,7 @@ static void tell_reconfiguration(uint32_t flags)
     uint32_t callbacks[32];
     for (int k = 0; k < count; ++k) {
         callbacks[k] = reconfiguration[k].callback;
-        args[k][0] = s32_main_display_id();
+        args[k][0] = s32_shown_main_display();
         args[k][1] = flags;
         args[k][2] = reconfiguration[k].user;
     }
@@ -515,22 +515,28 @@ uint32_t s32_main_display_id(void)
     return id;
 }
 
+enum { SHOWN_DISPLAYS = 0x04270000, SHOWN_MASK = 0xffff0000 };
+
+uint32_t s32_shown_display(uint32_t host) { return host && !(host & SHOWN_MASK) ? SHOWN_DISPLAYS | host : host; }
+uint32_t s32_host_display(uint32_t shown) { return (shown & SHOWN_MASK) == SHOWN_DISPLAYS ? shown & ~SHOWN_MASK : shown; }
+
 static _Atomic uint32_t given_displays[8];
 
-static uint32_t give_display(void)
+uint32_t s32_shown_main_display(void)
 {
     uint32_t id = s32_main_display_id();
     for (int k = 0; k < 8; ++k) {
         uint32_t empty = 0;
         if (given_displays[k] == id || atomic_compare_exchange_strong(&given_displays[k], &empty, id)) break;
     }
-    return id;
+    return s32_shown_display(id);
 }
 
 /* 0 stands for the main display, and a program may still use the main display's number from before
    the user connected another one. */
 int s32_is_display(uint32_t id)
 {
+    id = s32_host_display(id);
     if (!id || id == s32_main_display_id()) return 1;
     for (int k = 0; k < 8; ++k)
         if (given_displays[k] == id) return 1;
@@ -549,14 +555,14 @@ static struct mode mode_of(uint32_t id)
     return s32_is_display(id) ? m : none;
 }
 
-BRIDGE(b_CGMainDisplayID) { R32(c, give_display()); }
-BRIDGE(b_CGDisplayPrimaryDisplay) { R32(c, A(c, 0) && s32_is_display(A(c, 0)) ? give_display() : kCGNullDirectDisplay); }
+BRIDGE(b_CGMainDisplayID) { R32(c, s32_shown_main_display()); }
+BRIDGE(b_CGDisplayPrimaryDisplay) { R32(c, A(c, 0) && s32_is_display(A(c, 0)) ? s32_shown_main_display() : kCGNullDirectDisplay); }
 BRIDGE(b_is_display) { R32(c, s32_is_display(A(c, 0))); }
 
 static void display_list(struct gcall *c, unsigned max_index, int matches)
 {
     uint32_t max = A(c, max_index), list = A(c, max_index + 1), count = A(c, max_index + 2);
-    if (list && max) gw32(list, matches ? give_display() : kCGNullDirectDisplay);
+    if (list && max) gw32(list, matches ? s32_shown_main_display() : kCGNullDirectDisplay);
     if (count) gw32(count, matches ? 1 : 0);
     R32(c, kCGErrorSuccess);
 }
@@ -576,6 +582,11 @@ BRIDGE(b_CGGetDisplaysWithPoint)
     struct mode m = current();
     float x = AF(c, 0), y = AF(c, 1);
     display_list(c, 2, x >= 0 && y >= 0 && x < m.width && y < m.height);
+}
+
+BRIDGE(b_CGGetDisplaysWithOpenGLDisplayMask)
+{
+    display_list(c, 1, (A(c, 0) & CGDisplayIDToOpenGLDisplayMask(s32_host_display(s32_shown_main_display()))) != 0);
 }
 
 BRIDGE(b_CGDisplayBounds)
@@ -1097,7 +1108,7 @@ BRIDGE(b_CGDisplayIDToOpenGLDisplayMask)
 }
 BRIDGE(b_CGOpenGLDisplayMaskToDisplayID)
 {
-    R32(c, A(c, 0) & CGDisplayIDToOpenGLDisplayMask(s32_main_display_id()) ? give_display() : kCGNullDirectDisplay);
+    R32(c, A(c, 0) & CGDisplayIDToOpenGLDisplayMask(s32_main_display_id()) ? s32_shown_main_display() : kCGNullDirectDisplay);
 }
 BRIDGE(b_CGDisplayMirrorsDisplay) { R32(c, s32_is_display(A(c, 0)) ? kCGNullDirectDisplay : UINT32_MAX); }
 BRIDGE(b_none_available) { R32(c, kCGErrorNoneAvailable); }
@@ -1559,6 +1570,7 @@ static const struct bridge_def cgdisplay_defs[] = {
     BFN("_CGGetOnlineDisplayList", b_CGGetActiveDisplayList),
     BFN("_CGGetDisplaysWithRect", b_CGGetDisplaysWithRect),
     BFN("_CGGetDisplaysWithPoint", b_CGGetDisplaysWithPoint),
+    BFN("_CGGetDisplaysWithOpenGLDisplayMask", b_CGGetDisplaysWithOpenGLDisplayMask),
     BFN("_CGDisplayBounds", b_CGDisplayBounds),
     BFN("_CGDisplayPixelsWide", b_CGDisplayPixelsWide),
     BFN("_CGDisplayPixelsHigh", b_CGDisplayPixelsHigh),

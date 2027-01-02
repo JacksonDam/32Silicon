@@ -2,6 +2,7 @@
 
 #include "bridge.h"
 #include "cf.h"
+#include "cgdisplay.h"
 #include "../cpu/cpu.h"
 
 #include <pthread.h>
@@ -67,7 +68,7 @@ BRIDGE(b_ColorSyncProfileCreateWithName)
     R32(c, n ? cf_give(ColorSyncProfileCreateWithName(n)) : 0);
 }
 
-BRIDGE(b_ColorSyncProfileCreateWithDisplayID) { R32(c, cf_give(ColorSyncProfileCreateWithDisplayID(A(c, 0)))); }
+BRIDGE(b_ColorSyncProfileCreateWithDisplayID) { R32(c, cf_give(ColorSyncProfileCreateWithDisplayID(s32_host_display(A(c, 0))))); }
 
 BRIDGE(b_ColorSyncProfileCreateMutable) { R32(c, cf_give(ColorSyncProfileCreateMutable())); }
 
@@ -106,7 +107,7 @@ BRIDGE(b_ColorSyncProfileEstimateGamma)
 BRIDGE(b_ColorSyncProfileEstimateGammaWithDisplayID)
 {
     CFErrorRef err = NULL;
-    float g = ColorSyncProfileEstimateGammaWithDisplayID((int32_t)A(c, 0), ERR(1));
+    float g = ColorSyncProfileEstimateGammaWithDisplayID((int32_t)s32_host_display(A(c, 0)), ERR(1));
     put_error(A(c, 1), err);
     RD(c, g);
 }

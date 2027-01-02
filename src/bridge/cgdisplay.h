@@ -29,6 +29,10 @@ int s32_display_saved_whole(uint32_t size[2]); /* the size with the strip, if th
 const void *s32_display_mode_dictionary(uint32_t width, uint32_t height, uint32_t depth);
 void s32_display_native(uint32_t *width, uint32_t *height);
 uint32_t s32_main_display_id(void);
+/* Programs get large display numbers, as on the Macs they were made for: several games take number 1 for "no display". */
+uint32_t s32_shown_display(uint32_t host);
+uint32_t s32_host_display(uint32_t shown);
+uint32_t s32_shown_main_display(void);
 void s32_cursor_hide(int by_app);
 void s32_cursor_show(int fully);
 void s32_cursor_obscure(void);

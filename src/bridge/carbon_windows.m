@@ -7275,7 +7275,7 @@ BRIDGE(b_HIWindowGetGreatestAreaDisplay)
         R32(c, (uint32_t)errInvalidWindowRef);
         return;
     }
-    if (A(c, 3)) gw32(A(c, 3), CGMainDisplayID());
+    if (A(c, 3)) gw32(A(c, 3), s32_shown_main_display());
     if (A(c, 4)) {
         int16_t a[4];
         available_bounds(a);

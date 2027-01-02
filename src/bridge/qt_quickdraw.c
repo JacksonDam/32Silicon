@@ -3822,7 +3822,7 @@ int s32_port_is_display(uint32_t port)
 
 BRIDGE(b_CreateNewPortForCGDisplayID)
 {
-    if (A(c, 0) != (uint32_t)CGMainDisplayID()) {
+    if (A(c, 0) != s32_shown_main_display()) {
         R32(c, 0);
         return;
     }

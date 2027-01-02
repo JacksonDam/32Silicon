@@ -1367,14 +1367,14 @@ static CFArrayRef copy_modes(CGDirectDisplayID display, CFTypeRef asked)
 
 BRIDGE(b_CGDisplayCopyAllDisplayModes)
 {
-    CFArrayRef modes = copy_modes((CGDirectDisplayID)A(c, 0), obj(c, 1));
+    CFArrayRef modes = copy_modes(s32_host_display(A(c, 0)), obj(c, 1));
     R32(c, modes ? created(modes) : 0);
 }
 
 BRIDGE(b_CGDisplayCopyDisplayMode)
 {
-    CGDisplayModeRef mode = CGDisplayCopyDisplayMode((CGDirectDisplayID)A(c, 0));
-    CFArrayRef modes = mode && s32_is_display(A(c, 0)) && s32_display_mode_switched() ? copy_modes(A(c, 0), NULL) : NULL;
+    CGDisplayModeRef mode = CGDisplayCopyDisplayMode(s32_host_display(A(c, 0)));
+    CFArrayRef modes = mode && s32_is_display(A(c, 0)) && s32_display_mode_switched() ? copy_modes(s32_host_display(A(c, 0)), NULL) : NULL;
     uint32_t width, height;
     s32_display_mode(&width, &height, NULL);
     for (CFIndex k = 0; modes && k < CFArrayGetCount(modes); ++k) {

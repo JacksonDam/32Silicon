@@ -763,7 +763,7 @@ BRIDGE(b_BeginFullScreen)
     }
     struct full_state s = {0, 0, 0, 0, 0, {0, 0, 0}};
     if (flags & (fullScreenCaptureDisplay | fullScreenCaptureAllDisplays)) {
-        uint32_t display = s32_main_display_id();
+        uint32_t display = s32_shown_main_display();
         s.captured = !s32_display_captured() && !qt_toolbox("_CGDisplayCapture", &display, 1);
     }
     if (!(flags & fullScreenDontSwitchMonitorResolution) && (size[0] != now[0] || size[1] != now[1])) {
@@ -818,7 +818,7 @@ BRIDGE(b_EndFullScreen)
     if (s.window) qt_toolbox("_DisposeWindow", &s.window, 1);
     if (s.switched) s32_display_switch(s.before[0], s.before[1], s.before[2]);
     if (s.captured) {
-        uint32_t display = s32_main_display_id();
+        uint32_t display = s32_shown_main_display();
         qt_toolbox("_CGDisplayRelease", &display, 1);
     }
     if (s.menu_hidden) qt_toolbox("_ShowMenuBar", NULL, 0);

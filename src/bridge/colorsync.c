@@ -2,6 +2,7 @@
 #include "carbon_files.h"
 #include "cf.h"
 #include "handles.h"
+#include "cgdisplay.h"
 #include "../log.h"
 
 #include <ColorSync/ColorSync.h>
@@ -2452,7 +2453,7 @@ BRIDGE(b_CMMakeProfile)
         int32_t id = 0;
         CFTypeRef v = CFDictionaryGetValue(spec, CFSTR("displayID"));
         if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue(v, kCFNumberSInt32Type, &id);
-        ColorSyncProfileRef host = ColorSyncProfileCreateWithDisplayID(id ? (uint32_t)id : CGMainDisplayID());
+        ColorSyncProfileRef host = ColorSyncProfileCreateWithDisplayID(id ? s32_host_display((uint32_t)id) : CGMainDisplayID());
         CFDataRef data = host ? ColorSyncProfileCopyData(host, NULL) : NULL;
         struct icc icc;
         if (data && icc_parse(CFDataGetBytePtr(data), (uint32_t)CFDataGetLength(data), &icc)) {
@@ -2487,13 +2488,13 @@ static int host_display(uint32_t id)
     uint32_t list[32], n = 0;
     if (CGGetActiveDisplayList(32, list, &n)) return 0;
     for (uint32_t k = 0; k < n; ++k)
-        if (list[k] == id || (!id && k == 0)) return 1;
+        if (list[k] == s32_host_display(id) || (!id && k == 0)) return 1;
     return 0;
 }
 
 static struct device *device_find(uint32_t cls, uint32_t id, int create)
 {
-    if (cls == cmDisplayDeviceClass_ && !id) id = CGMainDisplayID();
+    if (cls == cmDisplayDeviceClass_) id = id ? s32_shown_display(id) : s32_shown_main_display();
     for (struct device *d = devices; d; d = d->next)
         if (d->cls == cls && d->id == id) return d;
     if (!create && !(cls == cmDisplayDeviceClass_ && host_display(id))) return NULL;
@@ -2589,7 +2590,7 @@ BRIDGE(b_CMGetDefaultDevice)
     pthread_mutex_lock(&lock);
     uint32_t id = default_devices[k][0] ? default_devices[k][1] : 0;
     int found = default_devices[k][0];
-    if (!found && A(c, 0) == cmDisplayDeviceClass_) id = CGMainDisplayID(), found = 1;
+    if (!found && A(c, 0) == cmDisplayDeviceClass_) id = s32_shown_main_display(), found = 1;
     for (struct device *d = devices; d && !found; d = d->next)
         if (d->cls == A(c, 0) && d->registered) id = d->id, found = 1;
     pthread_mutex_unlock(&lock);
@@ -2614,7 +2615,7 @@ static void display_entry(uint32_t id, uint8_t *entry)
     uint32_t one = 0x00010000, pid = 1;
     memcpy(entry, &one, 4);
     memcpy(entry + 4, &pid, 4);
-    ColorSyncProfileRef host = ColorSyncProfileCreateWithDisplayID(id);
+    ColorSyncProfileRef host = ColorSyncProfileCreateWithDisplayID(s32_host_display(id));
     CFURLRef url = host ? ColorSyncProfileGetURL(host, NULL) : NULL;
     char path[PATH_MAX];
     if (url && CFURLGetFileSystemRepresentation(url, true, (UInt8 *)path, sizeof(path))) {
@@ -2970,7 +2971,7 @@ static struct display_setting *display_setting(uint32_t id, int create)
 
 BRIDGE(b_CMGetProfileByAVID)
 {
-    uint32_t id = A(c, 0) ? A(c, 0) : CGMainDisplayID(), out = A(c, 1);
+    uint32_t id = A(c, 0) ? s32_host_display(A(c, 0)) : CGMainDisplayID(), out = A(c, 1);
     if (!out) {
         R32(c, (uint32_t)(int32_t)cs_paramErr);
         return;
@@ -2993,7 +2994,7 @@ BRIDGE(b_CMGetProfileByAVID)
 
 BRIDGE(b_CMSetProfileByAVID)
 {
-    uint32_t id = A(c, 0) ? A(c, 0) : CGMainDisplayID();
+    uint32_t id = A(c, 0) ? s32_host_display(A(c, 0)) : CGMainDisplayID();
     struct cs_profile *p = cs_profile_of(A(c, 1));
     if (!p) {
         R32(c, (uint32_t)(int32_t)cs_paramErr);
@@ -3029,7 +3030,7 @@ static uint32_t gamma_size(uint32_t gamma)
 
 BRIDGE(b_CMSetGammaByAVID)
 {
-    uint32_t id = A(c, 0) ? A(c, 0) : CGMainDisplayID(), gamma = A(c, 1);
+    uint32_t id = A(c, 0) ? s32_host_display(A(c, 0)) : CGMainDisplayID(), gamma = A(c, 1);
     if (!gamma || gr32(gamma) > 1) {
         R32(c, (uint32_t)(int32_t)cs_paramErr);
         return;
@@ -3053,7 +3054,7 @@ BRIDGE(b_CMSetGammaByAVID)
 
 BRIDGE(b_CMGetGammaByAVID)
 {
-    uint32_t id = A(c, 0) ? A(c, 0) : CGMainDisplayID(), gamma = A(c, 1), size_cell = A(c, 2);
+    uint32_t id = A(c, 0) ? s32_host_display(A(c, 0)) : CGMainDisplayID(), gamma = A(c, 1), size_cell = A(c, 2);
     if (!size_cell) {
         R32(c, (uint32_t)(int32_t)cs_paramErr);
         return;

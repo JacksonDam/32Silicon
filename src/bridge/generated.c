@@ -38,6 +38,7 @@ struct generated_struct {
 
 #include "generated_c.h"
 #include "newer_functions.h"
+#include "cgdisplay.h"
 
 enum { OLD_COUNT = sizeof(generated_functions) / sizeof(generated_functions[0]),
        NEW_COUNT = sizeof(newer_functions) / sizeof(newer_functions[0]), COUNT = OLD_COUNT + NEW_COUNT, MAX_ARGS = 16, MAX_FLOATS = 16,
@@ -107,7 +108,7 @@ static ffi_type *host_type(const struct token *t)
     case 's': return &ffi_type_sint16;
     case 'S': return &ffi_type_uint16;
     case 'i': return &ffi_type_sint32;
-    case 'I': return &ffi_type_uint32;
+    case 'I': case '#': return &ffi_type_uint32;
     case 'l': return &ffi_type_slong;
     case 'L': return &ffi_type_ulong;
     case 'q': return &ffi_type_sint64;
@@ -210,7 +211,7 @@ static int direct_shape(const struct prepared *p)
     unsigned ints = 0, floats = 0;
     for (unsigned k = 0; k < p->nargs; ++k) {
         switch (p->tokens[k + 1].code) {
-        case 'c': case 'C': case 'B': case 's': case 'S': case 'i': case 'l': case 'I': case 'L': case 'q': case 'Q':
+        case 'c': case 'C': case 'B': case 's': case 'S': case 'i': case 'l': case 'I': case '#': case 'L': case 'q': case 'Q':
         case 'p': case 'o': case 'h': case 'F': case 'G':
             ++ints;
             break;
@@ -220,7 +221,7 @@ static int direct_shape(const struct prepared *p)
     }
     if (ints > DIRECT_INTS || floats > DIRECT_FLOATS) return DIRECT_NONE;
     switch (p->tokens[0].code) {
-    case 'v': case 'c': case 'C': case 'B': case 's': case 'S': case 'i': case 'I': case 'l': case 'L': case 'q':
+    case 'v': case 'c': case 'C': case 'B': case 's': case 'S': case 'i': case 'I': case '#': case 'l': case 'L': case 'q':
     case 'Q': case 'o': case 'h': case 'F': case 'Y': case 'k':
         return DIRECT_INT;
     case 'f': return DIRECT_FLOAT;
@@ -625,6 +626,7 @@ static void direct_call(struct gcall *c, const struct prepared *p)
         case 'S': ints[ni++] = (uint16_t)a; break;
         case 'i': case 'l': ints[ni++] = (uint64_t)(int64_t)(int32_t)a; break;
         case 'I': case 'L': ints[ni++] = a; break;
+        case '#': ints[ni++] = s32_host_display(a); break;
         case 'q': case 'Q': ints[ni++] = (uint64_t)AQ(c, at - 1); ++at; break;
         case 'p': ints[ni++] = (uintptr_t)gp(a); break;
         case 'o': ints[ni++] = (uintptr_t)object_argument(p, a, &made); break;
@@ -657,6 +659,7 @@ static void direct_call(struct gcall *c, const struct prepared *p)
     case 's': R32(c, (uint32_t)(int32_t)(int16_t)r); break;
     case 'S': R32(c, (uint16_t)r); break;
     case 'i': case 'I': case 'l': case 'L': R32(c, (uint32_t)r); break;
+    case '#': R32(c, s32_shown_display((uint32_t)r)); break;
     case 'q': case 'Q': R64(c, r); break;
     case 'f': RD(c, f); break;
     case 'd': RD(c, d); break;
@@ -739,6 +742,7 @@ static void general_call(struct gcall *c, struct prepared *p, int index)
         case 'S': v->u = (uint16_t)a; ++at; break;
         case 'i': case 'l': v->i = (int32_t)a; ++at; break;
         case 'I': case 'L': v->u = a; ++at; break;
+        case '#': v->u = s32_host_display(a); ++at; break;
         case 'q': case 'Q': case 'U': v->i = AQ(c, at); at += 2; break;
         case 'f': v->f = slot_float(a); ++at; break;
         case 'g': v->d = slot_float(a); ++at; break;

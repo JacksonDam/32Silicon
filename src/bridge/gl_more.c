@@ -4,6 +4,7 @@
 #include "cvtextures.h"
 #include "glcontext.h"
 #include "handles.h"
+#include "cgdisplay.h"
 #include "../log.h"
 
 #include <CoreVideo/CoreVideo.h>
@@ -742,6 +743,17 @@ static CGLPixelFormatObj host_format(uint32_t guest)
     return pf ? s32_cgl_pf_host(pf) : NULL;
 }
 
+BRIDGE(b_CVDisplayLinkCreateWithCGDisplays)
+{
+    CGDirectDisplayID displays[32];
+    uint32_t n = A(c, 1);
+    for (uint32_t k = 0; A(c, 0) && k < n && k < 32; ++k) displays[k] = s32_host_display(gr32(A(c, 0) + 4 * k));
+    CVDisplayLinkRef link = NULL;
+    CVReturn r = A(c, 0) && A(c, 2) && n <= 32 ? CVDisplayLinkCreateWithCGDisplays(displays, n, &link) : kCVReturnInvalidArgument;
+    if (!r) gw32(A(c, 2), cf_give(link));
+    R32(c, (uint32_t)r);
+}
+
 BRIDGE(b_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext)
 {
     CVDisplayLinkRef link = (CVDisplayLinkRef)s32_cf_from_guest(A(c, 0));
@@ -879,6 +891,7 @@ static const struct bridge_def defs[] = {
     BFN("_gluTessCallback", b_gluTessCallback),
     BFN("_gluQuadricCallback", b_gluQuadricCallback),
     BFN("_gluNurbsCallback", b_gluNurbsCallback),
+    BFN("_CVDisplayLinkCreateWithCGDisplays", b_CVDisplayLinkCreateWithCGDisplays),
     BFN("_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext", b_CVDisplayLinkSetCurrentCGDisplayFromOpenGLContext),
     BFN("_CVOpenGLBufferAttach", b_CVOpenGLBufferAttach),
     BFN("_CVOpenGLTextureCacheCreate", b_CVOpenGLTextureCacheCreate),

@@ -510,7 +510,7 @@ static uint32_t one_display(void)
     static uint32_t cell;
     if (!cell) {
         cell = bridge_data_alloc(4);
-        gw32(cell, CGMainDisplayID());
+        gw32(cell, s32_shown_main_display());
     }
     return cell;
 }
@@ -840,7 +840,7 @@ BRIDGE(b_aglGetInteger)
         return;
     }
     if (pname == AGL_CONTEXT_DISPLAY_ID) {
-        gw32(params, CGMainDisplayID());
+        gw32(params, s32_shown_main_display());
         R32(c, GL_TRUE);
         return;
     }
@@ -1046,7 +1046,7 @@ BRIDGE(b_aglQueryRendererInfoForCGDirectDisplayIDs)
     GLint count = 0;
     uint32_t mask = 0;
     for (int32_t k = 0; k < (int32_t)A(c, 1) && A(c, 0); ++k)
-        if (gr32(A(c, 0) + 4 * (uint32_t)k) == CGMainDisplayID()) mask = CGDisplayIDToOpenGLDisplayMask(CGMainDisplayID());
+        if (s32_host_display(gr32(A(c, 0) + 4 * (uint32_t)k)) == CGMainDisplayID()) mask = CGDisplayIDToOpenGLDisplayMask(CGMainDisplayID());
     uint32_t info = mask ? s32_cgl_query_renderers(mask, &count) : 0;
     uint32_t first = info ? renderer_chain(info, 0, count) : 0;
     if (!first) {
