@@ -211,6 +211,17 @@ BRIDGE(b_CGEventCreateMouseEvent)
     R32(c, event ? cf_give(event) : 0);
 }
 
+int s32_pointer_now(double *h, double *v)
+{
+    CGEventRef event = CGEventCreate(NULL);
+    if (!event) return 0;
+    CGPoint p = to_guest(CGEventGetLocation(event));
+    CFRelease(event);
+    *h = p.x;
+    *v = p.y;
+    return 1;
+}
+
 BRIDGE(b_CGEventGetLocation)
 {
     CGEventRef event = event_arg(c, 0);

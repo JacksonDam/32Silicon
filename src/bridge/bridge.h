@@ -159,6 +159,7 @@ extern int s32_cocoa_loop; /* the program takes its events from NSApp */
 void s32_input_hold_point(double h, double v);
 void carbon_live_mouse(double *h, double *v);
 void carbon_live_mouse_moved(void);
+int s32_pointer_now(double *h, double *v); /* on any thread */
 void s32_settle_pointer(void);
 void s32_input_hold_button(uint32_t button, int down);
 void s32_input_hold_key(uint32_t code, int down);

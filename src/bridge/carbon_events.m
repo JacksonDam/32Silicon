@@ -1138,7 +1138,7 @@ void carbon_live_mouse(double *h, double *v)
         }
         *h = asked_h;
         *v = asked_v;
-    } else {
+    } else if (!s32_pointer_now(h, v)) {
         *h = input.h;
         *v = input.v;
     }
